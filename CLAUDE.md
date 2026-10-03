@@ -1,0 +1,52 @@
+# Instructions for Claude working in this repository
+
+This repository holds the production ERP for **SUMAN STEELS INDIA LLP**, a stockist of tool, alloy and die steel in Mumbai (GSTIN 27AEEFS9782F1ZH). It is being rebuilt from a working prototype.
+
+- **Owner:** Naitull Shah. He is not technical. Explain everything to him in plain business language.
+- **Builder:** Claude.
+- **Reviewer:** an independent developer checks each phase.
+
+## Read first
+
+1. `docs/plan/Production_Rebuild_Plan.md` — the plan of record: phases, technology, security, safeguards.
+2. `docs/blueprint/` — the agreed business rules, numbered (C01, V04, P07, R03 …). **These are the specification.**
+3. `docs/data-model/` — the database design and the open questions.
+
+## Ground rules
+
+- **No new features before go-live.** Prototype v4_460 plus the owner's corrections in `docs/blueprint/` define the scope. If something is not in the blueprint, add it to the open questions; don't build it.
+- **The blueprint wins over the prototype.** The prototype (`blueprint/prototype/`) shows how screens and workflows look and behave. Never copy its code or architecture: it is a single browser file using localStorage, with permission checks done in the browser.
+- **A line marked "awaiting re-confirmation"** may still change. Build it so that it is easy to change, and mark it `[PENDING <ref>]`.
+- **Every rule gets a test named after the rule**, for example `C06 — Same plant name again is refused`. A phase is done only when its tests pass.
+- **Permissions are enforced on the server** for every request, never by hiding buttons. The database repeats the checks it can (constraints, triggers) as a second line of defence.
+- **Masters and posted documents are never deleted.** They are deactivated or reversed, with a reason.
+
+## Data and secrets
+
+- Use **demo data only** — invented names. Valid-looking GSTINs are generated with a correct check digit.
+- Real customer, vendor or financial data never goes into this repository or into Claude. The owner loads real data himself through the import screen.
+- **Never commit** passwords, keys, tokens, `.env` files, database dumps or backups. Secrets live in the hosting provider's secret store. If a secret is ever committed, tell the owner at once: it must be changed, not just deleted from the code.
+- Never create accounts or enter passwords or payment details on the owner's behalf. The owner does that himself.
+
+## How work flows
+
+- Work on a branch. Open a pull request with a **plain-language summary for the owner**: what changed, which rules it covers, what he should test. Never push straight to `main`.
+- Keep `main` working: the schema loads and all tests pass.
+- When a phase checkpoint is ready, say in plain words what the owner should try and what result to expect.
+
+## Technology
+
+| Part | Choice |
+|---|---|
+| Database | PostgreSQL 16 |
+| Server | Node.js + TypeScript |
+| Screens | React + TypeScript |
+| Hosting | Managed cloud, India region |
+
+TallyPrime remains the books of account. This system feeds Tally; it does not replace it.
+
+## Commands
+
+```bash
+db/tests/run.sh   # fresh throwaway database → load db/schema/*.sql → run db/tests/*_test.sql
+```
