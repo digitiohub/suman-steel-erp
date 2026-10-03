@@ -18,7 +18,7 @@ Rebuild the SUMAN STEELS INDIA LLP ERP as a production system on a real database
 |---|---|
 | GitHub repository `naitulshah/suman-erp` (private, owned by Suman Steels) | Created by the owner |
 | Starter files: README, CLAUDE.md (rules for every Claude session), SECURITY.md, .gitignore | Prepared, to be uploaded |
-| Frozen prototype v4_460 in the repository | Owner uploading; Claude to check its fingerprint |
+| Frozen prototype v4_460 in the repository | Uploaded; fingerprint checked 3 Oct 2026 — **matches** (see `blueprint/prototype/README.md`) |
 | Masters review | Round 1 done: 44 agreed, 11 updated from the owner's notes, **9 to re-confirm** |
 | Purchase review (73 lines) | Open for the owner |
 | Sales, Money, Operations, Tally review groups | Next |
