@@ -189,8 +189,12 @@ SELECT pg_temp.fails('V11','Agreed MSME days over 45 are refused',
   $q$UPDATE vendor SET msme_agreed_days = 60 WHERE legal_name = 'Demo Mills'$q$);
 SELECT pg_temp.fails('V11','Udyam number without size and activity is refused',
   $q$UPDATE vendor SET msme_size = NULL WHERE legal_name = 'Demo Mills'$q$);
-SELECT pg_temp.fails('V04','Same PAN in another state is refused for vendors',
+SELECT pg_temp.ok('V04','Gujarat branch of Demo Mills (same PAN, new GSTIN) saves',
   format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('Demo Mills Gujarat', '{supplier}', %L, 'AABCM5555G', '24')$q$,
+         pg_temp.mk_gstin('24AABCM5555G1Z')));
+SELECT pg_temp.eq('V04','Both branches found by PAN', (SELECT count(*) FROM vendor WHERE pan='AABCM5555G'), 2::bigint);
+SELECT pg_temp.fails('V04','Same GSTIN again is refused for vendors',
+  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('Demo Mills Copy', '{supplier}', %L, 'AABCM5555G', '24')$q$,
          pg_temp.mk_gstin('24AABCM5555G1Z')));
 SELECT pg_temp.fails('V05','An unknown vendor type is refused',
   $q$INSERT INTO vendor (legal_name, roles, is_unregistered, state_code) VALUES ('X', '{painter}', true, '27')$q$);

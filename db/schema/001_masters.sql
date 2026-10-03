@@ -12,7 +12,7 @@
 --   * codes are automatic, unique, never reused and never changed   (C01 V01 T02 P01)
 --   * masters are never deleted, only deactivated                     (C15)
 --   * GSTIN format + check digit; state and PAN must agree with it    (C05 V03)
---   * duplicates refused (GSTIN, PAN, plant name, product size)       (C06 V04 T02 P02)
+--   * duplicates refused (GSTIN, plant name, product size)            (C06 V04 T02 P02)
 --   * a customer cannot exist without a plant and a billing address   (C04)
 --   * GST rate periods and freight contract periods cannot overlap    (G04 T06)
 --   * a vendor bank account is approved by a different person         (V08)
@@ -93,7 +93,8 @@ LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT round(amount, 0) - amount $$;
 -- -----------------------------------------------------------------------------
 
 -- Masters (customers, vendors, products) are shared across companies;
--- each company has its own Tally ledgers.  [OPEN QUESTION Q1 in the doc]
+-- each company has its own Tally ledgers.  (Q1 decided: one company now; a
+-- second can be added later without redesign.)
 CREATE TABLE company (
   id          smallint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   name        text NOT NULL UNIQUE,
@@ -295,9 +296,13 @@ CREATE TABLE vendor (
   CONSTRAINT vendor_msme_complete CHECK (num_nulls(msme_udyam, msme_size, msme_activity) IN (0, 3)),
   CONSTRAINT vendor_msme_days     CHECK (msme_agreed_days IS NULL OR msme_size IS NOT NULL)
 );
--- Same GSTIN or PAN refused everywhere.                                 (V04 T02)
+-- Same GSTIN refused everywhere.                                        (V04 T02)
 CREATE UNIQUE INDEX vendor_gstin_uq ON vendor (gstin) WHERE gstin IS NOT NULL;
-CREATE UNIQUE INDEX vendor_pan_uq   ON vendor (pan)   WHERE pan   IS NOT NULL;
+-- Same PAN with a different GSTIN is allowed (one company's branches in other
+-- states); the PAN links them so the total owed shows in one place.     (V04)
+CREATE INDEX vendor_pan_ix ON vendor (pan) WHERE pan IS NOT NULL;
+-- Without a GSTIN, the PAN is the only identity, so it is refused twice.
+CREATE UNIQUE INDEX vendor_pan_unregistered_uq ON vendor (pan) WHERE pan IS NOT NULL AND gstin IS NULL;
 CREATE INDEX vendor_name_ix ON vendor (lower(legal_name));
 CREATE INDEX vendor_roles_ix ON vendor USING gin (roles);
 

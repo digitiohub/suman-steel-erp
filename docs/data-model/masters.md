@@ -4,7 +4,7 @@
 **Files:** [`db/schema/001_masters.sql`](../../db/schema/001_masters.sql) · tests in [`db/tests/001_masters_test.sql`](../../db/tests/001_masters_test.sql)
 **Rules it implements:** [`docs/blueprint/Masters.md`](../blueprint/Masters.md)
 
-Nothing here is live yet. The design has been loaded into a test copy of PostgreSQL 16, and 102 automatic tests have passed. Each test is named after the rule it proves, for example "C06 — Same plant name again is refused".
+Nothing here is live yet. The design has been loaded into a test copy of PostgreSQL 16, and 104 automatic tests have passed. Each test is named after the rule it proves, for example "C06 — Same plant name again is refused".
 
 ---
 
@@ -38,7 +38,7 @@ There are also two tables shared by all modules. `change_request` holds changes 
 | A registered party without a GSTIN, or an "unregistered" one with a GSTIN | C04, V03 |
 | A customer without a plant and a billing address | C04 |
 | A second customer with the same GSTIN; a second plant with the same name | C06 |
-| A vendor with the same GSTIN or PAN as another vendor | V04 |
+| A vendor with the same GSTIN as another vendor; two unregistered vendors with the same PAN | V04 |
 | Advance customers with credit days; credit customers without credit days | C10 |
 | "No limit" without the Owner's approval recorded, or with a limit as well | C09 |
 | Blocking or deactivating without a reason; a hold without a reason | C07, C08, V09 |
@@ -66,11 +66,11 @@ There are also two tables shared by all modules. `change_request` holds changes 
 
 Each choice below has a recommendation. The owner decides the business questions; the reviewer checks the technical ones.
 
-**Q1 — One set of masters for all companies.** Since v4_459, every purchase order belongs to a company. This design keeps **one** customer, vendor and product list shared by all companies, and gives each company its own Tally ledgers and stock items. *Owner: how many companies (GSTINs or Tally companies) will use the system?*
+**Q1 — One set of masters for all companies.** Since v4_459, every purchase order belongs to a company. This design keeps **one** customer, vendor and product list shared by all companies, and gives each company its own Tally ledgers and stock items. ~~*Owner: how many companies (GSTINs or Tally companies) will use the system?*~~ **Decided 3 Oct 2026:** the owner said "Mostly 1 company". Build for one company now. The company table stays, so a second company can be added later without redesign.
 
 **Q2 — Transporters are vendors.** A transporter is a vendor with the "transporter" role, because transporter bills become payables in Vendor Payments (T04). There is still one transporter list on screen (T01). *Reviewer: agree?*
 
-**Q3 — Same PAN for vendors in two states.** Rule V04 refuses the same PAN twice. That means a mill with GSTINs in Maharashtra and Gujarat cannot be entered twice, although customers can (C06). *Recommendation: refuse the same GSTIN, but allow the same PAN with a different GSTIN, linked like customers. Owner to decide.*
+**Q3 — Same PAN for vendors in two states.** Rule V04 refuses the same PAN twice. That means a mill with GSTINs in Maharashtra and Gujarat cannot be entered twice, although customers can (C06). *Recommendation: refuse the same GSTIN, but allow the same PAN with a different GSTIN, linked like customers. Owner to decide.* **Decided 3 Oct 2026 — option A:** the same GSTIN is refused; the same PAN with a different GSTIN is allowed, and those vendors are linked by PAN. V04 is updated to match. An unregistered vendor (no GSTIN) is still refused if its PAN is already used by another unregistered vendor.
 
 **Q4 — Credit terms belong to the plant.** Because C06 gives each plant its own credit limit, credit days and limit sit on the plant. A customer with one plant is unaffected. *Follows C06, which awaits re-confirmation.*
 
