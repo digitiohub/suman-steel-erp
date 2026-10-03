@@ -3,7 +3,7 @@
 Source of truth for the Masters rules of the new SUMAN ERP. The owner marks each rule on the ERP Blueprint Review page; this file is the written record.
 Reviewed by Naitull Shah in the *ERP Blueprint Review* page (round 1 closed 1–2 Oct 2026). Round-1 answers are archived in that page's database (`answersRound1/masters`).
 
-**Outcome:** 64 rules · 44 agreed as written · 11 updated directly from the owner's notes · 9 rewritten and awaiting re-confirmation (C06, C07, T04, P01, P07, P09, P10, G11, V11).
+**Outcome:** 64 rules · 43 agreed as written · 12 updated directly from the owner's notes or decisions · 9 rewritten and awaiting re-confirmation (C06, C07, T04, P01, P07, P09, P10, G11, V11).
 
 Status key: *Agreed* = marked Correct, no change · *Updated* = owner's note adopted as the rule · *Awaiting re-confirmation* = redesigned from the owner's note; must be marked again before it is final.
 
@@ -127,9 +127,11 @@ Status: Agreed · Flag: decide
 Prototype today: Only the name and one vendor type are required. A GSTIN is optional, but if entered it is fully checked.  
 
 ### V04 — Duplicate vendors  
-Status: Agreed · Flag: problem  
-**Rule:** The same GSTIN or PAN is refused everywhere. A similar name shows a warning. The rules are the same on every screen.  
+Status: Updated — owner's decision, 3 Oct 2026 · Flag: problem  
+**Rule:** The same GSTIN is refused everywhere. The same PAN with a different GSTIN is allowed — one company's branches in different states — and those vendors are linked by PAN so the total owed to the company shows in one place. A similar name shows a warning. The rules are the same on every screen.  
 Prototype today: The same name is refused when creating a vendor but not when renaming one. The same GSTIN is refused. The same PAN only warns on the vendor screen, but is refused in the PO’s “Add vendor” box.  
+Decision: Owner chose option A of design question Q3 (`docs/data-model/masters.md`), 3 Oct 2026.  
+Earlier wording: ~~The same GSTIN or PAN is refused everywhere. A similar name shows a warning. The rules are the same on every screen.~~
 
 ### V05 — Where each vendor type can be used  
 Status: Agreed · Flag: problem  

@@ -22,7 +22,7 @@ Rebuild the SUMAN STEELS INDIA LLP ERP as a production system on a real database
 | Masters review | Round 1 done: 44 agreed, 11 updated from the owner's notes, **9 to re-confirm** |
 | Purchase review (73 lines) | Open for the owner |
 | Sales, Money, Operations, Tally review groups | Next |
-| Masters database design, draft 1 | Written; loads on PostgreSQL 16; **102 automatic tests pass**; 5 design questions in `docs/data-model/masters.md` |
+| Masters database design, draft 1 | Written; loads on PostgreSQL 16; **104 automatic tests pass**; 5 design questions in `docs/data-model/masters.md` (Q1 and Q3 decided 3 Oct 2026) |
 | Independent reviewer | To be engaged before Phase 0 sign-off |
 
 **How the work is done from here:**
