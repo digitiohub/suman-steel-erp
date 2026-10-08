@@ -5,7 +5,7 @@
 -- Every table and rule below traces to a numbered rule in
 -- docs/blueprint/Masters.md (C = customers, V = vendors, T = transporters,
 -- P = products, G = tax). Rules still "awaiting re-confirmation" by the owner
--- are marked  [PENDING C06]  etc. and may change.
+-- were marked [PENDING …] until the owner re-confirmed them; all are now confirmed (6 Oct 2026).
 --
 -- What the database itself guarantees (defence in depth — the server checks
 -- the same things first and gives friendly messages):
@@ -93,8 +93,7 @@ LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT round(amount, 0) - amount $$;
 -- -----------------------------------------------------------------------------
 
 -- Masters (customers, vendors, products) are shared across companies;
--- each company has its own Tally ledgers.  (Q1 decided: one company now; a
--- second can be added later without redesign.)
+-- each company has its own Tally ledgers.  [OPEN QUESTION Q1 in the doc]
 CREATE TABLE company (
   id          smallint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   name        text NOT NULL UNIQUE,
@@ -176,7 +175,7 @@ CREATE TABLE charge (                                                  -- G07 G0
   sac_id              bigint NOT NULL REFERENCES hsn_code,
   applies_to          text NOT NULL CHECK (applies_to IN ('purchase','sales','both')),
   add_to_landed_cost  boolean NOT NULL DEFAULT true,   -- Purchase F01
-  itc_blocked         boolean NOT NULL DEFAULT false,  -- G11: CA decides  [PENDING G11]
+  itc_blocked         boolean NOT NULL DEFAULT false,  -- G11/F02: such bills are expense bills; CA decides which
   reverse_charge      boolean NOT NULL DEFAULT false,  -- G10: CA decides
   is_active           boolean NOT NULL DEFAULT true,
   confirmed_by        bigint REFERENCES app_user,      -- G08: once confirmed, locked
@@ -216,15 +215,15 @@ CREATE TABLE customer (
   CONSTRAINT customer_status_reason CHECK (status = 'active' OR btrim(coalesce(status_reason,'')) <> ''),
   CONSTRAINT customer_hold_reason  CHECK (NOT credit_hold OR btrim(coalesce(credit_hold_reason,'')) <> '')
 );
--- One customer = one GSTIN.  [PENDING C06]
+-- One customer = one GSTIN.
 CREATE UNIQUE INDEX customer_gstin_uq ON customer (gstin) WHERE gstin IS NOT NULL;
--- Same PAN in other states links the company's GSTINs for group outstanding.  [PENDING C06]
+-- Same PAN in other states links the company's GSTINs for group outstanding.
 CREATE INDEX customer_pan_ix ON customer (pan) WHERE pan IS NOT NULL;
 CREATE INDEX customer_name_ix ON customer (lower(legal_name));
 
 -- A plant (site) under one customer. Every customer has at least one ("Main").
 -- Documents point at the plant, so each plant has its own addresses, contact,
--- credit terms and (optionally) its own Tally ledger.   [PENDING C06]
+-- credit terms and (optionally) its own Tally ledger.
 CREATE TABLE customer_site (
   id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   customer_id   bigint   NOT NULL REFERENCES customer,
@@ -242,7 +241,7 @@ CREATE TABLE customer_site (
   CONSTRAINT site_no_limit    CHECK (NOT (no_limit AND credit_limit IS NOT NULL)),
   CONSTRAINT site_no_limit_by CHECK (NOT no_limit OR no_limit_approved_by IS NOT NULL)
 );
--- Same GSTIN + same plant name is refused.                             [PENDING C06]
+-- Same GSTIN + same plant name is refused.
 CREATE UNIQUE INDEX customer_site_name_uq ON customer_site (customer_id, lower(btrim(plant_name)));
 
 -- -----------------------------------------------------------------------------
@@ -270,7 +269,7 @@ CREATE TABLE vendor (
   purchase_hold_reason text,
   payment_hold        boolean NOT NULL DEFAULT false,
   payment_hold_reason text,
-  -- MSME (V11)  [PENDING V11]
+  -- MSME (V11)
   msme_udyam          text CHECK (msme_udyam ~ '^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$'),
   msme_size           text CHECK (msme_size IN ('micro','small','medium')),
   msme_activity       text CHECK (msme_activity IN ('manufacturing','services','trading')),
@@ -296,12 +295,11 @@ CREATE TABLE vendor (
   CONSTRAINT vendor_msme_complete CHECK (num_nulls(msme_udyam, msme_size, msme_activity) IN (0, 3)),
   CONSTRAINT vendor_msme_days     CHECK (msme_agreed_days IS NULL OR msme_size IS NOT NULL)
 );
--- Same GSTIN refused everywhere.                                        (V04 T02)
+-- Same GSTIN refused everywhere. Same PAN with another GSTIN is allowed
+-- (one company's branches in other states) and links them.  (V04, owner chose A on 3 Oct 2026)
 CREATE UNIQUE INDEX vendor_gstin_uq ON vendor (gstin) WHERE gstin IS NOT NULL;
--- Same PAN with a different GSTIN is allowed (one company's branches in other
--- states); the PAN links them so the total owed shows in one place.     (V04)
 CREATE INDEX vendor_pan_ix ON vendor (pan) WHERE pan IS NOT NULL;
--- Without a GSTIN, the PAN is the only identity, so it is refused twice.
+-- An unregistered vendor's PAN is still unique: without a GSTIN there is no branch to tell apart.
 CREATE UNIQUE INDEX vendor_pan_unregistered_uq ON vendor (pan) WHERE pan IS NOT NULL AND gstin IS NULL;
 CREATE INDEX vendor_name_ix ON vendor (lower(legal_name));
 CREATE INDEX vendor_roles_ix ON vendor USING gin (roles);
@@ -416,7 +414,7 @@ CREATE TABLE freight_contract (
 -- 7. Materials, grades, shapes, products                               (P01–P14)
 -- -----------------------------------------------------------------------------
 
-CREATE TABLE material (                                                -- P07  [PENDING P07]
+CREATE TABLE material (                                                -- P07
   code             text PRIMARY KEY,
   name             text NOT NULL UNIQUE,
   default_density  numeric(5,3) CHECK (default_density > 0)            -- NULL = enter per product
@@ -463,7 +461,9 @@ INSERT INTO shape VALUES
 
 CREATE SEQUENCE product_code_seq;
 
--- One product = grade + shape + size.                                  (P01 P02)  [PENDING P01]
+-- One product = grade + shape + size, code P-00123.                    (P01 P02)
+-- Bars get numbers in the owner's format (61005001 = 2026, 5 Oct, serial 001;
+-- remnant 61005001-A) — built with stock in Phase 3.                   (P01, owner 6 Oct 2026)
 CREATE TABLE product (
   id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   code           text NOT NULL UNIQUE
@@ -482,12 +482,11 @@ CREATE TABLE product (
   density        numeric(5,3) CHECK (density > 0),     -- NULL = material default (P07)
   hsn_id         bigint NOT NULL REFERENCES hsn_code,
   stock_unit     text   NOT NULL DEFAULT 'kg' CHECK (stock_unit IN ('kg','pcs','nos','mtr','set')),  -- P14
-  buy_unit       text   NOT NULL DEFAULT 'kg' CHECK (buy_unit  IN ('kg','pcs','bar','m')),        -- P10  [PENDING P10]
+  buy_unit       text   NOT NULL DEFAULT 'kg' CHECK (buy_unit  IN ('kg','pcs','bar','m')),        -- P10
   sell_unit      text   NOT NULL DEFAULT 'kg' CHECK (sell_unit IN ('kg','pcs','bar','m')),
   reorder_basis  text   CHECK (reorder_basis IN ('mm','kg')),                                   -- P13
   reorder_level  numeric(12,2) CHECK (reorder_level > 0),
   is_active      boolean NOT NULL DEFAULT true,                                                 -- P12
-  last_bar_seq   integer NOT NULL DEFAULT 0 CHECK (last_bar_seq >= 0),   -- bar P-00123/0007 (Phase 3)
   created_by     bigint REFERENCES app_user,
   created_at     timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT product_dimensions CHECK (
@@ -499,7 +498,7 @@ CREATE TABLE product (
 );
 CREATE UNIQUE INDEX product_grade_size_uq ON product (grade_id, size_key);                     -- P02
 
--- Several mill lengths per product; the first (seq 1) is the PO default.   (P09)  [PENDING P09]
+-- Several mill lengths per product; the first (seq 1) is the PO default.   (P09)
 CREATE TABLE product_mill_length (
   product_id  bigint   NOT NULL REFERENCES product,
   seq         smallint NOT NULL CHECK (seq >= 1),
@@ -524,7 +523,7 @@ LANGUAGE sql STABLE AS $$
    WHERE p.id = p_product
 $$;
 
--- Calculated weight in kg, 2 decimals (weighed weights are stored as weighed).  (P06 P08)
+-- Calculated weight in kg, 3 decimals (weighed weights are stored as weighed).  (P06 P08, owner 4 Oct 2026)
 CREATE FUNCTION calc_weight_kg(p_product bigint, p_length_mm numeric, p_pieces integer DEFAULT 1)
 RETURNS numeric LANGUAGE sql STABLE AS $$
   SELECT round(
@@ -533,7 +532,7 @@ RETURNS numeric LANGUAGE sql STABLE AS $$
               WHEN 'FLAT'   THEN p.width_mm * p.thickness_mm
               WHEN 'SQUARE' THEN p.side_mm ^ 2
               WHEN 'HEX'    THEN 0.866 * p.af_mm ^ 2
-            END)::numeric * p_length_mm * product_density(p.id) / 1000000 * p_pieces, 2)
+            END)::numeric * p_length_mm * product_density(p.id) / 1000000 * p_pieces, 3)
     FROM product p WHERE p.id = p_product
 $$;
 

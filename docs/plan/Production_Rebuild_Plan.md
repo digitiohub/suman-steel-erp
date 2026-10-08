@@ -1,6 +1,6 @@
 # SUMAN STEELS ERP — Production Rebuild: Plan of Record
 
-**Decided:** 29 September 2026 · **Security section added:** 30 September 2026 · **Progress updated:** 3 October 2026 · **Owner:** Naitull Shah · **Builder:** Claude
+**Decided:** 29 September 2026 · **Security section added:** 30 September 2026 · **Progress updated:** 7 October 2026 · **Owner:** Naitull Shah · **Builder:** Claude
 
 ## The decision
 
@@ -12,18 +12,20 @@ Rebuild the SUMAN STEELS INDIA LLP ERP as a production system on a real database
 
 ## Progress
 
-### Phase 0 — Blueprint (in progress)
+### Phase 0 — Blueprint (closing: waiting for the reviewer's sign-off)
 
-| Item | Status, 3 Oct 2026 |
+| Item | Status, 7 Oct 2026 |
 |---|---|
 | GitHub repository `naitulshah/suman-erp` (private, owned by Suman Steels) | Created by the owner |
-| Starter files: README, CLAUDE.md (rules for every Claude session), SECURITY.md, .gitignore | Prepared, to be uploaded |
-| Frozen prototype v4_460 in the repository | Uploaded; fingerprint checked 3 Oct 2026 — **matches** (see `blueprint/prototype/README.md`) |
-| Masters review | Round 1 done: 44 agreed, 11 updated from the owner's notes, **9 to re-confirm** |
-| Purchase review (73 lines) | Open for the owner |
-| Sales, Money, Operations, Tally review groups | Next |
-| Masters database design, draft 1 | Written; loads on PostgreSQL 16; **104 automatic tests pass**; 5 design questions in `docs/data-model/masters.md` (Q1 and Q3 decided 3 Oct 2026) |
-| Independent reviewer | To be engaged before Phase 0 sign-off |
+| Starter files: README, CLAUDE.md (rules for every Claude session), SECURITY.md, .gitignore | Uploaded by the owner |
+| Frozen prototype v4_460 in the repository | **Verified 3 Oct 2026**: `SUMAN_STEELS_PV_v4_460.zip` in `blueprint/prototype/`; dashboard MD5 matches `2617a49f…`; all 117 files match the zip's checksum list; zip SHA-256 `885a5076…75e5` recorded |
+| Blueprint review | **Complete, 7 Oct 2026.** All 375 rules in 7 groups marked and confirmed by the owner (see `docs/blueprint/README.md`) |
+| Masters database design, draft 2 | Updated for 3-decimal weights (P08) and bar numbers in the owner’s format (P01); no pending marks left; 104 automatic tests pass. Challan = invoice number continuing across years (L05, I05) is built with numbering in Phase 1 |
+| Build approach, tools and support | Written — `Build_Approach_and_Support.md` |
+| Independent reviewer | Brief and job post ready (`Reviewer_Brief.md`); owner engaging now. Their sign-off closes Phase 0 |
+| Tally connection (TL01) | **Decided 7 Oct 2026: automatic.** A small connector on the office Tally computer posts entries every few minutes; the daily file stays as a backup. Adds about 2–3 weeks to Phase 6 |
+
+**How each review round works (agreed 4 Oct 2026):** after the owner finishes a group, Claude writes the marks and notes into the blueprint and republishes the *ERP Blueprint Review* page. At the top, the page lists what is waiting for the owner in each group. Lines Claude wants checked specially carry a red **Look into this** note: a clash with another rule, a legal point, or a risk in the owner's choice.
 
 **How the work is done from here:**
 
@@ -72,11 +74,11 @@ Measured on v4_460:
 | 3 | Purchase & stock | PR → PO → GRN → PV; bar-level stock with heats; weight rule; rate bases; partial receipt; freight and landed cost | RFP worked examples **B12** and **B17** pass | 5–6 wks |
 | 4 | Sales & money | Quotation → SO → DC → invoice; receipts; vendor payments; outstanding | One job followed from quotation to payment | 5–6 wks |
 | 5 | Operations | Cutting and remnants; job work; branch transfer; complaints and returns | RFP worked example **B7** passes | 3–4 wks |
-| 6 | Tally & reports | Tally export proven against a **copy of the real Tally company**; GST and register reports | One month of vouchers imports cleanly | 3 wks |
+| 6 | Tally & reports | Automatic Tally connector on the office Tally computer (TL01), with the daily file as backup; proven against a **TEST copy of the real Tally company** (TL03); GST and register reports | One month of vouchers posts cleanly into the TEST company and matches the real books | 5–6 wks |
 | 6a | Security test | Independent penetration test (VAPT); fix findings; full restore drill | Test report with all serious findings closed | 1–2 wks |
 | 7 | Parallel run | New system alongside the current process; daily comparison | A full month where the numbers match | 4–8 wks |
 
-**Estimated total:** about 6–7 months to build and test, plus 1–2 months running side by side. Realistic go-live: **May 2027** — which coincides with full DPDP enforcement, so the system goes live already compliant.
+**Estimated total:** about 6½–7½ months to build and test (including the automatic Tally connector), plus 1–2 months running side by side. Realistic go-live: **May 2027** — which coincides with full DPDP enforcement, so the system goes live already compliant.
 
 ## Security
 

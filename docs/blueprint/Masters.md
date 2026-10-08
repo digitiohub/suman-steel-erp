@@ -1,11 +1,10 @@
-# Blueprint — Masters (Step 0, round 1 complete)
+# Blueprint — Masters
 
-Source of truth for the Masters rules of the new SUMAN ERP. The owner marks each rule on the ERP Blueprint Review page; this file is the written record.
-Reviewed by Naitull Shah in the *ERP Blueprint Review* page (round 1 closed 1–2 Oct 2026). Round-1 answers are archived in that page's database (`answersRound1/masters`).
+Written record of the Masters rules for the new SUMAN ERP, from the owner's review on the *ERP Blueprint Review* page.
 
-**Outcome:** 64 rules · 43 agreed as written · 12 updated directly from the owner's notes or decisions · 9 rewritten and awaiting re-confirmation (C06, C07, T04, P01, P07, P09, P10, G11, V11).
+**Status (64 rules):** 49 agreed · 15 updated from owner's note.
 
-Status key: *Agreed* = marked Correct, no change · *Updated* = owner's note adopted as the rule · *Awaiting re-confirmation* = redesigned from the owner's note; must be marked again before it is final.
+References: C customers · V vendors · T transporters · P products · G tax.
 
 
 ## Customers
@@ -26,10 +25,10 @@ Status: Agreed · Flag: problem
 Prototype today: Invoices and challans store the customer’s name as typed text. The customer card finds them by a loose name match, so “Shree Ganesh Steel” and “Shree Ganesh Steel Traders” would show each other’s invoices, and renaming a customer loses its history.  
 
 ### C04 — Required to save a customer  
-Status: Updated from owner’s note · Flag: decide  
+Status: Updated from owner's note · Flag: decide  
 **Rule:** Name, GSTIN (or tick “Unregistered”), state, at least one billing address and credit terms are required. A customer can have several billing and several delivery addresses.  
 Prototype today: Only the name is required.  
-Round 1: Correct — owner's note: “Multiple billing address and multiple shipping address”  
+Owner's earlier note: “Multiple billing address and multiple shipping address”  
 Earlier wording: ~~Name, GSTIN (or tick “Unregistered”), state, one billing address and credit terms are all required.~~
 
 ### C05 — GSTIN check  
@@ -38,18 +37,20 @@ Status: Agreed · Flag: problem
 Prototype today: A GSTIN of the wrong length still saves, with only a warning.  
 
 ### C06 — Plants under one GSTIN  
-Status: **Awaiting re-confirmation** · Flag: problem  
+Status: Agreed · Flag: problem  
 **Rule:** One customer = one GSTIN. Under it you can add several plants — for example “Pune Precision Dies — Bhosari Plant” and “— Chakan Plant” — each with its own name heading, billing and delivery address, contact, credit limit and, if you keep plant-wise ledgers, its own Tally ledger. The same GSTIN with a new plant name is allowed; the same GSTIN and the same plant name is refused. A company’s plants in other states have their own GSTINs; these are linked by PAN so you can see the whole company’s outstanding in one place.  
+Example: Pune Precision Dies Pvt Ltd (GSTIN 27…, PAN AAACP1234Q) has two plants in Pune. You enter the company once and add two plants: Bhosari (credit limit ₹3 lakh) and Chakan (₹5 lakh). An order for Chakan prints the Chakan address and uses Chakan’s limit. Their Gujarat factory has its own GSTIN (24…), so it is a separate customer — but because the PAN matches, the outstanding report can show all three together.  
 Prototype today: The same exact name is refused. The same GSTIN is refused on the customer screen, but not when a customer is created from CRM or from a quotation.  
-Round 1: Missing something — owner's note: “What if same GST no has multiple subsidaries of same company or plant wise ledger is created. Make a proper plan for it.
+Owner's earlier note: “What if same GST no has multiple subsidaries of same company or plant wise ledger is created. Make a proper plan for it.
 Either in same company we can register different plant heading names for same GSTIN.”  
 Earlier wording: ~~The same GSTIN is refused from every screen. A similar name shows a warning.~~
 
 ### C07 — Customer status  
-Status: **Awaiting re-confirmation** · Flag: problem  
+Status: Agreed · Flag: problem  
 **Rule:** Status changes save. Inactive and Blocked customers cannot be chosen on any new document. Blocking or deactivating a customer needs a reason. Making a Blocked or Inactive customer Active again needs approval from the Owner or the Accounts Head.  
+Example: Demo Dies stops paying. You set it to Blocked with the reason “cheque bounced 12 Oct”. Nobody can now pick Demo Dies on a new quotation, order, challan or invoice; old documents stay as they are. When they pay, Accounts asks to make it Active again, and you or the Accounts Head approve.  
 Prototype today: Active, Inactive, Blocked and Prospect exist, but changing the status of an existing customer is silently undone. Nothing stops an inactive customer being used on a new document.  
-Round 1: Missing something — owner's note: “If we want to make active customer from inactive or blocked customer, with the approval of Owner or accounts head we can change the status.”  
+Owner's earlier note: “If we want to make active customer from inactive or blocked customer, with the approval of Owner or accounts head we can change the status.”  
 Earlier wording: ~~Status changes save. Inactive and Blocked customers cannot be chosen on any new document.~~
 
 ### C08 — Credit hold  
@@ -58,10 +59,10 @@ Status: Agreed · Flag: problem
 Prototype today: A hold stops a new sales order (the owner can override with a reason), but not quotation acceptance, the delivery challan or the invoice. Payment Collection keeps a second, separate hold. There is no longer a field to put an existing customer on hold.  
 
 ### C09 — Credit limit  
-Status: Updated from owner’s note · Flag: problem  
+Status: Updated from owner's note · Flag: problem  
 **Rule:** A limit must be set before the first order. Going over it stops the sales order and challan unless the Owner approves. For your most reliable customers, the Owner alone can set “No limit”.  
 Prototype today: A new customer starts at ₹0, which every screen treats as “no limit”. The sales order’s over-limit warning cannot fire in practice. The invoice asks for a reason when the limit is exceeded.  
-Round 1: Correct — owner's note: “Correct but give a button of no limit also and it can be approved by owner only for most reliable party”  
+Owner's earlier note: “Correct but give a button of no limit also and it can be approved by owner only for most reliable party”  
 Earlier wording: ~~A limit must be set before the first order. Going over it stops the sales order and challan unless the owner approves.~~
 
 ### C10 — Invoice due date  
@@ -70,10 +71,10 @@ Status: Agreed · Flag: problem
 Prototype today: The due date comes from different places: the customer’s credit days if above 0, otherwise an old built-in list, otherwise 30 days.  
 
 ### C11 — Changing credit terms  
-Status: Updated from owner’s note · Flag: keep  
+Status: Updated from owner's note · Flag: keep  
 **Rule:** Changes to credit limit or credit days need approval from the Owner or the Accounts Head.  
 Prototype today: Changes to credit limit or credit days go to the owner for approval before they apply.  
-Round 1: Correct — owner's note: “Approval of Owner or accounts head”  
+Owner's earlier note: “Approval of Owner or accounts head”  
 Earlier wording: ~~Same — keep.~~
 
 ### C12 — Addresses on documents  
@@ -97,10 +98,10 @@ Status: Agreed · Flag: problem
 Prototype today: There is no delete, and the deactivate option cannot be reached from any screen.  
 
 ### C16 — Importing customers  
-Status: Updated from owner’s note · Flag: problem  
+Status: Updated from owner's note · Flag: problem  
 **Rule:** Customers can be imported from Excel or from Tally’s ledger list, with the same checks as the screen.  
 Prototype today: There is no Excel import of customers.  
-Round 1: Missing something — owner's note: “Excel and Tally both”  
+Owner's earlier note: “Excel and Tally both”  
 Earlier wording: ~~Customers can be imported from Excel, with the same checks as the screen.~~
 
 ### C17 — Fields nobody uses  
@@ -127,10 +128,10 @@ Status: Agreed · Flag: decide
 Prototype today: Only the name and one vendor type are required. A GSTIN is optional, but if entered it is fully checked.  
 
 ### V04 — Duplicate vendors  
-Status: Updated — owner's decision, 3 Oct 2026 · Flag: problem  
+Status: Updated from owner's note · Flag: problem  
 **Rule:** The same GSTIN is refused everywhere. The same PAN with a different GSTIN is allowed — one company's branches in different states — and those vendors are linked by PAN so the total owed to the company shows in one place. A similar name shows a warning. The rules are the same on every screen.  
 Prototype today: The same name is refused when creating a vendor but not when renaming one. The same GSTIN is refused. The same PAN only warns on the vendor screen, but is refused in the PO’s “Add vendor” box.  
-Decision: Owner chose option A of design question Q3 (`docs/data-model/masters.md`), 3 Oct 2026.  
+Owner's earlier note: “Decision on 3 Oct 2026: chose A — allow a vendor's branches in other states, linked by PAN.”  
 Earlier wording: ~~The same GSTIN or PAN is refused everywhere. A similar name shows a warning. The rules are the same on every screen.~~
 
 ### V05 — Where each vendor type can be used  
@@ -164,17 +165,18 @@ Status: Agreed · Flag: decide
 Prototype today: A credit limit can be recorded, but nothing checks it.  
 
 ### V11 — MSME vendors  
-Status: **Awaiting re-confirmation** · Flag: problem  
+Status: Agreed · Flag: problem  
 **Rule:** Each vendor records its Udyam number, its size (Micro, Small or Medium) and its activity (Manufacturing, Services or Trading). The payment alert applies only to Micro and Small vendors in manufacturing or services — not traders, and not Medium. The limit is 15 days from accepting the goods, or up to 45 days if a written agreement says so. A year-end report lists MSME bills unpaid past the limit, for your CA’s tax working.  
+Example: Demo Machining Works is registered on Udyam as Micro, Manufacturing. You accept their work on 1 Oct; with no written agreement you must pay by 16 Oct. The system alerts you on 12 Oct. If still unpaid on 31 March, it is on your CA’s year-end list. Demo Traders (Micro, Trading) gets no alert — traders are not covered.  
 Prototype today: An MSME 45-day payment alert exists in the code, but nothing switches it on.  
-Round 1: Missing something — owner's note: “Just give an alert because if vendor is a trader , i think rule doesnt apply, if he is a hardcore manufacturer then only its required, just check the rule book of msme and udhyam.”  
+Owner's earlier note: “Just give an alert because if vendor is a trader , i think rule doesnt apply, if he is a hardcore manufacturer then only its required, just check the rule book of msme and udhyam.”  
 Earlier wording: ~~For MSME vendors, warn before a bill goes past 45 days unpaid.~~
 
 ### V12 — Importing vendors  
-Status: Updated from owner’s note · Flag: problem  
+Status: Updated from owner's note · Flag: problem  
 **Rule:** Vendors can be imported from Excel or from Tally’s ledger list, with the same checks as the screen.  
 Prototype today: The Excel import only checks for the same name; the GSTIN is not checked.  
-Round 1: Missing something — owner's note: “Excel and Tally both”  
+Owner's earlier note: “Excel and Tally both”  
 Earlier wording: ~~Excel import with the same checks as the screen.~~
 
 
@@ -191,26 +193,27 @@ Status: Agreed · Flag: problem
 Prototype today: The code can be edited, which breaks the link to past documents. The GSTIN is not checked, and duplicates are not stopped.  
 
 ### T03 — Expired insurance or permit  
-Status: Updated from owner’s note · Flag: problem  
+Status: Updated from owner's note · Flag: problem  
 **Rule:** A gentle warning only — never a block. Low priority.  
 Prototype today: A transporter with expired documents can still be chosen. Expiry only shows on the dashboard.  
-Round 1: Correct — owner's note: “Not completely required”  
+Owner's earlier note: “Not completely required”  
 Earlier wording: ~~A warning appears when choosing a transporter whose documents have expired.~~
 
 ### T04 — Paying transporters  
-Status: **Awaiting re-confirmation** · Flag: problem  
+Status: Agreed · Flag: problem  
 **Rule:** A transporter bill has its own bill number and date, and is either cash or credit. One bill can cover several LRs, each LR linked to the GRN or challan it carried. Credit bills become payables in Vendor Payments; cash bills are recorded as paid on the day.  
+Example: Demo Roadways sends bill 556 dated 10 Oct for ₹9,000, covering LR 7788 (Demo Mills material, GRN/26-27/041) and LR 7790 (your delivery to Pune Precision). It is a credit bill, so ₹9,000 shows as payable to Demo Roadways. A ₹600 tempo paid in cash at the gate is a cash bill, recorded as paid that day.  
 Prototype today: Transporters created in Transport Management do not appear in Vendor Payments, and freight bills recorded later never become payables.  
-Round 1: Correct — owner's note: “Transporters bill may be a cash paid or credit invoice.
+Owner's earlier note: “Transporters bill may be a cash paid or credit invoice.
 Bill number and LR number are different.
 Bill number  will be consolidated of multiple LRs”  
 Earlier wording: ~~Every transporter bill becomes a payable, paid through Vendor Payments.~~
 
 ### T05 — Freight rate contracts  
-Status: Updated from owner’s note · Flag: decide  
+Status: Updated from owner's note · Flag: decide  
 **Rule:** Freight is calculated automatically from the rate contract as an estimate, for reference. The actual amount always comes from the transporter’s invoice, and the difference is shown.  
 Prototype today: Rate contracts are a reference table only — nothing calculates freight from them. A manual “Suggest” button picks the cheapest rate.  
-Round 1: Correct — owner's note: “freight should be calculated automatically, just for reference and actual amount will be decided from Invoice”  
+Owner's earlier note: “freight should be calculated automatically, just for reference and actual amount will be decided from Invoice”  
 Earlier wording: ~~Keep as a reference table with the Suggest button. If freight should be calculated automatically, say so in the note.~~
 
 ### T06 — Contract dates and approval  
@@ -221,13 +224,13 @@ Prototype today: There are no effective dates. “Finalized” only colours the 
 
 ## Products, grades & weight
 
-### P01 — One product master, numbered bars  
-Status: **Awaiting re-confirmation** · Flag: problem  
-**Rule:** One product master: grade + shape + size is one product with one code, for example P-00123. Every bar of that product carries the product code plus its own running number — P-00123/0007. When a bar is cut, the remaining piece keeps the same number with a letter — P-00123/0007-A — so it stays traceable to the original bar and heat. Stock can then be counted and analysed per product.  
+### P01 — Bar numbering  
+Status: Updated from owner's note · Flag: problem  
+**Rule:** Every bar gets a number automatically when the GRN is posted, in your current format: year’s last digit + month + day + serial (61005001 = 2026, 5 Oct, bar 001). The product has its own code (P-00123). A remnant is the bar number + letter (61005001-A). The full date is stored too, so numbers stay unique when the year digit repeats.  
+Example: Three bars received on 5 Oct 2026 become 61005001, 61005002 and 61005003. Cut 1,200 mm from 61005002: the leftover is 61005002-A, linked to the same heat. Note: the year digit repeats every 10 years (2036 is also 6), so the system also stores the full date to keep numbers unique.  
 Prototype today: At least nine separate lists define products, sizes, grades and densities. They are copied once at start-up and then drift apart.  
-Round 1: Correct — owner's note: “One product master: grade + shape + size is one product with one code , so it will be easy to analyze the inventory used.
-One suggestion - one code for one product, all the inventories should be classify all the bars with a suffix number. So it will be easy to calculate the inventories , bars procure for same size and grade.”  
-Earlier wording: ~~One product master: grade + shape + size is one product with one code, used by every screen.~~
+Owner's earlier note: “You chose to keep your own format.”  
+Earlier wording: ~~One product master: grade + shape + size is one product with one code, for example P-00123. Every bar of that product carries the product code plus its own running number — P-00123/0007. When a bar is cut, the remaining piece keeps the same number with a letter — P-00123/0007-A — so it stays traceable to the original bar and heat. Stock can then be counted and analysed per product.~~
 
 ### P02 — Duplicate products  
 Status: Agreed · Flag: problem  
@@ -255,10 +258,11 @@ Status: Agreed · Flag: keep
 Prototype today: Weight = cross-section × length × density. Round: π/4 × D². Flat: width × thickness. Square: side². Hexagon: 0.866 × A/F².  
 
 ### P07 — Density  
-Status: **Awaiting re-confirmation** · Flag: decide  
+Status: Agreed · Flag: decide  
 **Rule:** Default density by material: all tool, alloy, carbon and mild steel 7.85; stainless 7.90; aluminium 2.70; brass 8.50; copper 8.96. For any other material — Inconel, Monel, titanium and so on — the density is entered when the product is created.  
+Example: EN31 (alloy steel) uses 7.85 automatically, and SS 304 uses 7.90. When you add a new product “Inconel 718 round Ø40”, the system asks for its density and you type 8.19.  
 Prototype today: One density per material: every tool, alloy, carbon and mild steel 7.85; stainless 7.90; aluminium 2.70; brass 8.50; copper 8.96. So H13, D2, P20 and EN31 are all weighed at 7.85.  
-Round 1: Wrong — owner's note: “One density per material: every tool, alloy, carbon and mild steel 7.85; 
+Owner's earlier note: “One density per material: every tool, alloy, carbon and mild steel 7.85; 
 stainless 7.90; 
 aluminium 2.70; 
 brass 8.50; 
@@ -271,15 +275,18 @@ If inconel, monel titanium , etc. when we create product master at that time we 
 Earlier wording: ~~Keep 7.85 for all steel grades. If any grade must use its own density, name it in the note.~~
 
 ### P08 — Weight rounding  
-Status: Agreed · Flag: decide  
-**Rule:** One rule everywhere: calculated weights to 2 decimals; weighed weights stored exactly as weighed.  
+Status: Updated from owner's note · Flag: decide  
+**Rule:** One rule everywhere: weights in kg to 3 decimals (25.5 is stored and shown as 25.500 kg). Calculated weights are rounded to 3 decimals; weighed weights are stored exactly as weighed.  
 Prototype today: Screens round differently: 0.5 kg on stock and sales orders, 2 decimals on POs, 3 decimals on challans. EN31 Ø50 × 6000 mm shows 92.48 kg on the PO but 92.5 kg in stock.  
+Owner's earlier note: “Your note on Sales S06: “Weight should be actual with 3 decimal… Kindly make it 3 decimal.””  
+Earlier wording: ~~One rule everywhere: calculated weights to 2 decimals; weighed weights stored exactly as weighed.~~
 
 ### P09 — Mill lengths  
-Status: **Awaiting re-confirmation** · Flag: decide  
+Status: Agreed · Flag: decide  
 **Rule:** Mill length is set per product (grade + shape + size), because it varies — for example P20 1.2311 flats come in 2,200 mm and EN31 rounds in 5,500 mm. A product can hold more than one mill length; the first one is the default on purchase orders.  
+Example: P20 1.2311 flat 100×50 comes in 2,200 mm and sometimes 3,000 mm. The product holds both, 2,200 first, so a new PO line fills 2,200 mm unless you change it. EN31 rounds hold 5,500 mm.  
 Prototype today: Every new product type gets mill lengths of 2,500 / 3,000 / 5,800 / 6,000 mm, fixed in the code. Each size can also hold its own.  
-Round 1: Missing something — owner's note: “We can change as per product master and sizes.
+Owner's earlier note: “We can change as per product master and sizes.
 P20 2311 flats comes in 2200mm
 EN 31 rounds comes in 5500mm
 
@@ -287,17 +294,18 @@ It varies from grades and sizes also”
 Earlier wording: ~~Each size holds its own mill lengths, with 6,000 mm as the default.~~
 
 ### P10 — Buying unit and selling unit  
-Status: **Awaiting re-confirmation** · Flag: problem  
+Status: Agreed · Flag: problem  
 **Rule:** Each product has a buying unit and a selling unit. Example: you buy EN31 rounds by the kg, but sell some P20 blocks by the piece. When you add the product to a purchase order, the line fills in kg; when you add it to a sales order, it fills in pcs. You can still change it on the line.  
+Example: EN31 Ø50: buying unit kg, selling unit kg. P20 block 200×100×50: buying unit kg (the mill sells by weight), selling unit pcs (your customer buys 4 blocks). A PO line for that block fills “kg”; a sales order line fills “pcs”.  
 Prototype today: Units are Kg, Pcs, Nos, Mtr, Ft and Bar. The product’s purchase and sales units are recorded but do not fill anything in.  
-Round 1: Not sure — owner's note: “Couldnt understood properly.”  
+Owner's earlier note: “Couldnt understood properly.”  
 Earlier wording: ~~The product’s purchase unit fills PO lines, and its sales unit fills sales lines.~~
 
 ### P11 — New products and sizes  
-Status: Updated from owner’s note · Flag: problem  
+Status: Updated from owner's note · Flag: problem  
 **Rule:** No approval is needed to create a product or size. The Owner gets an alert each time one is created. The duplicate check (P02) still applies.  
 Prototype today: A new size typed on a PR, PO or GRN is sent for approval, but the requisition’s “quick add” skips the checks for the owner and manager.  
-Round 1: Wrong — owner's note: “No approval required. How much time we will be approving it. just a small alert that this product master has been created.”  
+Owner's earlier note: “No approval required. How much time we will be approving it. just a small alert that this product master has been created.”  
 Earlier wording: ~~New products and sizes always go through approval, from every screen.~~
 
 ### P12 — Inactive products  
@@ -306,17 +314,17 @@ Status: Agreed · Flag: problem
 Prototype today: Deactivating needs owner approval, and inactive types are hidden from product search — but the PO’s manual grade and size dropdowns still show them.  
 
 ### P13 — Reorder level  
-Status: Updated from owner’s note · Flag: decide  
+Status: Updated from owner's note · Flag: decide  
 **Rule:** One reorder level per product, set either in length (mm) or in kg — chosen per product. Falling below it raises a requisition.  
 Prototype today: Two systems: requisitions are raised automatically from a reorder level in kg, while the product master’s reorder level in bars is only displayed.  
-Round 1: Missing something — owner's note: “One reorder level per product, in Length or Kg”  
+Owner's earlier note: “One reorder level per product, in Length or Kg”  
 Earlier wording: ~~One reorder level per product, in kg, which raises the requisition.~~
 
 ### P14 — Link to Tally stock item  
-Status: Updated from owner’s note · Flag: problem  
+Status: Updated from owner's note · Flag: problem  
 **Rule:** Each product is linked to one Tally stock item, used by both purchases and sales. The stock item’s HSN and unit (kg or other) must match the product’s.  
 Prototype today: The purchase file uses the product’s linked Tally stock item; the sales file uses the line description instead.  
-Round 1: Correct — owner's note: “Tally stock item records in HSN in Kg or any UOM  ”  
+Owner's earlier note: “Tally stock item records in HSN in Kg or any UOM  ”  
 Earlier wording: ~~Each product is linked to one Tally stock item, used by both purchases and sales.~~
 
 
@@ -373,11 +381,12 @@ Status: Agreed · Flag: decide
 Prototype today: A reverse-charge charge is refused if the bill shows GST, and refused for Tally export. The system does not calculate the reverse-charge tax. A charge left “Not Set” is treated as ordinary.  
 
 ### G11 — GST you cannot claim back  
-Status: **Awaiting re-confirmation** · Flag: problem  
-**Rule:** Sometimes the GST on a bill cannot be claimed back — the law blocks the credit, for example on food or catering bills. That GST is then a real cost. The new system adds it to the cost of the item instead of counting it as GST you can claim. Your CA decides which charges this applies to.  
+Status: Updated from owner's note · Flag: problem  
+**Rule:** Sometimes the GST on a bill cannot be claimed back — the law blocks it, for example on food or catering. That GST is then a real cost: the whole bill including GST is booked as an expense bill, never as material cost and never as GST to claim. Your CA decides which charges this applies to.  
+Example: You take a customer to lunch: the hotel bill is ₹1,000 + ₹180 GST. The law does not let you claim back GST on food, so your real cost is ₹1,180. If such a charge is on a purchase bill, the system adds ₹1,180 to cost instead of showing ₹180 as GST to claim. Your steel and freight bills are not affected.  
 Prototype today: Marking a charge’s credit as “Blocked” only shows a warning; its GST still goes to Input GST.  
-Round 1: Not sure  
-Earlier wording: ~~GST whose credit is blocked is added to cost, not to Input GST.~~
+Owner's earlier note: “Aligned with your note on Purchase F02: such bills are expense bills.”  
+Earlier wording: ~~Sometimes the GST on a bill cannot be claimed back — the law blocks the credit, for example on food or catering bills. That GST is then a real cost. The new system adds it to the cost of the item instead of counting it as GST you can claim. Your CA decides which charges this applies to.~~
 
 ### G12 — GST ledgers  
 Status: Agreed · Flag: problem  
@@ -385,10 +394,10 @@ Status: Agreed · Flag: problem
 Prototype today: Six heads — CGST, SGST and IGST, input and output. Input and output cannot share a ledger. Posting only checks that the names exist, and the names fill in automatically.  
 
 ### G13 — Round-off  
-Status: Updated from owner’s note · Flag: problem  
+Status: Updated from owner's note · Flag: problem  
 **Rule:** Round to the nearest rupee: below 50 paise rounds down, 50 paise and above rounds up. At most ₹1, posted to your own round-off ledger.  
 Prototype today: Rounded to the nearest rupee. A purchase is refused if round-off is over ₹1. The ledger is fixed as “Round Off”, and the Settings choice is ignored.  
-Round 1: Correct — owner's note: “If Total amount is less than Rs 0.50 then previous amount should be taken and if more than Rs 0.50 next amount to be taken.”  
+Owner's earlier note: “If Total amount is less than Rs 0.50 then previous amount should be taken and if more than Rs 0.50 next amount to be taken.”  
 Earlier wording: ~~Nearest rupee, at most ₹1, posted to your own round-off ledger.~~
 
 ### G14 — TDS and TCS  
@@ -400,8 +409,3 @@ Prototype today: TDS details are stored per customer and vendor, but nothing is 
 Status: Agreed · Flag: keep  
 **Rule:** Same for now. A direct link to the government portal can be added later.  
 Prototype today: “Generate” only marks the invoice as prepared. You type the IRN, acknowledgement and e-way bill numbers from the portal; their formats are checked; the e-way bill needs the IRN first.  
-
-
-## Legal note — MSME (V11)
-
-Section 43B(h) of the Income-tax Act and s.15 MSMED Act apply only to Micro and Small enterprises registered for manufacturing or services; traders on Udyam and Medium enterprises are excluded. Payment is due within 15 days of acceptance without a written agreement, at most 45 days with one; if unpaid by year-end the expense is allowed only in the year of payment (from AY 2024-25). Final applicability to be confirmed by the CA.

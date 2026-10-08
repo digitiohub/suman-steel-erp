@@ -189,12 +189,12 @@ SELECT pg_temp.fails('V11','Agreed MSME days over 45 are refused',
   $q$UPDATE vendor SET msme_agreed_days = 60 WHERE legal_name = 'Demo Mills'$q$);
 SELECT pg_temp.fails('V11','Udyam number without size and activity is refused',
   $q$UPDATE vendor SET msme_size = NULL WHERE legal_name = 'Demo Mills'$q$);
-SELECT pg_temp.ok('V04','Gujarat branch of Demo Mills (same PAN, new GSTIN) saves',
-  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('Demo Mills Gujarat', '{supplier}', %L, 'AABCM5555G', '24')$q$,
+SELECT pg_temp.ok('V04','Same company''s Gujarat branch (same PAN, new GSTIN) saves',
+  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('Demo Mills', '{supplier}', %L, 'AABCM5555G', '24')$q$,
          pg_temp.mk_gstin('24AABCM5555G1Z')));
-SELECT pg_temp.eq('V04','Both branches found by PAN', (SELECT count(*) FROM vendor WHERE pan='AABCM5555G'), 2::bigint);
-SELECT pg_temp.fails('V04','Same GSTIN again is refused for vendors',
-  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('Demo Mills Copy', '{supplier}', %L, 'AABCM5555G', '24')$q$,
+SELECT pg_temp.eq('V04','Both branches are found by PAN', (SELECT count(*) FROM vendor WHERE pan='AABCM5555G'), 2::bigint);
+SELECT pg_temp.fails('V04','The same GSTIN again is refused',
+  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('Demo Mills copy', '{supplier}', %L, 'AABCM5555G', '24')$q$,
          pg_temp.mk_gstin('24AABCM5555G1Z')));
 SELECT pg_temp.fails('V05','An unknown vendor type is refused',
   $q$INSERT INTO vendor (legal_name, roles, is_unregistered, state_code) VALUES ('X', '{painter}', true, '27')$q$);
@@ -257,11 +257,11 @@ SELECT pg_temp.fails('P07','Inconel without a density is refused',
   $q$INSERT INTO product (grade_id, shape_code, dia_mm, hsn_id) SELECT g.id,'ROUND',40,h.id FROM grade g, hsn_code h WHERE g.code='INCONEL 718' AND h.code='7228'$q$);
 SELECT pg_temp.ok('P07','Inconel with density 8.19 saves',
   $q$INSERT INTO product (grade_id, shape_code, dia_mm, hsn_id, density) SELECT g.id,'ROUND',40,h.id,8.19 FROM grade g, hsn_code h WHERE g.code='INCONEL 718' AND h.code='7228'$q$);
-SELECT pg_temp.eq('P06','EN31 Ø50 × 1000 mm = 15.41 kg',  calc_weight_kg((SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50), 1000), 15.41);
-SELECT pg_temp.eq('P06','P20 100×50 × 1000 mm = 39.25 kg', calc_weight_kg((SELECT id FROM product WHERE shape_code='FLAT'), 1000), 39.25);
-SELECT pg_temp.eq('P06','EN31 hex 20 × 1000 mm = 2.72 kg', calc_weight_kg((SELECT id FROM product WHERE shape_code='HEX'), 1000), 2.72);
-SELECT pg_temp.eq('P07','Inconel uses its own density: Ø40 × 1000 mm = 10.29 kg', calc_weight_kg((SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=40), 1000), 10.29);
-SELECT pg_temp.eq('P08','3 pcs × 2200 mm P20 flat = 259.05 kg', calc_weight_kg((SELECT id FROM product WHERE shape_code='FLAT'), 2200, 3), 259.05);
+SELECT pg_temp.eq('P06','EN31 Ø50 × 1000 mm = 15.413 kg',  calc_weight_kg((SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50), 1000), 15.413);
+SELECT pg_temp.eq('P06','P20 100×50 × 1000 mm = 39.250 kg', calc_weight_kg((SELECT id FROM product WHERE shape_code='FLAT'), 1000), 39.250);
+SELECT pg_temp.eq('P06','EN31 hex 20 × 1000 mm = 2.719 kg', calc_weight_kg((SELECT id FROM product WHERE shape_code='HEX'), 1000), 2.719);
+SELECT pg_temp.eq('P07','Inconel uses its own density: Ø40 × 1000 mm = 10.292 kg', calc_weight_kg((SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=40), 1000), 10.292);
+SELECT pg_temp.eq('P08','3 pcs × 2200 mm P20 flat = 259.050 kg', calc_weight_kg((SELECT id FROM product WHERE shape_code='FLAT'), 2200, 3), 259.050);
 SELECT pg_temp.eq('P11','The Owner is alerted to each new product', (SELECT count(*) FROM owner_alert WHERE kind='new_product'), 4::bigint);
 SELECT pg_temp.ok('P09','Two mill lengths for the P20 flat (first is the PO default)',
   $q$INSERT INTO product_mill_length SELECT (SELECT id FROM product WHERE shape_code='FLAT'),1,2200 UNION ALL SELECT (SELECT id FROM product WHERE shape_code='FLAT'),2,3000$q$);

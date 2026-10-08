@@ -4,7 +4,7 @@
 **Files:** [`db/schema/001_masters.sql`](../../db/schema/001_masters.sql) · tests in [`db/tests/001_masters_test.sql`](../../db/tests/001_masters_test.sql)
 **Rules it implements:** [`docs/blueprint/Masters.md`](../blueprint/Masters.md)
 
-Nothing here is live yet. The design has been loaded into a test copy of PostgreSQL 16, and 104 automatic tests have passed. Each test is named after the rule it proves, for example "C06 — Same plant name again is refused".
+Nothing here is live yet. The design has been loaded into a test copy of PostgreSQL 16, and 102 automatic tests have passed. Each test is named after the rule it proves, for example "C06 — Same plant name again is refused".
 
 ---
 
@@ -38,7 +38,7 @@ There are also two tables shared by all modules. `change_request` holds changes 
 | A registered party without a GSTIN, or an "unregistered" one with a GSTIN | C04, V03 |
 | A customer without a plant and a billing address | C04 |
 | A second customer with the same GSTIN; a second plant with the same name | C06 |
-| A vendor with the same GSTIN as another vendor; two unregistered vendors with the same PAN | V04 |
+| A vendor with the same GSTIN as another vendor (same PAN in another state is allowed and linked) | V04 |
 | Advance customers with credit days; credit customers without credit days | C10 |
 | "No limit" without the Owner's approval recorded, or with a limit as well | C09 |
 | Blocking or deactivating without a reason; a hold without a reason | C07, C08, V09 |
@@ -56,7 +56,7 @@ There are also two tables shared by all modules. `change_request` holds changes 
 
 | Calculation | Function | Checked by tests |
 |---|---|---|
-| Weight = cross-section × length × density, rounded to 2 decimals | `calc_weight_kg(product, length_mm, pieces)` | EN31 Ø50 × 1 m = 15.41 kg; P20 100×50 × 1 m = 39.25 kg; hex A/F 20 × 1 m = 2.72 kg; Inconel Ø40 at 8.19 = 10.29 kg |
+| Weight = cross-section × length × density, rounded to 3 decimals | `calc_weight_kg(product, length_mm, pieces)` | EN31 Ø50 × 1 m = 15.413 kg; P20 100×50 × 1 m = 39.250 kg; hex A/F 20 × 1 m = 2.719 kg; Inconel Ø40 at 8.19 = 10.292 kg |
 | Density: the product's own, else the material's default | `product_density(product)` | as above |
 | GST rate on a date, only from a verified code (otherwise "unresolved") | `gst_rate_on(hsn, date)` | 18% on 3 Oct 2026; provisional code → no rate |
 | Round-off to the nearest rupee, 50 paise and above up | `round_off(amount)` | ₹100.49 → −0.49; ₹100.50 → +0.50 |
@@ -66,25 +66,25 @@ There are also two tables shared by all modules. `change_request` holds changes 
 
 Each choice below has a recommendation. The owner decides the business questions; the reviewer checks the technical ones.
 
-**Q1 — One set of masters for all companies.** Since v4_459, every purchase order belongs to a company. This design keeps **one** customer, vendor and product list shared by all companies, and gives each company its own Tally ledgers and stock items. ~~*Owner: how many companies (GSTINs or Tally companies) will use the system?*~~ **Decided 3 Oct 2026:** the owner said "Mostly 1 company". Build for one company now. The company table stays, so a second company can be added later without redesign.
+**Q1 — One set of masters for all companies.** Since v4_459, every purchase order belongs to a company. This design keeps **one** customer, vendor and product list shared by all companies, and gives each company its own Tally ledgers and stock items. *Owner, 3 Oct 2026: "Mostly 1 company."* **Decided:** build for one company now (Suman Steels India LLP). The company table stays, so a second company can be added later without redesign, at no extra cost today.
 
 **Q2 — Transporters are vendors.** A transporter is a vendor with the "transporter" role, because transporter bills become payables in Vendor Payments (T04). There is still one transporter list on screen (T01). *Reviewer: agree?*
 
-**Q3 — Same PAN for vendors in two states.** Rule V04 refuses the same PAN twice. That means a mill with GSTINs in Maharashtra and Gujarat cannot be entered twice, although customers can (C06). *Recommendation: refuse the same GSTIN, but allow the same PAN with a different GSTIN, linked like customers. Owner to decide.* **Decided 3 Oct 2026 — option A:** the same GSTIN is refused; the same PAN with a different GSTIN is allowed, and those vendors are linked by PAN. V04 is updated to match. An unregistered vendor (no GSTIN) is still refused if its PAN is already used by another unregistered vendor.
+**Q3 — Same PAN for vendors in two states.** Rule V04 refuses the same PAN twice. That means a mill with GSTINs in Maharashtra and Gujarat cannot be entered twice, although customers can (C06). *Owner, 3 Oct 2026: chose A.* **Decided:** the same GSTIN is refused; the same PAN with a different GSTIN is allowed and linked, like customers. An unregistered vendor's PAN stays unique.
 
-**Q4 — Credit terms belong to the plant.** Because C06 gives each plant its own credit limit, credit days and limit sit on the plant. A customer with one plant is unaffected. *Follows C06, which awaits re-confirmation.*
+**Q4 — Credit terms belong to the plant.** Because C06 gives each plant its own credit limit, credit days and limit sit on the plant. A customer with one plant is unaffected. *Follows C06 (confirmed).*
 
 **Q5 — Stock unit for Tally.** P14 says the Tally stock item's unit must match "the product's unit". A product has a buying unit and a selling unit (P10), which can differ. So a third field, **stock unit**, holds the unit Tally uses (usually kg), and the check uses that. *Reviewer: agree?*
 
-## Rules still awaiting the owner's re-confirmation
+## Rules that were awaiting re-confirmation (all now confirmed)
 
-C06, C07, T04, P01, P07, P09, P10, G11 and V11 are marked `[PENDING …]` in the SQL. If the owner changes any of them, the matching tables and tests change with it.
+All nine (C06, C07, T04, P01, P07, P09, P10, G11, V11) were re-confirmed by 6 Oct 2026, and the `[PENDING …]` marks are removed from the SQL. Later decisions applied: weights to 3 decimals (P08); bar numbers in the owner’s own format, 61005001 and remnant 61005001-A, built with stock in Phase 3 (P01).
 
 ## Left for later phases, on purpose
 
 - **Phase 1:** logins, two-step verification and roles (`app_user` is only a placeholder); the tamper-proof audit trail; financial years and document numbering; sending the Owner's alerts by WhatsApp or email; encryption and backups.
 - **Phase 2:** the import screen (C16, V12) uses these same checks. The owner runs the import of real data.
-- **Phase 3:** bar numbers (P-00123/0007), heats, remnants. `product.last_bar_seq` is reserved for them.
+- **Phase 3:** bar numbers (P-00123/0007), heats, remnants. Bar numbers follow the owner’s format (P01).
 
 ## How to run the tests
 
