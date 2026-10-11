@@ -24,7 +24,9 @@
 -- numbering belong to Phase 1 (Foundation); app_user below is a stub.
 -- =============================================================================
 
-BEGIN;
+-- No BEGIN/COMMIT in this file: the migration runner (db/src/migrate.ts) wraps
+-- each schema file in one transaction together with its record in
+-- erp.schema_migration, so a file is either applied and recorded, or neither.
 
 CREATE EXTENSION IF NOT EXISTS btree_gist;   -- for "no overlapping periods"
 CREATE EXTENSION IF NOT EXISTS citext;       -- case-insensitive email
@@ -730,5 +732,3 @@ CREATE TRIGGER product_tally_item_match BEFORE INSERT OR UPDATE ON product_tally
 --     imported by the owner through the import screen, Phase 2)
 -- -----------------------------------------------------------------------------
 INSERT INTO company (name, gstin) VALUES ('SUMAN STEELS INDIA LLP', '27AEEFS9782F1ZH');
-
-COMMIT;

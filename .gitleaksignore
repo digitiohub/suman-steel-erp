@@ -3,5 +3,5 @@
 
 # Two CRM field labels in the frozen prototype dashboard (line 16679) happen to
 # match the scanner's LinkedIn client id pattern. They are labels, not a credential.
+# The file was removed from the repository root in Phase 1.1b but stays in history.
 931ac01fc60028146ecfcd792348d5186acf229c:Dashboard_v4_460.html:linkedin-client-id:16679
-Dashboard_v4_460.html:linkedin-client-id:16679
