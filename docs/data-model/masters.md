@@ -1,10 +1,10 @@
-# Masters — database design, draft 1
+# Masters — database design, draft 2
 
 **Status:** Draft for review · 3 October 2026 · written by Claude, to be checked by the independent reviewer
 **Files:** [`db/schema/001_masters.sql`](../../db/schema/001_masters.sql) · tests in [`db/tests/001_masters_test.sql`](../../db/tests/001_masters_test.sql)
 **Rules it implements:** [`docs/blueprint/Masters.md`](../blueprint/Masters.md)
 
-Nothing here is live yet. The design has been loaded into a test copy of PostgreSQL 16, and 102 automatic tests have passed. Each test is named after the rule it proves, for example "C06 — Same plant name again is refused".
+Nothing here is live yet. The design has been loaded into a test copy of PostgreSQL 16, and 104 automatic tests have passed. Each test is named after the rule it proves, for example "C06 — Same plant name again is refused".
 
 ---
 

@@ -1,6 +1,8 @@
 // Migration runner: applies db/schema/*.sql in name order, each file once.
 //
-// Every applied file is recorded in erp.schema_migration with its SHA-256.
+// Each file runs inside one transaction together with its record in
+// erp.schema_migration (file name + SHA-256), so a file is either applied
+// and recorded, or neither — a crash can never leave it half done.
 // A file that was applied and has since been edited is refused: applied
 // schema files are history. Change the database by adding a new file.
 
@@ -20,6 +22,16 @@ export interface MigrationResult {
 
 export function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex');
+}
+
+// Comments and string literals (including $$ function bodies) are blanked out,
+// then a transaction-control statement at the start of a statement is looked
+// for. Such a file would end the runner's transaction early, so it is refused.
+const COMMENTS_AND_STRINGS = /\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$|'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g;
+const TRANSACTION_CONTROL = /(^|;)\s*(BEGIN|START\s+TRANSACTION|COMMIT|END|ROLLBACK|ABORT)\b/i;
+
+export function hasTransactionControl(sql: string): boolean {
+  return TRANSACTION_CONTROL.test(sql.replace(COMMENTS_AND_STRINGS, ' '));
 }
 
 export async function migrate(client: pg.Client, dir: string = SCHEMA_DIR): Promise<MigrationResult> {
@@ -56,11 +68,23 @@ export async function migrate(client: pg.Client, dir: string = SCHEMA_DIR): Prom
           'Applied schema files must not be edited: put the change in a new file.',
       );
     }
+    if (hasTransactionControl(sql)) {
+      throw new Error(
+        `${file} contains its own BEGIN, COMMIT or ROLLBACK. The migration runner ` +
+          'wraps each file in a transaction and records it in that same transaction; ' +
+          'remove the transaction statements from the file.',
+      );
+    }
 
-    // One multi-statement query: PostgreSQL runs it as one unit, so a file
-    // that fails part-way leaves nothing behind and is not recorded.
-    await client.query(sql);
-    await client.query('INSERT INTO erp.schema_migration (file_name, sha256) VALUES ($1, $2)', [file, hash]);
+    await client.query('BEGIN');
+    try {
+      await client.query(sql);
+      await client.query('INSERT INTO erp.schema_migration (file_name, sha256) VALUES ($1, $2)', [file, hash]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    }
     result.applied.push(file);
   }
 
