@@ -2,7 +2,7 @@
 
 This is the production ERP for **SUMAN STEELS INDIA LLP**: purchase, stock, sales, money and operations for a tool, alloy and die steel stockist. It feeds TallyPrime.
 
-**Status: Phase 0 (Blueprint).** Nothing is live yet. Target go-live is about May 2027, after a parallel run.
+**Status: Phase 1 (Foundation), step 1.1.** Nothing is live yet. Target go-live is about May 2027, after a parallel run.
 
 ## What is here
 
@@ -13,7 +13,35 @@ This is the production ERP for **SUMAN STEELS INDIA LLP**: purchase, stock, sale
 | `docs/data-model/` | Database design notes and open questions |
 | `db/schema/` | PostgreSQL schema, one file per step |
 | `db/tests/` | Automatic tests, each named after the rule it proves |
+| `db/src/` | The migration runner: applies `db/schema/*.sql` in order, each file once |
+| `server/` | The server (Node.js, TypeScript, Fastify). Every rule and permission is enforced here or in the database |
+| `web/` | The screens (React, TypeScript, Vite) |
 | `blueprint/prototype/` | The frozen prototype v4_460, for reference only |
+| `AGENTS.md` | What the AI reviewer checks on every pull request |
+
+## How to run (for a developer)
+
+You need Node.js 24 (see `.nvmrc`) and PostgreSQL 16 with a user that can create databases.
+
+```bash
+npm ci                                  # install the libraries exactly as locked
+cp .env.example .env                    # then put your own local DATABASE_URL in .env
+
+db/tests/run.sh                         # throwaway database → load db/schema → run every rule test
+npm run migrate                         # apply db/schema/*.sql to the database in DATABASE_URL
+
+npm run typecheck && npm run lint       # TypeScript and ESLint, all workspaces
+npm test                                # Vitest, all workspaces (needs DATABASE_URL)
+
+npm run dev:server                      # http://127.0.0.1:3000/health
+npm run dev:web                         # the page, with /health passed on to the server
+```
+
+All settings come from environment variables. `.env` is only a local convenience and is never committed.
+
+## How changes are checked
+
+Every change comes in as a pull request. GitHub then runs the automatic checks in `.github/workflows/ci.yml` on a fresh machine: it loads the database schema and runs every rule test, checks the types, runs the linter and the unit tests, looks for known weaknesses in the third-party libraries, and scans the whole history for passwords or keys. Each check shows a green tick or a red cross at the bottom of the pull request. An AI reviewer reads the change against `docs/blueprint/` and `AGENTS.md` and leaves comments; it never changes the code itself. Dependabot opens a pull request once a week when a library or a GitHub Action is out of date, and those go through the same checks. The owner merges only when every check is green and every review comment has been answered; the independent reviewer looks at each phase as a whole.
 
 ## Rules for everyone working here
 

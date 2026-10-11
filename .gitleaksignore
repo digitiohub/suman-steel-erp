@@ -1,0 +1,7 @@
+# Findings gitleaks may skip. One fingerprint per line, each with the reason.
+# Add a line here only for a confirmed false positive, never for a real secret.
+
+# Two CRM field labels in the frozen prototype dashboard (line 16679) happen to
+# match the scanner's LinkedIn client id pattern. They are labels, not a credential.
+931ac01fc60028146ecfcd792348d5186acf229c:Dashboard_v4_460.html:linkedin-client-id:16679
+Dashboard_v4_460.html:linkedin-client-id:16679

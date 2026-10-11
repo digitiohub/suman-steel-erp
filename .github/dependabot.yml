@@ -1,0 +1,12 @@
+# Weekly pull requests for out-of-date libraries and GitHub Actions.
+# Each one goes through the same automatic checks as any other change.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
