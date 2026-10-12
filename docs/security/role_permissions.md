@@ -1,69 +1,96 @@
-# What each role may do today
+# What each role may do — owner-approved (12 Oct 2026)
 
-**Status:** first draft, Phase 1 step 1.2 · generated from the seed in `db/schema/002_auth.sql` on 12 October 2026 · for the owner to review
-
-Every screen and action in the ERP sits behind a named permission, for example `customer.create`. A person has the permissions of their roles, and the server checks them on every request. The Owner has everything. Nothing is allowed unless a tick says so.
-
-This table is the first draft. The owner can change it; until the *What each role may do* screen arrives (Phase 1, step 1.3), the developer changes the seed and this table together.
+Agreed by the owner on the *Role Permissions Review* page. Owners (three) always have every permission; one Owner may approve their own action. Everything not ticked is denied. Approvals are always by a different person from the maker, except Owners.
 
 | Permission | What it allows | Owner | Accounts head | Accounts | Sales | Purchase | Stores & dispatch | Cutting operator | View only |
 |---|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Users and security** | |  |  |  |  |  |  |  |  |
-| `security.log.view` | Read the security log | ✓ | ✓ |  |  |  |  |  |  |
-| `security.settings` | Office-only login: allowed addresses and per-user exceptions | ✓ |  |  |  |  |  |  |  |
-| `user.manage` | Add users, assign roles, disable users, reset 2-step verification | ✓ |  |  |  |  |  |  |  |
+| **Users and security** | | |  |  |  |  |  |  |  |
+| `user.manage` | Add users, choose their roles, disable them, reset 2-step verification | ✓ |  |  |  |  |  |  |  |
 | `user.view` | See the list of users | ✓ | ✓ |  |  |  |  |  |  |
-| **Masters** | |  |  |  |  |  |  |  |  |
-| `customer.create` | Add a customer | ✓ |  |  | ✓ |  |  |  |  |
-| `customer.edit` | Change a customer | ✓ | ✓ |  | ✓ |  |  |  |  |
+| `role.manage` | Change what each role may do (screen arrives in step 1.3) | ✓ |  |  |  |  |  |  |  |
+| `security.log.view` | See the security log: logins, failed logins, lock-outs | ✓ | ✓ |  |  |  |  |  |  |
+| `security.settings` | Office-only login: allowed internet addresses and exceptions | ✓ |  |  |  |  |  |  |  |
+| `alerts.view` | See Owner alerts (lock-outs, outside-office logins, low margin, new products) | ✓ |  |  |  |  |  |  |  |
+| `activity.log.view` | See the activity log: who changed what, with old and new values | ✓ | ✓ |  |  |  |  |  |  |
+| **Masters** | | |  |  |  |  |  |  |  |
 | `customer.view` | See customers | ✓ | ✓ | ✓ | ✓ |  | ✓ |  | ✓ |
-| `master.import` | Import masters from Excel or Tally | ✓ |  |  |  |  |  |  |  |
-| `product.create` | Add a product | ✓ |  |  |  | ✓ |  |  |  |
-| `product.edit` | Change a product | ✓ |  |  |  |  |  |  |  |
-| `product.view` | See products and grades | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `vendor.create` | Add a vendor or transporter | ✓ |  |  |  | ✓ |  |  |  |
-| `vendor.edit` | Change a vendor or transporter | ✓ | ✓ |  |  | ✓ |  |  |  |
-| `vendor.view` | See vendors and transporters | ✓ | ✓ | ✓ |  | ✓ | ✓ |  | ✓ |
-| **Purchase** | |  |  |  |  |  |  |  |  |
-| `purchase.bill.approve` | Approve a purchase bill | ✓ | ✓ |  |  |  |  |  |  |
-| `purchase.bill.create` | Enter a purchase bill | ✓ |  | ✓ |  | ✓ |  |  |  |
-| `purchase.order.approve` | Approve a purchase order | ✓ |  |  |  |  |  |  |  |
-| `purchase.order.create` | Make a purchase order | ✓ |  |  |  | ✓ |  |  |  |
-| `purchase.receive` | Record goods received | ✓ |  |  |  | ✓ | ✓ |  |  |
-| `purchase.requisition.create` | Raise a purchase requisition | ✓ |  |  |  | ✓ |  |  |  |
-| **Sales** | |  |  |  |  |  |  |  |  |
-| `sales.delivery.create` | Make a delivery challan | ✓ |  |  | ✓ |  | ✓ |  |  |
-| `sales.invoice.cancel` | Cancel a sales invoice | ✓ | ✓ |  |  |  |  |  |  |
-| `sales.invoice.create` | Make a sales invoice | ✓ |  | ✓ | ✓ |  |  |  |  |
-| `sales.order.approve` | Approve a sales order or credit | ✓ | ✓ |  |  |  |  |  |  |
-| `sales.order.create` | Make a sales order | ✓ |  |  | ✓ |  |  |  |  |
-| `sales.quotation.create` | Make a quotation | ✓ |  |  | ✓ |  |  |  |  |
-| **Money** | |  |  |  |  |  |  |  |  |
-| `money.payment.approve` | Approve a vendor payment | ✓ | ✓ |  |  |  |  |  |  |
-| `money.payment.create` | Prepare a vendor payment | ✓ | ✓ | ✓ |  |  |  |  |  |
-| `money.receipt.create` | Record a customer receipt | ✓ | ✓ | ✓ |  |  |  |  |  |
-| **Stock and cutting** | |  |  |  |  |  |  |  |  |
-| `stock.adjust` | Write stock off or adjust it | ✓ |  |  |  |  |  |  |  |
-| `stock.cut` | Record cutting and remnants | ✓ |  |  |  |  | ✓ | ✓ |  |
-| `stock.view` | See stock | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| **Reports** | |  |  |  |  |  |  |  |  |
-| `report.profit.view` | See profit and margin reports | ✓ | ✓ |  |  |  |  |  |  |
-| `report.view` | See operational reports | ✓ | ✓ | ✓ | ✓ | ✓ |  |  | ✓ |
-| **Tally** | |  |  |  |  |  |  |  |  |
-| `tally.export` | Send vouchers to Tally | ✓ | ✓ | ✓ |  |  |  |  |  |
+| `customer.create` | Add a customer | ✓ | ✓ | ✓ | ✓ |  |  |  |  |
+| `customer.edit` | Change a customer | ✓ | ✓ | ✓ | ✓ |  |  |  |  |
+| `customer.credit.override` | Let an order or challan go over the credit limit; release a credit hold | ✓ | ✓ |  |  |  |  |  |  |
+| `vendor.view` | See vendors and transporters | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | ✓ |
+| `vendor.create` | Add a vendor or transporter | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| `vendor.edit` | Change a vendor or transporter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
+| `vendor.bank.approve` | Approve a new or changed vendor bank account before any payment | ✓ | ✓ |  |  |  |  |  |  |
+| `product.view` | See products, grades and sizes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `product.create` | Add a product or size (Owner gets an alert) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| `product.edit` | Change a product (density, HSN, reorder level, Tally link) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| `tax.edit` | Change HSN codes, GST rates with a date, and charges | ✓ | ✓ |  |  |  |  |  |  |
+| `master.import` | Import masters from Excel or Tally | ✓ | ✓ |  |  |  |  |  |  |
+| **Purchase** | | |  |  |  |  |  |  |  |
+| `purchase.requisition.create` | Raise a purchase requisition (no approval needed for now) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
+| `purchase.order.create` | Make and confirm a purchase order | ✓ |  |  |  | ✓ |  |  |  |
+| `purchase.order.approve` | Approve a purchase order above your value limit | ✓ |  |  |  |  |  |  |  |
+| `purchase.receive` | Record goods received (GRN) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
+| `purchase.grn.reverse` | Reverse a wrong GRN (only if no bar from it is sold or cut) | ✓ |  |  |  |  |  |  |  |
+| `purchase.bill.create` | Enter a purchase bill | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| `purchase.bill.approve` | Approve a purchase bill (never the person who entered it) | ✓ | ✓ |  |  |  |  |  |  |
+| **Sales** | | |  |  |  |  |  |  |  |
+| `sales.quotation.create` | Make and send a quotation (low margin only alerts the Owner) | ✓ |  | ✓ | ✓ |  |  |  |  |
+| `sales.order.create` | Make and confirm a sales order (no approval needed) | ✓ |  | ✓ | ✓ |  |  |  |  |
+| `sales.delivery.create` | Make a delivery challan | ✓ |  | ✓ | ✓ | ✓ |  |  |  |
+| `sales.invoice.create` | Post a sales invoice (same number as its challan) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| `sales.invoice.correct.approve` | Approve a wording or HSN correction on a posted invoice | ✓ | ✓ |  |  |  |  |  |  |
+| `sales.invoice.cancel` | Cancel a sales invoice, with a reason | ✓ | ✓ |  |  |  |  |  |  |
+| **Money** | | |  |  |  |  |  |  |  |
+| `money.receipt.create` | Record a customer receipt | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| `money.payment.create` | Prepare a vendor payment | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| `money.payment.approve` | Approve a vendor payment | ✓ |  |  |  |  |  |  |  |
+| **Stock and cutting** | | |  |  |  |  |  |  |  |
+| `stock.view` | See stock quantities (bars, remnants, kg) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `stock.cut` | Record cutting, weighing and remnants | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |  |
+| `stock.adjust.enter` | Enter a stock adjustment with a reason | ✓ | ✓ |  |  |  |  |  |  |
+| `stock.adjust.approve` | Approve a stock adjustment above your limit | ✓ |  |  |  |  |  |  |  |
+| **Costs, reports and Tally** | | |  |  |  |  |  |  |  |
+| `cost.view` | See purchase rates, landed cost and stock value (no margins) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| `margin.view` | See margins on quotations, orders and invoices | ✓ |  |  |  |  |  |  |  |
+| `report.profit.view` | See profit and margin reports | ✓ |  |  |  |  |  |  |  |
+| `report.view` | See operational reports (registers, ageing, stock) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  | ✓ |
+| `tally.export` | See what was sent to Tally and resend errors | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 
-## Not in this table (kept for every logged-in person)
+## Decisions recorded with the table
 
-- Logging in and out, entering the 2-step code, using a recovery code, and changing one's own password.
-- The home page, which shows nothing from the business.
+- `role.manage` — New: the grid screen you asked for. Owner only.
+- `security.log.view` — Decided: Accounts head and Owners.
+- `alerts.view` — New in step 1.3. With three Owners, every Owner sees the alerts.
+- `activity.log.view` — New in step 1.3. Suggested: Owners and Accounts head.
+- `customer.credit.override` — Decided: Accounts head and Owners.
+- `vendor.bank.approve` — Added as you decided: Accounts head or Owner.
+- `product.edit` — Decided: Accounts head, Accounts, Sales and Purchase; every change alerts the Owners.
+  - Owner's note: Owner gets alerts
+- `tax.edit` — New. GST rate changes are entered here with an effective date.
+- `purchase.requisition.create` — You decided: no approval while Owners do the buying. Stores can raise it too, as in the blueprint.
+- `purchase.grn.reverse` — Added as you decided: Owner only.
+- `sales.quotation.create` — You decided: no approval for low margin, only an alert to the Owner.
+- `sales.order.create` — You decided: Sales confirms orders themselves.
+- `sales.delivery.create` — Decided: Stores only weighs and dispatches; Accounts, Sales and Purchase make the challan.
+- `sales.invoice.create` — Decided: when a challan is posted and its sales order has rates, a draft invoice with the same number is made automatically; Accounts checks and posts it.
+  - Owner's note: If Sales order has rates mentioned, Invoice can be automatically made but kept as a draft, when the challan is posted, for Accounts to check and post.
+- `sales.invoice.correct.approve` — Example: invoice 1241 is posted with HSN 7224 instead of 7228, or the customer's PO number is mistyped. Nothing about money changes, so the invoice is corrected with a reason and approval, and the old version is kept. A change in rate, quantity or amount is never corrected this way; it needs a credit or debit note.
+  - Owner's note: Please give an example to underdstand
+- `money.payment.approve` — Decided: Owners only.
+- `stock.adjust.enter` — Split as you decided: Stores enters, the Owner approves above the limit (or the Owner adjusts directly).
+- `stock.adjust.approve` — Owner only.
+- `cost.view` — Decided: Sales and Purchase are coordinators, so they may see purchase rates and stock value. Margins stay Owners only.
+  - Owner's note: Margins of any type should be visible to only owners.
+- `margin.view` — From your note: margins of any type are visible only to Owners.
+  - Owner's note: No one else other than Owners
 
-## How to read it
+## Changes to earlier blueprint rules (12 Oct 2026)
 
-- **Owner** — everything, always; cannot be changed.
-- **Accounts head** — the checker: approves purchase bills, sales credit and vendor payments; sees profit reports and the security log; cannot add users.
-- **Accounts** — enters bills, invoices, receipts and payments; cannot approve them (maker–checker).
-- **Sales** — customers, quotations, orders, challans and invoices; cannot approve credit or cancel an invoice.
-- **Purchase** — vendors, requisitions, purchase orders, goods receipt, purchase bills; cannot approve them.
-- **Stores & dispatch** — goods receipt, delivery challans, cutting records; no money.
-- **Cutting operator** — stock and cutting records only.
-- **View only** — looks, never changes.
+- E12: a low-margin quotation needs no approval; Owners get an alert.
+- R rules: purchase requisitions need no approval while the Owners do the buying; a Purchase head role comes later.
+- Three Owners: each has their own login; any one Owner may approve, including their own action.
+- Margins and profit (margin.view, report.profit.view): Owners only. Purchase rates and stock value (cost.view): Accounts head, Accounts, Sales and Purchase (coordinators).
+- Stores & dispatch weigh and dispatch; Accounts, Sales and Purchase make delivery challans.
+- Invoice from challan: when a challan is posted and its sales order has rates, a draft invoice with the same number is made automatically; Accounts checks and posts it.
+- Blank or reserved challan numbers: not built now (numbers are taken when a challan is posted). Revisit with the CA if needed.
