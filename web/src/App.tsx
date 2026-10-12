@@ -7,6 +7,9 @@ import { EnterCodeScreen, TotpSetupScreen } from './screens/TwoStep';
 import { UsersRolesScreen } from './screens/UsersRoles';
 import { RolePermissionsScreen } from './screens/RolePermissions';
 import { AlertsScreen } from './screens/Alerts';
+import { ActivityLogScreen } from './screens/ActivityLog';
+import { NumberingScreen } from './screens/Numbering';
+import { SessionLimitsScreen } from './screens/SessionLimits';
 import { Card, Centred, Problem } from './ui';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
@@ -93,6 +96,9 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     { path: '/users', label: 'Users & roles', show: can('user.view') },
     { path: '/roles', label: 'What each role may do', show: can('role.manage') },
     { path: '/alerts', label: 'Alerts', show: can('alerts.view') },
+    { path: '/activity-log', label: 'Activity log', show: can('activity.log.view') },
+    { path: '/numbering', label: 'Numbering', show: me.user.isOwner },
+    { path: '/session-limits', label: 'Session limits', show: me.user.isOwner },
     { path: '/password', label: 'Change my password', show: true },
   ];
 
@@ -100,6 +106,9 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
   if (path === '/users' && can('user.view')) page = <UsersRolesScreen myId={me.user.id} />;
   else if (path === '/roles' && can('role.manage')) page = <RolePermissionsScreen />;
   else if (path === '/alerts' && can('alerts.view')) page = <AlertsScreen />;
+  else if (path === '/activity-log' && can('activity.log.view')) page = <ActivityLogScreen />;
+  else if (path === '/numbering' && me.user.isOwner) page = <NumberingScreen />;
+  else if (path === '/session-limits' && me.user.isOwner) page = <SessionLimitsScreen />;
   else if (path === '/password') page = <ChangePasswordScreen />;
   else page = <HomeScreen me={me} />;
 

@@ -113,6 +113,13 @@ async function main(): Promise<void> {
       [sales.id],
     );
 
+    // Demo activity for the activity log: the Owner sets the go-live number and changes a user's roles.
+    await pool.query(`SELECT set_config('erp.user_id', $1, false), set_config('erp.ip', '203.0.113.5', false), set_config('erp.user_agent', 'office PC', false), set_config('erp.reason', 'Go-live: last challan number used was 1240', false)`, [String(owner.id)]);
+    await pool.query(`SELECT erp.set_series_start('challan_invoice', 1240)`);
+    await pool.query(`SELECT set_config('erp.reason', 'Ravi also handles collections now', false)`);
+    await pool.query(`INSERT INTO erp.user_role (user_id, role_id) SELECT $1, id FROM erp.role WHERE key = 'accounts'`, [sales.id]);
+    await pool.query(`SELECT set_config('erp.user_id', '', false), set_config('erp.ip', '', false), set_config('erp.user_agent', '', false), set_config('erp.reason', '', false)`);
+
     // A past login for one person, so the "Last login" column has something to show.
     await pool.query(`INSERT INTO erp.security_log (event, user_id, detail, at) VALUES ('login_success', $1, '{"stage": "2-step code"}', now() - interval '26 hours')`, [sales.id]);
 
@@ -184,6 +191,16 @@ async function main(): Promise<void> {
     await page.getByRole('button', { name: 'Alerts' }).click();
     await page.getByRole('heading', { name: 'Alerts', level: 2 }).waitFor();
     await shot(page, '13-alerts');
+    await page.getByRole('button', { name: 'Activity log' }).click();
+    await page.getByRole('heading', { name: 'Activity log', level: 2 }).waitFor();
+    await page.getByText(/entries/).waitFor();
+    await shot(page, '14-activity-log', true);
+    await page.getByRole('button', { name: 'Numbering' }).click();
+    await page.getByRole('heading', { name: 'Number series', level: 2 }).waitFor();
+    await shot(page, '15-numbering', true);
+    await page.getByRole('button', { name: 'Session limits' }).click();
+    await page.getByRole('heading', { name: 'Session limits', level: 2 }).waitFor();
+    await shot(page, '16-session-limits');
     await page.getByRole('button', { name: 'Change my password' }).click();
     await page.getByRole('heading', { name: 'Change my password', level: 2 }).waitFor();
     await shot(page, '11-change-password');
