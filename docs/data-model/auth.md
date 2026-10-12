@@ -1,0 +1,62 @@
+# Logins, 2-step verification, users and roles — design notes
+
+**Status:** Phase 1, step 1.2 · 12 October 2026 · written by Claude, to be checked by the independent reviewer
+**Files:** [`db/schema/002_auth.sql`](../../db/schema/002_auth.sql) · tests in [`db/tests/002_auth_test.sql`](../../db/tests/002_auth_test.sql) and `server/test/*.test.ts` · server code in `server/src/auth/`
+**Owner's decisions applied (11 Oct 2026):** passwords of at least 8 characters because 2-step verification is compulsory for everyone; idle logout after 60 minutes; office-only login for staff.
+
+---
+
+## In plain words
+
+Every person has one login: their email or a simple user name (letters, digits and dots, such as `ravi` or `cutting1`; email is optional for everyone except the Owner) and a password only they know, plus a 6-digit code from an authenticator app on their phone at every login. Nobody, not even the developer, can read a password: only a scrambled form (argon2id) is stored. The phone's secret is stored encrypted with a key that lives on the server, outside the code.
+
+The Owner creates users on the *Users & roles* screen. Each new user gets a one-time link, valid 24 hours, on which they choose their own password and set up their phone. The very first Owner is created the same way from the command line (`npm run setup:owner`). Users are never deleted; they are disabled with a reason, which logs them out everywhere at once.
+
+What a person may do comes from their roles (Owner, Accounts head, Accounts, Sales, Purchase, Stores & dispatch, Cutting operator, View only). The server checks this on every request; hiding a button is never the protection. There is no role switch (blueprint SC05).
+
+While *office-only login* is on, staff can use the system only from the office's internet addresses. Owners may log in from anywhere, and the Owner can allow a named person to do so for a reason and until a date.
+
+## Tables
+
+| What | Table | Notes |
+|---|---|---|
+| Users | `app_user` (extended) | email, password hash, encrypted 2-step secret, lockout, disabled reason, "may log in from anywhere" exception |
+| Roles and what they may do | `role`, `permission`, `role_permission`, `user_role` | permission keys such as `customer.create`; the Owner role holds all |
+| Logged-in sessions | `user_session` | only the SHA-256 of the cookie value; idle and absolute limits applied by the server |
+| One-time set-up links | `setup_link` | hashed token; Owner link 30 minutes, user link 24 hours; used once |
+| Recovery codes | `recovery_code` | ten per set-up, hashed, each used once |
+| Used 2-step windows | `totp_used` | the same code cannot be entered twice |
+| Settings | `app_setting` | `office_login`, `session_idle_minutes` (60), `session_absolute_hours` (12) |
+| Security log | `security_log` | append-only: who, when, address, device, event |
+
+## Two lines of defence
+
+1. **The server checks first** (`server/src/auth/guard.ts`): every route declares the permission it needs and a test fails if one does not; a request without the permission is refused; the office-only rule runs on every request; sessions time out; five wrong attempts lock the account for 15 minutes and alert the Owner; login and 2-step endpoints are rate-limited per address; state-changing requests must carry the ERP's own Origin.
+2. **The database checks again** (`002_auth.sql`):
+
+| The database itself refuses… | Test |
+|---|---|
+| Deleting a user | Users — a user is never deleted |
+| Disabling a user without a reason | Users — disabling a user needs a reason |
+| Disabling the last active Owner, or taking the Owner role from them | Users — the last active Owner cannot be disabled / cannot lose the Owner role |
+| Changing or deleting a security-log record (trigger), and the application role has no such privilege | Security log — UPDATE / DELETE / TRUNCATE is refused; the application role has no UPDATE/DELETE privilege |
+| Switching office-only login on with an empty list, or emptying the list while it is on | Office-only login — cannot be switched on with an empty list / the list cannot be emptied while it is on |
+| A "may log in from anywhere" exception without a reason | Office-only login — an exception needs a reason |
+| Recording the same 2-step window twice | 2-step — the same time window cannot be recorded twice |
+
+The application should connect to PostgreSQL as a login role that is a member of `erp_app` (created by `002_auth.sql`). That role can add to the security log but can never change it.
+
+## Settings the server reads from the environment
+
+| Variable | Meaning |
+|---|---|
+| `APP_ENCRYPTION_KEY` | 32 random bytes, base64; encrypts each person's 2-step secret. Kept in the host's secret store, never in the code. Losing it means every user must set up 2-step verification again. |
+| `APP_URL` / `APP_ORIGINS` | The web app's address, used in set-up links and as the only origin allowed to make changes |
+| `TRUST_PROXY` | How many proxies sit in front of the server (0 locally, 1 on managed hosting), so the real client address is read from the provider's `X-Forwarded-For` header for the office-only check and never from a header a visitor could forge |
+
+## Left for later
+
+- **Phase 1, step 1.3 — the "What each role may do" screen** (decided by the owner, 12 Oct 2026). Owner only. A grid of the roles against the permissions in [`docs/security/role_permissions.md`](../security/role_permissions.md), ticked on and off; the Owner role cannot be changed; every change is written to the security log with who, when, and the before/after; a change takes effect at the next request (permissions are read from the database on every request, so no re-login is needed). Today the developer edits `role_permission` and the table together.
+- A screen to change the idle and absolute session limits (today: settings in `app_setting`, defaults 60 minutes and 12 hours).
+- Showing the Owner's alerts (`owner_alert`) on a screen and by WhatsApp or email.
+- The tamper-proof audit trail for business documents, financial years and document numbering (Phase 1, later steps).

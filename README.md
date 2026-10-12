@@ -2,7 +2,7 @@
 
 This is the production ERP for **SUMAN STEELS INDIA LLP**: purchase, stock, sales, money and operations for a tool, alloy and die steel stockist. It feeds TallyPrime.
 
-**Status: Phase 1 (Foundation), step 1.1.** Nothing is live yet. Target go-live is about May 2027, after a parallel run.
+**Status: Phase 1 (Foundation), step 1.2.** Nothing is live yet. Target go-live is about May 2027, after a parallel run.
 
 ## What is here
 
@@ -34,10 +34,17 @@ npm run typecheck && npm run lint       # TypeScript and ESLint, all workspaces
 npm test                                # Vitest, all workspaces (needs DATABASE_URL)
 
 npm run dev:server                      # http://127.0.0.1:3000/health
-npm run dev:web                         # the page, with /health passed on to the server
+npm run dev:web                         # the screens at http://localhost:5173, talking to the server
+
+npm run setup:owner -- --name "Full Name" --email "owner@example.com"
+                                        # the first Owner: prints a one-time link (30 minutes) on which
+                                        # the Owner sets his own password and 2-step verification
+npm run screenshots                     # pictures of every screen with demo users → docs/screenshots/
 ```
 
-All settings come from environment variables. `.env` is only a local convenience and is never committed.
+All settings come from environment variables (`.env.example` lists them, with placeholders). `.env` is only a local convenience and is never committed. `APP_ENCRYPTION_KEY` protects every user's 2-step secret: on the hosting provider it lives in the secret store, never in the code. `TRUST_PROXY` must equal the number of proxies in front of the server (1 on managed hosting), so the office-only login check sees the real client address and never one a visitor typed into a header.
+
+**Status: Phase 1 (Foundation), step 1.2.** Logins with 2-step verification, users, roles and permissions checked on the server, and the append-only security log are in; see `docs/data-model/auth.md`.
 
 ## How changes are checked
 

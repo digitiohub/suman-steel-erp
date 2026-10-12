@@ -11,5 +11,6 @@ try {
 }
 
 export default defineConfig({
-  test: { environment: 'node', testTimeout: 20_000 },
+  // Each test file creates and drops its own database; files run one at a time.
+  test: { environment: 'node', testTimeout: 60_000, hookTimeout: 60_000, fileParallelism: false },
 });
