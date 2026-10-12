@@ -177,6 +177,13 @@ async function main(): Promise<void> {
     await page.getByRole('row', { name: /Demo Sales/ }).getByRole('button', { name: 'Manage' }).click();
     await page.getByRole('heading', { name: 'Manage Demo Sales' }).waitFor();
     await shot(page, '10-manage-a-user', true);
+    await page.getByRole('button', { name: 'What each role may do' }).click();
+    await page.getByRole('heading', { name: 'What each role may do', level: 2 }).waitFor();
+    await shot(page, '12-what-each-role-may-do', true);
+    await pool.query(`INSERT INTO erp.owner_alert (kind, ref_table, ref_id, message) VALUES ('account_locked', 'app_user', $1, 'Demo Stores''s login was locked for 15 minutes after 5 wrong attempts.')`, [storesUser.id]);
+    await page.getByRole('button', { name: 'Alerts' }).click();
+    await page.getByRole('heading', { name: 'Alerts', level: 2 }).waitFor();
+    await shot(page, '13-alerts');
     await page.getByRole('button', { name: 'Change my password' }).click();
     await page.getByRole('heading', { name: 'Change my password', level: 2 }).waitFor();
     await shot(page, '11-change-password');

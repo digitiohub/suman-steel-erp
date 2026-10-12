@@ -5,6 +5,8 @@ import { LoginScreen } from './screens/Login';
 import { ChangePasswordScreen, SetPasswordScreen } from './screens/Password';
 import { EnterCodeScreen, TotpSetupScreen } from './screens/TwoStep';
 import { UsersRolesScreen } from './screens/UsersRoles';
+import { RolePermissionsScreen } from './screens/RolePermissions';
+import { AlertsScreen } from './screens/Alerts';
 import { Card, Centred, Problem } from './ui';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
@@ -89,11 +91,15 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
   const items: MenuItem[] = [
     { path: '/', label: 'Home', show: true },
     { path: '/users', label: 'Users & roles', show: can('user.view') },
+    { path: '/roles', label: 'What each role may do', show: can('role.manage') },
+    { path: '/alerts', label: 'Alerts', show: can('alerts.view') },
     { path: '/password', label: 'Change my password', show: true },
   ];
 
   let page;
   if (path === '/users' && can('user.view')) page = <UsersRolesScreen myId={me.user.id} />;
+  else if (path === '/roles' && can('role.manage')) page = <RolePermissionsScreen />;
+  else if (path === '/alerts' && can('alerts.view')) page = <AlertsScreen />;
   else if (path === '/password') page = <ChangePasswordScreen />;
   else page = <HomeScreen me={me} />;
 

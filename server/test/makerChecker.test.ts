@@ -3,11 +3,15 @@ import { assertDifferentPerson, MakerCheckerError } from '../src/auth/makerCheck
 
 describe('Maker–checker', () => {
   it('Maker–checker — the approver can never be the person who made the document', () => {
-    expect(() => assertDifferentPerson(7, 7)).toThrow(MakerCheckerError);
-    expect(() => assertDifferentPerson(7, 7)).toThrow(/cannot approve your own work/);
+    expect(() => assertDifferentPerson(7, { id: 7, isOwner: false })).toThrow(MakerCheckerError);
+    expect(() => assertDifferentPerson(7, { id: 7, isOwner: false })).toThrow(/cannot approve your own work/);
   });
 
   it('Maker–checker — a different person may approve', () => {
-    expect(() => assertDifferentPerson(7, 8)).not.toThrow();
+    expect(() => assertDifferentPerson(7, { id: 8, isOwner: false })).not.toThrow();
+  });
+
+  it('Maker–checker — an Owner may approve their own action (owner decision, 12 Oct 2026)', () => {
+    expect(() => assertDifferentPerson(7, { id: 7, isOwner: true })).not.toThrow();
   });
 });
