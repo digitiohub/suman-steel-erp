@@ -8,6 +8,7 @@ import { MakerCheckerError } from './auth/makerChecker.js';
 import type { AuthConfig } from './config.js';
 import { isDatabaseReachable, type Pool } from './db.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerRoleRoutes } from './routes/roles.js';
 import { registerUserRoutes } from './routes/users.js';
 
 export interface Clock {
@@ -96,6 +97,7 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
 
   registerAuthRoutes(app);
   registerUserRoutes(app);
+  registerRoleRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

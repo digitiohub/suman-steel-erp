@@ -56,7 +56,7 @@ The application should connect to PostgreSQL as a login role that is a member of
 
 ## Left for later
 
-- **Phase 1, step 1.3 — the "What each role may do" screen** (decided by the owner, 12 Oct 2026). Owner only. A grid of the roles against the permissions in [`docs/security/role_permissions.md`](../security/role_permissions.md), ticked on and off; the Owner role cannot be changed; every change is written to the security log with who, when, and the before/after; a change takes effect at the next request (permissions are read from the database on every request, so no re-login is needed). Today the developer edits `role_permission` and the table together.
+- ~~Phase 1, step 1.3 — the "What each role may do" screen~~ **Done in step 1.3.** `003_role_permissions.sql` holds the owner-approved table of 12 Oct 2026 ([`docs/security/role_permissions.md`](../security/role_permissions.md)); a test compares the database with that file on every run, so they cannot drift apart. The screen (Owner only, `role.manage`) shows the 45 permissions grouped as in the table; the Owner column is fixed; every change is written to the security log with before and after and applies on the next request. Owners (three) see the alerts (`alerts.view`); any Owner may approve, including their own action — the maker–checker helper exempts Owners.
 - A screen to change the idle and absolute session limits (today: settings in `app_setting`, defaults 60 minutes and 12 hours).
 - Showing the Owner's alerts (`owner_alert`) on a screen and by WhatsApp or email.
 - The tamper-proof audit trail for business documents, financial years and document numbering (Phase 1, later steps).

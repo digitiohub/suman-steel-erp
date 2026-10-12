@@ -316,6 +316,24 @@ button:disabled {
   font-weight: 600;
 }
 
+/* ---------- role grid ---------- */
+table.grid th.centre,
+table.grid td.centre {
+  text-align: center;
+}
+table.grid th {
+  white-space: normal;
+  font-size: 0.72rem;
+}
+.group-row td {
+  background: var(--paper);
+  font-weight: 600;
+  padding-top: 0.6rem;
+}
+code {
+  font-size: 0.8rem;
+}
+
 /* ---------- users table ---------- */
 table {
   width: 100%;
