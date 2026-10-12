@@ -1,0 +1,226 @@
+// Users & roles — Owner only. Users are never deleted, only disabled.
+
+import type { FastifyInstance } from 'fastify';
+import { FlowError, issueSetupLink } from '../auth/flows.js';
+import { decrypt } from '../auth/crypto.js';
+import { logSecurity, requestInfo } from '../auth/log.js';
+import { rangeProblem } from '../auth/office.js';
+import { endAllSessions } from '../auth/sessions.js';
+import { getOfficeLogin, setOfficeLogin } from '../auth/settings.js';
+import { verifyTotp } from '../auth/totp.js';
+import { createUser, findUserByEmail, listRoles, listUsers, loadUser, setRoles } from '../auth/users.js';
+import { isDbRefusal, withTransaction } from '../db.js';
+
+const text = { type: 'string', minLength: 1, maxLength: 200 };
+const roleList = { type: 'array', items: { type: 'string', maxLength: 40 }, maxItems: 20 };
+const idParam = { params: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1 } } } };
+
+export function registerUserRoutes(app: FastifyInstance): void {
+  app.get('/users', { config: { permission: 'user.view' } }, async () => {
+    const users = await listUsers(app.db);
+    return {
+      users: users.map((u) => ({
+        id: u.id,
+        fullName: u.fullName,
+        email: u.email,
+        roles: u.roles,
+        isOwner: u.isOwner,
+        isActive: u.isActive,
+        disabledReason: u.disabledReason,
+        hasPassword: u.hasPassword,
+        totpSetUp: u.totpSetUp,
+        lockedUntil: u.lockedUntil,
+        loginAnywhere: u.loginAnywhere,
+        loginAnywhereReason: u.loginAnywhereReason,
+        loginAnywhereUntil: u.loginAnywhereUntil,
+      })),
+    };
+  });
+
+  app.get('/roles', { config: { permission: 'user.view' } }, async () => ({ roles: await listRoles(app.db) }));
+
+  app.post<{ Body: { fullName: string; email: string; roles: string[] } }>(
+    '/users',
+    {
+      config: { permission: 'user.manage' },
+      schema: { body: { type: 'object', required: ['fullName', 'email', 'roles'], properties: { fullName: text, email: text, roles: roleList } } },
+    },
+    async (request, reply) => {
+      const actor = request.user!;
+      const now = app.clock.now();
+      if (await findUserByEmail(app.db, request.body.email)) throw new FlowError(409, 'A user with this email already exists.');
+      const id = await withTransaction(app.db, async (db) => {
+        const userId = await createUser(db, { fullName: request.body.fullName, email: request.body.email, createdBy: actor.id, at: now });
+        await setRoles(db, userId, request.body.roles, actor.id, now);
+        await logSecurity(db, { event: 'user_added', at: now, userId, actorId: actor.id, ...requestInfo(request), detail: { roles: request.body.roles } });
+        return userId;
+      }).catch(rethrowRefusal);
+      const link = await issueSetupLink(app, id, 'user_setup', actor.id, requestInfo(request));
+      return reply.code(201).send({ id, setupUrl: link.url, expiresAt: link.expiresAt });
+    },
+  );
+
+  // A fresh link for someone who never set a password (for example, the first one expired).
+  app.post<{ Params: { id: number } }>(
+    '/users/:id/setup-link',
+    { config: { permission: 'user.manage' }, schema: idParam },
+    async (request) => {
+      const target = await loadUser(app.db, request.params.id);
+      if (!target || !target.isActive) throw new FlowError(404, 'No such active user.');
+      if (target.hasPassword) throw new FlowError(409, 'This user already has a password. To start them again, reset their 2-step verification instead.');
+      const link = await issueSetupLink(app, target.id, 'user_setup', request.user!.id, requestInfo(request));
+      return { setupUrl: link.url, expiresAt: link.expiresAt };
+    },
+  );
+
+  app.put<{ Params: { id: number }; Body: { roles: string[] } }>(
+    '/users/:id/roles',
+    { config: { permission: 'user.manage' }, schema: { ...idParam, body: { type: 'object', required: ['roles'], properties: { roles: roleList } } } },
+    async (request) => {
+      const actor = request.user!;
+      const target = await loadUser(app.db, request.params.id);
+      if (!target) throw new FlowError(404, 'No such user.');
+      const now = app.clock.now();
+      await withTransaction(app.db, async (db) => {
+        await setRoles(db, target.id, request.body.roles, actor.id, now);
+        await logSecurity(db, { event: 'role_changed', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request), detail: { from: target.roles, to: request.body.roles } });
+      }).catch(rethrowRefusal);
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { id: number }; Body: { reason: string } }>(
+    '/users/:id/disable',
+    { config: { permission: 'user.manage' }, schema: { ...idParam, body: { type: 'object', required: ['reason'], properties: { reason: text } } } },
+    async (request) => {
+      const actor = request.user!;
+      if (request.params.id === actor.id) throw new FlowError(400, 'You cannot disable yourself.');
+      const target = await loadUser(app.db, request.params.id);
+      if (!target) throw new FlowError(404, 'No such user.');
+      if (!target.isActive) throw new FlowError(409, 'This user is already disabled.');
+      const now = app.clock.now();
+      await withTransaction(app.db, async (db) => {
+        await db.query(
+          `UPDATE erp.app_user SET is_active = false, disabled_reason = $2, disabled_at = $3, disabled_by = $4 WHERE id = $1`,
+          [target.id, request.body.reason.trim(), now, actor.id],
+        );
+        await endAllSessions(db, target.id, now, 'user disabled');
+        await logSecurity(db, { event: 'user_disabled', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request), detail: { reason: request.body.reason.trim() } });
+      }).catch(rethrowRefusal);
+      return { ok: true };
+    },
+  );
+
+  // Resetting someone's 2-step verification needs the Owner's own current code.
+  app.post<{ Params: { id: number }; Body: { ownerCode: string } }>(
+    '/users/:id/totp-reset',
+    { config: { permission: 'user.manage', rateLimit: { max: 20, timeWindow: '1 minute' } }, schema: { ...idParam, body: { type: 'object', required: ['ownerCode'], properties: { ownerCode: { type: 'string', minLength: 1, maxLength: 40 } } } } },
+    async (request) => {
+      const actor = request.user!;
+      const target = await loadUser(app.db, request.params.id);
+      if (!target) throw new FlowError(404, 'No such user.');
+      await assertOwnerCode(app, actor.id, request.body.ownerCode);
+      const now = app.clock.now();
+      await withTransaction(app.db, async (db) => {
+        await db.query('UPDATE erp.app_user SET totp_secret_enc = NULL, totp_confirmed_at = NULL, failed_logins = 0, locked_until = NULL WHERE id = $1', [target.id]);
+        await db.query('UPDATE erp.recovery_code SET used_at = $2 WHERE user_id = $1 AND used_at IS NULL', [target.id, now]);
+        await endAllSessions(db, target.id, now, '2-step verification reset by the Owner');
+        await logSecurity(db, { event: 'totp_reset', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request) });
+      });
+      return { ok: true };
+    },
+  );
+
+  app.put<{ Params: { id: number }; Body: { allowed: boolean; reason?: string; until?: string | null } }>(
+    '/users/:id/login-anywhere',
+    {
+      config: { permission: 'security.settings' },
+      schema: {
+        ...idParam,
+        body: { type: 'object', required: ['allowed'], properties: { allowed: { type: 'boolean' }, reason: { type: 'string', maxLength: 300 }, until: { type: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}$' } } },
+      },
+    },
+    async (request) => {
+      const actor = request.user!;
+      const target = await loadUser(app.db, request.params.id);
+      if (!target) throw new FlowError(404, 'No such user.');
+      const { allowed, until } = request.body;
+      const reason = request.body.reason?.trim() ?? '';
+      if (allowed && !reason) throw new FlowError(400, 'Give the reason for allowing login from anywhere.');
+      const now = app.clock.now();
+      await withTransaction(app.db, async (db) => {
+        await db.query(
+          `UPDATE erp.app_user SET login_anywhere = $2, login_anywhere_reason = $3, login_anywhere_until = $4 WHERE id = $1`,
+          [target.id, allowed, allowed ? reason : null, allowed ? (until ?? null) : null],
+        );
+        await logSecurity(db, { event: 'login_anywhere_changed', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request), detail: { allowed, reason, until: until ?? null } });
+      }).catch(rethrowRefusal);
+      return { ok: true };
+    },
+  );
+
+  app.get('/settings/office-login', { config: { permission: 'security.settings' } }, async () => getOfficeLogin(app.db));
+
+  app.put<{ Body: { enabled: boolean; ranges: string[] } }>(
+    '/settings/office-login',
+    {
+      config: { permission: 'security.settings' },
+      schema: { body: { type: 'object', required: ['enabled', 'ranges'], properties: { enabled: { type: 'boolean' }, ranges: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 100 } } } },
+    },
+    async (request) => {
+      const actor = request.user!;
+      const ranges = request.body.ranges.map((r) => r.trim()).filter(Boolean);
+      for (const r of ranges) {
+        const problem = rangeProblem(r);
+        if (problem) throw new FlowError(400, problem);
+      }
+      if (request.body.enabled && ranges.length === 0) throw new FlowError(400, 'Add at least one office address before switching this on.');
+      const now = app.clock.now();
+      const before = await getOfficeLogin(app.db);
+      await withTransaction(app.db, async (db) => {
+        await setOfficeLogin(db, { enabled: request.body.enabled, ranges }, actor.id, now);
+        await logSecurity(db, { event: 'office_login_changed', at: now, actorId: actor.id, ...requestInfo(request), detail: { from: before, to: { enabled: request.body.enabled, ranges } } });
+      }).catch(rethrowRefusal);
+      return { ok: true };
+    },
+  );
+
+  app.get<{ Querystring: { limit?: number } }>(
+    '/security-log',
+    { config: { permission: 'security.log.view' }, schema: { querystring: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 500 } } } } },
+    async (request) => {
+      const { rows } = await app.db.query(
+        `SELECT l.id, l.at, l.event, l.user_id, u.full_name AS user_name, l.actor_id, a.full_name AS actor_name,
+                host(l.ip) AS ip, l.user_agent, l.detail
+         FROM erp.security_log l
+         LEFT JOIN erp.app_user u ON u.id = l.user_id
+         LEFT JOIN erp.app_user a ON a.id = l.actor_id
+         ORDER BY l.id DESC LIMIT $1`,
+        [request.query.limit ?? 100],
+      );
+      return { entries: rows };
+    },
+  );
+}
+
+async function assertOwnerCode(app: FastifyInstance, ownerId: number, code: string): Promise<void> {
+  const { rows } = await app.db.query<{ totp_secret_enc: string | null }>('SELECT totp_secret_enc FROM erp.app_user WHERE id = $1', [ownerId]);
+  const sealed = rows[0]?.totp_secret_enc;
+  const step = sealed ? verifyTotp(decrypt(sealed, app.authConfig.encryptionKey), code, app.clock.now().getTime()) : null;
+  if (step === null) throw new FlowError(401, 'Your own 2-step code is wrong.');
+  const { rowCount } = await app.db.query('INSERT INTO erp.totp_used (user_id, time_step) VALUES ($1, $2) ON CONFLICT DO NOTHING', [ownerId, step]);
+  if (rowCount === 0) throw new FlowError(401, 'This code has already been used. Wait for the next one.');
+}
+
+/** Turns a database guard (last Owner, missing reason, duplicate) into a message. */
+function rethrowRefusal(err: unknown): never {
+  if (isDbRefusal(err)) {
+    const message = err.message.includes('last active Owner')
+      ? 'The last active Owner cannot be disabled or lose the Owner role.'
+      : err.code === '23505'
+        ? 'This already exists.'
+        : 'The database refused this change: ' + err.message;
+    throw new FlowError(409, message);
+  }
+  throw err;
+}

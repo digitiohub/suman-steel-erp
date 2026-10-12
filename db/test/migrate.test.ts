@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
@@ -50,12 +50,15 @@ async function tableExists(name: string): Promise<boolean> {
 }
 
 describe('migration runner', () => {
-  it('applies the real schema files once and records each SHA-256', async () => {
-    expect(await migrate(client)).toEqual({ applied: ['001_masters.sql'], skipped: [] });
-    expect(await migrate(client)).toEqual({ applied: [], skipped: ['001_masters.sql'] });
+  it('applies the real schema files once, in order, and records each SHA-256', async () => {
+    const files = (await readdir(SCHEMA_DIR)).filter((f) => f.endsWith('.sql')).sort();
+    expect(files.length).toBeGreaterThanOrEqual(2);
+    expect(await migrate(client)).toEqual({ applied: files, skipped: [] });
+    expect(await migrate(client)).toEqual({ applied: [], skipped: files });
 
-    const masters = await readFile(path.join(SCHEMA_DIR, '001_masters.sql'), 'utf8');
-    expect(await recordedFiles()).toEqual([{ file_name: '001_masters.sql', sha256: sha256(masters) }]);
+    const expected = [];
+    for (const f of files) expected.push({ file_name: f, sha256: sha256(await readFile(path.join(SCHEMA_DIR, f), 'utf8')) });
+    expect(await recordedFiles()).toEqual(expected);
   });
 
   it('applies files in name order, each once', async () => {

@@ -1,31 +1,151 @@
-import { useEffect, useState } from 'react';
-import { fetchHealth, type HealthResult } from './health';
+import { useCallback, useEffect, useState } from 'react';
+import { api, ApiError, whoAmI, type Me } from './api';
+import { navigate, usePath } from './router';
+import { LoginScreen } from './screens/Login';
+import { ChangePasswordScreen, SetPasswordScreen } from './screens/Password';
+import { EnterCodeScreen, TotpSetupScreen } from './screens/TwoStep';
+import { UsersRolesScreen } from './screens/UsersRoles';
+import { Card, Centred, Problem } from './ui';
+
+type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
 
 export function App() {
-  const [result, setResult] = useState<HealthResult | null>(null);
+  const path = usePath();
+  const [who, setWho] = useState<Who>({ state: 'loading' });
+  const [problem, setProblem] = useState<string | null>(null);
 
-  useEffect(() => {
-    void fetchHealth().then(setResult);
+  const refresh = useCallback(async () => {
+    try {
+      const me = await whoAmI();
+      setWho(me ? { state: 'in', me } : { state: 'out' });
+      setProblem(null);
+    } catch (err) {
+      setWho({ state: 'out' });
+      setProblem(err instanceof ApiError ? err.message : 'Something went wrong.');
+    }
   }, []);
 
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  async function logout() {
+    try {
+      await api('POST', '/auth/logout');
+    } finally {
+      navigate('/');
+      await refresh();
+    }
+  }
+
+  const setupToken = path.startsWith('/setup/') ? path.slice('/setup/'.length) : null;
+  if (setupToken) {
+    return (
+      <SetPasswordScreen
+        token={setupToken}
+        onDone={() => {
+          navigate('/');
+          void refresh();
+        }}
+      />
+    );
+  }
+
+  if (who.state === 'loading') {
+    return (
+      <Centred>
+        <p className="muted">Loading…</p>
+      </Centred>
+    );
+  }
+  if (who.state === 'out') {
+    return (
+      <>
+        {problem ? (
+          <Centred>
+            <Problem message={problem} />
+          </Centred>
+        ) : null}
+        <LoginScreen onLoggedIn={refresh} />
+      </>
+    );
+  }
+
+  const { me } = who;
+  if (!me.totpSetUp) return <TotpSetupScreen onDone={refresh} onLogout={logout} />;
+  if (!me.totpVerified) return <EnterCodeScreen onVerified={refresh} onLogout={logout} />;
+
+  return <Shell me={me} path={path} onLogout={logout} />;
+}
+
+interface MenuItem {
+  path: string;
+  label: string;
+  show: boolean;
+}
+
+function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
+  const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
+  const items: MenuItem[] = [
+    { path: '/', label: 'Home', show: true },
+    { path: '/users', label: 'Users & roles', show: can('user.view') },
+    { path: '/password', label: 'Change my password', show: true },
+  ];
+
+  let page;
+  if (path === '/users' && can('user.view')) page = <UsersRolesScreen myId={me.user.id} />;
+  else if (path === '/password') page = <ChangePasswordScreen />;
+  else page = <HomeScreen me={me} />;
+
+  const title = items.find((i) => i.path === path && i.show)?.label ?? 'Home';
+
   return (
-    <main style={{ fontFamily: 'system-ui, sans-serif', margin: '2rem' }}>
-      <h1>SUMAN ERP — foundation</h1>
-      <p>Phase 1, step 1.1. Nothing is live yet.</p>
-      <h2>Server check</h2>
-      {result === null ? <p>Checking…</p> : <HealthView result={result} />}
-    </main>
+    <div className="shell">
+      <aside className="side">
+        <div className="brand">
+          <span className="brand-mark">S</span>
+          <span>SUMAN ERP</span>
+        </div>
+        <nav className="menu">
+          {items
+            .filter((i) => i.show)
+            .map((i) => (
+              <button key={i.path} type="button" className={i.path === path ? 'active' : ''} onClick={() => navigate(i.path)}>
+                {i.label}
+              </button>
+            ))}
+          <button type="button" onClick={onLogout}>
+            Log out
+          </button>
+        </nav>
+        <div className="side-user">
+          <strong>{me.user.fullName}</strong>
+          {me.user.roles.join(', ')}
+        </div>
+      </aside>
+      <main className="main">
+        <h1>{title}</h1>
+        {page}
+      </main>
+    </div>
   );
 }
 
-function HealthView({ result }: { result: HealthResult }) {
-  if (result.kind === 'no-answer') {
-    return <p>Server: not reachable ({result.reason})</p>;
-  }
+function HomeScreen({ me }: { me: Me }) {
+  const [health, setHealth] = useState<string>('Checking…');
+  useEffect(() => {
+    fetch('/health')
+      .then((r) => r.json())
+      .then((h: { database: string }) => setHealth(h.database === 'reachable' ? 'Server and database are working' : 'Database not reachable'))
+      .catch(() => setHealth('Server not reachable'));
+  }, []);
   return (
-    <ul>
-      <li>Server: {result.health.status}</li>
-      <li>Database: {result.health.database}</li>
-    </ul>
+    <Card title={`Welcome, ${me.user.fullName}`}>
+      <ul className="status-list">
+        <li>{health}</li>
+        <li>You are logged in with 2-step verification.</li>
+        <li>Phase 1, step 1.2. The business screens come in the next phases.</li>
+      </ul>
+    </Card>
   );
 }

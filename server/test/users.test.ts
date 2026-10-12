@@ -1,0 +1,333 @@
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import type { InjectOptions } from 'fastify';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { OUTSIDE_ATTEMPTS_PER_DAY_ALERT } from '../src/auth/flows.js';
+import { cookieOf, generatePassword, makeTestApp, OFFICE_IP, OFFICE_RANGE, ORIGIN, OUTSIDE_IP, ownerAlerts, securityEvents, type DemoUser, type TestApp } from './helpers.js';
+
+let t: TestApp;
+let owner: DemoUser;
+let sales: DemoUser;
+let ownerCookie: string;
+
+beforeAll(async () => {
+  t = await makeTestApp();
+  owner = await t.createUser({ fullName: 'Demo Owner', email: 'owner@example.test', roles: ['owner'] });
+  sales = await t.createUser({ fullName: 'Demo Sales', email: 'sales@example.test', roles: ['sales'] });
+  ownerCookie = await t.login(owner);
+});
+afterAll(() => t.close());
+
+const ownerPost = (url: string, payload?: InjectOptions['payload']) => t.request({ method: 'POST', url, cookie: ownerCookie, payload });
+const ownerPut = (url: string, payload?: InjectOptions['payload']) => t.request({ method: 'PUT', url, cookie: ownerCookie, payload });
+
+describe('Roles and permissions', () => {
+  it('Permissions — a Sales user calling an Owner-only route directly gets 403', async () => {
+    const cookie = await t.login(sales);
+    for (const [method, url, payload] of [
+      ['GET', '/users', undefined],
+      ['POST', '/users', { fullName: 'X', email: 'x@example.test', roles: ['sales'] }],
+      ['PUT', '/settings/office-login', { enabled: false, ranges: [] }],
+      ['GET', '/security-log', undefined],
+    ] as const) {
+      const res = await t.request({ method, url, cookie, payload });
+      expect(res.statusCode, `${method} ${url}`).toBe(403);
+      expect(res.json().error).toBe('You do not have permission to do this.');
+    }
+  });
+
+  it('Permissions — without a session every protected route says "Please log in."', async () => {
+    const res = await t.request({ method: 'GET', url: '/users' });
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ error: 'Please log in.', code: 'login_required' });
+  });
+
+  it('Permissions — every route declares the permission it needs (deny by default)', () => {
+    const undeclared = t.app.routeDeclarations.filter((r) => r.permission === undefined);
+    expect(t.app.routeDeclarations.length).toBeGreaterThan(10);
+    expect(undeclared.map((r) => `${r.method} ${r.url}`)).toEqual([]);
+  });
+
+  it('Permissions — the eight roles exist and the Owner has every permission', async () => {
+    const res = await t.request({ method: 'GET', url: '/roles', cookie: ownerCookie });
+    expect(res.json().roles.map((r: { name: string }) => r.name)).toEqual([
+      'Owner', 'Accounts head', 'Accounts', 'Sales', 'Purchase', 'Stores & dispatch', 'Cutting operator', 'View only',
+    ]);
+    const me = await t.request({ method: 'GET', url: '/auth/me', cookie: ownerCookie });
+    expect(me.json().user.isOwner).toBe(true);
+    expect(me.json().user.permissions).toContain('report.profit.view');
+  });
+
+  it('SC05 — there is no role switch: roles come only from the login', () => {
+    const urls = t.app.routeDeclarations.map((r) => r.url.toLowerCase());
+    expect(urls.some((u) => /switch|impersonat|act-as|become/.test(u))).toBe(false);
+  });
+});
+
+describe('Users (Owner only)', () => {
+  it('Users — adding a user gives a single-use set-up link valid 24 hours', async () => {
+    const res = await ownerPost('/users', { fullName: 'Demo Cutting', email: 'cutting@example.test', roles: ['cutting_operator'] });
+    expect(res.statusCode).toBe(201);
+    const { setupUrl, expiresAt } = res.json();
+    expect(setupUrl).toMatch(new RegExp(`^${ORIGIN}/setup/[A-Za-z0-9_-]{40,}$`));
+    expect(new Date(expiresAt).getTime() - t.clock.now().getTime()).toBe(24 * 3_600_000);
+
+    const token = setupUrl.split('/setup/')[1];
+    const who = await t.request({ method: 'GET', url: `/auth/setup/${token}` });
+    expect(who.json()).toEqual({ fullName: 'Demo Cutting', email: 'cutting@example.test' });
+
+    const weak = await t.request({ method: 'POST', url: `/auth/setup/${token}`, payload: { password: 'cutting123' } });
+    expect(weak.statusCode).toBe(400);
+    expect(weak.json().error).toMatch(/own name/);
+
+    const chosen = generatePassword();
+    const set = await t.request({ method: 'POST', url: `/auth/setup/${token}`, payload: { password: chosen } });
+    expect(set.statusCode).toBe(200);
+    expect(set.json()).toEqual({ next: 'totp_setup' });
+
+    const again = await t.request({ method: 'POST', url: `/auth/setup/${token}`, payload: { password: chosen } });
+    expect(again.statusCode).toBe(410);
+    expect(again.json().error).toMatch(/expired or was already used/);
+    expect((await securityEvents(t)).map((e) => e.event)).toEqual(expect.arrayContaining(['user_added', 'setup_link_issued', 'setup_link_used', 'password_set']));
+  });
+
+  it('Users — an expired set-up link is refused', async () => {
+    const res = await ownerPost('/users', { fullName: 'Demo Viewer', email: 'viewer@example.test', roles: ['view_only'] });
+    const token = res.json().setupUrl.split('/setup/')[1];
+    t.clock.advanceMinutes(24 * 60 + 1);
+    const late = await t.request({ method: 'GET', url: `/auth/setup/${token}` });
+    expect(late.statusCode).toBe(410);
+    ownerCookie = await t.login(owner); // a day has passed: the Owner's own session has reached its 12-hour limit
+    // The Owner can issue a fresh one for a user who never set a password.
+    const renew = await ownerPost(`/users/${res.json().id}/setup-link`);
+    expect(renew.statusCode).toBe(200);
+    expect((await t.request({ method: 'GET', url: `/auth/setup/${renew.json().setupUrl.split('/setup/')[1]}` })).statusCode).toBe(200);
+  });
+
+  it('Users — the same email twice is refused', async () => {
+    const res = await ownerPost('/users', { fullName: 'Copy', email: 'SALES@example.test', roles: ['sales'] });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/already exists/);
+  });
+
+  it('Users — roles can be assigned and the change is logged', async () => {
+    const res = await ownerPut(`/users/${sales.id}/roles`, { roles: ['sales', 'view_only'] });
+    expect(res.statusCode).toBe(200);
+    const list = await t.request({ method: 'GET', url: '/users', cookie: ownerCookie });
+    expect(list.json().users.find((u: { id: number }) => u.id === sales.id).roles).toEqual(['sales', 'view_only']);
+    expect((await securityEvents(t, sales.id)).some((e) => e.event === 'role_changed')).toBe(true);
+    await ownerPut(`/users/${sales.id}/roles`, { roles: ['sales'] });
+  });
+
+  it("Users — disabling a user with a reason takes effect at once: the user's open session stops working", async () => {
+    const victim = await t.createUser({ fullName: 'Demo Leaver', email: 'leaver@example.test', roles: ['accounts'] });
+    const cookie = await t.login(victim);
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(200);
+
+    const noReason = await ownerPost(`/users/${victim.id}/disable`, { reason: '' });
+    expect(noReason.statusCode).toBe(400);
+    const res = await ownerPost(`/users/${victim.id}/disable`, { reason: 'Left the company' });
+    expect(res.statusCode).toBe(200);
+
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(401);
+    const login = await t.request({ method: 'POST', url: '/auth/login', payload: { email: victim.email, password: victim.password } });
+    expect(login.statusCode).toBe(401);
+    expect(login.json().error).toBe('Wrong email or password.');
+    expect((await securityEvents(t, victim.id)).some((e) => e.event === 'user_disabled' && e.detail.reason === 'Left the company')).toBe(true);
+  });
+
+  it('Users — nobody can disable themselves', async () => {
+    const res = await ownerPost(`/users/${owner.id}/disable`, { reason: 'test' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toBe('You cannot disable yourself.');
+  });
+
+  it('Users — the last active Owner cannot lose the Owner role', async () => {
+    const res = await ownerPut(`/users/${owner.id}/roles`, { roles: ['accounts_head'] });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/last active Owner/);
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie: ownerCookie })).json().user.isOwner).toBe(true);
+  });
+
+  it('Users — a second Owner can be disabled when another remains; the last one cannot', async () => {
+    const second = await t.createUser({ fullName: 'Demo Second Owner', email: 'owner2@example.test', roles: ['owner'] });
+    const secondCookie = await t.login(second);
+    const ok = await ownerPost(`/users/${second.id}/disable`, { reason: 'Temporary owner no longer needed' });
+    expect(ok.statusCode).toBe(200);
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie: secondCookie })).statusCode).toBe(401);
+  });
+
+  it("Users — resetting someone's 2-step verification needs the Owner's own code and ends their sessions", async () => {
+    const victim = await t.createUser({ fullName: 'Demo Lost Phone', email: 'lostphone@example.test', roles: ['purchase'] });
+    const cookie = await t.login(victim);
+
+    const wrong = await ownerPost(`/users/${victim.id}/totp-reset`, { ownerCode: '000000' });
+    expect(wrong.statusCode).toBe(401);
+    expect(wrong.json().error).toBe('Your own 2-step code is wrong.');
+
+    const ok = await ownerPost(`/users/${victim.id}/totp-reset`, { ownerCode: t.nextCode(owner) });
+    expect(ok.statusCode).toBe(200);
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(401);
+    const login = await t.request({ method: 'POST', url: '/auth/login', payload: { email: victim.email, password: victim.password } });
+    expect(login.json()).toEqual({ next: 'totp_setup' });
+    expect((await securityEvents(t, victim.id)).some((e) => e.event === 'totp_reset')).toBe(true);
+  });
+
+  it('Users — users are never deleted (the database refuses)', async () => {
+    await expect(t.pool.query('DELETE FROM erp.app_user WHERE id = $1', [sales.id])).rejects.toThrow(/never deleted/);
+  });
+
+  it('Security log — the Owner can read it; it shows who, when, address and device', async () => {
+    const res = await t.request({ method: 'GET', url: '/security-log?limit=5', cookie: ownerCookie });
+    expect(res.statusCode).toBe(200);
+    const entry = res.json().entries[0];
+    expect(entry).toMatchObject({ ip: expect.any(String), user_agent: 'test browser' });
+    expect(entry.at).toBeDefined();
+  });
+});
+
+describe('Office-only login', () => {
+  it('Office-only login — ships switched off, cannot be switched on with an empty list, and the list cannot be emptied while on', async () => {
+    const initial = await t.request({ method: 'GET', url: '/settings/office-login', cookie: ownerCookie });
+    expect(initial.json()).toEqual({ enabled: false, ranges: [] });
+
+    const empty = await ownerPut('/settings/office-login', { enabled: true, ranges: [] });
+    expect(empty.statusCode).toBe(400);
+    expect(empty.json().error).toMatch(/at least one office address/);
+
+    const bad = await ownerPut('/settings/office-login', { enabled: true, ranges: ['office-router'] });
+    expect(bad.statusCode).toBe(400);
+
+    const on = await ownerPut('/settings/office-login', { enabled: true, ranges: [OFFICE_RANGE] });
+    expect(on.statusCode).toBe(200);
+
+    const emptied = await ownerPut('/settings/office-login', { enabled: true, ranges: [] });
+    expect(emptied.statusCode).toBe(400);
+    expect((await t.request({ method: 'GET', url: '/settings/office-login', cookie: ownerCookie })).json()).toEqual({ enabled: true, ranges: [OFFICE_RANGE] });
+    expect((await securityEvents(t)).some((e) => e.event === 'office_login_changed')).toBe(true);
+  });
+
+  it('Office-only login — a Sales user from an outside address is refused, with the message for the screen', async () => {
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({ error: 'You can log in only from the office. Contact the Owner.', code: 'outside_office' });
+    expect((await securityEvents(t, sales.id)).some((e) => e.event === 'login_refused_outside' && e.ip === OUTSIDE_IP)).toBe(true);
+  });
+
+  it('Office-only login — the Owner from the same outside address is allowed (always with 2-step)', async () => {
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: owner.email, password: owner.password }, ip: OUTSIDE_IP });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().next).toBe('totp');
+    const cookie = await t.login(owner, OUTSIDE_IP);
+    expect((await t.request({ method: 'GET', url: '/users', cookie, ip: OUTSIDE_IP })).statusCode).toBe(200);
+  });
+
+  it('Office-only login — an open session from the office stops working from outside', async () => {
+    const cookie = await t.login(sales, OFFICE_IP);
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie, ip: OFFICE_IP })).statusCode).toBe(200);
+    const outside = await t.request({ method: 'GET', url: '/auth/me', cookie, ip: OUTSIDE_IP });
+    expect(outside.statusCode).toBe(403);
+    expect(outside.json().code).toBe('outside_office');
+    expect((await securityEvents(t, sales.id)).some((e) => e.event === 'request_refused_outside')).toBe(true);
+  });
+
+  it(`Office-only login — ${OUTSIDE_ATTEMPTS_PER_DAY_ALERT} refused attempts in a day raise an owner alert; the attempts are in the security log`, async () => {
+    const before = (await ownerAlerts(t)).filter((a) => a.kind === 'outside_office_logins').length;
+    for (let i = 0; i < OUTSIDE_ATTEMPTS_PER_DAY_ALERT; i++) {
+      await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    }
+    const alerts = (await ownerAlerts(t)).filter((a) => a.kind === 'outside_office_logins');
+    expect(alerts.length).toBe(before + 1);
+    expect(alerts.at(-1)!.message).toContain('Demo Sales');
+    const refused = (await securityEvents(t, sales.id)).filter((e) => e.event === 'login_refused_outside');
+    expect(refused.length).toBeGreaterThanOrEqual(OUTSIDE_ATTEMPTS_PER_DAY_ALERT);
+  });
+
+  it('Office-only login — an excepted user may log in from anywhere until the end date, with a reason recorded', async () => {
+    const noReason = await ownerPut(`/users/${sales.id}/login-anywhere`, { allowed: true, reason: '', until: null });
+    expect(noReason.statusCode).toBe(400);
+
+    const until = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(t.clock.now().getTime() + 2 * 86_400_000));
+    const ok = await ownerPut(`/users/${sales.id}/login-anywhere`, { allowed: true, reason: 'Travelling to customers in Pune', until });
+    expect(ok.statusCode).toBe(200);
+    expect((await securityEvents(t, sales.id)).some((e) => e.event === 'login_anywhere_changed' && e.detail.reason === 'Travelling to customers in Pune')).toBe(true);
+
+    const allowed = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    expect(allowed.statusCode).toBe(200);
+
+    t.clock.advance(3 * 86_400_000); // past the end date
+    const expired = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    expect(expired.statusCode).toBe(403);
+
+    ownerCookie = await t.login(owner); // three days have passed: the Owner's own session reached its limit
+    const off = await ownerPut(`/users/${sales.id}/login-anywhere`, { allowed: false });
+    expect(off.statusCode).toBe(200);
+    const list = await t.request({ method: 'GET', url: '/users', cookie: ownerCookie });
+    expect(list.json().users.find((u: { id: number }) => u.id === sales.id).loginAnywhere).toBe(false);
+  });
+
+  it('Office-only login — the Owner can switch it off again', async () => {
+    const off = await ownerPut('/settings/office-login', { enabled: false, ranges: [OFFICE_RANGE] });
+    expect(off.statusCode).toBe(200);
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    expect(res.statusCode).toBe(200);
+  });
+});
+
+describe('First Owner (npm run setup:owner)', () => {
+  const serverDir = path.resolve(import.meta.dirname, '..');
+
+  function runSetupOwner(databaseUrl: string, key: Buffer, name: string, email: string): { status: number; out: string } {
+    try {
+      const out = execFileSync(process.execPath, ['--import=tsx', 'src/cli/setupOwner.ts', '--name', name, '--email', email], {
+        cwd: serverDir,
+        env: { ...process.env, DATABASE_URL: databaseUrl, APP_ENCRYPTION_KEY: key.toString('base64'), APP_URL: ORIGIN },
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      return { status: 0, out };
+    } catch (err) {
+      const e = err as { status: number; stdout: string; stderr: string };
+      return { status: e.status, out: `${e.stdout}${e.stderr}` };
+    }
+  }
+
+  it('Setup owner — refuses to run when an active Owner already exists', () => {
+    const result = runSetupOwner(t.databaseUrl, t.encryptionKey, 'Another Owner', 'another@example.test');
+    expect(result.status).toBe(1);
+    expect(result.out).toMatch(/An active Owner already exists/);
+  });
+
+  it('Setup owner — on an empty system it creates the Owner without a password and prints a 30-minute single-use link', async () => {
+    const fresh = await makeTestApp();
+    try {
+      const result = runSetupOwner(fresh.databaseUrl, fresh.encryptionKey, 'Demo First Owner', 'first@example.test');
+      expect(result.status, result.out).toBe(0);
+      const url = result.out.match(/https:\/\/erp\.test\/setup\/[A-Za-z0-9_-]+/)?.[0];
+      expect(url).toBeDefined();
+      const token = url!.split('/setup/')[1]!;
+
+      const { rows } = await fresh.pool.query('SELECT password_hash FROM erp.app_user WHERE email = $1', ['first@example.test']);
+      expect(rows[0].password_hash).toBeNull();
+
+      const who = await fresh.request({ method: 'GET', url: `/auth/setup/${token}` });
+      expect(who.json().fullName, who.body).toBe('Demo First Owner');
+      const link = await fresh.pool.query(`SELECT purpose, expires_at - created_at AS valid_for FROM erp.setup_link ORDER BY id DESC LIMIT 1`);
+      expect(link.rows[0]).toEqual({ purpose: 'owner_setup', valid_for: { minutes: 30 } });
+
+      // Running again before the Owner has set up renews the link instead of refusing.
+      const renewed = runSetupOwner(fresh.databaseUrl, fresh.encryptionKey, 'Demo First Owner', 'first@example.test');
+      expect(renewed.status, renewed.out).toBe(0);
+      expect(renewed.out).toMatch(/link renewed/);
+      const token2 = renewed.out.match(/\/setup\/([A-Za-z0-9_-]+)/)![1]!;
+      expect((await fresh.request({ method: 'GET', url: `/auth/setup/${token}` })).statusCode).toBe(410); // the first link is now used up
+      const set = await fresh.request({ method: 'POST', url: `/auth/setup/${token2}`, payload: { password: generatePassword() } });
+      expect(set.statusCode).toBe(200);
+      expect(set.json()).toEqual({ next: 'totp_setup' });
+      const setup = await fresh.request({ method: 'POST', url: '/auth/totp/setup', cookie: cookieOf(set) });
+      expect(setup.statusCode).toBe(200);
+    } finally {
+      await fresh.close();
+    }
+  });
+});

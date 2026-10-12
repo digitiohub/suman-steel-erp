@@ -1,5 +1,27 @@
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
 import { fastify, type FastifyInstance } from 'fastify';
+import { FlowError } from './auth/flows.js';
+import { registerGuard } from './auth/guard.js';
+import { MakerCheckerError } from './auth/makerChecker.js';
+import type { AuthConfig } from './config.js';
 import { isDatabaseReachable, type Pool } from './db.js';
+import { registerAuthRoutes } from './routes/auth.js';
+import { registerUserRoutes } from './routes/users.js';
+
+export interface Clock {
+  now(): Date;
+}
+
+export const systemClock: Clock = { now: () => new Date() };
+
+export interface AppOptions {
+  auth: AuthConfig;
+  logger?: boolean;
+  /** Tests pass a clock they can move; production uses the real one. */
+  clock?: Clock;
+}
 
 export interface HealthReply {
   /** "ok" means the server itself is running and answering. */
@@ -7,20 +29,83 @@ export interface HealthReply {
   database: 'reachable' | 'unreachable';
 }
 
-export function buildApp(pool: Pool, options: { logger?: boolean } = {}): FastifyInstance {
-  const app = fastify({ logger: options.logger ?? false });
+declare module 'fastify' {
+  interface FastifyInstance {
+    db: Pool;
+    clock: Clock;
+    authConfig: AuthConfig;
+    sessionCookieMaxAgeSeconds: number;
+  }
+}
 
-  // The only endpoint in step 1.1. HTTP 200 when the database answers,
-  // 503 when it does not, so an uptime monitor can tell the two apart.
-  app.get('/health', async (_request, reply) => {
+export async function buildApp(pool: Pool, options: AppOptions): Promise<FastifyInstance> {
+  const hops = options.auth.trustProxy;
+  const app = fastify({
+    logger: options.logger ?? false,
+    // Behind the hosting provider's proxy the real client address arrives in
+    // X-Forwarded-For; only that many hops are believed (TRUST_PROXY). With 0,
+    // the header is ignored, so nobody can fake an office address.
+    trustProxy: hops === 0 ? false : (_address: string, hop: number) => hop < hops,
+  });
+
+  app.decorate('db', pool);
+  app.decorate('clock', options.clock ?? systemClock);
+  app.decorate('authConfig', options.auth);
+  app.decorate('sessionCookieMaxAgeSeconds', 12 * 3600);
+
+  await app.register(helmet);
+  await app.register(cookie);
+  await app.register(rateLimit, { global: false });
+
+  // State-changing requests must come from the web app itself (plus SameSite=Strict on the cookie).
+  app.addHook('onRequest', async (request, reply) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return;
+    const origin = request.headers.origin ?? originOf(request.headers.referer);
+    if (!origin || !options.auth.origins.includes(origin)) {
+      return reply.code(403).send({ error: 'This request did not come from the ERP itself and was refused.' });
+    }
+  });
+
+  registerGuard(app);
+
+  app.setErrorHandler((err: unknown, request, reply) => {
+    if (err instanceof FlowError) {
+      return reply.code(err.statusCode).send({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    }
+    if (err instanceof MakerCheckerError) {
+      return reply.code(err.statusCode).send({ error: err.message });
+    }
+    const known = err as { validation?: unknown; statusCode?: number };
+    if (known.validation) {
+      return reply.code(400).send({ error: 'Some of the details entered are missing or not valid.' });
+    }
+    if (known.statusCode === 429) {
+      return reply.code(429).send({ error: 'Too many attempts. Wait a minute and try again.' });
+    }
+    request.log.error(err);
+    return reply.code(known.statusCode ?? 500).send({ error: 'Something went wrong on the server. Please try again.' });
+  });
+
+  // HTTP 200 when the database answers, 503 when it does not, so an uptime
+  // monitor can tell the two apart.
+  app.get('/health', { config: { permission: 'public' } }, async (_request, reply) => {
     const database = (await isDatabaseReachable(pool)) ? 'reachable' : 'unreachable';
     const body: HealthReply = { status: 'ok', database };
     return reply.code(database === 'reachable' ? 200 : 503).send(body);
   });
+
+  registerAuthRoutes(app);
+  registerUserRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();
   });
 
   return app;
+}
+
+function originOf(referer: string | undefined): string | undefined {
+  if (!referer) return undefined;
+  const url = URL.parse(referer);
+  return url ? url.origin : undefined;
 }
