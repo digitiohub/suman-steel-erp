@@ -52,7 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       origins,
       appUrl,
       trustProxy,
-      issuer: 'SUMAN ERP',
+      issuer: 'SUMAN STEELS ERP',
     },
   };
 }

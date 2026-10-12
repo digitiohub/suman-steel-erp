@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { createPool } from '../src/db.js';
 
-const auth = { encryptionKey: randomBytes(32), origins: ['https://erp.test'], appUrl: 'https://erp.test', trustProxy: 0, issuer: 'SUMAN ERP' };
+const auth = { encryptionKey: randomBytes(32), origins: ['https://erp.test'], appUrl: 'https://erp.test', trustProxy: 0, issuer: 'SUMAN STEELS ERP' };
 
 describe('GET /health', () => {
   const databaseUrl = process.env.DATABASE_URL;

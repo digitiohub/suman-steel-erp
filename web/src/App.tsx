@@ -103,8 +103,8 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     <div className="shell">
       <aside className="side">
         <div className="brand">
-          <span className="brand-mark">S</span>
-          <span>SUMAN ERP</span>
+          <span className="brand-mark">SS</span>
+          <span>SUMAN STEELS ERP</span>
         </div>
         <nav className="menu">
           {items

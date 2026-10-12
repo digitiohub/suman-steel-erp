@@ -19,7 +19,8 @@ const COMMON_PASSWORDS = new Set(
 
 export interface PasswordOwner {
   fullName: string;
-  email: string;
+  email: string | null;
+  username?: string | null;
 }
 
 /** Why a password is refused, in plain words; null when it is acceptable. */
@@ -43,11 +44,11 @@ export function passwordProblem(password: string, owner: PasswordOwner): string 
   return null;
 }
 
-// Words of three letters or more from the person's name and the part of their
-// email before the @, so "rajesh2024" is refused for Rajesh Kumar.
+// Words of three letters or more from the person's name, user name and the
+// part of their email before the @, so "rajesh2024" is refused for Rajesh Kumar.
 function nameParts(owner: PasswordOwner): string[] {
-  const local = owner.email.split('@')[0] ?? '';
-  return `${owner.fullName} ${local}`
+  const local = owner.email?.split('@')[0] ?? '';
+  return `${owner.fullName} ${local} ${owner.username ?? ''}`
     .toLowerCase()
     .split(/[^a-z]+/)
     .filter((part) => part.length >= 3);

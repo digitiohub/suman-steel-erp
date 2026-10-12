@@ -15,7 +15,7 @@ afterAll(() => t.close());
 
 describe('Login', () => {
   it('Login — password then 2-step code; the cookie is HttpOnly, Secure, SameSite=Strict', async () => {
-    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password } });
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password } });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ next: 'totp' });
     const setCookie = String(res.headers['set-cookie']);
@@ -33,13 +33,14 @@ describe('Login', () => {
     const me = await t.request({ method: 'GET', url: '/auth/me', cookie: cookieOf(verified) });
     expect(me.statusCode).toBe(200);
     expect(me.json().user.email).toBe(sales.email);
+    expect(me.json().user.username).toBeNull();
     expect(me.json().totpVerified).toBe(true);
     expect(JSON.stringify(me.json())).not.toMatch(/password|hash|secret/i);
   });
 
   it('Login — a new session id is issued at login and again after the 2-step code', async () => {
-    const first = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password } });
-    const second = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password } });
+    const first = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password } });
+    const second = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password } });
     expect(cookieOf(first)).not.toBe(cookieOf(second));
     const verified = await t.request({ method: 'POST', url: '/auth/totp/verify', payload: { code: t.nextCode(sales) }, cookie: cookieOf(second) });
     expect(cookieOf(verified)).not.toBe(cookieOf(second));
@@ -49,21 +50,21 @@ describe('Login', () => {
   });
 
   it('Login — the same message for a wrong email and a wrong password', async () => {
-    const unknown = await t.request({ method: 'POST', url: '/auth/login', payload: { email: 'nobody@example.test', password: 'whatever-123' } });
-    const wrong = await t.request({ method: 'POST', url: '/auth/login', payload: { email: owner.email, password: 'whatever-123' } });
+    const unknown = await t.request({ method: 'POST', url: '/auth/login', payload: { login: 'nobody@example.test', password: 'whatever-123' } });
+    const wrong = await t.request({ method: 'POST', url: '/auth/login', payload: { login: owner.login, password: 'whatever-123' } });
     expect(unknown.statusCode).toBe(401);
     expect(wrong.statusCode).toBe(401);
     expect(unknown.json()).toEqual(wrong.json());
-    expect(unknown.json().error).toBe('Wrong email or password.');
+    expect(unknown.json().error).toBe('Wrong login name or password.');
   });
 
   it('Login — a reused 2-step code is refused', async () => {
-    const a = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password } });
+    const a = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password } });
     const code = t.nextCode(sales);
     const ok = await t.request({ method: 'POST', url: '/auth/totp/verify', payload: { code }, cookie: cookieOf(a) });
     expect(ok.statusCode).toBe(200);
 
-    const b = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password } });
+    const b = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password } });
     const again = await t.request({ method: 'POST', url: '/auth/totp/verify', payload: { code }, cookie: cookieOf(b) });
     expect(again.statusCode).toBe(401);
     expect(again.json().error).toMatch(/already been used/);
@@ -72,10 +73,10 @@ describe('Login', () => {
   it(`Login — ${MAX_FAILED_ATTEMPTS} wrong passwords lock the account for ${LOCKOUT_MINUTES} minutes and alert the Owner`, async () => {
     const victim = await t.createUser({ fullName: 'Demo Purchase', email: 'purchase@example.test', roles: ['purchase'] });
     for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) {
-      const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: victim.email, password: 'wrong-' + i } });
+      const res = await t.request({ method: 'POST', url: '/auth/login', payload: { login: victim.login, password: 'wrong-' + i } });
       expect(res.statusCode).toBe(401);
     }
-    const locked = await t.request({ method: 'POST', url: '/auth/login', payload: { email: victim.email, password: victim.password } });
+    const locked = await t.request({ method: 'POST', url: '/auth/login', payload: { login: victim.login, password: victim.password } });
     expect(locked.statusCode).toBe(401);
     expect(locked.json().error).toMatch(/Too many wrong attempts. Try again in 15 minutes/);
 
@@ -84,13 +85,13 @@ describe('Login', () => {
     expect((await ownerAlerts(t)).some((a) => a.kind === 'account_locked' && a.message.includes('Demo Purchase'))).toBe(true);
 
     t.clock.advanceMinutes(LOCKOUT_MINUTES + 1);
-    const after = await t.request({ method: 'POST', url: '/auth/login', payload: { email: victim.email, password: victim.password } });
+    const after = await t.request({ method: 'POST', url: '/auth/login', payload: { login: victim.login, password: victim.password } });
     expect(after.statusCode).toBe(200);
   });
 
   it('Login — wrong 2-step codes count towards the same lock', async () => {
     const victim = await t.createUser({ fullName: 'Demo Stores', email: 'stores@example.test', roles: ['stores_dispatch'] });
-    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: victim.email, password: victim.password } });
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { login: victim.login, password: victim.password } });
     for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) {
       const bad = await t.request({ method: 'POST', url: '/auth/totp/verify', payload: { code: '000000' }, cookie: cookieOf(res) });
       expect(bad.statusCode).toBe(401);
@@ -103,7 +104,7 @@ describe('Login', () => {
     const ip = '192.0.2.99';
     let last = 0;
     for (let i = 0; i < 25; i++) {
-      const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: 'x@example.test', password: 'nothing-here' }, ip });
+      const res = await t.request({ method: 'POST', url: '/auth/login', payload: { login: 'x@example.test', password: 'nothing-here' }, ip });
       last = res.statusCode;
       if (last === 429) break;
     }
@@ -179,7 +180,7 @@ describe('Sessions', () => {
 describe('Recovery codes and own password', () => {
   it('Recovery codes — 2-step set-up gives ten codes once; one code logs in once', async () => {
     const fresh = await t.createUser({ fullName: 'Demo Accounts', email: 'accounts@example.test', roles: ['accounts'], totp: false });
-    const login = await t.request({ method: 'POST', url: '/auth/login', payload: { email: fresh.email, password: fresh.password } });
+    const login = await t.request({ method: 'POST', url: '/auth/login', payload: { login: fresh.login, password: fresh.password } });
     expect(login.json()).toEqual({ next: 'totp_setup' });
 
     const setup = await t.request({ method: 'POST', url: '/auth/totp/setup', cookie: cookieOf(login) });
@@ -196,13 +197,13 @@ describe('Recovery codes and own password', () => {
     const stored = await t.pool.query('SELECT code_hash FROM erp.recovery_code WHERE user_id = $1', [fresh.id]);
     expect(stored.rows.map((r) => r.code_hash)).not.toContain(codes[0]); // stored hashed
 
-    const again = await t.request({ method: 'POST', url: '/auth/login', payload: { email: fresh.email, password: fresh.password } });
+    const again = await t.request({ method: 'POST', url: '/auth/login', payload: { login: fresh.login, password: fresh.password } });
     const used = await t.request({ method: 'POST', url: '/auth/recovery', payload: { code: codes[0]! }, cookie: cookieOf(again) });
     expect(used.statusCode).toBe(200);
     expect(used.json().remaining).toBe(9);
     expect((await t.request({ method: 'GET', url: '/auth/me', cookie: cookieOf(used) })).json().totpVerified).toBe(true);
 
-    const third = await t.request({ method: 'POST', url: '/auth/login', payload: { email: fresh.email, password: fresh.password } });
+    const third = await t.request({ method: 'POST', url: '/auth/login', payload: { login: fresh.login, password: fresh.password } });
     const reused = await t.request({ method: 'POST', url: '/auth/recovery', payload: { code: codes[0]! }, cookie: cookieOf(third) });
     expect(reused.statusCode).toBe(401);
     expect(reused.json().error).toMatch(/wrong or has already been used/);
@@ -226,7 +227,49 @@ describe('Recovery codes and own password', () => {
     expect((await t.request({ method: 'GET', url: '/auth/me', cookie: other })).statusCode).toBe(401); // other session ended
     expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(200); // this one continues
     sales.password = newPassword;
-    expect((await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: newPassword } })).statusCode).toBe(200);
+    expect((await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: newPassword } })).statusCode).toBe(200);
     expect((await securityEvents(t, sales.id)).map((e) => e.event)).toContain('password_changed');
+  });
+});
+
+describe('Login name', () => {
+  it('Login name — a user with only a simple user name logs in with it, in any case', async () => {
+    const ravi = await t.createUser({ fullName: 'Demo Ravi', email: null, username: 'ravi', roles: ['sales'] });
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { login: 'RAVI', password: ravi.password } });
+    expect(res.statusCode).toBe(200);
+    const cookie = await t.login(ravi);
+    const me = await t.request({ method: 'GET', url: '/auth/me', cookie });
+    expect(me.json().user).toMatchObject({ username: 'ravi', email: null });
+  });
+
+  it('Login name — a user with an email can log in with the email or the user name', async () => {
+    const both = await t.createUser({ fullName: 'Demo Both', email: 'both@example.test', username: 'cutting1', roles: ['cutting_operator'] });
+    expect((await t.request({ method: 'POST', url: '/auth/login', payload: { login: 'both@example.test', password: both.password } })).statusCode).toBe(200);
+    expect((await t.request({ method: 'POST', url: '/auth/login', payload: { login: 'cutting1', password: both.password } })).statusCode).toBe(200);
+  });
+
+  it('Login name — the same message for an unknown user name and a wrong password', async () => {
+    const ravi = await t.createUser({ fullName: 'Demo Ravi Two', email: null, username: 'ravi2', roles: ['sales'] });
+    const unknown = await t.request({ method: 'POST', url: '/auth/login', payload: { login: 'nobody', password: 'whatever-123' } });
+    const wrong = await t.request({ method: 'POST', url: '/auth/login', payload: { login: ravi.username!, password: 'whatever-123' } });
+    expect(unknown.statusCode).toBe(401);
+    expect(unknown.json()).toEqual(wrong.json());
+  });
+
+  it(`Login name — ${MAX_FAILED_ATTEMPTS} wrong passwords against a user name lock the account too`, async () => {
+    const ravi = await t.createUser({ fullName: 'Demo Ravi Three', email: null, username: 'ravi3', roles: ['sales'] });
+    for (let i = 0; i < MAX_FAILED_ATTEMPTS; i++) {
+      await t.request({ method: 'POST', url: '/auth/login', payload: { login: 'Ravi3', password: 'wrong-' + i } });
+    }
+    const locked = await t.request({ method: 'POST', url: '/auth/login', payload: { login: ravi.username!, password: ravi.password } });
+    expect(locked.json().error).toMatch(/Too many wrong attempts/);
+  });
+
+  it("Login name — a password containing the user's own user name is refused", async () => {
+    const ravi = await t.createUser({ fullName: 'Demo Ravi Four', email: null, username: 'ravi4', roles: ['sales'] });
+    const cookie = await t.login(ravi);
+    const res = await t.request({ method: 'POST', url: '/auth/password/change', cookie, payload: { currentPassword: ravi.password, code: t.nextCode(ravi), newPassword: 'Ravi4-is-here-2026' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatch(/own name/);
   });
 });

@@ -74,7 +74,7 @@ describe('Users (Owner only)', () => {
 
     const token = setupUrl.split('/setup/')[1];
     const who = await t.request({ method: 'GET', url: `/auth/setup/${token}` });
-    expect(who.json()).toEqual({ fullName: 'Demo Cutting', email: 'cutting@example.test' });
+    expect(who.json()).toEqual({ fullName: 'Demo Cutting', loginName: 'cutting@example.test' });
 
     const weak = await t.request({ method: 'POST', url: `/auth/setup/${token}`, payload: { password: 'cutting123' } });
     expect(weak.statusCode).toBe(400);
@@ -89,6 +89,38 @@ describe('Users (Owner only)', () => {
     expect(again.statusCode).toBe(410);
     expect(again.json().error).toMatch(/expired or was already used/);
     expect((await securityEvents(t)).map((e) => e.event)).toEqual(expect.arrayContaining(['user_added', 'setup_link_issued', 'setup_link_used', 'password_set']));
+  });
+
+  it('Users — a user can be added with a user name only; the Owner needs an email', async () => {
+    const res = await ownerPost('/users', { fullName: 'Demo Ravi', username: 'Ravi', roles: ['sales'] });
+    expect(res.statusCode).toBe(201);
+    const token = res.json().setupUrl.split('/setup/')[1];
+    expect((await t.request({ method: 'GET', url: `/auth/setup/${token}` })).json()).toEqual({ fullName: 'Demo Ravi', loginName: 'ravi' });
+
+    const neither = await ownerPost('/users', { fullName: 'Demo Nobody', roles: ['sales'] });
+    expect(neither.statusCode).toBe(400);
+    expect(neither.json().error).toMatch(/email or a user name/);
+    const bad = await ownerPost('/users', { fullName: 'Demo Bad', username: 'ravi kumar!', roles: ['sales'] });
+    expect(bad.statusCode).toBe(400);
+    const taken = await ownerPost('/users', { fullName: 'Demo Copy', username: 'RAVI', roles: ['sales'] });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error).toMatch(/already taken/);
+    const ownerNoEmail = await ownerPost('/users', { fullName: 'Demo Owner Two', username: 'owner2', roles: ['owner'] });
+    expect(ownerNoEmail.statusCode).toBe(400);
+    expect(ownerNoEmail.json().error).toMatch(/Owner must have an email/);
+    const promote = await ownerPut(`/users/${res.json().id}/roles`, { roles: ['owner'] });
+    expect(promote.statusCode).toBe(400);
+  });
+
+  it('Users — the list shows when each person last completed a login', async () => {
+    const fresh = await t.createUser({ fullName: 'Demo Fresh', email: 'fresh@example.test', roles: ['view_only'] });
+    const before = await t.request({ method: 'GET', url: '/users', cookie: ownerCookie });
+    const never = before.json().users.find((u: { id: number }) => u.id === fresh.id);
+    expect(never.lastLoginAt).toBeNull();
+    await t.login(fresh);
+    const after = await t.request({ method: 'GET', url: '/users', cookie: ownerCookie });
+    const now = after.json().users.find((u: { id: number }) => u.id === fresh.id);
+    expect(new Date(now.lastLoginAt).getTime()).toBe(t.clock.now().getTime());
   });
 
   it('Users — an expired set-up link is refused', async () => {
@@ -130,9 +162,9 @@ describe('Users (Owner only)', () => {
     expect(res.statusCode).toBe(200);
 
     expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(401);
-    const login = await t.request({ method: 'POST', url: '/auth/login', payload: { email: victim.email, password: victim.password } });
+    const login = await t.request({ method: 'POST', url: '/auth/login', payload: { login: victim.login, password: victim.password } });
     expect(login.statusCode).toBe(401);
-    expect(login.json().error).toBe('Wrong email or password.');
+    expect(login.json().error).toBe('Wrong login name or password.');
     expect((await securityEvents(t, victim.id)).some((e) => e.event === 'user_disabled' && e.detail.reason === 'Left the company')).toBe(true);
   });
 
@@ -168,7 +200,7 @@ describe('Users (Owner only)', () => {
     const ok = await ownerPost(`/users/${victim.id}/totp-reset`, { ownerCode: t.nextCode(owner) });
     expect(ok.statusCode).toBe(200);
     expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(401);
-    const login = await t.request({ method: 'POST', url: '/auth/login', payload: { email: victim.email, password: victim.password } });
+    const login = await t.request({ method: 'POST', url: '/auth/login', payload: { login: victim.login, password: victim.password } });
     expect(login.json()).toEqual({ next: 'totp_setup' });
     expect((await securityEvents(t, victim.id)).some((e) => e.event === 'totp_reset')).toBe(true);
   });
@@ -208,14 +240,14 @@ describe('Office-only login', () => {
   });
 
   it('Office-only login — a Sales user from an outside address is refused, with the message for the screen', async () => {
-    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password }, ip: OUTSIDE_IP });
     expect(res.statusCode).toBe(403);
     expect(res.json()).toEqual({ error: 'You can log in only from the office. Contact the Owner.', code: 'outside_office' });
     expect((await securityEvents(t, sales.id)).some((e) => e.event === 'login_refused_outside' && e.ip === OUTSIDE_IP)).toBe(true);
   });
 
   it('Office-only login — the Owner from the same outside address is allowed (always with 2-step)', async () => {
-    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: owner.email, password: owner.password }, ip: OUTSIDE_IP });
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { login: owner.login, password: owner.password }, ip: OUTSIDE_IP });
     expect(res.statusCode).toBe(200);
     expect(res.json().next).toBe('totp');
     const cookie = await t.login(owner, OUTSIDE_IP);
@@ -234,7 +266,7 @@ describe('Office-only login', () => {
   it(`Office-only login — ${OUTSIDE_ATTEMPTS_PER_DAY_ALERT} refused attempts in a day raise an owner alert; the attempts are in the security log`, async () => {
     const before = (await ownerAlerts(t)).filter((a) => a.kind === 'outside_office_logins').length;
     for (let i = 0; i < OUTSIDE_ATTEMPTS_PER_DAY_ALERT; i++) {
-      await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+      await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password }, ip: OUTSIDE_IP });
     }
     const alerts = (await ownerAlerts(t)).filter((a) => a.kind === 'outside_office_logins');
     expect(alerts.length).toBe(before + 1);
@@ -252,11 +284,11 @@ describe('Office-only login', () => {
     expect(ok.statusCode).toBe(200);
     expect((await securityEvents(t, sales.id)).some((e) => e.event === 'login_anywhere_changed' && e.detail.reason === 'Travelling to customers in Pune')).toBe(true);
 
-    const allowed = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    const allowed = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password }, ip: OUTSIDE_IP });
     expect(allowed.statusCode).toBe(200);
 
     t.clock.advance(3 * 86_400_000); // past the end date
-    const expired = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    const expired = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password }, ip: OUTSIDE_IP });
     expect(expired.statusCode).toBe(403);
 
     ownerCookie = await t.login(owner); // three days have passed: the Owner's own session reached its limit
@@ -269,7 +301,7 @@ describe('Office-only login', () => {
   it('Office-only login — the Owner can switch it off again', async () => {
     const off = await ownerPut('/settings/office-login', { enabled: false, ranges: [OFFICE_RANGE] });
     expect(off.statusCode).toBe(200);
-    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { email: sales.email, password: sales.password }, ip: OUTSIDE_IP });
+    const res = await t.request({ method: 'POST', url: '/auth/login', payload: { login: sales.login, password: sales.password }, ip: OUTSIDE_IP });
     expect(res.statusCode).toBe(200);
   });
 });

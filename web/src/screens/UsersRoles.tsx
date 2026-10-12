@@ -9,7 +9,8 @@ import { Card, Field, Notice, Problem } from '../ui';
 interface UserRow {
   id: number;
   fullName: string;
-  email: string;
+  email: string | null;
+  username: string | null;
   roles: string[];
   isOwner: boolean;
   isActive: boolean;
@@ -20,6 +21,7 @@ interface UserRow {
   loginAnywhere: boolean;
   loginAnywhereReason: string | null;
   loginAnywhereUntil: string | null;
+  lastLoginAt: string | null;
 }
 
 interface Role {
@@ -35,6 +37,12 @@ interface OfficeLogin {
 
 function message(err: unknown): string {
   return err instanceof ApiError ? err.message : 'Something went wrong.';
+}
+
+/** Date and time in the office's time zone, e.g. "12 Oct 2026, 09:41". */
+function officeTime(iso: string | null): string {
+  if (!iso) return 'Never';
+  return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 }
 
 export function UsersRolesScreen({ myId }: { myId: number }) {
@@ -75,9 +83,10 @@ export function UsersRolesScreen({ myId }: { myId: number }) {
           <thead>
             <tr>
               <th>Name</th>
-              <th>Email</th>
+              <th>Login</th>
               <th>Roles</th>
               <th>Status</th>
+              <th>Last login</th>
               <th></th>
             </tr>
           </thead>
@@ -88,7 +97,10 @@ export function UsersRolesScreen({ myId }: { myId: number }) {
                   {u.fullName}
                   {u.id === myId ? <span className="muted small"> (you)</span> : null}
                 </td>
-                <td>{u.email}</td>
+                <td>
+                  {u.email ? <div>{u.email}</div> : null}
+                  {u.username ? <div className="muted small">user name: {u.username}</div> : null}
+                </td>
                 <td>
                   {u.roles.map((r) => (
                     <span className="tag" key={r}>
@@ -104,6 +116,7 @@ export function UsersRolesScreen({ myId }: { myId: number }) {
                   {u.lockedUntil && new Date(u.lockedUntil) > new Date() ? <span className="tag off">Locked</span> : null}
                   {u.loginAnywhere ? <span className="tag warn">May log in from anywhere{u.loginAnywhereUntil ? ` until ${u.loginAnywhereUntil}` : ''}</span> : null}
                 </td>
+                <td className="small">{officeTime(u.lastLoginAt)}</td>
                 <td>
                   <button className="secondary" type="button" onClick={() => setSelected(u.id === selected ? null : u.id)}>
                     {u.id === selected ? 'Close' : 'Manage'}
@@ -126,6 +139,7 @@ export function UsersRolesScreen({ myId }: { myId: number }) {
 function AddUser({ roles, onAdded }: { roles: Role[]; onAdded: () => Promise<void> }) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [link, setLink] = useState<{ setupUrl: string; expiresAt: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -134,10 +148,11 @@ function AddUser({ roles, onAdded }: { roles: Role[]; onAdded: () => Promise<voi
     e.preventDefault();
     setProblem(null);
     try {
-      const result = await api<{ setupUrl: string; expiresAt: string }>('POST', '/users', { fullName, email, roles: picked });
+      const result = await api<{ setupUrl: string; expiresAt: string }>('POST', '/users', { fullName, email: email || undefined, username: username || undefined, roles: picked });
       setLink(result);
       setFullName('');
       setEmail('');
+      setUsername('');
       setPicked([]);
       await onAdded();
     } catch (err) {
@@ -152,10 +167,14 @@ function AddUser({ roles, onAdded }: { roles: Role[]; onAdded: () => Promise<voi
           <Field label="Full name">
             <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
           </Field>
-          <Field label="Email (their login)">
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <Field label="User name" hint='Letters, digits and dots, e.g. "ravi" or "cutting1"'>
+            <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} />
+          </Field>
+          <Field label="Email" hint="Optional, except for an Owner">
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
           </Field>
         </div>
+        <p className="small muted">The person logs in with either. Give at least one.</p>
         <p className="field-label">Roles</p>
         <RoleChecks roles={roles} picked={picked} onChange={setPicked} />
         <Problem message={problem} />
@@ -341,10 +360,15 @@ function OfficeLoginCard({ office, onChanged }: { office: OfficeLogin; onChanged
         When this is on, everyone except Owners can log in only from these internet addresses. Owners can log in from anywhere, always with 2-step
         verification. Ask your internet provider for the office's fixed address if you do not know it. While it is on, the list can never be empty.
       </p>
-      <label className="row" style={{ marginBottom: '1rem' }}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-        <span>{enabled ? 'On: staff can log in only from the office' : 'Off: anyone with a login can log in from anywhere'}</span>
-      </label>
+      <div className="row" style={{ marginBottom: '0.25rem' }}>
+        <button type="button" role="switch" aria-checked={enabled} className={enabled ? 'switch on' : 'switch'} onClick={() => setEnabled(!enabled)}>
+          <span className="switch-knob" />
+        </button>
+        <span className="switch-label">Office-only login: {enabled ? 'On' : 'Off'}</span>
+      </div>
+      <p className="small muted" style={{ marginBottom: '1rem' }}>
+        {enabled ? 'Staff can log in only from the addresses below. Owners and people with an exception can log in from anywhere.' : 'Anyone with a login can log in from anywhere. Add the office address, then switch on.'}
+      </p>
       <ul className="addresses" style={{ listStyle: 'none', padding: 0, maxWidth: 420 }}>
         {ranges.map((r) => (
           <li key={r}>

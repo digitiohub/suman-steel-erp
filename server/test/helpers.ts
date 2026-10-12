@@ -43,7 +43,10 @@ export class FakeClock implements Clock {
 export interface DemoUser {
   id: number;
   fullName: string;
-  email: string;
+  email: string | null;
+  username: string | null;
+  /** What the person types to log in: email, else user name. */
+  login: string;
   password: string;
   totpSecret: string;
 }
@@ -57,7 +60,7 @@ export interface TestApp {
   /** Inject a request; non-GET requests carry the web app's Origin unless told otherwise. */
   request(options: InjectOptions & { cookie?: string; ip?: string; origin?: string | null }): Promise<LightMyRequestResponse>;
   /** A user with password and 2-step already set up, directly in the database. */
-  createUser(input: { fullName: string; email: string; roles: string[]; totp?: boolean }): Promise<DemoUser>;
+  createUser(input: { fullName: string; email: string | null; username?: string; roles: string[]; totp?: boolean }): Promise<DemoUser>;
   /** The code the user's authenticator app shows now. Moves the clock to a fresh window first. */
   nextCode(user: DemoUser): string;
   /** Logs a user fully in (password + 2-step) and returns the session cookie. */
@@ -98,7 +101,7 @@ export async function makeTestApp(): Promise<TestApp> {
   const clock = new FakeClock();
   const encryptionKey = randomBytes(32);
   const app = await buildApp(pool, {
-    auth: { encryptionKey, origins: [ORIGIN], appUrl: ORIGIN, trustProxy: 0, issuer: 'SUMAN ERP' },
+    auth: { encryptionKey, origins: [ORIGIN], appUrl: ORIGIN, trustProxy: 0, issuer: 'SUMAN STEELS ERP' },
     clock,
     logger: Boolean(process.env.TEST_LOG),
   });
@@ -116,25 +119,25 @@ export async function makeTestApp(): Promise<TestApp> {
       if (method !== 'GET' && origin !== null) all.origin = origin ?? ORIGIN;
       return app.inject({ ...options, headers: all, remoteAddress: ip ?? someOfficeIp() });
     },
-    async createUser({ fullName, email, roles, totp = true }) {
+    async createUser({ fullName, email, username, roles, totp = true }) {
       const password = generatePassword();
       const totpSecret = generateTotpSecret();
       const now = clock.now();
       const { rows } = await pool.query<{ id: number }>(
-        `INSERT INTO erp.app_user (full_name, email, password_hash, password_set_at, totp_secret_enc, totp_confirmed_at, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $4) RETURNING id`,
-        [fullName, email, await hashPassword(password), now, totp ? encrypt(totpSecret, encryptionKey) : null, totp ? now : null],
+        `INSERT INTO erp.app_user (full_name, email, username, password_hash, password_set_at, totp_secret_enc, totp_confirmed_at, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $5) RETURNING id`,
+        [fullName, email, username ?? null, await hashPassword(password), now, totp ? encrypt(totpSecret, encryptionKey) : null, totp ? now : null],
       );
       const id = rows[0]!.id;
       await setRoles(pool, id, roles, null, now);
-      return { id, fullName, email, password, totpSecret };
+      return { id, fullName, email, username: username ?? null, login: email ?? username ?? '', password, totpSecret };
     },
     nextCode(user) {
       clock.advance(TOTP_STEP_SECONDS * 1000);
       return totpCode(user.totpSecret, timeStepOf(clock.now().getTime()));
     },
     async login(user, ip?: string) {
-      const first = await t.request({ method: 'POST', url: '/auth/login', payload: { email: user.email, password: user.password }, ip });
+      const first = await t.request({ method: 'POST', url: '/auth/login', payload: { login: user.login, password: user.password }, ip });
       if (first.statusCode !== 200) throw new Error(`login failed: ${first.statusCode} ${first.body}`);
       const second = await t.request({ method: 'POST', url: '/auth/totp/verify', payload: { code: t.nextCode(user) }, cookie: cookieOf(first), ip });
       if (second.statusCode !== 200) throw new Error(`2-step failed: ${second.statusCode} ${second.body}`);

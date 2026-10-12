@@ -29,7 +29,7 @@ export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT', path: str
 }
 
 export interface Me {
-  user: { id: number; fullName: string; email: string; roles: string[]; isOwner: boolean; permissions: string[] };
+  user: { id: number; fullName: string; email: string | null; username: string | null; roles: string[]; isOwner: boolean; permissions: string[] };
   totpSetUp: boolean;
   totpVerified: boolean;
 }

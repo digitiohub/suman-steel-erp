@@ -40,8 +40,8 @@ export function Centred({ children }: { children: ReactNode }) {
   return (
     <div className="centred">
       <div className="brand">
-        <span className="brand-mark">S</span>
-        <span>SUMAN ERP</span>
+        <span className="brand-mark">SS</span>
+        <span>SUMAN STEELS ERP</span>
       </div>
       {children}
     </div>

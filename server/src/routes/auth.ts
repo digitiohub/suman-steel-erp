@@ -24,14 +24,14 @@ const LOGIN_RATE = { max: 20, timeWindow: '1 minute' };
 const text = { type: 'string', minLength: 1, maxLength: 200 };
 
 export function registerAuthRoutes(app: FastifyInstance): void {
-  app.post<{ Body: { email: string; password: string } }>(
+  app.post<{ Body: { login: string; password: string } }>(
     '/auth/login',
     {
       config: { permission: 'public', rateLimit: LOGIN_RATE },
-      schema: { body: { type: 'object', required: ['email', 'password'], properties: { email: text, password: text } } },
+      schema: { body: { type: 'object', required: ['login', 'password'], properties: { login: text, password: text } } },
     },
     async (request, reply) => {
-      const result = await loginWithPassword(app, request.body.email, request.body.password, requestInfo(request));
+      const result = await loginWithPassword(app, request.body.login, request.body.password, requestInfo(request));
       reply.setCookie(SESSION_COOKIE, result.cookieValue, sessionCookieOptions(app));
       return { next: result.next };
     },
@@ -40,7 +40,7 @@ export function registerAuthRoutes(app: FastifyInstance): void {
   app.get('/auth/me', { config: { permission: 'session' } }, async (request) => {
     const user = request.user!;
     return {
-      user: { id: user.id, fullName: user.fullName, email: user.email, roles: user.roles, isOwner: user.isOwner, permissions: [...user.permissions] },
+      user: { id: user.id, fullName: user.fullName, email: user.email, username: user.username, roles: user.roles, isOwner: user.isOwner, permissions: [...user.permissions] },
       totpSetUp: user.totpSetUp,
       totpVerified: request.session!.totpVerified,
     };

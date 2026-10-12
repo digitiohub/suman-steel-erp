@@ -8,7 +8,7 @@
 
 ## In plain words
 
-Every person has one login: their email and a password only they know, plus a 6-digit code from an authenticator app on their phone at every login. Nobody, not even the developer, can read a password: only a scrambled form (argon2id) is stored. The phone's secret is stored encrypted with a key that lives on the server, outside the code.
+Every person has one login: their email or a simple user name (letters, digits and dots, such as `ravi` or `cutting1`; email is optional for everyone except the Owner) and a password only they know, plus a 6-digit code from an authenticator app on their phone at every login. Nobody, not even the developer, can read a password: only a scrambled form (argon2id) is stored. The phone's secret is stored encrypted with a key that lives on the server, outside the code.
 
 The Owner creates users on the *Users & roles* screen. Each new user gets a one-time link, valid 24 hours, on which they choose their own password and set up their phone. The very first Owner is created the same way from the command line (`npm run setup:owner`). Users are never deleted; they are disabled with a reason, which logs them out everywhere at once.
 
@@ -56,7 +56,7 @@ The application should connect to PostgreSQL as a login role that is a member of
 
 ## Left for later
 
-- A screen for the Owner to change what each role may do (today: by the developer, in `role_permission`).
+- **Phase 1, step 1.3 — the "What each role may do" screen** (decided by the owner, 12 Oct 2026). Owner only. A grid of the roles against the permissions in [`docs/security/role_permissions.md`](../security/role_permissions.md), ticked on and off; the Owner role cannot be changed; every change is written to the security log with who, when, and the before/after; a change takes effect at the next request (permissions are read from the database on every request, so no re-login is needed). Today the developer edits `role_permission` and the table together.
 - A screen to change the idle and absolute session limits (today: settings in `app_setting`, defaults 60 minutes and 12 hours).
 - Showing the Owner's alerts (`owner_alert`) on a screen and by WhatsApp or email.
 - The tamper-proof audit trail for business documents, financial years and document numbering (Phase 1, later steps).

@@ -36,16 +36,16 @@ interface Demo {
   secret: string;
 }
 
-async function seedUser(pool: Pool, fullName: string, email: string, roles: string[], key: Buffer, withTotp: boolean): Promise<Demo> {
+async function seedUser(pool: Pool, fullName: string, email: string | null, roles: string[], key: Buffer, withTotp: boolean, username: string | null = null): Promise<Demo> {
   const password = `Pw-${randomBytes(9).toString('base64url')}`;
   const secret = generateTotpSecret();
   const { rows } = await pool.query<{ id: number }>(
-    `INSERT INTO erp.app_user (full_name, email, password_hash, password_set_at, totp_secret_enc, totp_confirmed_at)
-     VALUES ($1, $2, $3, now(), $4, $5) RETURNING id`,
-    [fullName, email, await hashPassword(password), withTotp ? encrypt(secret, key) : null, withTotp ? new Date() : null],
+    `INSERT INTO erp.app_user (full_name, email, username, password_hash, password_set_at, totp_secret_enc, totp_confirmed_at)
+     VALUES ($1, $2, $3, $4, now(), $5, $6) RETURNING id`,
+    [fullName, email, username, await hashPassword(password), withTotp ? encrypt(secret, key) : null, withTotp ? new Date() : null],
   );
   await setRoles(pool, rows[0]!.id, roles, null, new Date());
-  return { id: rows[0]!.id, email, password, secret };
+  return { id: rows[0]!.id, email: email ?? username ?? '', password, secret };
 }
 
 async function launchBrowser(): Promise<Browser> {
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
 
   const pool = createPool(url.href);
   const key = randomBytes(32);
-  const app = await buildApp(pool, { auth: { encryptionKey: key, origins: [APP_URL], appUrl: APP_URL, trustProxy: 0, issuer: 'SUMAN ERP' } });
+  const app = await buildApp(pool, { auth: { encryptionKey: key, origins: [APP_URL], appUrl: APP_URL, trustProxy: 0, issuer: 'SUMAN STEELS ERP' } });
   await app.listen({ host: '127.0.0.1', port: API_PORT });
 
   const vite = await createViteServer({ configFile: path.join(ROOT, 'web/vite.config.ts'), root: path.join(ROOT, 'web'), server: { port: WEB_PORT, strictPort: true } });
@@ -98,11 +98,10 @@ async function main(): Promise<void> {
   try {
     // ---- demo data
     const owner = await seedUser(pool, 'Demo Owner', 'owner@example.test', ['owner'], key, true);
-    const sales = await seedUser(pool, 'Demo Sales', 'sales@example.test', ['sales'], key, true);
+    const sales = await seedUser(pool, 'Demo Sales', 'sales@example.test', ['sales'], key, true, 'ravi');
     await seedUser(pool, 'Demo Accounts Head', 'accounts.head@example.test', ['accounts_head'], key, true);
-    const storesUser = await seedUser(pool, 'Demo Stores', 'stores@example.test', ['stores_dispatch'], key, true);
-    const storesPassword = (email: string) => (email === storesUser.email ? storesUser.password : '');
-    const newcomer = await seedUser(pool, 'Demo Cutting', 'cutting@example.test', ['cutting_operator'], key, false);
+    const storesUser = await seedUser(pool, 'Demo Stores', null, ['stores_dispatch'], key, true, 'stores1');
+    const newcomer = await seedUser(pool, 'Demo Cutting', null, ['cutting_operator'], key, false, 'cutting1');
     await pool.query(`UPDATE erp.app_user SET password_hash = NULL, password_set_at = NULL WHERE id = $1`, [newcomer.id]);
     const token = randomToken();
     await pool.query(
@@ -114,6 +113,9 @@ async function main(): Promise<void> {
       [sales.id],
     );
 
+    // A past login for one person, so the "Last login" column has something to show.
+    await pool.query(`INSERT INTO erp.security_log (event, user_id, detail, at) VALUES ('login_success', $1, '{"stage": "2-step code"}', now() - interval '26 hours')`, [sales.id]);
+
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
 
@@ -124,9 +126,8 @@ async function main(): Promise<void> {
 
     // 2. Refused outside the office: office-only on with an address the browser does not have.
     await pool.query(`UPDATE erp.app_setting SET value = '{"enabled": true, "ranges": ["203.0.113.0/24"]}' WHERE key = 'office_login'`);
-    await page.getByLabel('Email').fill('stores@example.test');
-    const stores = await pool.query<{ email: string }>(`SELECT email FROM erp.app_user WHERE email = 'stores@example.test'`);
-    await page.getByLabel('Password').fill(storesPassword(stores.rows[0]!.email));
+    await page.getByLabel('Email or user name').fill('stores1');
+    await page.getByLabel('Password').fill(storesUser.password);
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('alert').waitFor();
     await shot(page, '02-login-refused-outside-office');
@@ -154,7 +155,7 @@ async function main(): Promise<void> {
     await page.getByRole('heading', { name: 'Log in' }).waitFor();
 
     // 6. Enter 2-step code, 7. use a recovery code
-    await page.getByLabel('Email').fill(owner.email);
+    await page.getByLabel('Email or user name').fill(owner.email);
     await page.getByLabel('Password').fill(owner.password);
     await page.getByRole('button', { name: 'Continue' }).click();
     await page.getByRole('heading', { name: 'Enter your 2-step code' }).waitFor();

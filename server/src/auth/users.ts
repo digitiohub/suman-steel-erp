@@ -5,7 +5,9 @@ import type { Db } from '../db.js';
 export interface AuthUser {
   id: number;
   fullName: string;
-  email: string;
+  email: string | null;
+  /** Simple login name (letters, digits, dots), or null. */
+  username: string | null;
   isActive: boolean;
   isOwner: boolean;
   roles: string[];
@@ -20,7 +22,8 @@ export interface AuthUser {
 interface UserRow {
   id: number;
   full_name: string;
-  email: string;
+  email: string | null;
+  username: string | null;
   is_active: boolean;
   is_owner: boolean;
   roles: string[];
@@ -31,7 +34,7 @@ interface UserRow {
 }
 
 const USER_SELECT = `
-  SELECT u.id, u.full_name, u.email, u.is_active,
+  SELECT u.id, u.full_name, u.email, u.username, u.is_active,
          u.password_hash IS NOT NULL AS has_password,
          u.totp_confirmed_at IS NOT NULL AS totp_set_up,
          u.login_anywhere, to_char(u.login_anywhere_until, 'YYYY-MM-DD') AS login_anywhere_until,
@@ -51,6 +54,7 @@ async function toAuthUser(db: Db, row: UserRow): Promise<AuthUser> {
     id: row.id,
     fullName: row.full_name,
     email: row.email,
+    username: row.username,
     isActive: row.is_active,
     isOwner: row.is_owner,
     roles: row.roles,
@@ -67,21 +71,35 @@ export async function loadUser(db: Db, id: number): Promise<AuthUser | null> {
   return rows[0] ? toAuthUser(db, rows[0]) : null;
 }
 
-export async function findUserByEmail(db: Db, email: string): Promise<AuthUser | null> {
-  const { rows } = await db.query<UserRow>(`${USER_SELECT} WHERE u.email = $1 GROUP BY u.id`, [email.trim()]);
+/** By email or by user name, case-insensitively. */
+export async function findUserByLogin(db: Db, login: string): Promise<AuthUser | null> {
+  const { rows } = await db.query<UserRow>(`${USER_SELECT} WHERE u.email = $1 OR u.username = $1 GROUP BY u.id`, [login.trim()]);
   return rows[0] ? toAuthUser(db, rows[0]) : null;
 }
+
+/** The name a person logs in with: their email, else their user name. */
+export function loginNameOf(user: Pick<AuthUser, 'email' | 'username'>): string {
+  return user.email ?? user.username ?? '';
+}
+
+export const USERNAME_PATTERN = /^[a-z0-9.]{2,40}$/i;
 
 export interface UserSummary extends AuthUser {
   disabledReason: string | null;
   lockedUntil: string | null;
   loginAnywhereReason: string | null;
+  /** When the person last completed a login (password and 2-step), from the security log. */
+  lastLoginAt: Date | null;
 }
 
 export async function listUsers(db: Db): Promise<UserSummary[]> {
-  const { rows } = await db.query<UserRow & { disabled_reason: string | null; locked_until: string | null; login_anywhere_reason: string | null }>(
-    `${USER_SELECT.replace('SELECT u.id,', 'SELECT u.disabled_reason, u.locked_until, u.login_anywhere_reason, u.id,')}
-     GROUP BY u.id ORDER BY u.is_active DESC, u.full_name`,
+  const { rows } = await db.query<UserRow & { disabled_reason: string | null; locked_until: string | null; login_anywhere_reason: string | null; last_login_at: Date | null }>(
+    `${USER_SELECT.replace('SELECT u.id,', 'SELECT u.disabled_reason, u.locked_until, u.login_anywhere_reason, ll.last_login_at, u.id,')}
+     LEFT JOIN LATERAL (
+       SELECT max(l.at) AS last_login_at FROM erp.security_log l
+       WHERE l.user_id = u.id AND l.event = 'login_success' AND l.detail ->> 'stage' <> 'password'
+     ) ll ON true
+     GROUP BY u.id, ll.last_login_at ORDER BY u.is_active DESC, u.full_name`,
   );
   const users: UserSummary[] = [];
   for (const row of rows) {
@@ -90,6 +108,7 @@ export async function listUsers(db: Db): Promise<UserSummary[]> {
       disabledReason: row.disabled_reason,
       lockedUntil: row.locked_until,
       loginAnywhereReason: row.login_anywhere_reason,
+      lastLoginAt: row.last_login_at,
     });
   }
   return users;
@@ -105,10 +124,10 @@ export async function listRoles(db: Db): Promise<{ key: string; name: string; is
   return rows.map((r) => ({ key: r.key, name: r.name, isOwner: r.is_owner }));
 }
 
-export async function createUser(db: Db, input: { fullName: string; email: string; createdBy: number | null; at: Date }): Promise<number> {
+export async function createUser(db: Db, input: { fullName: string; email: string | null; username?: string | null; createdBy: number | null; at: Date }): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO erp.app_user (full_name, email, created_by, created_at) VALUES ($1, $2, $3, $4) RETURNING id`,
-    [input.fullName.trim(), input.email.trim(), input.createdBy, input.at],
+    `INSERT INTO erp.app_user (full_name, email, username, created_by, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [input.fullName.trim(), input.email?.trim() || null, input.username?.trim().toLowerCase() || null, input.createdBy, input.at],
   );
   return rows[0]!.id;
 }

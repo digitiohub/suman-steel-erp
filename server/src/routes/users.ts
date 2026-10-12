@@ -8,7 +8,7 @@ import { rangeProblem } from '../auth/office.js';
 import { endAllSessions } from '../auth/sessions.js';
 import { getOfficeLogin, setOfficeLogin } from '../auth/settings.js';
 import { verifyTotp } from '../auth/totp.js';
-import { createUser, findUserByEmail, listRoles, listUsers, loadUser, setRoles } from '../auth/users.js';
+import { createUser, findUserByLogin, listRoles, listUsers, loadUser, setRoles, USERNAME_PATTERN } from '../auth/users.js';
 import { isDbRefusal, withTransaction } from '../db.js';
 
 const text = { type: 'string', minLength: 1, maxLength: 200 };
@@ -23,6 +23,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
         id: u.id,
         fullName: u.fullName,
         email: u.email,
+        username: u.username,
         roles: u.roles,
         isOwner: u.isOwner,
         isActive: u.isActive,
@@ -33,24 +34,37 @@ export function registerUserRoutes(app: FastifyInstance): void {
         loginAnywhere: u.loginAnywhere,
         loginAnywhereReason: u.loginAnywhereReason,
         loginAnywhereUntil: u.loginAnywhereUntil,
+        lastLoginAt: u.lastLoginAt,
       })),
     };
   });
 
   app.get('/roles', { config: { permission: 'user.view' } }, async () => ({ roles: await listRoles(app.db) }));
 
-  app.post<{ Body: { fullName: string; email: string; roles: string[] } }>(
+  app.post<{ Body: { fullName: string; email?: string; username?: string; roles: string[] } }>(
     '/users',
     {
       config: { permission: 'user.manage' },
-      schema: { body: { type: 'object', required: ['fullName', 'email', 'roles'], properties: { fullName: text, email: text, roles: roleList } } },
+      schema: {
+        body: {
+          type: 'object',
+          required: ['fullName', 'roles'],
+          properties: { fullName: text, email: { type: 'string', maxLength: 200 }, username: { type: 'string', maxLength: 40 }, roles: roleList },
+        },
+      },
     },
     async (request, reply) => {
       const actor = request.user!;
       const now = app.clock.now();
-      if (await findUserByEmail(app.db, request.body.email)) throw new FlowError(409, 'A user with this email already exists.');
+      const email = request.body.email?.trim() || null;
+      const username = request.body.username?.trim().toLowerCase() || null;
+      if (!email && !username) throw new FlowError(400, 'Give an email or a user name: the person needs one to log in with.');
+      if (username && !USERNAME_PATTERN.test(username)) throw new FlowError(400, 'A user name is 2 to 40 letters, digits or dots, for example "ravi" or "cutting1".');
+      if (request.body.roles.includes('owner') && !email) throw new FlowError(400, 'An Owner must have an email.');
+      if (email && (await findUserByLogin(app.db, email))) throw new FlowError(409, 'A user with this email already exists.');
+      if (username && (await findUserByLogin(app.db, username))) throw new FlowError(409, 'This user name is already taken.');
       const id = await withTransaction(app.db, async (db) => {
-        const userId = await createUser(db, { fullName: request.body.fullName, email: request.body.email, createdBy: actor.id, at: now });
+        const userId = await createUser(db, { fullName: request.body.fullName, email, username, createdBy: actor.id, at: now });
         await setRoles(db, userId, request.body.roles, actor.id, now);
         await logSecurity(db, { event: 'user_added', at: now, userId, actorId: actor.id, ...requestInfo(request), detail: { roles: request.body.roles } });
         return userId;
@@ -80,6 +94,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
       const actor = request.user!;
       const target = await loadUser(app.db, request.params.id);
       if (!target) throw new FlowError(404, 'No such user.');
+      if (request.body.roles.includes('owner') && !target.email) throw new FlowError(400, 'An Owner must have an email. Add one before giving the Owner role.');
       const now = app.clock.now();
       await withTransaction(app.db, async (db) => {
         await setRoles(db, target.id, request.body.roles, actor.id, now);
@@ -218,7 +233,7 @@ function rethrowRefusal(err: unknown): never {
     const message = err.message.includes('last active Owner')
       ? 'The last active Owner cannot be disabled or lose the Owner role.'
       : err.code === '23505'
-        ? 'This already exists.'
+        ? 'This email or user name is already in use.'
         : 'The database refused this change: ' + err.message;
     throw new FlowError(409, message);
   }

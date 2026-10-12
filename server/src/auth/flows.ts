@@ -10,7 +10,7 @@ import { isAllowedFrom, OUTSIDE_OFFICE_MESSAGE } from './office.js';
 import { hashPassword, passwordProblem, verifyPassword } from './password.js';
 import { createSession, endAllSessions, endSession, type LiveSession } from './sessions.js';
 import { generateTotpSecret, otpauthUrl, verifyTotp } from './totp.js';
-import { findUserByEmail, loadUser, type AuthUser } from './users.js';
+import { findUserByLogin, loadUser, loginNameOf, type AuthUser } from './users.js';
 
 export const MAX_FAILED_ATTEMPTS = 5;
 export const LOCKOUT_MINUTES = 15;
@@ -18,7 +18,7 @@ export const OUTSIDE_ATTEMPTS_PER_DAY_ALERT = 3;
 export const OWNER_SETUP_LINK_MINUTES = 30;
 export const USER_SETUP_LINK_HOURS = 24;
 
-const WRONG_LOGIN = 'Wrong email or password.';
+const WRONG_LOGIN = 'Wrong login name or password.';
 const WRONG_CODE = 'Wrong code. Check the time on your phone and try again.';
 
 export class FlowError extends Error {
@@ -72,14 +72,14 @@ export interface LoginResult {
   next: 'totp' | 'totp_setup';
 }
 
-/** Step 1 of logging in: email and password. */
-export async function loginWithPassword(app: FastifyInstance, email: string, password: string, info: RequestInfo): Promise<LoginResult> {
+/** Step 1 of logging in: email or user name, and password. */
+export async function loginWithPassword(app: FastifyInstance, login: string, password: string, info: RequestInfo): Promise<LoginResult> {
   const now = app.clock.now();
-  const user = await findUserByEmail(app.db, email);
+  const user = await findUserByLogin(app.db, login);
 
   if (!user || !user.isActive || !user.hasPassword) {
     await verifyPassword(await getDummyHash(), password);
-    await logSecurity(app.db, { event: 'login_failed', at: now, userId: user?.id ?? null, ...info, detail: { reason: user ? 'not active' : 'unknown email', email: email.trim() } });
+    await logSecurity(app.db, { event: 'login_failed', at: now, userId: user?.id ?? null, ...info, detail: { reason: user ? 'not active' : 'unknown login name', login: login.trim() } });
     throw new FlowError(401, WRONG_LOGIN);
   }
   await assertNotLocked(app, user.id);
@@ -174,7 +174,7 @@ export async function beginTotpSetup(app: FastifyInstance, user: AuthUser): Prom
   if (user.totpSetUp) throw new FlowError(409, '2-step verification is already set up. Ask the Owner to reset it if you have lost your phone.');
   const secret = generateTotpSecret();
   await app.db.query('UPDATE erp.app_user SET totp_secret_enc = $2 WHERE id = $1', [user.id, encrypt(secret, app.authConfig.encryptionKey)]);
-  return { secret, otpauthUrl: otpauthUrl(app.authConfig.issuer, user.email, secret) };
+  return { secret, otpauthUrl: otpauthUrl(app.authConfig.issuer, loginNameOf(user), secret) };
 }
 
 /** Finishes 2-step set-up with the first code; returns the recovery codes and the new cookie value. */
@@ -284,11 +284,11 @@ async function findLiveLink(app: FastifyInstance, token: string): Promise<LinkRo
 }
 
 /** Who the link is for, so the screen can greet them. */
-export async function describeSetupLink(app: FastifyInstance, token: string): Promise<{ fullName: string; email: string }> {
+export async function describeSetupLink(app: FastifyInstance, token: string): Promise<{ fullName: string; loginName: string }> {
   const link = await findLiveLink(app, token);
   const user = await loadUser(app.db, link.user_id);
   if (!user || !user.isActive) throw new FlowError(410, LINK_PROBLEM, 'link_invalid');
-  return { fullName: user.fullName, email: user.email };
+  return { fullName: user.fullName, loginName: loginNameOf(user) };
 }
 
 /** Sets the first password from a link and starts a session so 2-step set-up follows at once. */

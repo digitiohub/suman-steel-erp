@@ -6,14 +6,14 @@ const PASSWORD_HINT = 'At least 8 characters; 12 or more is better. Not a common
 
 /** Opened from the single-use link the Owner gives a new user (or the first Owner's own link). */
 export function SetPasswordScreen({ token, onDone }: { token: string; onDone: () => void }) {
-  const [who, setWho] = useState<{ fullName: string; email: string } | null>(null);
+  const [who, setWho] = useState<{ fullName: string; loginName: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api<{ fullName: string; email: string }>('GET', `/auth/setup/${token}`)
+    api<{ fullName: string; loginName: string }>('GET', `/auth/setup/${token}`)
       .then(setWho)
       .catch((err) => setProblem(err instanceof ApiError ? err.message : 'Something went wrong.'));
   }, [token]);
@@ -42,7 +42,7 @@ export function SetPasswordScreen({ token, onDone }: { token: string; onDone: ()
         {who ? (
           <form onSubmit={submit}>
             <p>
-              Welcome, <strong>{who.fullName}</strong>. Your login is <strong>{who.email}</strong>. Choose a password that only you know; nobody else will
+              Welcome, <strong>{who.fullName}</strong>. Your login name is <strong>{who.loginName}</strong>. Choose a password that only you know; nobody else will
               ever set it for you.
             </p>
             <Field label="New password" hint={PASSWORD_HINT}>

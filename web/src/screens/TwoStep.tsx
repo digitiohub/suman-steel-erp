@@ -122,7 +122,7 @@ export function EnterCodeScreen({ onVerified, onLogout }: { onVerified: () => vo
           {useRecovery ? (
             <p>Enter one of the recovery codes you saved when you set up 2-step verification. Each code works once.</p>
           ) : (
-            <p>Open the authenticator app on your phone and enter the 6-digit code it shows for SUMAN ERP.</p>
+            <p>Open the authenticator app on your phone and enter the 6-digit code it shows for SUMAN STEELS ERP.</p>
           )}
           <Field label={useRecovery ? 'Recovery code' : '6-digit code'}>
             <input

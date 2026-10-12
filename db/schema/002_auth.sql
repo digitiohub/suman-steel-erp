@@ -28,6 +28,9 @@ ALTER TABLE app_user
   ALTER COLUMN role DROP NOT NULL,
   DROP CONSTRAINT app_user_role_check,
   ADD COLUMN email                 citext UNIQUE CHECK (email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
+  -- A simple login name as an alternative to the email: letters, digits, dots; unique, case-insensitive.
+  -- Email is optional for everyone except the Owner (the server enforces that).
+  ADD COLUMN username              citext UNIQUE CHECK (username ~ '^[a-z0-9.]{2,40}$'),
   ADD COLUMN password_hash         text,          -- argon2id; never logged, never returned
   ADD COLUMN password_set_at       timestamptz,
   ADD COLUMN totp_secret_enc       text,          -- AES-256-GCM with the key from APP_ENCRYPTION_KEY

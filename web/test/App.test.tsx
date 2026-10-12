@@ -35,7 +35,7 @@ describe('Screens', () => {
     fakeServer(loggedOut);
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Log in' })).toBeDefined();
-    expect(screen.getByLabelText('Email')).toBeDefined();
+    expect(screen.getByLabelText('Email or user name')).toBeDefined();
     expect(screen.getByLabelText('Password')).toBeDefined();
   });
 
@@ -46,7 +46,7 @@ describe('Screens', () => {
     });
     render(<App />);
     await screen.findByRole('heading', { name: 'Log in' });
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'sales@example.test' } });
+    fireEvent.change(screen.getByLabelText('Email or user name'), { target: { value: 'ravi' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'something-long-enough' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect((await screen.findByRole('alert')).textContent).toBe('You can log in only from the office. Contact the Owner.');
@@ -56,7 +56,7 @@ describe('Screens', () => {
     fakeServer({
       'GET /auth/me': {
         status: 200,
-        body: { user: { id: 1, fullName: 'Demo Sales', email: 's@example.test', roles: ['sales'], isOwner: false, permissions: [] }, totpSetUp: true, totpVerified: false },
+        body: { user: { id: 1, fullName: 'Demo Sales', email: 's@example.test', username: null, roles: ['sales'], isOwner: false, permissions: [] }, totpSetUp: true, totpVerified: false },
       },
     });
     render(<App />);
@@ -67,7 +67,7 @@ describe('Screens', () => {
 
   it('Set password — the set-up link screen greets the person by name', async () => {
     window.history.pushState(null, '', '/setup/abc123');
-    fakeServer({ 'GET /auth/setup/abc123': { status: 200, body: { fullName: 'Demo Cutting', email: 'cutting@example.test' } } });
+    fakeServer({ 'GET /auth/setup/abc123': { status: 200, body: { fullName: 'Demo Cutting', loginName: 'cutting1' } } });
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Choose your password' })).toBeDefined();
     expect((await screen.findByText('Demo Cutting')).textContent).toBe('Demo Cutting');
@@ -76,7 +76,7 @@ describe('Screens', () => {
   it('Shell — a logged-in Owner sees the dark side menu with Users & roles; Sales does not', async () => {
     const me = (roles: string[], isOwner: boolean, permissions: string[]) => ({
       status: 200,
-      body: { user: { id: 1, fullName: 'Demo Person', email: 'p@example.test', roles, isOwner, permissions }, totpSetUp: true, totpVerified: true },
+      body: { user: { id: 1, fullName: 'Demo Person', email: 'p@example.test', username: null, roles, isOwner, permissions }, totpSetUp: true, totpVerified: true },
     });
     fakeServer({ 'GET /auth/me': me(['owner'], true, []), 'GET /health': { status: 200, body: { status: 'ok', database: 'reachable' } } });
     render(<App />);

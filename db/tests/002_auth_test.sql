@@ -81,6 +81,12 @@ SELECT pg_temp.ok('Users', 'An Owner can be replaced by another active Owner in 
      DELETE FROM user_role WHERE user_id = (SELECT id FROM app_user WHERE email = 'owner@example.test')$q$);
 SELECT pg_temp.fails('Users', 'The same email twice is refused',
   $q$INSERT INTO app_user (full_name, email) VALUES ('Copy', 'OWNER@example.test')$q$);
+SELECT pg_temp.ok('Users', 'A simple user name saves',
+  $q$INSERT INTO app_user (full_name, username) VALUES ('Demo Ravi', 'ravi')$q$);
+SELECT pg_temp.fails('Users', 'The same user name in different case is refused',
+  $q$INSERT INTO app_user (full_name, username) VALUES ('Copy', 'RAVI')$q$);
+SELECT pg_temp.fails('Users', 'A user name with spaces or symbols is refused',
+  $q$INSERT INTO app_user (full_name, username) VALUES ('X', 'ravi kumar!')$q$);
 SELECT pg_temp.fails('Users', 'A malformed email is refused',
   $q$INSERT INTO app_user (full_name, email) VALUES ('X', 'not-an-email')$q$);
 SELECT pg_temp.fails('Office-only login', 'A "may log in from anywhere" exception needs a reason',

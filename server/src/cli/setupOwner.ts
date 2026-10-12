@@ -7,7 +7,7 @@
 import { parseArgs } from 'node:util';
 import { buildApp } from '../app.js';
 import { issueSetupLink } from '../auth/flows.js';
-import { createUser, findUserByEmail, setRoles } from '../auth/users.js';
+import { createUser, findUserByLogin, setRoles } from '../auth/users.js';
 import { loadConfig } from '../config.js';
 import { createPool, withTransaction } from '../db.js';
 
@@ -42,7 +42,7 @@ try {
 
   let userId: number;
   if (pending) {
-    userId = (await findUserByEmail(app.db, pending.email))!.id;
+    userId = (await findUserByLogin(app.db, pending.email))!.id;
   } else {
     userId = await withTransaction(app.db, async (db) => {
       const id = await createUser(db, { fullName: values.name!, email: values.email!, createdBy: null, at: now });
