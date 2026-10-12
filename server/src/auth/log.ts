@@ -23,7 +23,8 @@ export type SecurityEvent =
   | 'role_changed'
   | 'role_permissions_changed'
   | 'login_anywhere_changed'
-  | 'office_login_changed';
+  | 'office_login_changed'
+  | 'session_limits_changed';
 
 export interface RequestInfo {
   ip: string | null;

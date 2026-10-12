@@ -7,7 +7,9 @@ import { registerGuard } from './auth/guard.js';
 import { MakerCheckerError } from './auth/makerChecker.js';
 import type { AuthConfig } from './config.js';
 import { isDatabaseReachable, type Pool } from './db.js';
+import { registerActivityLogRoutes } from './routes/activityLog.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerNumberingRoutes } from './routes/numbering.js';
 import { registerRoleRoutes } from './routes/roles.js';
 import { registerUserRoutes } from './routes/users.js';
 
@@ -98,6 +100,8 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerAuthRoutes(app);
   registerUserRoutes(app);
   registerRoleRoutes(app);
+  registerActivityLogRoutes(app);
+  registerNumberingRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

@@ -9,7 +9,8 @@ import { endAllSessions } from '../auth/sessions.js';
 import { getOfficeLogin, setOfficeLogin } from '../auth/settings.js';
 import { verifyTotp } from '../auth/totp.js';
 import { createUser, findUserByLogin, listRoles, listUsers, loadUser, setRoles, USERNAME_PATTERN } from '../auth/users.js';
-import { isDbRefusal, withTransaction } from '../db.js';
+import { actorOf, withActor } from '../audit.js';
+import { isDbRefusal } from '../db.js';
 
 const text = { type: 'string', minLength: 1, maxLength: 200 };
 const roleList = { type: 'array', items: { type: 'string', maxLength: 40 }, maxItems: 20 };
@@ -63,7 +64,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
       if (request.body.roles.includes('owner') && !email) throw new FlowError(400, 'An Owner must have an email.');
       if (email && (await findUserByLogin(app.db, email))) throw new FlowError(409, 'A user with this email already exists.');
       if (username && (await findUserByLogin(app.db, username))) throw new FlowError(409, 'This user name is already taken.');
-      const id = await withTransaction(app.db, async (db) => {
+      const id = await withActor(app.db, actorOf(request), async (db) => {
         const userId = await createUser(db, { fullName: request.body.fullName, email, username, createdBy: actor.id, at: now });
         await setRoles(db, userId, request.body.roles, actor.id, now);
         await logSecurity(db, { event: 'user_added', at: now, userId, actorId: actor.id, ...requestInfo(request), detail: { roles: request.body.roles } });
@@ -96,7 +97,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
       if (!target) throw new FlowError(404, 'No such user.');
       if (request.body.roles.includes('owner') && !target.email) throw new FlowError(400, 'An Owner must have an email. Add one before giving the Owner role.');
       const now = app.clock.now();
-      await withTransaction(app.db, async (db) => {
+      await withActor(app.db, actorOf(request), async (db) => {
         await setRoles(db, target.id, request.body.roles, actor.id, now);
         await logSecurity(db, { event: 'role_changed', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request), detail: { from: target.roles, to: request.body.roles } });
       }).catch(rethrowRefusal);
@@ -114,7 +115,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
       if (!target) throw new FlowError(404, 'No such user.');
       if (!target.isActive) throw new FlowError(409, 'This user is already disabled.');
       const now = app.clock.now();
-      await withTransaction(app.db, async (db) => {
+      await withActor(app.db, actorOf(request, request.body.reason.trim()), async (db) => {
         await db.query(
           `UPDATE erp.app_user SET is_active = false, disabled_reason = $2, disabled_at = $3, disabled_by = $4 WHERE id = $1`,
           [target.id, request.body.reason.trim(), now, actor.id],
@@ -136,7 +137,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
       if (!target) throw new FlowError(404, 'No such user.');
       await assertOwnerCode(app, actor.id, request.body.ownerCode);
       const now = app.clock.now();
-      await withTransaction(app.db, async (db) => {
+      await withActor(app.db, actorOf(request), async (db) => {
         await db.query('UPDATE erp.app_user SET totp_secret_enc = NULL, totp_confirmed_at = NULL, failed_logins = 0, locked_until = NULL WHERE id = $1', [target.id]);
         await db.query('UPDATE erp.recovery_code SET used_at = $2 WHERE user_id = $1 AND used_at IS NULL', [target.id, now]);
         await endAllSessions(db, target.id, now, '2-step verification reset by the Owner');
@@ -163,7 +164,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
       const reason = request.body.reason?.trim() ?? '';
       if (allowed && !reason) throw new FlowError(400, 'Give the reason for allowing login from anywhere.');
       const now = app.clock.now();
-      await withTransaction(app.db, async (db) => {
+      await withActor(app.db, actorOf(request), async (db) => {
         await db.query(
           `UPDATE erp.app_user SET login_anywhere = $2, login_anywhere_reason = $3, login_anywhere_until = $4 WHERE id = $1`,
           [target.id, allowed, allowed ? reason : null, allowed ? (until ?? null) : null],
@@ -192,7 +193,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
       if (request.body.enabled && ranges.length === 0) throw new FlowError(400, 'Add at least one office address before switching this on.');
       const now = app.clock.now();
       const before = await getOfficeLogin(app.db);
-      await withTransaction(app.db, async (db) => {
+      await withActor(app.db, actorOf(request), async (db) => {
         await setOfficeLogin(db, { enabled: request.body.enabled, ranges }, actor.id, now);
         await logSecurity(db, { event: 'office_login_changed', at: now, actorId: actor.id, ...requestInfo(request), detail: { from: before, to: { enabled: request.body.enabled, ranges } } });
       }).catch(rethrowRefusal);

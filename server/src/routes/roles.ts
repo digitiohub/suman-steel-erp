@@ -4,7 +4,7 @@
 import type { FastifyInstance } from 'fastify';
 import { FlowError } from '../auth/flows.js';
 import { logSecurity, requestInfo } from '../auth/log.js';
-import { withTransaction } from '../db.js';
+import { actorOf, withActor } from '../audit.js';
 
 interface PermissionRow {
   key: string;
@@ -64,7 +64,7 @@ export function registerRoleRoutes(app: FastifyInstance): void {
 
       const before = await app.db.query<{ permission_key: string }>('SELECT permission_key FROM erp.role_permission WHERE role_id = $1 ORDER BY 1', [role.id]);
       const now = app.clock.now();
-      await withTransaction(app.db, async (db) => {
+      await withActor(app.db, actorOf(request), async (db) => {
         await db.query('DELETE FROM erp.role_permission WHERE role_id = $1', [role.id]);
         for (const key of wanted) await db.query('INSERT INTO erp.role_permission (role_id, permission_key) VALUES ($1, $2)', [role.id, key]);
         await logSecurity(db, {

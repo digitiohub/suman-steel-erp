@@ -7,7 +7,7 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | **Users and security** | | |  |  |  |  |  |  |  |
 | `user.manage` | Add users, choose their roles, disable them, reset 2-step verification | ✓ |  |  |  |  |  |  |  |
 | `user.view` | See the list of users | ✓ | ✓ |  |  |  |  |  |  |
-| `role.manage` | Change what each role may do (screen arrives in step 1.3) | ✓ |  |  |  |  |  |  |  |
+| `role.manage` | Change what each role may do | ✓ |  |  |  |  |  |  |  |
 | `security.log.view` | See the security log: logins, failed logins, lock-outs | ✓ | ✓ |  |  |  |  |  |  |
 | `security.settings` | Office-only login: allowed internet addresses and exceptions | ✓ |  |  |  |  |  |  |  |
 | `alerts.view` | See Owner alerts (lock-outs, outside-office logins, low margin, new products) | ✓ |  |  |  |  |  |  |  |

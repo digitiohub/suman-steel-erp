@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 
 // In development the page is served by Vite and the server's routes are passed on.
 const server = 'http://127.0.0.1:3000';
-const apiPaths = ['/health', '/auth', '/users', '/roles', '/settings', '/security-log', '/alerts'];
+const apiPaths = ['/health', '/auth', '/users', '/roles', '/settings', '/security-log', '/alerts', '/activity-log', '/numbering', '/financial-years'];
 
 export default defineConfig({
   plugins: [react()],
