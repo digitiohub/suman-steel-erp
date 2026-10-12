@@ -18,7 +18,7 @@ The *Activity log* screen (`activity.log.view`: Owners and Accounts head) search
 
 ## Financial years
 
-1 April – 31 March, labelled `26-27`. A document's year comes from its date; the year is created, open, when its first document is posted. Only an Owner closes (or reopens) a year — the server checks, and the database checks again — and nothing can be posted in a closed year.
+1 April – 31 March, labelled `26-27`. A document's year comes from its date; the year is created, open, when its first document is posted. Only an Owner closes (or reopens) a year — the server checks, and the database checks again — and nothing can be posted in a closed year. Reopening a closed year needs a reason and raises an alert that every Owner sees on the *Alerts* screen, naming the year, the person and the reason (owner decision, 12 Oct 2026); the reason is also in the activity log.
 
 ## Numbering
 
@@ -33,18 +33,20 @@ A number is taken only at posting, inside the posting transaction: `erp.next_doc
 | Delivery challan and sales invoice | `1241` | never (go-live start set once) | delivery challan, sales invoice |
 | Branch transfer | `BT/0001` | never | branch transfer |
 | Job-work challan | `JW/0001` | never | job-work challan |
+| Job-work order | `JWO/26-27/0001` | every 1 April | job-work order (JW02) |
 | Quotation | `QT/26-27/0001` | every 1 April | quotation |
 | Sales order | `SO/26-27/0001` | every 1 April | sales order |
 | Purchase requisition | `PR/26-27/0001` | every 1 April | purchase requisition |
 | Purchase order | `PO/26-27/0001` | every 1 April | purchase order |
 | Goods receipt | `GRN/26-27/0001` | every 1 April | GRN |
+| Purchase bill | `PV/26-27/0001` | every 1 April | purchase bill — our own voucher number (B09); the vendor's invoice number is a separate field |
 | Customer receipt | `RCT/26-27/0001` | every 1 April | receipt |
 | Vendor payment | `VP/26-27/0001` | every 1 April | vendor payment |
 | Sales credit note | `CN/26-27/0001` | every 1 April | credit note |
 | Sales debit note | `SDN/26-27/0001` | every 1 April | sales debit note |
 | Purchase debit note | `DN/26-27/0001` | every 1 April | purchase debit note |
 
-Prefixes not given in the blueprint (BT, JW, PO, CN, SDN, DN) are proposals for the owner.
+The prefixes not given in the blueprint (BT, JW, JWO, PO, PV, CN, SDN, DN) and the three separate note series were approved by the owner on 12 Oct 2026. Activity-log exports have no size limit (owner decision, same date).
 
 ## Session limits
 
@@ -55,7 +57,7 @@ Idle 15–240 minutes (default 60) and absolute 4–24 hours (default 12), on th
 | The database refuses… | Test |
 |---|---|
 | Changing, deleting or truncating the activity log; the application role has no such privilege | RP11 — the activity log cannot be changed / deleted / truncated |
-| A financial year not starting on 1 April; closing a year by a non-Owner; posting in a closed year | FY — … |
+| A financial year not starting on 1 April; closing or reopening a year by a non-Owner; reopening without a reason; posting in a closed year | FY — … |
 | Changing the go-live start once set; setting it after numbers were issued; a yearly series without `{fy}`; a prefix with characters GST does not allow; a series whose longest number exceeds its limit | L05 / Numbering — … |
 | Reusing, changing or deleting a document number | Numbering — … |
 | Session limits outside 15–240 minutes or 4–24 hours | Session limits — … |

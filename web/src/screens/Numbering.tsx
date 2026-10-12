@@ -27,11 +27,15 @@ interface Year {
   status: 'open' | 'closed';
   closed_by_name: string | null;
   closed_at: string | null;
+  reopened_by_name: string | null;
+  reopened_at: string | null;
+  reopen_reason: string | null;
 }
 
 export function NumberingScreen() {
   const [data, setData] = useState<{ series: Series[]; years: Year[]; currentYear: string } | null>(null);
   const [starts, setStarts] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -130,7 +134,7 @@ export function NumberingScreen() {
       <Card title="Financial years" wide>
         <p className="small muted">
           Years run 1 April – 31 March. A document's year comes from its date; a year is created when its first document is posted. Only an Owner closes
-          a year, after which nothing can be posted in it. The current year is <strong>{data.currentYear}</strong>.
+          a year, after which nothing can be posted in it. Reopening needs a reason and alerts every Owner. The current year is <strong>{data.currentYear}</strong>.
         </p>
         <table>
           <thead>
@@ -149,7 +153,14 @@ export function NumberingScreen() {
                 <td>{y.starts_on}</td>
                 <td>{y.ends_on}</td>
                 <td>
-                  {y.status === 'open' ? <span className="tag">Open</span> : <span className="tag off">Closed{y.closed_by_name ? ` by ${y.closed_by_name}` : ''}</span>}
+                  {y.status === 'open' ? (
+                    <span className="small">
+                      <span className="tag">Open</span>
+                      {y.reopened_by_name ? ` reopened by ${y.reopened_by_name}: ${y.reopen_reason ?? ''}` : ''}
+                    </span>
+                  ) : (
+                    <span className="tag off">Closed{y.closed_by_name ? ` by ${y.closed_by_name}` : ''}</span>
+                  )}
                 </td>
                 <td>
                   {y.status === 'open' ? (
@@ -157,9 +168,24 @@ export function NumberingScreen() {
                       Close year
                     </button>
                   ) : (
-                    <button className="secondary" type="button" onClick={() => run(() => api('POST', `/financial-years/${y.label}/status`, { status: 'open' }), `Year ${y.label} reopened.`)}>
-                      Reopen
-                    </button>
+                    <span className="row">
+                      <input
+                        type="text"
+                        placeholder="reason for reopening"
+                        aria-label={`Reason for reopening ${y.label}`}
+                        value={reasons[y.label] ?? ''}
+                        onChange={(e) => setReasons({ ...reasons, [y.label]: e.target.value })}
+                        style={{ width: 220 }}
+                      />
+                      <button
+                        className="secondary"
+                        type="button"
+                        disabled={!(reasons[y.label] ?? '').trim()}
+                        onClick={() => run(() => api('POST', `/financial-years/${y.label}/status`, { status: 'open', reason: (reasons[y.label] ?? '').trim() }), `Year ${y.label} reopened. Every Owner has been alerted.`)}
+                      >
+                        Reopen
+                      </button>
+                    </span>
                   )}
                 </td>
               </tr>

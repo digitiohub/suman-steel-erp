@@ -16,9 +16,11 @@ function today(app: FastifyInstance): string {
 export function registerNumberingRoutes(app: FastifyInstance): void {
   app.get('/numbering', { config: { permission: 'owner' } }, async () => {
     const series = await listSeries(app.db, today(app));
-    const years = await app.db.query<{ label: string; starts_on: string; ends_on: string; status: string; closed_by_name: string | null; closed_at: Date | null }>(
-      `SELECT y.label, to_char(y.starts_on, 'YYYY-MM-DD') AS starts_on, to_char(y.ends_on, 'YYYY-MM-DD') AS ends_on, y.status, u.full_name AS closed_by_name, y.closed_at
-       FROM erp.financial_year y LEFT JOIN erp.app_user u ON u.id = y.closed_by ORDER BY y.starts_on DESC`,
+    const years = await app.db.query<{ label: string; starts_on: string; ends_on: string; status: string; closed_by_name: string | null; closed_at: Date | null; reopened_by_name: string | null; reopened_at: Date | null; reopen_reason: string | null }>(
+      `SELECT y.label, to_char(y.starts_on, 'YYYY-MM-DD') AS starts_on, to_char(y.ends_on, 'YYYY-MM-DD') AS ends_on, y.status,
+              u.full_name AS closed_by_name, y.closed_at, r.full_name AS reopened_by_name, y.reopened_at, y.reopen_reason
+       FROM erp.financial_year y LEFT JOIN erp.app_user u ON u.id = y.closed_by LEFT JOIN erp.app_user r ON r.id = y.reopened_by
+       ORDER BY y.starts_on DESC`,
     );
     return { series, years: years.rows, today: today(app), currentYear: await currentYearLabel(app) };
   });
@@ -41,21 +43,32 @@ export function registerNumberingRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.post<{ Params: { label: string }; Body: { status: 'open' | 'closed' } }>(
+  // Only an Owner closes a year. Reopening needs a reason and alerts every Owner (owner decision, 12 Oct 2026).
+  app.post<{ Params: { label: string }; Body: { status: 'open' | 'closed'; reason?: string } }>(
     '/financial-years/:label/status',
     {
       config: { permission: 'owner' },
       schema: {
         params: { type: 'object', required: ['label'], properties: { label: { type: 'string', pattern: '^\\d{2}-\\d{2}$' } } },
-        body: { type: 'object', required: ['status'], properties: { status: { type: 'string', enum: ['open', 'closed'] } } },
+        body: {
+          type: 'object',
+          required: ['status'],
+          properties: { status: { type: 'string', enum: ['open', 'closed'] }, reason: { type: 'string', maxLength: 500 } },
+        },
       },
     },
     async (request) => {
       const actor = request.user!;
-      const { rowCount } = await withActor(app.db, actorOf(request, `Financial year ${request.params.label} ${request.body.status}`), (db) =>
-        db.query(`UPDATE erp.financial_year SET status = $2, closed_by = $3 WHERE label = $1`, [request.params.label, request.body.status, actor.id]),
+      const { label } = request.params;
+      const { status } = request.body;
+      const reason = request.body.reason?.trim() ?? '';
+      if (status === 'open' && !reason) throw new FlowError(400, 'Give a reason for reopening the year.');
+      const { rowCount } = await withActor(app.db, actorOf(request, status === 'closed' ? `Financial year ${label} closed` : `Financial year ${label} reopened: ${reason}`), (db) =>
+        status === 'closed'
+          ? db.query(`UPDATE erp.financial_year SET status = 'closed', closed_by = $2 WHERE label = $1 AND status = 'open'`, [label, actor.id])
+          : db.query(`UPDATE erp.financial_year SET status = 'open', reopened_by = $2, reopen_reason = $3 WHERE label = $1 AND status = 'closed'`, [label, actor.id, reason]),
       ).catch(rethrow);
-      if (rowCount === 0) throw new FlowError(404, 'No such financial year.');
+      if (rowCount === 0) throw new FlowError(404, `No financial year ${label} is ${status === 'closed' ? 'open' : 'closed'}.`);
       return { ok: true };
     },
   );
@@ -108,7 +121,7 @@ async function currentYearLabel(app: FastifyInstance): Promise<string> {
 }
 
 function rethrow(err: unknown): never {
-  if (isDbRefusal(err) || (err instanceof Error && /locked|closed|Only an Owner|already been issued|no go-live/.test(err.message))) {
+  if (isDbRefusal(err) || (err instanceof Error && /locked|closed|Only an Owner|needs a reason|already been issued|no go-live/.test(err.message))) {
     throw new FlowError(409, (err as Error).message.replace(/^.*?:\s*/, '').trim() || 'The database refused this change.');
   }
   throw err;

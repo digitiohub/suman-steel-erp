@@ -104,7 +104,8 @@ describe('Numbering', () => {
   it('Numbering — the Numbering screen is Owner only and lists every series with its next number', async () => {
     expect((await t.request({ method: 'GET', url: '/numbering', cookie: await t.login(sales) })).statusCode).toBe(403);
     const res = await t.request({ method: 'GET', url: '/numbering', cookie: ownerCookie });
-    expect(res.json().series).toHaveLength(13);
+    expect(res.json().series).toHaveLength(15);
+    expect(res.json().series.map((s: { key: string }) => s.key)).toEqual(expect.arrayContaining(['job_work_order', 'purchase_bill']));
     expect(res.json().series.map((s: { key: string }) => s.key)).toContain('grn');
     expect(res.json().currentYear).toBe('26-27');
   });
@@ -114,9 +115,28 @@ describe('Numbering', () => {
     expect((await t.request({ method: 'POST', url: '/financial-years/26-27/status', cookie: salesCookie, payload: { status: 'closed' } })).statusCode).toBe(403);
     expect((await t.request({ method: 'POST', url: '/financial-years/26-27/status', cookie: ownerCookie, payload: { status: 'closed' } })).statusCode).toBe(200);
     await expect(withActor(t.pool, actor(), (db) => nextDocumentNumber(db, 'quotation', 'quotation', '2026-10-12', owner.id))).rejects.toThrow(/closed/);
-    expect((await t.request({ method: 'POST', url: '/financial-years/26-27/status', cookie: ownerCookie, payload: { status: 'open' } })).statusCode).toBe(200);
+    expect((await t.request({ method: 'POST', url: '/financial-years/26-27/status', cookie: ownerCookie, payload: { status: 'open', reason: 'late vendor bill' } })).statusCode).toBe(200);
     // The database refuses a non-Owner even if the server were bypassed.
     await expect(t.pool.query(`UPDATE erp.financial_year SET status = 'closed', closed_by = $1 WHERE label = '26-27'`, [sales.id])).rejects.toThrow(/Only an Owner/);
+  });
+
+  it('FY — reopening a closed year needs a reason and raises an alert to all Owners', async () => {
+    expect((await t.request({ method: 'POST', url: '/financial-years/26-27/status', cookie: ownerCookie, payload: { status: 'closed' } })).statusCode).toBe(200);
+    const noReason = await t.request({ method: 'POST', url: '/financial-years/26-27/status', cookie: ownerCookie, payload: { status: 'open' } });
+    expect(noReason.statusCode).toBe(400);
+    expect(noReason.json().error).toMatch(/reason/);
+    expect((await t.request({ method: 'POST', url: '/financial-years/26-27/status', cookie: ownerCookie, payload: { status: 'open', reason: '  ' } })).statusCode).toBe(400);
+    // The database refuses a reopening without a reason even if the server were bypassed.
+    await expect(t.pool.query(`UPDATE erp.financial_year SET status = 'open', reopened_by = $1 WHERE label = '26-27'`, [owner.id])).rejects.toThrow(/needs a reason/);
+    expect((await t.request({ method: 'POST', url: '/financial-years/26-27/status', cookie: ownerCookie, payload: { status: 'open', reason: 'Vendor bill of March came late' } })).statusCode).toBe(200);
+    const alerts = await t.request({ method: 'GET', url: '/alerts', cookie: ownerCookie });
+    expect(alerts.statusCode).toBe(200);
+    expect(alerts.json().alerts.map((a: { message: string }) => a.message)).toContain('Financial year 26-27 was reopened by Demo Owner. Reason: Vendor bill of March came late');
+    const screen = await t.request({ method: 'GET', url: '/numbering', cookie: ownerCookie });
+    expect(screen.json().years.find((y: { label: string }) => y.label === '26-27')).toMatchObject({ status: 'open', reopened_by_name: 'Demo Owner', reopen_reason: 'Vendor bill of March came late' });
+    const { rows } = await t.pool.query(`SELECT reason, changes FROM erp.activity_log WHERE table_name = 'financial_year' AND record_id = '26-27' ORDER BY id DESC LIMIT 1`);
+    expect(rows[0].reason).toBe('Financial year 26-27 reopened: Vendor bill of March came late');
+    expect(rows[0].changes.status).toEqual({ old: 'closed', new: 'open' });
   });
 });
 

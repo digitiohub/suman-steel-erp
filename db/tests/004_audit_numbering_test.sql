@@ -94,7 +94,17 @@ SELECT pg_temp.ok('FY', 'An Owner closes a year',
   $q$UPDATE financial_year SET status = 'closed', closed_by = (SELECT id FROM app_user WHERE email = 'owner@example.test') WHERE label = financial_year_label(current_date)$q$);
 SELECT pg_temp.fails('FY', 'No document can be posted in a closed year',
   $q$SELECT next_document_number('quotation', 'quotation', current_date)$q$);
-UPDATE financial_year SET status = 'open', closed_by = (SELECT id FROM app_user WHERE email = 'owner@example.test') WHERE label = financial_year_label(current_date);
+SELECT pg_temp.fails('FY', 'Reopening a closed year without a reason is refused',
+  $q$UPDATE financial_year SET status = 'open', reopened_by = (SELECT id FROM app_user WHERE email = 'owner@example.test') WHERE label = financial_year_label(current_date)$q$);
+SELECT pg_temp.fails('FY', 'Only an Owner reopens a year (Accounts is refused)',
+  $q$UPDATE financial_year SET status = 'open', reopened_by = (SELECT id FROM app_user WHERE email = 'ravi@example.test'), reopen_reason = 'late vendor bill' WHERE label = financial_year_label(current_date)$q$);
+SELECT pg_temp.ok('FY', 'An Owner reopens a year with a reason',
+  $q$UPDATE financial_year SET status = 'open', reopened_by = (SELECT id FROM app_user WHERE email = 'owner@example.test'), reopen_reason = 'late vendor bill' WHERE label = financial_year_label(current_date)$q$);
+SELECT pg_temp.eq('FY', 'Reopening a year raises an alert to all Owners naming the year, the person and the reason',
+  (SELECT message FROM owner_alert WHERE kind = 'financial_year_reopened' ORDER BY id DESC LIMIT 1),
+  'Financial year ' || financial_year_label(current_date) || ' was reopened by Demo Owner. Reason: late vendor bill');
+SELECT pg_temp.eq('FY', 'The reopening is in the activity log with the reason field',
+  (SELECT changes ? 'reopen_reason' AND changes ? 'status' FROM activity_log WHERE table_name = 'financial_year' AND action = 'update' ORDER BY id DESC LIMIT 1), true);
 
 -- ---------- L05 / I05 ----------
 SELECT pg_temp.ok('L05', 'The Owner enters the last number used at go-live (1240)', $q$SELECT set_series_start('challan_invoice', 1240)$q$);
@@ -134,7 +144,11 @@ SELECT pg_temp.fails('Numbering', 'A yearly series without {fy} in its prefix is
 SELECT pg_temp.fails('Numbering', 'A prefix with characters GST does not allow is refused',
   $q$INSERT INTO number_series (key, name, prefix_pattern, restarts_yearly, padding, max_length, document_types)
      VALUES ('bad_chars', 'Bad', 'Q.T#{fy}/', true, 4, 16, ARRAY['x'])$q$);
-SELECT pg_temp.eq('Numbering', 'Thirteen series are seeded', (SELECT count(*) FROM number_series), 13::bigint);
+SELECT pg_temp.eq('Numbering', 'Fifteen series are seeded', (SELECT count(*) FROM number_series), 15::bigint);
+SELECT pg_temp.eq('JW02', 'A job-work order is numbered JWO/<year>/0001 and restarts every April',
+  (SELECT formatted FROM next_document_number('job_work_order', 'job_work_order', '2026-10-12')), 'JWO/26-27/0001');
+SELECT pg_temp.eq('B09', 'A purchase bill gets our own voucher number PV/<year>/0001',
+  (SELECT formatted FROM next_document_number('purchase_bill', 'purchase_bill', '2026-10-12')), 'PV/26-27/0001');
 SELECT pg_temp.eq('Numbering', 'Series changes go to the activity log',
   (SELECT count(*) > 0 FROM activity_log WHERE table_name = 'number_series' AND record_id = 'challan_invoice' AND action = 'update'), true);
 

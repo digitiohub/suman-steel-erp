@@ -127,6 +127,9 @@ CREATE TABLE financial_year (
   status     text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
   closed_by  bigint REFERENCES app_user,
   closed_at  timestamptz,
+  reopened_by    bigint REFERENCES app_user,                -- owner decision 12 Oct 2026: reopening needs a reason
+  reopened_at    timestamptz,
+  reopen_reason  text,
   CONSTRAINT financial_year_april CHECK (extract(month FROM starts_on) = 4 AND extract(day FROM starts_on) = 1),
   CONSTRAINT financial_year_span  CHECK (ends_on = (starts_on + interval '1 year' - interval '1 day')::date),
   CONSTRAINT financial_year_closed CHECK (status = 'open' OR (closed_by IS NOT NULL AND closed_at IS NOT NULL))
@@ -152,15 +155,30 @@ BEGIN
 END $$;
 
 -- Only an Owner closes (or reopens) a year. The server checks first; this is the second line.
+-- Reopening needs a reason and raises an alert that every Owner sees (owner decision, 12 Oct 2026).
 CREATE FUNCTION financial_year_owner_only() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE who bigint; who_name text;
 BEGIN
   IF NEW.status IS DISTINCT FROM OLD.status THEN
-    IF NEW.closed_by IS NULL OR NOT EXISTS (
-        SELECT 1 FROM erp.user_role ur JOIN erp.role r ON r.id = ur.role_id WHERE ur.user_id = NEW.closed_by AND r.is_owner) THEN
+    who := CASE WHEN NEW.status = 'closed' THEN NEW.closed_by ELSE NEW.reopened_by END;
+    IF who IS NULL OR NOT EXISTS (
+        SELECT 1 FROM erp.user_role ur JOIN erp.role r ON r.id = ur.role_id WHERE ur.user_id = who AND r.is_owner) THEN
       RAISE EXCEPTION 'Only an Owner can close or reopen a financial year' USING ERRCODE = 'restrict_violation';
     END IF;
-    NEW.closed_at := CASE WHEN NEW.status = 'closed' THEN coalesce(NEW.closed_at, now()) ELSE NULL END;
-    IF NEW.status = 'open' THEN NEW.closed_by := NULL; END IF;
+    IF NEW.status = 'closed' THEN
+      NEW.closed_at := coalesce(NEW.closed_at, now());
+      NEW.reopened_by := NULL; NEW.reopened_at := NULL; NEW.reopen_reason := NULL;
+    ELSE
+      IF nullif(btrim(NEW.reopen_reason), '') IS NULL THEN
+        RAISE EXCEPTION 'Reopening a financial year needs a reason' USING ERRCODE = 'restrict_violation';
+      END IF;
+      NEW.reopened_at := now();
+      NEW.closed_by := NULL; NEW.closed_at := NULL;
+      SELECT full_name INTO who_name FROM erp.app_user WHERE id = who;
+      INSERT INTO erp.owner_alert (kind, ref_table, ref_id, message)
+      VALUES ('financial_year_reopened', 'app_user', who,
+              format('Financial year %s was reopened by %s. Reason: %s', NEW.label, who_name, btrim(NEW.reopen_reason)));
+    END IF;
   END IF;
   RETURN NEW;
 END $$;
@@ -319,21 +337,23 @@ BEGIN
   RETURN dn;
 END $$;
 
--- Seed. Prefixes not given in the blueprint are proposals (questions for the owner).
+-- Seed. Prefixes not given in the blueprint (BT, JW, JWO, PO, PV, CN, SDN, DN) were approved by the owner on 12 Oct 2026.
 INSERT INTO number_series (key, name, prefix_pattern, restarts_yearly, padding, max_length, document_types, sort_order) VALUES
   ('challan_invoice',       'Delivery challan and sales invoice', '',          false, 1, 16, ARRAY['delivery_challan', 'sales_invoice'], 1),   -- L05, I05: one number, continues
   ('branch_transfer',       'Branch transfer',                    'BT/',       false, 4, 16, ARRAY['branch_transfer'], 2),                     -- BT07: own continuing series
   ('job_work_challan',      'Job-work challan',                   'JW/',       false, 4, 16, ARRAY['job_work_challan'], 3),                    -- JW05: own series
+  ('job_work_order',        'Job-work order',                     'JWO/{fy}/', true,  4, 16, ARRAY['job_work_order'], 4),                      -- JW02: own series
   ('quotation',             'Quotation',                          'QT/{fy}/',  true,  4, 16, ARRAY['quotation'], 10),                          -- E04
   ('sales_order',           'Sales order',                        'SO/{fy}/',  true,  4, 16, ARRAY['sales_order'], 11),                        -- S04
   ('purchase_requisition',  'Purchase requisition',               'PR/{fy}/',  true,  4, 16, ARRAY['purchase_requisition'], 20),               -- R07
-  ('purchase_order',        'Purchase order',                     'PO/{fy}/',  true,  4, 16, ARRAY['purchase_order'], 21),                     -- proposal
+  ('purchase_order',        'Purchase order',                     'PO/{fy}/',  true,  4, 16, ARRAY['purchase_order'], 21),
   ('grn',                   'Goods receipt (GRN)',                'GRN/{fy}/', true,  4, 16, ARRAY['grn'], 22),                                -- N01
+  ('purchase_bill',         'Purchase bill (our voucher number)', 'PV/{fy}/',  true,  4, 16, ARRAY['purchase_bill'], 23),                      -- B09: the vendor's invoice number is a separate field
   ('receipt',               'Customer receipt',                   'RCT/{fy}/', true,  4, 16, ARRAY['receipt'], 30),                            -- M05
   ('vendor_payment',        'Vendor payment',                     'VP/{fy}/',  true,  4, 16, ARRAY['vendor_payment'], 31),                     -- W02
-  ('credit_note',           'Sales credit note',                  'CN/{fy}/',  true,  4, 16, ARRAY['credit_note'], 40),                        -- K04, proposal
-  ('sales_debit_note',      'Sales debit note',                   'SDN/{fy}/', true,  4, 16, ARRAY['sales_debit_note'], 41),                   -- K04, proposal
-  ('purchase_debit_note',   'Purchase debit note',                'DN/{fy}/',  true,  4, 16, ARRAY['purchase_debit_note'], 42);                -- K04, D01, proposal
+  ('credit_note',           'Sales credit note',                  'CN/{fy}/',  true,  4, 16, ARRAY['credit_note'], 40),                        -- K04
+  ('sales_debit_note',      'Sales debit note',                   'SDN/{fy}/', true,  4, 16, ARRAY['sales_debit_note'], 41),                   -- K04
+  ('purchase_debit_note',   'Purchase debit note',                'DN/{fy}/',  true,  4, 16, ARRAY['purchase_debit_note'], 42);                -- K04, D01
 
 GRANT SELECT, INSERT, UPDATE ON financial_year, number_series, number_counter, document_number TO erp_app;
 GRANT USAGE, SELECT ON SEQUENCE document_number_id_seq TO erp_app;
