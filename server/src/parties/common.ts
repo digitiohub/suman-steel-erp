@@ -1,0 +1,121 @@
+// Shared pieces for the customer, vendor and import code.
+
+import pg from 'pg';
+import { FlowError } from '../auth/flows.js';
+import type { Db } from '../db.js';
+import type { FieldErrors } from './rules.js';
+
+/** A form that cannot be saved: one plain message per field. */
+export class FieldsError extends FlowError {
+  constructor(
+    readonly fields: FieldErrors,
+    message = 'Some details need correcting. They are marked next to each field.',
+  ) {
+    super(400, message);
+  }
+}
+
+export interface State {
+  code: string;
+  name: string;
+}
+
+export async function loadStates(db: Db): Promise<State[]> {
+  const { rows } = await db.query<State>('SELECT code, name FROM erp.gst_state ORDER BY name');
+  return rows;
+}
+
+export async function stateCodes(db: Db): Promise<Set<string>> {
+  return new Set((await loadStates(db)).map((s) => s.code));
+}
+
+/** One company for now (owner, 3 Oct 2026: "Mostly 1 company"). */
+export async function companyId(db: Db): Promise<number> {
+  const { rows } = await db.query<{ id: number }>('SELECT id FROM erp.company ORDER BY id LIMIT 1');
+  if (!rows[0]) throw new FlowError(500, 'The company is not set up.');
+  return rows[0].id;
+}
+
+/** Friendly words for the database's own refusals (the server normally checks first). */
+const CONSTRAINT_MESSAGES: Record<string, string> = {
+  customer_gstin_uq: 'This GSTIN already belongs to another customer.',
+  customer_site_name_uq: 'This customer already has a plant with that name.',
+  customer_unregistered_name_uq: 'An unregistered customer with this name already exists in this state.',
+  vendor_gstin_uq: 'This GSTIN already belongs to another vendor.',
+  vendor_pan_unregistered_uq: 'An unregistered vendor with this PAN already exists.',
+  vendor_unregistered_name_uq: 'An unregistered vendor with this name already exists in this state.',
+  tally_ledger_name_uq: 'A Tally ledger with this name already exists.',
+  customer_ledger_one_party: 'This Tally ledger is already linked to another customer.',
+  vendor_bank_account_vendor_id_account_number_ifsc_key: 'This bank account is already recorded for this vendor.',
+  address_default_site_uq: 'This plant already has a default address of that kind.',
+  contact_primary_site_uq: 'This plant already has a main contact.',
+  freight_contract_transporter_id_lower_lower1_lower2_effective_excl: 'Another contract for this route and vehicle covers some of the same dates.',
+};
+
+export function dbRefusalMessage(err: unknown): string | null {
+  if (!(err instanceof pg.DatabaseError)) return null;
+  if (err.code === '23P01') return 'Another contract for this route and vehicle covers some of the same dates.';
+  if (err.constraint && CONSTRAINT_MESSAGES[err.constraint]) return CONSTRAINT_MESSAGES[err.constraint]!;
+  if (err.code === '23001' || err.code === 'P0001') return err.message; // our own RAISE messages are already plain words
+  if (err.code === '23505') return 'This would duplicate a record that already exists.';
+  if (err.code === '23514' || err.code === '23502' || err.code === '23503') return 'The database refused this change because a detail is not valid.';
+  return null;
+}
+
+/** Re-throws a database refusal as a 409 with plain words; anything else unchanged. */
+export function rethrowDb(err: unknown): never {
+  const message = dbRefusalMessage(err);
+  if (message) throw new FlowError(409, message);
+  throw err;
+}
+
+/** Link a party to its Tally ledger, creating the ledger record when new (C14). */
+export async function linkTallyLedger(
+  db: Db,
+  input: { name: string; group: 'Sundry Debtors' | 'Sundry Creditors'; batchId: number | null },
+): Promise<number> {
+  const company = await companyId(db);
+  const existing = await db.query<{ id: number }>('SELECT id FROM erp.tally_ledger WHERE company_id = $1 AND lower(name) = lower($2)', [company, input.name]);
+  if (existing.rows[0]) return existing.rows[0].id;
+  const { rows } = await db.query<{ id: number }>(
+    'INSERT INTO erp.tally_ledger (company_id, name, tally_group, import_batch_id) VALUES ($1, $2, $3, $4) RETURNING id',
+    [company, input.name, input.group, input.batchId],
+  );
+  return rows[0]!.id;
+}
+
+/** Who already uses a Tally ledger name, if anyone: "DEMO X (C-00001)". */
+export async function tallyLedgerOwner(db: Db, name: string): Promise<{ kind: 'customer' | 'vendor'; id: number; label: string } | null> {
+  const { rows } = await db.query<{ kind: 'customer' | 'vendor'; id: number; label: string }>(
+    `SELECT 'customer' AS kind, c.id, c.legal_name || ' (' || c.code || ')' AS label
+       FROM erp.tally_ledger t JOIN erp.customer_ledger cl ON cl.ledger_id = t.id JOIN erp.customer c ON c.id = cl.customer_id
+      WHERE lower(t.name) = lower($1)
+     UNION ALL
+     SELECT 'vendor', v.id, v.legal_name || ' (' || v.code || ')'
+       FROM erp.tally_ledger t JOIN erp.vendor_ledger vl ON vl.ledger_id = t.id JOIN erp.vendor v ON v.id = vl.vendor_id
+      WHERE lower(t.name) = lower($1)
+     LIMIT 1`,
+    [name],
+  );
+  return rows[0] ?? null;
+}
+
+export interface Paging {
+  page: number;
+  pageSize: number;
+}
+
+export function paging(q: { page?: number; pageSize?: number }): Paging {
+  const page = Math.max(1, Math.floor(q.page ?? 1));
+  const pageSize = Math.min(200, Math.max(5, Math.floor(q.pageSize ?? 25)));
+  return { page, pageSize };
+}
+
+/** "Search" text → a LIKE pattern with the special characters escaped. */
+export function likePattern(q: string): string {
+  return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+export function maskAccount(n: string): string {
+  return `•••• ${n.slice(-4)}`;
+}

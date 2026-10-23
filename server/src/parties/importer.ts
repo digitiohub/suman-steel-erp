@@ -1,0 +1,747 @@
+// Import customers and vendors (C16, V12) from our Excel template, from
+// Tally's ledger list exported to Excel, or from Tally's XML export.
+//
+//   read   → the file's columns and a proposed mapping (shown on screen)
+//   check  → every row through exactly the same rules as the forms; nothing saved
+//   commit → the ready rows in one transaction (all or none), as one import batch
+//
+// Files are read in memory and never written to disk. Formulas are read as
+// their values. Re-importing the same file reports "already exists".
+
+import ExcelJS from 'exceljs';
+import { XMLParser } from 'fast-xml-parser';
+import { FlowError } from '../auth/flows.js';
+import type { Db } from '../db.js';
+import { loadStates, tallyLedgerOwner, type State } from './common.js';
+import { insertCustomer, insertPlant, nextSiteNo, type Ctx } from './customers.js';
+import { addSheet, workbookBuffer } from './excel.js';
+import { checkCustomer, checkVendor, clean, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type Vendor, type VendorInput } from './rules.js';
+import { insertVendor, similarVendors } from './vendors.js';
+
+export type Kind = 'customer' | 'vendor';
+export type Source = 'excel' | 'tally_excel' | 'tally_xml';
+
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_ROWS = 5000;
+export const EXAMPLE_MARK = 'DELETE THIS ROW';
+
+export interface FieldDef {
+  key: string;
+  label: string;
+  required: boolean;
+  help: string;
+  example: string;
+  synonyms: string[];
+  /** Only in Tally files, not in our template. */
+  tallyOnly?: boolean;
+}
+
+const common = {
+  unregistered: { key: 'unregistered', label: 'Unregistered (Yes/No)', required: false, help: 'Yes if the party has no GSTIN. Leave empty or No when a GSTIN is given.', example: 'No', synonyms: ['unregistered', 'registration type', 'gst registration type', 'gstregistrationtype', 'type of registration'] },
+  gstin: { key: 'gstin', label: 'GSTIN', required: false, help: '15 characters. Required unless Unregistered is Yes. The state and PAN are taken from it, and its check digit is checked.', example: '27AAPCP9001K1Z0', synonyms: ['gstin', 'gstin/uin', 'gstinuin', 'gst no', 'gst number', 'gstin no', 'partygstin', 'gst'] },
+  state: { key: 'state', label: 'State (for unregistered)', required: false, help: 'Only for an unregistered party: the state name, for example Maharashtra.', example: '', synonyms: ['state', 'state name', 'ledstatename', 'statename'] },
+  line1: { key: 'line1', label: 'Address line 1', required: true, help: 'Building, plot or street.', example: 'Plot T-21, MIDC Bhosari', synonyms: ['address', 'address 1', 'address line 1', 'address1', 'billing address', 'billing address line 1', 'addr1'] },
+  line2: { key: 'line2', label: 'Address line 2', required: false, help: 'Area or landmark (optional).', example: 'Near Telco Road', synonyms: ['address 2', 'address line 2', 'address2', 'billing address line 2', 'addr2'] },
+  city: { key: 'city', label: 'City', required: true, help: 'Town or city.', example: 'Pune', synonyms: ['city', 'town', 'place', 'billing city'] },
+  pincode: { key: 'pincode', label: 'PIN code', required: true, help: '6 digits.', example: '411026', synonyms: ['pincode', 'pin code', 'pin', 'postal code', 'zip', 'billing pin code'] },
+  contactName: { key: 'contactName', label: 'Contact person', required: false, help: 'Name of the person to talk to (optional).', example: 'Anil Kulkarni', synonyms: ['contact person', 'contact', 'contact name', 'ledgercontact'] },
+  mobile: { key: 'mobile', label: 'Mobile', required: false, help: '10 digits, starting 6, 7, 8 or 9. Needed when a contact person is given, unless there is an email.', example: '9000000001', synonyms: ['mobile', 'mobile no', 'mobile number', 'phone', 'phone no', 'telephone', 'ledgermobile', 'contact number'] },
+  email: { key: 'email', label: 'Email', required: false, help: 'Optional.', example: 'purchase@example.test', synonyms: ['email', 'e-mail', 'email id', 'e mail', 'mail'] },
+  tallyLedger: { key: 'tallyLedger', label: 'Tally ledger name', required: false, help: 'The ledger name exactly as in Tally, so every voucher is linked to it (C14). Optional.', example: '', synonyms: ['tally ledger', 'tally ledger name', 'ledger name in tally'] },
+  group: { key: 'group', label: 'Tally group', required: false, help: 'In Tally files only: rows not under Sundry Debtors / Sundry Creditors are skipped.', example: '', synonyms: ['group', 'under', 'parent', 'tally group'], tallyOnly: true },
+} satisfies Record<string, FieldDef>;
+
+export const FIELDS: Record<Kind, FieldDef[]> = {
+  customer: [
+    { key: 'name', label: 'Customer name', required: true, help: 'The registered name, as on the GST certificate.', example: `${EXAMPLE_MARK} — DEMO Example Dies Pvt Ltd`, synonyms: ['customer name', 'name', 'particulars', 'ledger name', 'party name', 'customer', 'ledger'] },
+    common.group,
+    common.unregistered,
+    common.gstin,
+    common.state,
+    { key: 'plant', label: 'Plant name', required: false, help: 'The plant’s name heading, for example “Pune Precision Dies — Bhosari Plant”. Several rows with the same GSTIN and different plant names make one customer with several plants. Empty: the customer name is used.', example: 'DEMO Example Dies — Bhosari Plant', synonyms: ['plant', 'plant name', 'site', 'branch'] },
+    common.line1,
+    common.line2,
+    common.city,
+    common.pincode,
+    { key: 'deliveryLine1', label: 'Delivery address line 1', required: false, help: 'Leave the four delivery columns empty when goods go to the billing address.', example: '', synonyms: ['delivery address', 'delivery address line 1', 'shipping address', 'ship to address'] },
+    { key: 'deliveryLine2', label: 'Delivery address line 2', required: false, help: 'Optional.', example: '', synonyms: ['delivery address line 2', 'shipping address 2'] },
+    { key: 'deliveryCity', label: 'Delivery city', required: false, help: 'Needed when a delivery address is given.', example: '', synonyms: ['delivery city', 'shipping city'] },
+    { key: 'deliveryPincode', label: 'Delivery PIN code', required: false, help: 'Needed when a delivery address is given.', example: '', synonyms: ['delivery pin code', 'delivery pincode', 'shipping pin code'] },
+    common.contactName,
+    common.mobile,
+    common.email,
+    { key: 'creditDays', label: 'Credit days (or Advance)', required: true, help: 'A number from 1 to 365, or the word Advance for customers who pay before delivery (C10).', example: '30', synonyms: ['credit days', 'credit period', 'billcreditperiod', 'default credit period', 'payment terms', 'days'] },
+    { key: 'creditLimit', label: 'Credit limit (₹)', required: false, help: 'Amount in rupees, for example 300000. Needed before the first order (C09). “No limit” can be set by an Owner only.', example: '300000', synonyms: ['credit limit', 'creditlimit', 'limit'] },
+    common.tallyLedger,
+  ],
+  vendor: [
+    { key: 'name', label: 'Vendor name', required: true, help: 'The registered name, as on the GST certificate.', example: `${EXAMPLE_MARK} — DEMO Example Steel Mills`, synonyms: ['vendor name', 'name', 'particulars', 'ledger name', 'party name', 'supplier', 'vendor', 'ledger'] },
+    common.group,
+    { key: 'types', label: 'Types', required: true, help: 'One or more of: supplier, machining, grinding, heat treatment, transporter, broker — separated by commas (V05).', example: 'supplier', synonyms: ['types', 'type', 'vendor type', 'category'] },
+    common.unregistered,
+    common.gstin,
+    common.state,
+    { key: 'pan', label: 'PAN (unregistered only)', required: false, help: 'Optional, only for an unregistered vendor. For a registered vendor the PAN comes from the GSTIN.', example: '', synonyms: ['pan', 'pan no', 'income tax number', 'incometaxnumber', 'it pan'] },
+    { ...common.line1, required: false, help: 'Optional. When an address is given, line 1, city and PIN code are all needed.' },
+    common.line2,
+    { ...common.city, required: false, help: 'Needed when an address is given.' },
+    { ...common.pincode, required: false, help: 'Needed when an address is given.' },
+    common.contactName,
+    common.mobile,
+    common.email,
+    { key: 'creditDays', label: 'Credit days', required: false, help: 'Days from the vendor’s invoice date to payment (V07). Empty means 0.', example: '30', synonyms: ['credit days', 'credit period', 'billcreditperiod', 'default credit period', 'payment terms', 'days'] },
+    { key: 'msmeUdyam', label: 'Udyam number', required: false, help: 'For MSME vendors, for example UDYAM-MH-26-0000001. With it, give size and activity too (V11).', example: '', synonyms: ['udyam', 'udyam number', 'udyam no', 'msme number', 'msme no', 'udyam registration number'] },
+    { key: 'msmeSize', label: 'MSME size (Micro/Small/Medium)', required: false, help: 'Micro, Small or Medium.', example: '', synonyms: ['msme size', 'size', 'enterprise type', 'msme type'] },
+    { key: 'msmeActivity', label: 'MSME activity (Manufacturing/Services/Trading)', required: false, help: 'Manufacturing, Services or Trading. The 15/45-day payment rule applies to Micro and Small in manufacturing or services.', example: '', synonyms: ['msme activity', 'activity', 'major activity'] },
+    common.tallyLedger,
+  ],
+};
+
+export function fieldsFor(kind: Kind): FieldDef[] {
+  return FIELDS[kind];
+}
+
+export function templateFields(kind: Kind): FieldDef[] {
+  return FIELDS[kind].filter((f) => !f.tallyOnly);
+}
+
+// ---------- reading a file ----------
+
+export interface SheetRow {
+  rowNumber: number;
+  cells: Record<string, string>;
+}
+export interface Sheet {
+  source: Source;
+  headers: string[];
+  rows: SheetRow[];
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function cellText(v: ExcelJS.CellValue): string {
+  if (v === null || v === undefined) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object') {
+    if ('result' in v) return cellText((v as ExcelJS.CellFormulaValue).result as ExcelJS.CellValue); // formulas: the value, never the formula
+    if ('richText' in v) return (v as ExcelJS.CellRichTextValue).richText.map((t) => t.text).join('');
+    if ('text' in v) return String((v as ExcelJS.CellHyperlinkValue).text);
+    if ('error' in v) return '';
+    return '';
+  }
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2)));
+  return String(v).trim();
+}
+
+export async function readFile(fileName: string, data: Buffer, kind: Kind): Promise<Sheet> {
+  const lower = fileName.toLowerCase();
+  if (data.length === 0) throw new FlowError(400, 'The file is empty.');
+  if (data.length > MAX_FILE_BYTES) throw new FlowError(400, 'The file is larger than 5 MB. Split it into smaller files.');
+  if (lower.endsWith('.xlsx')) {
+    if (data[0] !== 0x50 || data[1] !== 0x4b) throw new FlowError(400, 'This is not an Excel .xlsx file. In Excel, use Save As → “Excel Workbook (.xlsx)”.');
+    return readExcel(data, kind);
+  }
+  if (lower.endsWith('.xml')) return readTallyXml(data);
+  throw new FlowError(400, 'Only Excel (.xlsx) files and Tally XML (.xml) files can be imported.');
+}
+
+async function readExcel(data: Buffer, kind: Kind): Promise<Sheet> {
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(data as unknown as ArrayBuffer);
+  } catch {
+    throw new FlowError(400, 'This file could not be read as Excel. Open it in Excel and save it again as “Excel Workbook (.xlsx)”.');
+  }
+  const ws = wb.worksheets.find((w) => /customer|vendor|ledger/i.test(w.name) && !/how to/i.test(w.name)) ?? wb.worksheets[0];
+  if (!ws) throw new FlowError(400, 'The Excel file has no sheet.');
+  const known = new Set(FIELDS[kind].flatMap((f) => [norm(f.label), ...f.synonyms.map(norm)]));
+
+  // Tally exports start with a few title lines; the header is the first row that names known columns.
+  let headerRow = 0;
+  for (let r = 1; r <= Math.min(ws.rowCount, 20) && !headerRow; r++) {
+    const values = (ws.getRow(r).values as ExcelJS.CellValue[]).slice(1).map(cellText).filter(Boolean);
+    if (values.filter((v) => known.has(norm(v))).length >= 2) headerRow = r;
+  }
+  if (!headerRow) throw new FlowError(400, 'No column headings were found in the first 20 rows. Use the blank template, or a Tally ledger list with headings such as Name and GSTIN.');
+
+  const headerCells = ws.getRow(headerRow).values as ExcelJS.CellValue[];
+  const headers: string[] = [];
+  const colOf = new Map<number, string>();
+  headerCells.forEach((v, col) => {
+    const h = cellText(v);
+    if (!h || col === 0) return;
+    let name = h;
+    for (let n = 2; headers.includes(name); n++) name = `${h} (${n})`;
+    headers.push(name);
+    colOf.set(col, name);
+  });
+
+  const rows: SheetRow[] = [];
+  for (let r = headerRow + 1; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r);
+    const cells: Record<string, string> = {};
+    let any = false;
+    for (const [col, name] of colOf) {
+      const t = cellText(row.getCell(col).value);
+      cells[name] = t;
+      if (t) any = true;
+    }
+    if (!any) continue;
+    rows.push({ rowNumber: r, cells });
+    if (rows.length > MAX_ROWS) throw new FlowError(400, `The file has more than ${MAX_ROWS} rows. Split it into smaller files.`);
+  }
+  const first = headers[0] ? norm(headers[0]) : '';
+  const source: Source = first === norm(FIELDS[kind][0]!.label) ? 'excel' : 'tally_excel';
+  return { source, headers, rows };
+}
+
+const TALLY_HEADERS = ['Name', 'Group', 'GSTIN', 'Registration type', 'State', 'Address 1', 'Address 2', 'Pincode', 'Mobile', 'Email', 'PAN', 'Credit period', 'Credit limit', 'Contact person'];
+
+function xmlText(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  if (Array.isArray(v)) {
+    for (let i = v.length - 1; i >= 0; i--) {
+      const t = xmlText(v[i]);
+      if (t) return t;
+    }
+    return '';
+  }
+  if (typeof v === 'object') return xmlText((v as Record<string, unknown>)['#text']);
+  return String(v).trim();
+}
+
+function xmlList(v: unknown): string[] {
+  if (v === null || v === undefined) return [];
+  const arr = Array.isArray(v) ? v : [v];
+  return arr.map((x) => xmlText(x)).filter(Boolean);
+}
+
+function findLedgers(node: unknown, out: Record<string, unknown>[]): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const n of node) findLedgers(n, out);
+    return;
+  }
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === 'LEDGER') for (const l of Array.isArray(v) ? v : [v]) out.push(l as Record<string, unknown>);
+    else findLedgers(v, out);
+  }
+}
+
+function readTallyXml(data: Buffer): Sheet {
+  // Tally often writes XML as UTF-16 with a byte-order mark.
+  let text: string;
+  if (data[0] === 0xff && data[1] === 0xfe) text = data.subarray(2).toString('utf16le');
+  else if (data[0] === 0xfe && data[1] === 0xff) text = Buffer.from(data.subarray(2)).swap16().toString('utf16le');
+  else text = data.toString('utf8').replace(/^\uFEFF/, '');
+  if (!/^\s*</.test(text)) throw new FlowError(400, 'This is not an XML file. In Tally, export the ledger list as XML.');
+  // A Tally export never declares its own entities; refusing them keeps the parser safe.
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new FlowError(400, 'This XML file is not a Tally export (it declares its own entities).');
+  let doc: unknown;
+  try {
+    doc = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, trimValues: true }).parse(text);
+  } catch {
+    throw new FlowError(400, 'This XML file could not be read. Export the ledger list from Tally again.');
+  }
+  const ledgers: Record<string, unknown>[] = [];
+  findLedgers(doc, ledgers);
+  if (ledgers.length === 0) throw new FlowError(400, 'No ledgers were found in this XML file. In Tally, export the list of ledgers (Sundry Debtors or Sundry Creditors).');
+  if (ledgers.length > MAX_ROWS) throw new FlowError(400, `The file has more than ${MAX_ROWS} ledgers. Export one group at a time.`);
+  const rows: SheetRow[] = ledgers.map((l, i) => {
+    const mailing = (Array.isArray(l['LEDMAILINGDETAILS.LIST']) ? (l['LEDMAILINGDETAILS.LIST'] as unknown[]).at(-1) : l['LEDMAILINGDETAILS.LIST']) as Record<string, unknown> | undefined;
+    const gst = (Array.isArray(l['LEDGSTREGDETAILS.LIST']) ? (l['LEDGSTREGDETAILS.LIST'] as unknown[]).at(-1) : l['LEDGSTREGDETAILS.LIST']) as Record<string, unknown> | undefined;
+    const lang = l['LANGUAGENAME.LIST'] as Record<string, unknown> | undefined;
+    const name = xmlText(l['@_NAME']) || xmlText(l.NAME) || xmlText((lang?.['NAME.LIST'] as Record<string, unknown> | undefined)?.NAME);
+    const addressLines = xmlList((l['ADDRESS.LIST'] as Record<string, unknown> | undefined)?.ADDRESS);
+    const mailLines = xmlList((mailing?.['ADDRESS.LIST'] as Record<string, unknown> | undefined)?.ADDRESS);
+    const lines = addressLines.length ? addressLines : mailLines;
+    return {
+      rowNumber: i + 1,
+      cells: {
+        Name: name,
+        Group: xmlText(l.PARENT),
+        GSTIN: xmlText(l.PARTYGSTIN) || xmlText(gst?.GSTIN),
+        'Registration type': xmlText(l.GSTREGISTRATIONTYPE) || xmlText(gst?.GSTREGISTRATIONTYPE),
+        State: xmlText(l.LEDSTATENAME) || xmlText(l.STATENAME) || xmlText(mailing?.STATE) || xmlText(gst?.STATE),
+        'Address 1': lines[0] ?? '',
+        'Address 2': lines.slice(1).join(', '),
+        Pincode: xmlText(l.PINCODE) || xmlText(mailing?.PINCODE),
+        Mobile: xmlText(l.LEDGERMOBILE) || xmlText(l.LEDGERPHONE),
+        Email: xmlText(l.EMAIL),
+        PAN: xmlText(l.INCOMETAXNUMBER),
+        'Credit period': xmlText(l.BILLCREDITPERIOD),
+        'Credit limit': xmlText(l.CREDITLIMIT),
+        'Contact person': xmlText(l.LEDGERCONTACT),
+      },
+    };
+  });
+  return { source: 'tally_xml', headers: TALLY_HEADERS, rows };
+}
+
+// ---------- mapping: which column feeds which field ----------
+
+export type MappingEntry = { column: string } | { value: string } | null;
+export type Mapping = Record<string, MappingEntry>;
+
+export function proposeMapping(kind: Kind, sheet: Sheet): Mapping {
+  const byNorm = new Map(sheet.headers.map((h) => [norm(h), h]));
+  const used = new Set<string>();
+  const mapping: Mapping = {};
+  for (const f of FIELDS[kind]) {
+    const candidates = [f.label, ...f.synonyms].map(norm);
+    const hit = candidates.map((c) => byNorm.get(c)).find((h) => h && !used.has(h));
+    mapping[f.key] = hit ? { column: hit } : null;
+    if (hit) used.add(hit);
+  }
+  // In a Tally file the ledger's own name is the Tally ledger to link to (C14).
+  if (sheet.source !== 'excel' && !mapping.tallyLedger && mapping.name && 'column' in mapping.name) mapping.tallyLedger = { column: mapping.name.column };
+  return mapping;
+}
+
+export function cleanMapping(kind: Kind, sheet: Sheet, raw: unknown): Mapping {
+  const out: Mapping = {};
+  const given = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  for (const f of FIELDS[kind]) {
+    const e = given[f.key] as Record<string, unknown> | null | undefined;
+    if (e && typeof e.column === 'string' && sheet.headers.includes(e.column)) out[f.key] = { column: e.column };
+    else if (e && typeof e.value === 'string' && e.value.trim() && e.value.length <= 200) out[f.key] = { value: e.value.trim() };
+    else out[f.key] = null;
+  }
+  return out;
+}
+
+function valuesOf(kind: Kind, row: SheetRow, mapping: Mapping): Record<string, string> {
+  const v: Record<string, string> = {};
+  for (const f of FIELDS[kind]) {
+    const m = mapping[f.key];
+    v[f.key] = !m ? '' : 'column' in m ? clean(row.cells[m.column]) : clean(m.value);
+  }
+  return v;
+}
+
+// ---------- turning a row into form input ----------
+
+function yesNo(s: string): boolean | null {
+  const t = s.trim().toLowerCase();
+  if (!t) return null;
+  if (['yes', 'y', 'true', '1', 'unregistered', 'consumer', 'unknown'].includes(t)) return true;
+  if (['no', 'n', 'false', '0', 'regular', 'registered', 'composition'].includes(t)) return false;
+  return null;
+}
+
+function stateCodeOf(s: string, states: State[]): string {
+  const t = s.trim();
+  if (!t) return '';
+  if (/^\d{2}$/.test(t)) return t;
+  const n = norm(t);
+  return states.find((x) => norm(x.name) === n)?.code ?? `?${t}`;
+}
+
+function daysOf(s: string): { advance: boolean; days: string } {
+  const t = s.trim().toLowerCase();
+  if (t === 'advance' || t === 'adv') return { advance: true, days: '' };
+  const m = /^(\d+)\s*(days?)?$/.exec(t);
+  return { advance: false, days: m ? m[1]! : s.trim() };
+}
+
+function limitOf(s: string): { noLimit: boolean; limit: string } {
+  const t = s.trim();
+  if (/^no\s*limit$/i.test(t)) return { noLimit: true, limit: '' };
+  // Tally writes a debit limit as a negative number ("-500000.00 Dr").
+  return { noLimit: false, limit: t.replace(/\s*(dr|cr)$/i, '').replace(/^-/, '') };
+}
+
+function customerInput(v: Record<string, string>, states: State[]): CustomerInput {
+  const gstin = normaliseGstin(v.gstin);
+  const unreg = yesNo(v.unregistered ?? '');
+  const days = daysOf(v.creditDays ?? '');
+  const lim = limitOf(v.creditLimit ?? '');
+  const delivery = { line1: v.deliveryLine1, line2: v.deliveryLine2, city: v.deliveryCity, pincode: v.deliveryPincode };
+  return {
+    legalName: v.name,
+    unregistered: unreg ?? false,
+    gstin: unreg ? (gstin || null) : gstin,
+    stateCode: stateCodeOf(v.state ?? '', states),
+    tallyLedger: null,
+    plants: [
+      {
+        plantName: v.plant || v.name,
+        creditBasis: v.creditDays ? (days.advance ? 'advance' : 'credit') : null,
+        creditDays: days.advance ? null : days.days,
+        creditLimit: lim.limit || null,
+        noLimit: lim.noLimit,
+        billing: { line1: v.line1, line2: v.line2, city: v.city, pincode: v.pincode },
+        deliverySameAsBilling: !delivery.line1 && !delivery.city && !delivery.pincode,
+        delivery,
+        contact: { name: v.contactName || (v.mobile || v.email ? v.name : ''), mobile: v.mobile, email: v.email },
+        tallyLedger: v.tallyLedger || null,
+      },
+    ],
+  };
+}
+
+function vendorInput(v: Record<string, string>, states: State[]): VendorInput {
+  const gstin = normaliseGstin(v.gstin);
+  const unreg = yesNo(v.unregistered ?? '');
+  return {
+    legalName: v.name,
+    types: (v.types ?? '').split(/[,;/]+/).map((t) => t.trim()).filter(Boolean),
+    unregistered: unreg ?? false,
+    gstin: unreg ? (gstin || null) : gstin,
+    stateCode: stateCodeOf(v.state ?? '', states),
+    pan: v.pan || null,
+    creditDays: daysOf(v.creditDays ?? '').days,
+    msmeUdyam: v.msmeUdyam,
+    msmeSize: v.msmeSize,
+    msmeActivity: v.msmeActivity,
+    address: { line1: v.line1, line2: v.line2, city: v.city, pincode: v.pincode },
+    contact: { name: v.contactName || (v.mobile || v.email ? v.name : ''), mobile: v.mobile, email: v.email },
+    tallyLedger: v.tallyLedger || null,
+  };
+}
+
+/** Plain reasons from the form's field errors, with the column name where it helps. */
+function reasonsFrom(errors: FieldErrors, kind: Kind, v: Record<string, string>): string[] {
+  const out: string[] = [];
+  for (const [path, msg] of Object.entries(errors)) {
+    let m = msg;
+    if (path.endsWith('gstin') && !v.gstin && kind) m = 'GSTIN missing: enter the GSTIN, or write Yes under Unregistered.';
+    if (path.endsWith('stateCode') && path.startsWith('plants')) continue; // the plant's state follows the customer's
+    if (path === 'stateCode' && (v.state ?? '').trim()) m = `State “${v.state}” is not an Indian state name.`;
+    if (path.endsWith('creditBasis')) m = 'Credit days missing: write the number of days, or Advance.';
+    if (path.endsWith('contact.name') && !v.contactName) m = 'Contact person missing for the mobile or email given.';
+    if (!out.includes(m)) out.push(m);
+  }
+  return out;
+}
+
+// ---------- checking ----------
+
+export type RowStatus = 'ready' | 'problem' | 'exists' | 'skipped';
+
+export interface RowResult {
+  rowNumber: number;
+  status: RowStatus;
+  label: string;
+  gstin: string;
+  reasons: string[];
+  note: string | null;
+  values: Record<string, string>;
+}
+
+interface CustomerPlanItem {
+  key: string;
+  existingId: number | null;
+  customer: Customer;
+  plants: { row: number; plant: Plant }[];
+}
+
+export interface CheckOutcome {
+  results: RowResult[];
+  counts: Record<RowStatus, number>;
+  customerPlan: CustomerPlanItem[];
+  vendorPlan: { row: number; vendor: Vendor }[];
+}
+
+function counts(results: RowResult[]): Record<RowStatus, number> {
+  const c: Record<RowStatus, number> = { ready: 0, problem: 0, exists: 0, skipped: 0 };
+  for (const r of results) c[r.status]++;
+  return c;
+}
+
+function skipReason(kind: Kind, v: Record<string, string>, row: SheetRow): string | null {
+  if (Object.values(row.cells).some((c) => c.toUpperCase().includes(EXAMPLE_MARK))) return 'The example row of the template — not imported.';
+  const group = (v.group ?? '').trim();
+  if (group) {
+    const want = kind === 'customer' ? /debtor/i : /creditor/i;
+    if (!want.test(group)) return `Tally group is “${group}”, not ${kind === 'customer' ? 'Sundry Debtors' : 'Sundry Creditors'}.`;
+  }
+  return null;
+}
+
+export async function checkSheet(db: Db, kind: Kind, sheet: Sheet, mapping: Mapping, ctx: Ctx): Promise<CheckOutcome> {
+  const states = await loadStates(db);
+  const codes = new Set(states.map((s) => s.code));
+  return kind === 'customer' ? checkCustomers(db, sheet, mapping, ctx, states, codes) : checkVendors(db, sheet, mapping, states, codes);
+}
+
+async function ledgerOwners(db: Db, names: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const n of [...new Set(names.map((x) => x.toLowerCase()))]) {
+    const owner = await tallyLedgerOwner(db, n);
+    if (owner) out.set(n, owner.label);
+  }
+  return out;
+}
+
+async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, states: State[], codes: Set<string>): Promise<CheckOutcome> {
+  const results: RowResult[] = [];
+  const checked: { result: RowResult; customer: Customer }[] = [];
+  for (const row of sheet.rows) {
+    const v = valuesOf('customer', row, mapping);
+    const result: RowResult = { rowNumber: row.rowNumber, status: 'ready', label: [v.name, v.plant && v.plant !== v.name ? v.plant : ''].filter(Boolean).join(' — '), gstin: normaliseGstin(v.gstin), reasons: [], note: null, values: v };
+    results.push(result);
+    const skip = skipReason('customer', v, row);
+    if (skip) {
+      result.status = 'skipped';
+      result.reasons = [skip];
+      continue;
+    }
+    const { errors, value } = checkCustomer(customerInput(v, states), codes);
+    if (!value) {
+      result.status = 'problem';
+      result.reasons = reasonsFrom(errors, 'customer', v);
+      continue;
+    }
+    if (value.plants[0]!.noLimit && !ctx.isOwner) {
+      result.status = 'problem';
+      result.reasons = ['Only an Owner can set “No limit”.'];
+      continue;
+    }
+    checked.push({ result, customer: value });
+  }
+
+  // What is already in the ERP: by GSTIN, or by name and state for unregistered customers.
+  const gstins = [...new Set(checked.map((c) => c.customer.gstin).filter((g): g is string => Boolean(g)))];
+  const byGstin = new Map<string, { id: number; code: string; legal_name: string }>();
+  if (gstins.length) {
+    const { rows } = await db.query<{ id: number; code: string; legal_name: string; gstin: string }>('SELECT id, code, legal_name, gstin FROM erp.customer WHERE gstin = ANY ($1)', [gstins]);
+    for (const r of rows) byGstin.set(r.gstin, r);
+  }
+  const unregKeys = checked.filter((c) => !c.customer.gstin).map((c) => `${c.customer.legalName.toLowerCase()}|${c.customer.stateCode}`);
+  const byUnreg = new Map<string, { id: number; code: string; legal_name: string }>();
+  if (unregKeys.length) {
+    const { rows } = await db.query<{ id: number; code: string; legal_name: string; k: string }>(
+      `SELECT id, code, legal_name, lower(btrim(legal_name)) || '|' || state_code AS k FROM erp.customer WHERE gstin IS NULL AND lower(btrim(legal_name)) || '|' || state_code = ANY ($1)`,
+      [unregKeys],
+    );
+    for (const r of rows) byUnreg.set(r.k, r);
+  }
+  const existingIds = [...byGstin.values(), ...byUnreg.values()].map((c) => c.id);
+  const plantsOf = new Map<number, Set<string>>();
+  if (existingIds.length) {
+    const { rows } = await db.query<{ customer_id: number; n: string }>('SELECT customer_id, lower(btrim(plant_name)) AS n FROM erp.customer_site WHERE customer_id = ANY ($1)', [existingIds]);
+    for (const r of rows) (plantsOf.get(r.customer_id) ?? plantsOf.set(r.customer_id, new Set()).get(r.customer_id)!).add(r.n);
+  }
+  const owners = await ledgerOwners(db, checked.map((c) => c.customer.plants[0]!.tallyLedger).filter((x): x is string => Boolean(x)));
+
+  const plan = new Map<string, CustomerPlanItem>();
+  const firstRowOf = new Map<string, { row: number; name: string }>();
+  const plantRow = new Map<string, number>();
+  const ledgerRow = new Map<string, { row: number; key: string }>();
+  for (const { result, customer } of checked) {
+    const plant = customer.plants[0]!;
+    const key = customer.gstin ?? `${customer.legalName.toLowerCase()}|${customer.stateCode}`;
+    const existing = customer.gstin ? byGstin.get(customer.gstin) : byUnreg.get(key);
+    const plantKey = `${key}|${plant.plantName.toLowerCase()}`;
+    const same = customer.gstin ? 'Same GSTIN' : 'Same unregistered customer';
+
+    if (existing && plantsOf.get(existing.id)?.has(plant.plantName.toLowerCase())) {
+      result.status = 'exists';
+      result.reasons = [`Already in the ERP: ${existing.legal_name} (${existing.code}) — ${plant.plantName}.`];
+      continue;
+    }
+    const first = firstRowOf.get(key);
+    if (first && first.name.toLowerCase() !== customer.legalName.toLowerCase() && customer.gstin) {
+      result.status = 'problem';
+      result.reasons = [`Same GSTIN as row ${first.row} but a different customer name (“${first.name}”).`];
+      continue;
+    }
+    if (plantRow.has(plantKey)) {
+      result.status = 'problem';
+      result.reasons = [`${same} and plant name as row ${plantRow.get(plantKey)}.`];
+      continue;
+    }
+    if (plant.tallyLedger) {
+      const lk = plant.tallyLedger.toLowerCase();
+      const owner = owners.get(lk);
+      const earlier = ledgerRow.get(lk);
+      if (owner) {
+        result.status = 'problem';
+        result.reasons = [`The Tally ledger “${plant.tallyLedger}” is already linked to ${owner}.`];
+        continue;
+      }
+      if (earlier && earlier.key !== key) {
+        result.status = 'problem';
+        result.reasons = [`The Tally ledger “${plant.tallyLedger}” is also given in row ${earlier.row} for another customer.`];
+        continue;
+      }
+      ledgerRow.set(lk, { row: result.rowNumber, key });
+    }
+    if (!first) firstRowOf.set(key, { row: result.rowNumber, name: customer.legalName });
+    plantRow.set(plantKey, result.rowNumber);
+    if (existing) result.note = `Adds a plant to ${existing.legal_name} (${existing.code}).`;
+    else if (first) result.note = `A further plant of the customer in row ${first.row}.`;
+    const item = plan.get(key) ?? { key, existingId: existing?.id ?? null, customer, plants: [] };
+    item.plants.push({ row: result.rowNumber, plant });
+    plan.set(key, item);
+  }
+  return { results, counts: counts(results), customerPlan: [...plan.values()], vendorPlan: [] };
+}
+
+async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: State[], codes: Set<string>): Promise<CheckOutcome> {
+  const results: RowResult[] = [];
+  const checked: { result: RowResult; vendor: Vendor }[] = [];
+  for (const row of sheet.rows) {
+    const v = valuesOf('vendor', row, mapping);
+    const result: RowResult = { rowNumber: row.rowNumber, status: 'ready', label: v.name ?? '', gstin: normaliseGstin(v.gstin), reasons: [], note: null, values: v };
+    results.push(result);
+    const skip = skipReason('vendor', v, row);
+    if (skip) {
+      result.status = 'skipped';
+      result.reasons = [skip];
+      continue;
+    }
+    const { errors, value } = checkVendor(vendorInput(v, states), codes);
+    if (!value) {
+      result.status = 'problem';
+      result.reasons = reasonsFrom(errors, 'vendor', v);
+      continue;
+    }
+    checked.push({ result, vendor: value });
+  }
+  const gstins = checked.map((c) => c.vendor.gstin).filter((g): g is string => Boolean(g));
+  const byGstin = new Map<string, { code: string; legal_name: string }>();
+  if (gstins.length) {
+    const { rows } = await db.query<{ code: string; legal_name: string; gstin: string }>('SELECT code, legal_name, gstin FROM erp.vendor WHERE gstin = ANY ($1)', [gstins]);
+    for (const r of rows) byGstin.set(r.gstin, r);
+  }
+  const unreg = checked.filter((c) => !c.vendor.gstin);
+  const byUnreg = new Map<string, { code: string; legal_name: string }>();
+  const byPan = new Map<string, { code: string; legal_name: string }>();
+  if (unreg.length) {
+    const { rows } = await db.query<{ code: string; legal_name: string; k: string; pan: string | null }>(
+      `SELECT code, legal_name, pan, lower(btrim(legal_name)) || '|' || state_code AS k FROM erp.vendor WHERE gstin IS NULL`,
+    );
+    for (const r of rows) {
+      byUnreg.set(r.k, r);
+      if (r.pan) byPan.set(r.pan, r);
+    }
+  }
+  const owners = await ledgerOwners(db, checked.map((c) => c.vendor.tallyLedger).filter((x): x is string => Boolean(x)));
+  const seen = new Map<string, number>();
+  const ledgerSeen = new Map<string, number>();
+  const plan: { row: number; vendor: Vendor }[] = [];
+  for (const { result, vendor } of checked) {
+    const key = vendor.gstin ?? `${vendor.legalName.toLowerCase()}|${vendor.stateCode}`;
+    const existing = vendor.gstin ? byGstin.get(vendor.gstin) : (byUnreg.get(key) ?? (vendor.pan ? byPan.get(vendor.pan) : undefined));
+    if (existing) {
+      result.status = 'exists';
+      result.reasons = [`Already in the ERP: ${existing.legal_name} (${existing.code}).`];
+      continue;
+    }
+    if (seen.has(key)) {
+      result.status = 'problem';
+      result.reasons = [vendor.gstin ? `Same GSTIN as row ${seen.get(key)}.` : `Same unregistered vendor as row ${seen.get(key)}.`];
+      continue;
+    }
+    if (vendor.tallyLedger) {
+      const lk = vendor.tallyLedger.toLowerCase();
+      if (owners.has(lk) || ledgerSeen.has(lk)) {
+        result.status = 'problem';
+        result.reasons = [owners.has(lk) ? `The Tally ledger “${vendor.tallyLedger}” is already linked to ${owners.get(lk)}.` : `The Tally ledger “${vendor.tallyLedger}” is also given in row ${ledgerSeen.get(lk)}.`];
+        continue;
+      }
+      ledgerSeen.set(lk, result.rowNumber);
+    }
+    seen.set(key, result.rowNumber);
+    plan.push({ row: result.rowNumber, vendor });
+  }
+  // V04: a similar name is a warning, never a refusal. Only for the first rows, to keep the check fast.
+  for (const item of plan.slice(0, 300)) {
+    const similar = await similarVendors(db, item.vendor.legalName);
+    if (similar.length) {
+      const r = results.find((x) => x.rowNumber === item.row)!;
+      r.note = `Similar name already in the ERP: ${similar.map((s) => `${s.legalName} (${s.code})`).join(', ')}. Check it is not the same vendor.`;
+    }
+  }
+  return { results, counts: counts(results), customerPlan: [], vendorPlan: plan };
+}
+
+// ---------- saving ----------
+
+export async function commitImport(
+  db: Db,
+  kind: Kind,
+  sheet: Sheet,
+  mapping: Mapping,
+  ctx: Ctx,
+  fileName: string,
+): Promise<{ batchId: number; imported: number; exists: number; problems: number; skipped: number }> {
+  const outcome = await checkSheet(db, kind, sheet, mapping, ctx);
+  const ready = outcome.counts.ready;
+  if (ready === 0) throw new FlowError(409, 'There are no rows ready to import.');
+  const { rows } = await db.query<{ id: number }>(
+    `INSERT INTO erp.import_batch (kind, source, file_name, rows_in_file, imported, already_existed, problems, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+    [kind, sheet.source, fileName.slice(0, 255), outcome.results.length, ready, outcome.counts.exists, outcome.counts.problem, ctx.userId],
+  );
+  const batchId = rows[0]!.id;
+  await db.query(`SELECT set_config('erp.reason', $1, true)`, [`Import #${batchId}: ${fileName.slice(0, 200)}`]);
+  const batchCtx: Ctx = { ...ctx, batchId };
+  let current = 0;
+  try {
+    if (kind === 'customer') {
+      for (const item of outcome.customerPlan) {
+        current = item.plants[0]!.row;
+        const ledgers = new Set(item.plants.map((p) => p.plant.tallyLedger?.toLowerCase() ?? ''));
+        // One ledger for the whole customer when every plant names the same one; otherwise plant-wise ledgers.
+        const customerLedger = ledgers.size === 1 && item.plants[0]!.plant.tallyLedger && item.existingId === null ? item.plants[0]!.plant.tallyLedger : null;
+        const plants = item.plants.map((p) => ({ ...p, plant: { ...p.plant, tallyLedger: customerLedger ? null : p.plant.tallyLedger } }));
+        if (item.existingId === null) {
+          await insertCustomer(db, { ...item.customer, tallyLedger: customerLedger, plants: plants.map((p) => p.plant) }, batchCtx);
+        } else {
+          for (const p of plants) {
+            current = p.row;
+            await insertPlant(db, item.existingId, await nextSiteNo(db, item.existingId), p.plant, batchCtx);
+          }
+        }
+      }
+    } else {
+      for (const item of outcome.vendorPlan) {
+        current = item.row;
+        await insertVendor(db, item.vendor, batchCtx);
+      }
+    }
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    throw new FlowError(409, `Nothing was imported: row ${current} was refused by the database (${why}). Check the file again.`);
+  }
+  return { batchId, imported: ready, exists: outcome.counts.exists, problems: outcome.counts.problem, skipped: outcome.counts.skipped };
+}
+
+// ---------- the template and the problem rows ----------
+
+export async function templateWorkbook(kind: Kind): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const fields = templateFields(kind);
+  const example = Object.fromEntries(fields.map((f) => [f.key, f.example]));
+  const ws = addSheet(wb, kind === 'customer' ? 'Customers' : 'Vendors', fields.map((f) => [f.required ? `${f.label}` : f.label, f.key]), [example]);
+  fields.forEach((f, i) => {
+    if (f.required) ws.getRow(1).getCell(i + 1).font = { bold: true, color: { argb: 'FF0B2A5B' } };
+  });
+  ws.getRow(2).font = { italic: true, color: { argb: 'FFB42318' } };
+  const help = wb.addWorksheet('How to fill');
+  help.columns = [
+    { header: 'Column', key: 'label', width: 40 },
+    { header: 'Required?', key: 'required', width: 12 },
+    { header: 'What to write', key: 'help', width: 90 },
+    { header: 'Example', key: 'example', width: 30 },
+  ];
+  help.getRow(1).font = { bold: true };
+  help.addRow({ label: 'Row 2 of the first sheet', required: '', help: `An example. Delete it, or leave it: a row containing “${EXAMPLE_MARK}” is never imported.`, example: '' });
+  if (kind === 'customer') help.addRow({ label: 'One row = one plant', required: '', help: 'Several rows with the same GSTIN and different plant names make one customer with several plants (C06).', example: '' });
+  for (const f of fields) help.addRow({ label: f.label, required: f.required ? 'Yes' : '', help: f.help, example: f.example.replace(`${EXAMPLE_MARK} — `, '') });
+  help.getColumn('help').alignment = { wrapText: true, vertical: 'top' };
+  return workbookBuffer(wb);
+}
+
+export async function problemsWorkbook(kind: Kind, results: RowResult[]): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const fields = templateFields(kind);
+  const rows = results
+    .filter((r) => r.status === 'problem')
+    .map((r) => ({ ...r.values, __row: r.rowNumber, __reason: r.reasons.join(' ') }));
+  addSheet(wb, kind === 'customer' ? 'Customers' : 'Vendors', [...fields.map((f) => [f.label, f.key] as [string, string]), ['Row in your file', '__row'], ['Reason', '__reason']], rows);
+  return workbookBuffer(wb);
+}

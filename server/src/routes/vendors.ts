@@ -1,0 +1,402 @@
+// Vendors and transporters (V01–V12, T01–T06), bank accounts (V08) and
+// freight rate contracts (T05, T06).
+
+import type { FastifyInstance } from 'fastify';
+import { actorOf, withActor } from '../audit.js';
+import { FlowError } from '../auth/flows.js';
+import { MakerCheckerError } from '../auth/makerChecker.js';
+import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, stateCodes, tallyLedgerOwner } from '../parties/common.js';
+import { insertAddress, insertContact } from '../parties/customers.js';
+import { sendWorkbook } from '../parties/excel.js';
+import { checkAddress, checkBankAccount, checkContact, checkFreight, checkVendor, clean, gstinProblem, normaliseGstin, VENDOR_TYPES, type FieldErrors, type VendorInput } from '../parties/rules.js';
+import { createVendor, exportVendors, getVendor, listVendors, samePanVendors, similarVendors, vendorByGstin, vendorHistory, type VendorListFilter } from '../parties/vendors.js';
+import { may } from './customers.js';
+
+const id = { type: 'integer', minimum: 1 };
+const reasonBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } } };
+const anyObject = { type: 'object', maxProperties: 40 };
+const listQuery = {
+  type: 'object',
+  properties: {
+    q: { type: 'string', maxLength: 100 },
+    status: { type: 'string', enum: ['active', 'inactive', 'blocked', 'hold', 'all'] },
+    type: { type: 'string', enum: [...VENDOR_TYPES, 'all'] },
+    sort: { type: 'string', enum: ['name', 'code', 'state', 'created'] },
+    dir: { type: 'string', enum: ['asc', 'desc'] },
+    page: { type: 'integer', minimum: 1 },
+    pageSize: { type: 'integer', minimum: 5, maximum: 200 },
+    forPicker: { type: 'boolean' },
+  },
+};
+
+export function todayIn(app: FastifyInstance): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(app.clock.now());
+}
+
+function reasonOf(body: { reason: string }): string {
+  const r = clean(body.reason);
+  if (!r) throw new FlowError(400, 'Give a reason.');
+  return r;
+}
+
+async function vendorExists(app: FastifyInstance, vendorId: number): Promise<{ roles: string[]; state_code: string }> {
+  const { rows } = await app.db.query<{ roles: string[]; state_code: string }>('SELECT roles, state_code FROM erp.vendor WHERE id = $1', [vendorId]);
+  if (!rows[0]) throw new FlowError(404, 'No such vendor.');
+  return rows[0];
+}
+
+export function registerVendorRoutes(app: FastifyInstance): void {
+  app.get<{ Querystring: VendorListFilter }>('/vendors', { config: { permission: 'vendor.view' }, schema: { querystring: listQuery } }, async (request) => {
+    const r = await listVendors(app.db, request.query, todayIn(app));
+    return { vendors: r.rows, total: r.total };
+  });
+
+  app.get<{ Querystring: VendorListFilter }>('/vendors/export.xlsx', { config: { permission: 'vendor.view' }, schema: { querystring: listQuery } }, async (request, reply) => {
+    const rows = await exportVendors(app.db, request.query, todayIn(app));
+    return sendWorkbook(reply, request.query.type === 'transporter' ? 'transporters.xlsx' : 'vendors.xlsx', 'Vendors', [
+      ['Code', 'code'], ['Vendor', 'legalName'], ['Types', 'types'], ['GSTIN', 'gstin'], ['PAN', 'pan'], ['State', 'stateName'], ['City', 'city'], ['Mobile', 'phone'],
+      ['Status', 'status'], ['Status reason', 'statusReason'], ['Credit days', 'creditDays'], ['Purchase hold', 'purchaseHold'], ['Payment hold', 'paymentHold'],
+      ['Udyam', 'msmeUdyam'], ['MSME size', 'msmeSize'], ['MSME activity', 'msmeActivity'], ['MSME 15/45-day rule', 'msmeProtected'],
+      ['Insurance valid to', 'insuranceValidTo'], ['Permit valid to', 'permitValidTo'], ['Bank account', 'bankAccount'],
+    ], rows);
+  });
+
+  app.get<{ Querystring: { gstin?: string; name?: string } }>(
+    '/vendors/check',
+    { config: { permission: 'vendor.view' }, schema: { querystring: { type: 'object', properties: { gstin: { type: 'string', maxLength: 30 }, name: { type: 'string', maxLength: 200 } } } } },
+    async (request) => {
+      const out: Record<string, unknown> = { similar: request.query.name ? await similarVendors(app.db, request.query.name) : [] };
+      if (request.query.gstin) {
+        const gstin = normaliseGstin(request.query.gstin);
+        const states = await loadStates(app.db);
+        const problem = gstinProblem(gstin, new Set(states.map((s) => s.code)));
+        out.gstin = gstin;
+        out.problem = problem;
+        if (!problem) {
+          const existing = await vendorByGstin(app.db, gstin);
+          Object.assign(out, {
+            stateCode: gstin.slice(0, 2),
+            stateName: states.find((s) => s.code === gstin.slice(0, 2))?.name ?? null,
+            pan: gstin.slice(2, 12),
+            existing: existing ? { ...existing, message: `This GSTIN already belongs to ${existing.legalName} (${existing.code}).` } : null,
+            samePan: (await samePanVendors(app.db, gstin.slice(2, 12))).filter((v) => v.gstin !== gstin),
+          });
+        }
+      }
+      return out;
+    },
+  );
+
+  app.get<{ Params: { id: number } }>('/vendors/:id', { config: { permission: 'vendor.view' }, schema: { params: { type: 'object', properties: { id } } } }, async (request) => {
+    const v = await getVendor(app.db, request.params.id, todayIn(app), may(request, 'vendor.bank.approve'));
+    if (!v) throw new FlowError(404, 'No such vendor.');
+    return {
+      vendor: v,
+      may: { edit: may(request, 'vendor.edit'), approveBank: may(request, 'vendor.bank.approve'), history: may(request, 'activity.log.view'), finalize: request.user!.isOwner },
+      me: request.user!.id,
+    };
+  });
+
+  app.get<{ Params: { id: number } }>('/vendors/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: { type: 'object', properties: { id } } } }, async (request) => ({
+    entries: await vendorHistory(app.db, request.params.id),
+  }));
+
+  app.post<{ Body: VendorInput }>('/vendors', { config: { permission: 'vendor.create' }, schema: { body: anyObject } }, async (request, reply) => {
+    const { errors, value } = checkVendor(request.body, await stateCodes(app.db));
+    if (!value) throw new FieldsError(errors);
+    const user = request.user!;
+    const created = await withActor(app.db, actorOf(request), (db) => createVendor(db, value, { userId: user.id, isOwner: user.isOwner })).catch(rethrowDb);
+    return reply.code(201).send(created);
+  });
+
+  // Everything except the GSTIN, which identifies the vendor (V04).
+  app.put<{ Params: { id: number }; Body: VendorInput }>('/vendors/:id', { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } }, async (request) => {
+    const current = await app.db.query<{ is_unregistered: boolean; gstin: string | null; state_code: string; pan: string | null }>(
+      'SELECT is_unregistered, gstin, state_code, pan FROM erp.vendor WHERE id = $1',
+      [request.params.id],
+    );
+    const cur = current.rows[0];
+    if (!cur) throw new FlowError(404, 'No such vendor.');
+    const input: VendorInput = { ...request.body, unregistered: cur.is_unregistered, gstin: cur.gstin, stateCode: cur.state_code, pan: cur.is_unregistered ? request.body.pan : null, address: null, contact: null };
+    const { errors, value } = checkVendor(input, await stateCodes(app.db));
+    if (!value) throw new FieldsError(errors);
+    if (value.tallyLedger) {
+      const owner = await tallyLedgerOwner(app.db, value.tallyLedger);
+      if (owner && !(owner.kind === 'vendor' && owner.id === request.params.id)) throw new FieldsError({ tallyLedger: `The Tally ledger “${value.tallyLedger}” is already linked to ${owner.label}.` });
+    }
+    await withActor(app.db, actorOf(request), async (db) => {
+      await db.query(
+        `UPDATE erp.vendor SET legal_name = $2, roles = $3, pan = CASE WHEN gstin IS NULL THEN $4 ELSE pan END, credit_days = $5,
+                msme_udyam = $6, msme_size = $7, msme_activity = $8, msme_agreed_days = $9, insurance_valid_to = $10, permit_valid_to = $11
+          WHERE id = $1`,
+        [request.params.id, value.legalName, value.types, value.pan, value.creditDays, value.msmeUdyam, value.msmeSize, value.msmeActivity, value.msmeAgreedDays, value.insuranceValidTo, value.permitValidTo],
+      );
+      const now = await db.query<{ name: string }>('SELECT t.name FROM erp.vendor_ledger vl JOIN erp.tally_ledger t ON t.id = vl.ledger_id WHERE vl.vendor_id = $1', [request.params.id]);
+      const linked = now.rows[0];
+      if (linked && (!value.tallyLedger || linked.name.toLowerCase() !== value.tallyLedger.toLowerCase())) {
+        throw new FlowError(409, `This vendor is already linked to the Tally ledger “${linked.name}”. A Tally link is made once (C14); ask the Owner if it is wrong.`);
+      }
+      if (!linked && value.tallyLedger) {
+        const ledgerId = await linkTallyLedger(db, { name: value.tallyLedger, group: 'Sundry Creditors', batchId: null });
+        await db.query('INSERT INTO erp.vendor_ledger (company_id, vendor_id, ledger_id) SELECT company_id, $1, id FROM erp.tally_ledger WHERE id = $2', [request.params.id, ledgerId]);
+      }
+    }).catch(rethrowDb);
+    return { ok: true };
+  });
+
+  // V06: status with a reason for Inactive and Blocked.
+  app.post<{ Params: { id: number }; Body: { status: 'active' | 'inactive' | 'blocked'; reason: string } }>(
+    '/vendors/:id/status',
+    {
+      config: { permission: 'vendor.edit' },
+      schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['status', 'reason'], properties: { status: { type: 'string', enum: ['active', 'inactive', 'blocked'] }, reason: { type: 'string', maxLength: 500 } } } },
+    },
+    async (request) => {
+      const reason = reasonOf(request.body);
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        const r = await db.query('UPDATE erp.vendor SET status = $2, status_reason = CASE WHEN $2 = \'active\' THEN NULL ELSE $3 END WHERE id = $1', [request.params.id, request.body.status, reason]);
+        if (r.rowCount === 0) throw new FlowError(404, 'No such vendor.');
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
+  // V09: purchase hold stops new POs; payment hold stops payments. Each with a reason.
+  app.post<{ Params: { id: number }; Body: { hold: 'purchase' | 'payment'; on: boolean; reason: string } }>(
+    '/vendors/:id/hold',
+    {
+      config: { permission: 'vendor.edit' },
+      schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['hold', 'on', 'reason'], properties: { hold: { type: 'string', enum: ['purchase', 'payment'] }, on: { type: 'boolean' }, reason: { type: 'string', maxLength: 500 } } } },
+    },
+    async (request) => {
+      const reason = reasonOf(request.body);
+      const sql =
+        request.body.hold === 'purchase'
+          ? 'UPDATE erp.vendor SET purchase_hold = $2, purchase_hold_reason = CASE WHEN $2 THEN $3 END WHERE id = $1'
+          : 'UPDATE erp.vendor SET payment_hold = $2, payment_hold_reason = CASE WHEN $2 THEN $3 END WHERE id = $1';
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        const r = await db.query(sql, [request.params.id, request.body.on, reason]);
+        if (r.rowCount === 0) throw new FlowError(404, 'No such vendor.');
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
+  // ---------- addresses and contacts ----------
+
+  app.post<{ Params: { id: number }; Body: { address: Record<string, string>; isDefault?: boolean } }>(
+    '/vendors/:id/addresses',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['address'], properties: { address: anyObject, isDefault: { type: 'boolean' } } } } },
+    async (request, reply) => {
+      const v = await vendorExists(app, request.params.id);
+      const errors: FieldErrors = {};
+      const a = checkAddress(request.body.address, 'address', errors, await stateCodes(app.db), v.state_code);
+      if (!a) throw new FieldsError(errors);
+      const newId = await withActor(app.db, actorOf(request), async (db) => {
+        const has = await db.query(`SELECT 1 FROM erp.address WHERE vendor_id = $1 AND kind = 'billing' AND is_default AND is_active`, [request.params.id]);
+        if (request.body.isDefault) await db.query(`UPDATE erp.address SET is_default = false WHERE vendor_id = $1 AND kind = 'billing' AND is_default`, [request.params.id]);
+        return insertAddress(db, { vendorId: request.params.id }, 'billing', a, Boolean(request.body.isDefault) || has.rows.length === 0);
+      }).catch(rethrowDb);
+      return reply.code(201).send({ id: newId });
+    },
+  );
+
+  app.post<{ Params: { id: number; addressId: number }; Body: { reason: string } }>(
+    '/vendors/:id/addresses/:addressId/deactivate',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id, addressId: id } }, body: reasonBody } },
+    async (request) => {
+      const reason = reasonOf(request.body);
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        const r = await db.query('UPDATE erp.address SET is_active = false, is_default = false WHERE id = $1 AND vendor_id = $2 AND is_active', [request.params.addressId, request.params.id]);
+        if (r.rowCount === 0) throw new FlowError(404, 'No such active address for this vendor.');
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { id: number }; Body: { contact: Record<string, string>; isPrimary?: boolean } }>(
+    '/vendors/:id/contacts',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['contact'], properties: { contact: anyObject, isPrimary: { type: 'boolean' } } } } },
+    async (request, reply) => {
+      await vendorExists(app, request.params.id);
+      const errors: FieldErrors = {};
+      const c = checkContact(request.body.contact, 'contact', errors);
+      if (!c) throw new FieldsError(errors);
+      const newId = await withActor(app.db, actorOf(request), async (db) => {
+        const has = await db.query('SELECT 1 FROM erp.contact WHERE vendor_id = $1 AND is_primary AND is_active', [request.params.id]);
+        if (request.body.isPrimary) await db.query('UPDATE erp.contact SET is_primary = false WHERE vendor_id = $1 AND is_primary', [request.params.id]);
+        return insertContact(db, { vendorId: request.params.id }, c, Boolean(request.body.isPrimary) || has.rows.length === 0);
+      }).catch(rethrowDb);
+      return reply.code(201).send({ id: newId });
+    },
+  );
+
+  app.post<{ Params: { id: number; contactId: number }; Body: { reason: string } }>(
+    '/vendors/:id/contacts/:contactId/deactivate',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id, contactId: id } }, body: reasonBody } },
+    async (request) => {
+      const reason = reasonOf(request.body);
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        const r = await db.query('UPDATE erp.contact SET is_active = false, is_primary = false WHERE id = $1 AND vendor_id = $2 AND is_active', [request.params.contactId, request.params.id]);
+        if (r.rowCount === 0) throw new FlowError(404, 'No such active contact for this vendor.');
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
+  // ---------- bank accounts (V08) ----------
+
+  app.post<{ Params: { id: number }; Body: { accountName: string; accountNumber: string; ifsc: string } }>(
+    '/vendors/:id/bank-accounts',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
+    async (request, reply) => {
+      await vendorExists(app, request.params.id);
+      const { errors, value } = checkBankAccount(request.body);
+      if (!value) throw new FieldsError(errors);
+      const newId = await withActor(app.db, actorOf(request, 'New bank account, waiting for approval'), async (db) => {
+        const dup = await db.query('SELECT status FROM erp.vendor_bank_account WHERE vendor_id = $1 AND account_number = $2 AND ifsc = $3', [request.params.id, value.accountNumber, value.ifsc]);
+        if (dup.rows[0]) throw new FieldsError({ accountNumber: `This account is already recorded for this vendor (${dup.rows[0].status}).` });
+        const r = await db.query<{ id: number }>(
+          'INSERT INTO erp.vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by, requested_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+          [request.params.id, value.accountName, value.accountNumber, value.ifsc, request.user!.id, app.clock.now()],
+        );
+        return r.rows[0]!.id;
+      }).catch(rethrowDb);
+      return reply.code(201).send({ id: newId, status: 'pending' });
+    },
+  );
+
+  // Approved or rejected by someone other than the person who entered it — Owners included,
+  // because this protects against fake "we have changed our bank" requests (V08).
+  for (const decision of ['approve', 'reject'] as const) {
+    app.post<{ Params: { id: number }; Body: { note?: string } }>(
+      `/bank-accounts/:id/${decision}`,
+      { config: { permission: 'vendor.bank.approve' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', properties: { note: { type: 'string', maxLength: 500 } } } } },
+      async (request) => {
+        const user = request.user!;
+        const note = clean(request.body?.note) || null;
+        if (decision === 'reject' && !note) throw new FieldsError({ note: 'Say why the account is rejected.' });
+        await withActor(app.db, actorOf(request, note), async (db) => {
+          const r = await db.query<{ requested_by: number; status: string }>('SELECT requested_by, status FROM erp.vendor_bank_account WHERE id = $1 FOR UPDATE', [request.params.id]);
+          const b = r.rows[0];
+          if (!b) throw new FlowError(404, 'No such bank account.');
+          if (b.status !== 'pending') throw new FlowError(409, 'This bank account was already decided.');
+          if (b.requested_by === user.id) throw new MakerCheckerError();
+          await db.query('UPDATE erp.vendor_bank_account SET status = $2, decided_by = $3, decided_at = $4, decision_note = $5 WHERE id = $1', [
+            request.params.id,
+            decision === 'approve' ? 'approved' : 'rejected',
+            user.id,
+            app.clock.now(),
+            note,
+          ]);
+        }).catch(rethrowDb);
+        return { ok: true };
+      },
+    );
+  }
+
+  app.post<{ Params: { id: number }; Body: { reason: string } }>(
+    '/bank-accounts/:id/retire',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } },
+    async (request) => {
+      const reason = reasonOf(request.body);
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        const r = await db.query(
+          `UPDATE erp.vendor_bank_account SET status = 'retired', retired_by = $2, retired_at = $3, retire_reason = $4 WHERE id = $1 AND status = 'approved'`,
+          [request.params.id, request.user!.id, app.clock.now(), reason],
+        );
+        if (r.rowCount === 0) throw new FlowError(409, 'Only an approved account can be retired; a pending one is rejected by an approver.');
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
+  // ---------- freight rate contracts (T05, T06) ----------
+
+  app.post<{ Params: { id: number }; Body: Record<string, unknown> }>(
+    '/vendors/:id/freight-contracts',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
+    async (request, reply) => {
+      const v = await vendorExists(app, request.params.id);
+      if (!v.roles.includes('transporter')) throw new FlowError(409, 'Freight contracts are only for transporters (V05).');
+      const { errors, value } = checkFreight(request.body);
+      if (!value) throw new FieldsError(errors);
+      const newId = await withActor(app.db, actorOf(request), async (db) => {
+        const r = await db.query<{ id: number }>(
+          `INSERT INTO erp.freight_contract (transporter_id, from_city, to_city, vehicle_type, rate_basis, rate, minimum_charge, effective, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, daterange($8::date, $9::date, '[]'), $10) RETURNING id`,
+          [request.params.id, value.fromCity, value.toCity, value.vehicleType, value.rateBasis, value.rate, value.minimumCharge, value.effectiveFrom, value.effectiveTo, request.user!.id],
+        );
+        return r.rows[0]!.id;
+      }).catch(rethrowDb);
+      return reply.code(201).send({ id: newId });
+    },
+  );
+
+  app.put<{ Params: { id: number }; Body: Record<string, unknown> }>(
+    '/freight-contracts/:id',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
+    async (request) => {
+      const { errors, value } = checkFreight(request.body);
+      if (!value) throw new FieldsError(errors);
+      await withActor(app.db, actorOf(request), async (db) => {
+        const cur = await db.query<{ status: string }>('SELECT status FROM erp.freight_contract WHERE id = $1 FOR UPDATE', [request.params.id]);
+        if (!cur.rows[0]) throw new FlowError(404, 'No such contract.');
+        if (cur.rows[0].status === 'finalized') throw new FlowError(409, 'This contract is finalized. Only an Owner can reopen it before it is changed (T06).');
+        await db.query(
+          `UPDATE erp.freight_contract SET from_city = $2, to_city = $3, vehicle_type = $4, rate_basis = $5, rate = $6, minimum_charge = $7, effective = daterange($8::date, $9::date, '[]') WHERE id = $1`,
+          [request.params.id, value.fromCity, value.toCity, value.vehicleType, value.rateBasis, value.rate, value.minimumCharge, value.effectiveFrom, value.effectiveTo],
+        );
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
+  app.post<{ Params: { id: number } }>('/freight-contracts/:id/finalize', { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id } } } }, async (request) => {
+    await withActor(app.db, actorOf(request, 'Contract finalized'), async (db) => {
+      const r = await db.query(`UPDATE erp.freight_contract SET status = 'finalized', finalized_by = $2, finalized_at = $3 WHERE id = $1 AND status = 'draft'`, [request.params.id, request.user!.id, app.clock.now()]);
+      if (r.rowCount === 0) throw new FlowError(409, 'No such draft contract.');
+    }).catch(rethrowDb);
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: number }; Body: { reason: string } }>('/freight-contracts/:id/reopen', { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } }, async (request) => {
+    const reason = reasonOf(request.body);
+    await withActor(app.db, actorOf(request, `Contract reopened: ${reason}`), async (db) => {
+      const r = await db.query(`UPDATE erp.freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE id = $1 AND status = 'finalized'`, [request.params.id]);
+      if (r.rowCount === 0) throw new FlowError(409, 'No such finalized contract.');
+    }).catch(rethrowDb);
+    return { ok: true };
+  });
+
+  // ---------- one place for everything waiting for approval ----------
+
+  app.get('/approvals', { config: { permission: 'signed_in' } }, async (request) => {
+    const user = request.user!;
+    const out: Record<string, unknown> = { me: user.id };
+    if (may(request, 'customer.credit.override')) {
+      const { rows } = await app.db.query(
+        `SELECT r.id, r.kind, r.proposed, r.reason, r.requested_at AS "requestedAt", ru.full_name AS "requestedBy", r.requested_by AS "requestedById",
+                c.id AS "customerId", c.code, c.legal_name AS "legalName", s.plant_name AS "plantName",
+                s.credit_basis AS "currentBasis", s.credit_days AS "currentDays", s.credit_limit::float8 AS "currentLimit", s.no_limit AS "currentNoLimit",
+                c.status AS "currentStatus", c.status_reason AS "currentStatusReason"
+           FROM erp.change_request r JOIN erp.app_user ru ON ru.id = r.requested_by
+           LEFT JOIN erp.customer_site s ON r.entity = 'customer_site' AND s.id = r.entity_id
+           JOIN erp.customer c ON c.id = CASE WHEN r.entity = 'customer' THEN r.entity_id ELSE s.customer_id END
+          WHERE r.status = 'pending' AND r.entity IN ('customer', 'customer_site') ORDER BY r.id`,
+      );
+      out.customerRequests = rows;
+    }
+    if (may(request, 'vendor.bank.approve')) {
+      const { rows } = await app.db.query(
+        `SELECT b.id, b.account_name AS "accountName", b.account_number AS "accountNumber", b.ifsc, b.requested_at AS "requestedAt",
+                ru.full_name AS "requestedBy", b.requested_by AS "requestedById", v.id AS "vendorId", v.code, v.legal_name AS "legalName",
+                (SELECT o.account_number FROM erp.vendor_bank_account o WHERE o.vendor_id = v.id AND o.status = 'approved' ORDER BY o.id DESC LIMIT 1) AS "currentAccount"
+           FROM erp.vendor_bank_account b JOIN erp.vendor v ON v.id = b.vendor_id JOIN erp.app_user ru ON ru.id = b.requested_by
+          WHERE b.status = 'pending' ORDER BY b.id`,
+      );
+      out.bankAccounts = rows.map((r) => ({ ...r, currentAccount: r.currentAccount ? maskAccount(r.currentAccount) : null }));
+    }
+    return out;
+  });
+}

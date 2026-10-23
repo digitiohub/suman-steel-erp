@@ -9,6 +9,10 @@ import type { AuthConfig } from './config.js';
 import { isDatabaseReachable, type Pool } from './db.js';
 import { registerActivityLogRoutes } from './routes/activityLog.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { registerCustomerRoutes } from './routes/customers.js';
+import { registerImportRoutes } from './routes/imports.js';
+import { registerVendorRoutes } from './routes/vendors.js';
+import { FieldsError } from './parties/common.js';
 import { registerNumberingRoutes } from './routes/numbering.js';
 import { registerRoleRoutes } from './routes/roles.js';
 import { registerUserRoutes } from './routes/users.js';
@@ -72,6 +76,9 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerGuard(app);
 
   app.setErrorHandler((err: unknown, request, reply) => {
+    if (err instanceof FieldsError) {
+      return reply.code(400).send({ error: err.message, fields: err.fields });
+    }
     if (err instanceof FlowError) {
       return reply.code(err.statusCode).send({ error: err.message, ...(err.code ? { code: err.code } : {}) });
     }
@@ -81,6 +88,9 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
     const known = err as { validation?: unknown; statusCode?: number };
     if (known.validation) {
       return reply.code(400).send({ error: 'Some of the details entered are missing or not valid.' });
+    }
+    if (known.statusCode === 413) {
+      return reply.code(413).send({ error: 'The file is larger than 5 MB. Split it into smaller files.' });
     }
     if (known.statusCode === 429) {
       return reply.code(429).send({ error: 'Too many attempts. Wait a minute and try again.' });
@@ -102,6 +112,9 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerRoleRoutes(app);
   registerActivityLogRoutes(app);
   registerNumberingRoutes(app);
+  registerCustomerRoutes(app);
+  registerVendorRoutes(app);
+  registerImportRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

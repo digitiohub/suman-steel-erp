@@ -20,6 +20,24 @@ SET search_path = erp, public;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;     -- "a similar name shows a warning" (V04)
 
 -- -----------------------------------------------------------------------------
+-- 0. Functions find their tables whatever the caller's search_path
+-- -----------------------------------------------------------------------------
+-- Several functions in 001_masters.sql name tables without "erp." and failed
+-- when called by the server, whose connection does not set search_path. Each
+-- of our own functions (not the extensions' ones) now carries its own.
+DO $$
+DECLARE f record;
+BEGIN
+  FOR f IN
+    SELECT p.oid::regprocedure AS sig FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname = 'erp' AND p.prokind = 'f' AND p.proconfig IS NULL
+       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+  LOOP
+    EXECUTE format('ALTER FUNCTION %s SET search_path = erp, public', f.sig);
+  END LOOP;
+END $$;
+
+-- -----------------------------------------------------------------------------
 -- 1. Who is acting
 -- -----------------------------------------------------------------------------
 -- The server runs every write inside withActor(), which sets erp.user_id for
