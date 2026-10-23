@@ -473,7 +473,7 @@ export function VendorViewScreen({ id, home = '/vendors' }: { id: number; home?:
           <h2>{v.legalName}</h2>
           <div>
             <StatusBadge status={v.status} reason={v.statusReason} />
-            {v.statusReason ? <span className="small muted"> {v.statusReason}</span> : null}
+            {v.statusReason ? <span className="small muted status-reason">{v.statusReason}</span> : null}
             {v.purchaseHold ? <Badge kind="warn">Purchase hold: {v.purchaseHoldReason}</Badge> : null}
             {v.paymentHold ? <Badge kind="warn">Payment hold: {v.paymentHoldReason}</Badge> : null}
             <MsmeBadge r={v} />

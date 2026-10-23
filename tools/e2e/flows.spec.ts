@@ -252,7 +252,6 @@ test('Flow 6 — 2A-REPL: the firm gets a new GSTIN; add the new customer and ma
     gstin: gstin('27AAHCK5010X1Z'),
     'plants.0.creditBasis': 'credit',
     'plants.0.creditDays': '30',
-    'plants.0.creditLimit': '300000',
     'plants.0.billing.line1': 'B-12, Shiroli MIDC',
     'plants.0.billing.city': 'Kolhapur',
     'plants.0.billing.pincode': '416122',

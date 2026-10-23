@@ -819,3 +819,9 @@ tr.result-skipped td {
 .replace-links p {
   margin: 0.15rem 0;
 }
+.picker-list li.replaced-hint button {
+  white-space: nowrap;
+}
+.status-reason {
+  margin: 0 0.6rem 0 0.15rem;
+}

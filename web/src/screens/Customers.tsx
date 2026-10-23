@@ -97,7 +97,7 @@ export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
             <>
               <StatusBadge status={r.status} reason={r.statusReason} />
               {r.creditHold ? <Badge kind="warn">Credit hold</Badge> : null}
-              {r.limitNeeded ? (
+              {r.limitNeeded && !r.replacedBy ? (
                 <Badge kind="missing" title="A credit limit is needed before the first order (C09)">
                   Credit limit missing
                 </Badge>
@@ -525,13 +525,13 @@ export function CustomerViewScreen({ id }: { id: number }) {
           <h2>{c.legalName}</h2>
           <div>
             <StatusBadge status={c.status} reason={c.statusReason} />
-            {c.statusReason ? <span className="small muted"> {c.statusReason}</span> : null}
+            {c.statusReason ? <span className="small muted status-reason">{c.statusReason}</span> : null}
             {c.creditHold ? (
               <Badge kind="warn" title={c.creditHoldReason ?? undefined}>
                 Credit hold: {c.creditHoldReason}
               </Badge>
             ) : null}
-            {c.limitNeeded ? <Badge kind="missing">Credit limit missing — needed before the first order</Badge> : null}
+            {c.limitNeeded && !c.replacedBy ? <Badge kind="missing">Credit limit missing — needed before the first order</Badge> : null}
           </div>
           <ReplaceLinks kind="customer" replacedBy={c.replacedBy} replaces={c.replaces} />
         </div>

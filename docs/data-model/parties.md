@@ -1,7 +1,7 @@
 # Customers, vendors, transporters and import — design notes
 
-**Status:** Phase 2, step 2a · 23 October 2026 · written by Claude, to be checked by the independent reviewer
-**Files:** [`db/schema/005_parties.sql`](../../db/schema/005_parties.sql) (the tables are in `001_masters.sql`) · tests in [`db/tests/005_parties_test.sql`](../../db/tests/005_parties_test.sql), `server/test/{customers,vendors,imports,demoLock}.test.ts`, `db/test/demoLoad.test.ts`, `tools/e2e/*.spec.ts` · server code in `server/src/parties/` and `server/src/routes/{customers,vendors,imports}.ts` · screens in `web/src/screens/{Customers,Vendors,Approvals,Import}.tsx` and `web/src/masters/`
+**Status:** Phase 2, step 2a · 23 October 2026, changed for the owner's answers of 24 October 2026 · written by Claude, to be checked by the independent reviewer
+**Files:** [`db/schema/005_parties.sql`](../../db/schema/005_parties.sql) and [`006_parties_owner_changes.sql`](../../db/schema/006_parties_owner_changes.sql) (the tables are in `001_masters.sql`) · tests in [`db/tests/005_parties_test.sql`](../../db/tests/005_parties_test.sql), [`006_parties_owner_changes_test.sql`](../../db/tests/006_parties_owner_changes_test.sql), `server/test/{customers,vendors,replace,imports,demoLock}.test.ts`, `db/test/demoLoad.test.ts`, `tools/e2e/*.spec.ts` · server code in `server/src/parties/` and `server/src/routes/{customers,vendors,imports}.ts` · screens in `web/src/screens/{Customers,Vendors,Approvals,Import}.tsx` and `web/src/masters/`
 **Rules:** C01–C17, V01–V12, T01–T06 ([`docs/blueprint/Masters.md`](../blueprint/Masters.md))
 
 ## One set of rules for forms and import
@@ -15,16 +15,32 @@ The server sets `erp.user_id` for every write (`withActor`). When it is set, the
 | The database refuses, when a person is acting… | Rule | Test |
 |---|---|---|
 | Making a Blocked/Inactive customer active, unless the person holds `customer.credit.override` | C07 | C07 — Sales cannot make a blocked customer active again |
-| Releasing a credit hold by anyone but an Owner | C08 | C08 — Sales / the Accounts head cannot release a credit hold |
+| Releasing a credit hold without `customer.credit.override` (Owners, Accounts head; 24 Oct 2026) | C08 | C08 — Sales cannot release a credit hold; the Accounts head can |
 | "No limit" set by anyone but an Owner, or recorded as approved by a non-Owner | C09 | C09 — The Accounts head cannot set "No limit" |
 | Changing a plant's credit terms without `customer.credit.override` | C11 | C11 — Sales cannot change credit days directly |
 | Deciding a change request as someone other than the recorded decider; deciding twice | C07, C11 | C11 — … |
-| Changing a customer's GSTIN | C06 | C06 — A customer's GSTIN is never changed |
-| A bank account entered as already approved; editing an account's number; approving without `vendor.bank.approve`; reusing a rejected or retired account | V08 | V08 — … |
+| Changing a GSTIN, except a typing-mistake correction by a holder of `master.approve` while the party is not used on any document | C06, 2A-REPL | 2A-REPL — … |
+| Making a vendor active again without `master.approve` | V06 | V06 — Sales cannot make a vendor active directly |
+| Making a replaced party active again; a "Replaced by" link that is changed, points to an inactive or replaced party, or sits on an active party | 2A-REPL | 2A-REPL — … |
+| A bank account entered as already approved; editing an account's number; approving without `vendor.bank.approve` (Owners only since 24 Oct 2026); an Owner approving the account they entered; reusing a rejected or retired account | V08 | V08 — … |
 | Finalizing or reopening a freight contract by anyone but an Owner | T06 | T06 — Only an Owner finalizes / reopens |
-| A second unregistered party with the same name in the same state | C16 [PENDING Q-2a-1] | C16 — The same unregistered customer again is refused |
+
+`005` first refused a second unregistered party with the same name in the same state (marked `[PENDING Q-2a-1]` in its comments). The owner's answer of 24 Oct 2026 replaced that rule, so `006` drops those two indexes and the server applies the new one (below). A migration that has already run is never edited, so the old comments stay in `005`.
 
 All the checks of `001_masters.sql` still apply (codes never change, never deleted, GSTIN check digit, same GSTIN refused, overlapping freight dates refused…). `005` also gives every one of our functions its own `search_path`, because several functions in `001` named tables without `erp.` and failed when called by the server.
+
+## Which records are the same party (owner, 24 Oct 2026)
+
+- **Registered:** the GSTIN decides (C06, V04).
+- **Unregistered:** the same party only when name + state + city (or PIN) match. The same name and state in another city is another party, saved with a "similar name" warning. Checked by `server/src/parties/identity.ts` for the forms and the import alike.
+- **Similar names** are a warning, never a refusal, for customers and vendors. Names are compared without case, spaces, punctuation and the words Pvt, Private, Ltd, Limited, LLP and M/s (`erp.name_key()`, mirrored by `nameKey()` on the server).
+
+## A changed GSTIN or name: "Replaced by" (2A-REPL)
+
+- **A typing mistake** in a GSTIN is corrected by an Owner or the Accounts head (`master.approve`), with a reason, logged, and only while the party is not used on any document. "Used" is found the same way as for import undo: any foreign key from a table that is not itself a master (`erp.party_in_use`).
+- **A real change** (new GSTIN, new firm): the user adds the new party, then marks the old one "Replaced by → new code" with a reason. The old one becomes Inactive at once, with no approval needed in this direction. The link is set once and never changed; a replaced party is never made active again. Both records show the link ("Replaced by C-00078" / "Replaces C-00012").
+- **Pickers** for new documents offer only active parties. Typing the name or code of a replaced party shows one greyed line: "C-00012 Old Name — inactive, replaced by C-00078 New Name", with a button to pick the new one.
+- **What still works on an old party:** receipts and payments against its old documents, credit and debit notes against them, statements and reports. Nothing new can be started on it: no quotation, order, challan, invoice, PO or job work. The database function `erp.party_usable_for_new_document(kind, id)` answers "may a new document use it?" (active, not replaced). The document tables of Phases 3–4 will call it in their own checks, and their tests will cover both lists. Until then, the rule is recorded here and tested on the function and the pickers.
 
 ## Import batches and undo
 
@@ -38,16 +54,18 @@ Files are read in memory (base64 in the request body, 5 MB at most, `.xlsx` or `
 
 See [`docs/ops/demo_data.md`](../ops/demo_data.md). `erp.demo_rows()` lists every row whose name starts with "DEMO "; `server/src/demoLock.ts` refuses to start with `ERP_ENV=test` or `live` while it returns anything.
 
-## Permissions used (owner's table of 12 Oct 2026)
+## Permissions used (owner's table of 12 Oct 2026, changed 24 Oct 2026)
 
 | Action | Permission |
 |---|---|
 | See / add / change customers, plants, addresses, contacts; put a credit hold; ask for reactivation or new credit terms | `customer.view` / `customer.create` / `customer.edit` |
 | Approve reactivation and credit-terms requests | `customer.credit.override` (Owners, Accounts head) |
-| Release a credit hold | Owner only (C08) — see question Q-2a-2 |
+| Release a credit hold | `customer.credit.override` (Owners, Accounts head), with a reason (C08) |
 | "No limit" | Owner only |
 | See / add / change vendors and transporters, holds, addresses, contacts, bank accounts (entering), freight contracts (draft) | `vendor.view` / `vendor.create` / `vendor.edit` |
-| Approve or reject a bank account | `vendor.bank.approve`, never the person who entered it — Owners included |
+| Approve or reject a bank account | `vendor.bank.approve` — **Owners only**; an account an Owner entered is approved by another Owner. Bank accounts are never imported, and appear on Approvals only for Owners (V08) |
+| Approve or reject a request to make a vendor active again; correct a GSTIN typing mistake | `master.approve` (Owners, Accounts head), never the person who asked; an Owner's own reactivation applies at once (V06) |
+| Mark a party "Replaced by" | `customer.edit` / `vendor.edit` |
 | Finalize or reopen a freight contract; undo an import | Owner only |
 | Import customers or vendors | `master.import` |
-| A record's History tab | `activity.log.view` |
+| A record's History tab | `activity.log.view` — in plain words: people by name, parties and plants by code and name, India time, no internal ids |
