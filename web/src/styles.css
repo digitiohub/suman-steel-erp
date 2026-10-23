@@ -767,3 +767,55 @@ tr.result-exists td,
 tr.result-skipped td {
   color: var(--muted);
 }
+/* "Credit limit missing" (owner, 24 Oct 2026): red-amber, apart from the plain warnings. */
+.tag.missing {
+  background: #fde3d3;
+  color: #a2390b;
+  border-color: #f4b08a;
+}
+/* A party picker: only active parties; a replaced one shows as one greyed line. */
+.picker {
+  position: relative;
+}
+.picker-list {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: #fff;
+  max-width: 40rem;
+}
+.picker-list li {
+  padding: 0.2rem 0.35rem;
+}
+.picker-list li > button[role='option'] {
+  background: none;
+  border: 0;
+  padding: 0.25rem 0.35rem;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 0.35rem;
+}
+.picker-list li > button[role='option']:hover {
+  background: #f0f4fb;
+}
+.picker-list li.replaced-hint {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  border-radius: 0.35rem;
+}
+.picked {
+  padding: 0.4rem 0;
+}
+.replace-links {
+  margin: 0.5rem 0 0;
+}
+.replace-links p {
+  margin: 0.15rem 0;
+}

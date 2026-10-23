@@ -1,6 +1,8 @@
 // Everything waiting for a second person: customer reactivations and credit
-// terms (C07, C11), and new vendor bank accounts (V08). Nobody approves their
-// own request; an Owner's own changes apply at once and never come here.
+// terms (C07, C11), vendor reactivations (V06), and new vendor bank accounts
+// (V08). Nobody approves their own request; an Owner's own changes apply at
+// once and never come here — except a bank account, which another Owner
+// approves. Bank accounts are shown to Owners only (owner, 24 Oct 2026).
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, message } from '../api';
@@ -29,6 +31,20 @@ interface CustomerRequest {
   currentStatusReason: string | null;
 }
 
+interface VendorRequest {
+  id: number;
+  kind: 'reactivate';
+  reason: string;
+  requestedAt: string;
+  requestedBy: string;
+  requestedById: number;
+  vendorId: number;
+  code: string;
+  legalName: string;
+  currentStatus: string;
+  currentStatusReason: string | null;
+}
+
 interface BankRequest {
   id: number;
   accountName: string;
@@ -44,7 +60,7 @@ interface BankRequest {
 }
 
 export function ApprovalsScreen() {
-  const [data, setData] = useState<{ me: number; customerRequests?: CustomerRequest[]; bankAccounts?: BankRequest[] } | null>(null);
+  const [data, setData] = useState<{ me: number; customerRequests?: CustomerRequest[]; vendorRequests?: VendorRequest[]; bankAccounts?: BankRequest[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const reload = useCallback(async () => {
@@ -130,9 +146,61 @@ export function ApprovalsScreen() {
           )}
         </Card>
       ) : null}
+      {data.vendorRequests ? (
+        <Card title={`Vendors (${data.vendorRequests.length})`} wide>
+          {data.vendorRequests.length === 0 ? (
+            <p className="muted">Nothing is waiting.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Vendor</th>
+                  <th>Asked for</th>
+                  <th>Now</th>
+                  <th>Asked by</th>
+                  <th>Reason</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {data.vendorRequests.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <a href={`/vendors/${r.vendorId}`} onClick={open(`/vendors/${r.vendorId}`)}>
+                        {r.legalName}
+                      </a>
+                      <div className="small muted">{r.code}</div>
+                    </td>
+                    <td>Make active again</td>
+                    <td className="small">
+                      <Badge kind="off">{r.currentStatus}</Badge> {r.currentStatusReason}
+                    </td>
+                    <td className="small">
+                      {r.requestedBy}
+                      <br />
+                      {when(r.requestedAt)}
+                    </td>
+                    <td className="small">{r.reason}</td>
+                    <td>
+                      {r.requestedById === data.me ? (
+                        <span className="small muted">Your own request: someone else approves it.</span>
+                      ) : (
+                        <span className="row">
+                          <ActButton label="Approve" kind="primary" run={() => api('POST', `/vendor-requests/${r.id}/approve`, {}).then(done(`Approved: ${r.legalName} is active again.`))} />
+                          <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/vendor-requests/${r.id}/reject`, { note }).then(done(`Rejected: ${r.legalName}.`))} />
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+      ) : null}
       {data.bankAccounts ? (
         <Card title={`Vendor bank accounts (${data.bankAccounts.length})`} wide>
-          <p className="small muted">Check the account against the vendor’s cancelled cheque or letter before approving. A call to the vendor on a number you already have protects against fake “we have changed our bank” requests.</p>
+          <p className="small muted">Only an Owner approves a bank account; an account an Owner entered is approved by another Owner (V08). Check the account against the vendor’s cancelled cheque or letter before approving. A call to the vendor on a number you already have protects against fake “we have changed our bank” requests.</p>
           {data.bankAccounts.length === 0 ? (
             <p className="muted">Nothing is waiting.</p>
           ) : (
@@ -169,7 +237,7 @@ export function ApprovalsScreen() {
                     </td>
                     <td>
                       {b.requestedById === data.me ? (
-                        <span className="small muted">You entered it: someone else approves it.</span>
+                        <span className="small muted">You entered it: another Owner approves it.</span>
                       ) : (
                         <span className="row">
                           <ActButton label="Approve" kind="primary" run={() => api('POST', `/bank-accounts/${b.id}/approve`, {}).then(done(`Bank account of ${b.legalName} approved.`))} />

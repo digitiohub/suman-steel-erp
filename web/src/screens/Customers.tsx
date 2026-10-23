@@ -5,6 +5,7 @@ import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
 import { AddressFields, addressErrors, addressText, CheckIn, ContactFields, contactErrors, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
 import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when, type State } from '../masters/kit';
+import { CorrectGstin, PartyPicker, ReplaceAction, ReplaceLinks, SimilarNames, useSimilarCustomers, type PartyRef } from '../masters/party';
 import { navigate } from '../router';
 import { Notice, Problem } from '../ui';
 
@@ -24,7 +25,9 @@ interface CustomerRow {
   phone: string | null;
   credit: string | null;
   limitNeeded: boolean;
+  noLimit: boolean;
   linkedByPan: number;
+  replacedBy: PartyRef | null;
 }
 
 export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
@@ -77,6 +80,7 @@ export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
               <div className="small muted">
                 {r.plants} {r.plants === 1 ? 'plant' : 'plants'}
                 {r.linkedByPan ? ` · linked by PAN to ${r.linkedByPan} more` : ''}
+                {r.replacedBy ? ` · replaced by ${r.replacedBy.code} ${r.replacedBy.legalName}` : ''}
               </div>
             </>
           ),
@@ -93,7 +97,16 @@ export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
             <>
               <StatusBadge status={r.status} reason={r.statusReason} />
               {r.creditHold ? <Badge kind="warn">Credit hold</Badge> : null}
-              {r.limitNeeded ? <Badge kind="warn" title="A credit limit is needed before the first order (C09)">No limit set</Badge> : null}
+              {r.limitNeeded ? (
+                <Badge kind="missing" title="A credit limit is needed before the first order (C09)">
+                  Credit limit missing
+                </Badge>
+              ) : null}
+              {r.noLimit ? (
+                <Badge kind="info" title="An Owner set “No limit” for a plant">
+                  No limit
+                </Badge>
+              ) : null}
             </>
           ),
         },
@@ -122,7 +135,6 @@ interface CustomerState {
   unregistered: boolean;
   gstin: string;
   stateCode: string;
-  preferredTransporterId: string;
   tallyLedger: string;
   plants: PlantState[];
 }
@@ -246,22 +258,6 @@ export function GstinBlock({ f, info, kind }: { f: ReturnType<typeof useForm<any
   );
 }
 
-interface Transporter {
-  id: number;
-  code: string;
-  legalName: string;
-}
-
-function useTransporters(): Transporter[] {
-  const [list, setList] = useState<Transporter[]>([]);
-  useEffect(() => {
-    api<{ vendors: Transporter[] }>('GET', '/vendors?type=transporter&forPicker=true&pageSize=200')
-      .then((r) => setList(r.vendors))
-      .catch(() => setList([]));
-  }, []);
-  return list;
-}
-
 function PlantFields({ f, at, states, isOwner, onRemove, index }: { f: ReturnType<typeof useForm<any>>; at: string; states: State[]; isOwner: boolean; onRemove?: () => void; index: number }) {  // eslint-disable-line @typescript-eslint/no-explicit-any
   const p = at.split('.').reduce((o: any, k) => o?.[k], f.value) as PlantState;  // eslint-disable-line @typescript-eslint/no-explicit-any
   return (
@@ -300,12 +296,13 @@ function PlantFields({ f, at, states, isOwner, onRemove, index }: { f: ReturnTyp
 
 export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
   const states = useStates();
-  const transporters = useTransporters();
+  const [transporter, setTransporter] = useState<PartyRef | null>(null);
   const f = useForm<CustomerState>(
-    { legalName: '', unregistered: false, gstin: '', stateCode: '', preferredTransporterId: '', tallyLedger: '', plants: [emptyPlant()] },
+    { legalName: '', unregistered: false, gstin: '', stateCode: '', tallyLedger: '', plants: [emptyPlant()] },
     customerErrors,
   );
   const info = useGstinInfo(f.value.unregistered ? '' : f.value.gstin, '/customers/gstin-check');
+  const similar = useSimilarCustomers(f.value.legalName);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const blocked = Boolean(info?.existing);
@@ -330,7 +327,7 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
         unregistered: c.unregistered,
         gstin: c.unregistered ? null : c.gstin,
         stateCode: c.unregistered ? c.stateCode : null,
-        preferredTransporterId: c.preferredTransporterId ? Number(c.preferredTransporterId) : null,
+        preferredTransporterId: transporter?.id ?? null,
         tallyLedger: c.tallyLedger || null,
         plants: c.plants.map(plantBody),
       });
@@ -355,6 +352,7 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
         <FormField label="Customer name (as on the GST certificate)" required error={f.error('legalName')} wide>
           <input type="text" name="legalName" value={f.value.legalName} onChange={(e) => setName(e.target.value)} onBlur={() => f.touch('legalName')} />
         </FormField>
+        <SimilarNames kind="customer" similar={similar} />
         <CheckIn f={f} path="unregistered" label="Unregistered (no GSTIN)" />
         {f.value.unregistered ? (
           <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.map((s) => ({ value: s.code, label: s.name }))]} />
@@ -380,13 +378,7 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
       </Section>
       <Section title="Other">
         <Fields>
-          <SelectIn
-            f={f}
-            path="preferredTransporterId"
-            label="Preferred transporter"
-            hint="Fills the sales order (C17)."
-            options={[{ value: '', label: 'None' }, ...transporters.map((t) => ({ value: String(t.id), label: `${t.legalName} (${t.code})` }))]}
-          />
+          <PartyPicker kind="vendor" type="transporter" label="Preferred transporter (fills the sales order, C17)" value={transporter} onChange={setTransporter} />
           <TextIn f={f} path="tallyLedger" label="Tally ledger name" hint="Exactly as in Tally (C14). Optional." />
         </Fields>
       </Section>
@@ -470,6 +462,8 @@ interface CustomerFull extends Omit<CustomerRow, 'plants'> {
   plants: Plant[];
   requests: ChangeRequest[];
   linked: { id: number; code: string; legalName: string; gstin: string; stateName: string; status: string }[];
+  replaces: PartyRef[];
+  inUse: string | null;
 }
 interface Can {
   edit: boolean;
@@ -477,11 +471,12 @@ interface Can {
   releaseHold: boolean;
   history: boolean;
   noLimit: boolean;
+  correctGstin: boolean;
 }
 
 export function creditText(p: { creditBasis: string; creditDays: number | null; creditLimit: number | null; noLimit: boolean }): string {
   if (p.creditBasis === 'advance') return 'Advance';
-  return `${p.creditDays} days · ${p.noLimit ? 'No limit' : p.creditLimit ? `limit ${rupees(p.creditLimit)}` : 'no limit set yet'}`;
+  return `${p.creditDays} days · ${p.noLimit ? 'No limit' : p.creditLimit ? `limit ${rupees(p.creditLimit)}` : 'credit limit missing'}`;
 }
 
 function describeRequest(r: ChangeRequest): string {
@@ -536,8 +531,9 @@ export function CustomerViewScreen({ id }: { id: number }) {
                 Credit hold: {c.creditHoldReason}
               </Badge>
             ) : null}
-            {c.limitNeeded ? <Badge kind="warn">A plant has no credit limit yet — needed before the first order</Badge> : null}
+            {c.limitNeeded ? <Badge kind="missing">Credit limit missing — needed before the first order</Badge> : null}
           </div>
+          <ReplaceLinks kind="customer" replacedBy={c.replacedBy} replaces={c.replaces} />
         </div>
         {may.edit ? (
           <div className="view-actions">
@@ -549,7 +545,7 @@ export function CustomerViewScreen({ id }: { id: number }) {
                 <ReasonAction label="Block" kind="danger" placeholder="Why? e.g. cheque bounced 12 Oct" onConfirm={(reason) => act(`/customers/${c.id}/status`, { status: 'blocked', reason }, 'Blocked. Nobody can choose this customer on a new document.')} />
                 <ReasonAction label="Make inactive" placeholder="Why?" onConfirm={(reason) => act(`/customers/${c.id}/status`, { status: 'inactive', reason }, 'Made inactive.')} />
               </>
-            ) : pending.some((r) => r.kind === 'reactivate') ? null : (
+            ) : pending.some((r) => r.kind === 'reactivate') || c.replacedBy ? null : (
               <ReasonAction
                 label={may.noLimit ? 'Make active again' : 'Ask to make active again'}
                 kind="primary"
@@ -565,6 +561,31 @@ export function CustomerViewScreen({ id }: { id: number }) {
           </div>
         ) : null}
       </div>
+      {(may.edit && !c.replacedBy) || (may.correctGstin && c.gstin && !c.inUse && !c.replacedBy) ? (
+        <div className="row card card-wide party-changes">
+          {may.edit && !c.replacedBy ? (
+            <ReplaceAction
+              kind="customer"
+              self={c}
+              onDone={async (n) => {
+                setNotice(`${c.code} is now inactive and replaced by ${n.code} ${n.legalName}. Old documents keep working; new ones use ${n.code}.`);
+                await reload();
+              }}
+            />
+          ) : null}
+          {may.correctGstin && c.gstin && !c.inUse && !c.replacedBy ? (
+            <CorrectGstin
+              kind="customer"
+              id={c.id}
+              current={c.gstin}
+              onDone={async () => {
+                setNotice('GSTIN corrected. The change and its reason are in the History tab.');
+                await reload();
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
       {notice ? <Notice>{notice}</Notice> : null}
       <Problem message={problem} />
       <div className="card card-wide">
@@ -580,7 +601,21 @@ export function CustomerViewScreen({ id }: { id: number }) {
   );
 }
 
-export function RequestList({ requests, may, me, onChanged, describe }: { requests: ChangeRequest[]; may: { approve: boolean }; me: number; onChanged: () => Promise<void>; describe: (r: ChangeRequest) => string }) {
+export function RequestList({
+  requests,
+  may,
+  me,
+  onChanged,
+  describe,
+  path = '/change-requests',
+}: {
+  requests: ChangeRequest[];
+  may: { approve: boolean };
+  me: number;
+  onChanged: () => Promise<void>;
+  describe: (r: ChangeRequest) => string;
+  path?: string;
+}) {
   if (requests.length === 0) return <p className="muted small">No requests.</p>;
   return (
     <table>
@@ -615,8 +650,8 @@ export function RequestList({ requests, may, me, onChanged, describe }: { reques
             <td>
               {r.status === 'pending' && may.approve && r.requestedById !== me ? (
                 <span className="row">
-                  <ActButton label="Approve" kind="primary" run={() => api('POST', `/change-requests/${r.id}/approve`, {}).then(onChanged)} />
-                  <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/change-requests/${r.id}/reject`, { note }).then(onChanged)} />
+                  <ActButton label="Approve" kind="primary" run={() => api('POST', `${path}/${r.id}/approve`, {}).then(onChanged)} />
+                  <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `${path}/${r.id}/reject`, { note }).then(onChanged)} />
                 </span>
               ) : r.status === 'pending' && r.requestedById === me ? (
                 <span className="small muted">Someone else approves it.</span>
@@ -971,15 +1006,18 @@ export function AddContact({ path, onDone, onCancel }: { path: string; onDone: (
 // ---------- edit ----------
 
 export function CustomerEditScreen({ id }: { id: number }) {
-  const transporters = useTransporters();
   const [c, setC] = useState<CustomerFull | null>(null);
+  const [transporter, setTransporter] = useState<PartyRef | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const f = useForm({ legalName: '', preferredTransporterId: '', tallyLedger: '' }, (v): Record<string, string> => (v.legalName.trim() ? {} : { legalName: 'Enter the customer’s name.' }));
+  const f = useForm({ legalName: '', tallyLedger: '' }, (v): Record<string, string> => (v.legalName.trim() ? {} : { legalName: 'Enter the customer’s name.' }));
+  const similar = useSimilarCustomers(c && f.value.legalName !== c.legalName ? f.value.legalName : '', id);
   useEffect(() => {
     api<{ customer: CustomerFull }>('GET', `/customers/${id}`)
       .then((r) => {
         setC(r.customer);
-        f.replace({ legalName: r.customer.legalName, preferredTransporterId: r.customer.preferredTransporterId ? String(r.customer.preferredTransporterId) : '', tallyLedger: r.customer.tallyLedger ?? '' });
+        const t = r.customer;
+        setTransporter(t.preferredTransporterId ? { id: t.preferredTransporterId, code: t.preferredTransporterCode ?? '', legalName: t.preferredTransporterName ?? '' } : null);
+        f.replace({ legalName: t.legalName, tallyLedger: t.tallyLedger ?? '' });
       })
       .catch((err) => setProblem(message(err)));
   }, [id]);
@@ -991,7 +1029,7 @@ export function CustomerEditScreen({ id }: { id: number }) {
       onSubmit={async (e) => {
         e.preventDefault();
         try {
-          await api('PUT', `/customers/${id}`, { legalName: f.value.legalName, preferredTransporterId: f.value.preferredTransporterId ? Number(f.value.preferredTransporterId) : null, tallyLedger: f.value.tallyLedger || null });
+          await api('PUT', `/customers/${id}`, { legalName: f.value.legalName, preferredTransporterId: transporter?.id ?? null, tallyLedger: f.value.tallyLedger || null });
           navigate(`/customers/${id}`);
         } catch (err) {
           if (err instanceof ApiError) f.setServerErrors(err.fields);
@@ -999,10 +1037,11 @@ export function CustomerEditScreen({ id }: { id: number }) {
         }
       }}
     >
-      <Section title={`Edit ${c.code}`} aside="The GSTIN never changes: one customer is one GSTIN (C06). Plants, addresses, contacts and credit terms are changed on the Plants tab.">
+      <Section title={`Edit ${c.code}`} aside="The GSTIN stays fixed: one customer is one GSTIN (C06). A typing mistake is corrected with “Correct GSTIN” before first use; a new GSTIN is a new customer, and this one is marked “Replaced by”. Plants, addresses, contacts and credit terms are changed on the Plants tab.">
         <TextIn f={f} path="legalName" label="Customer name" required wide />
+        <SimilarNames kind="customer" similar={similar} />
         <Fields>
-          <SelectIn f={f} path="preferredTransporterId" label="Preferred transporter" options={[{ value: '', label: 'None' }, ...transporters.map((t) => ({ value: String(t.id), label: `${t.legalName} (${t.code})` }))]} />
+          <PartyPicker kind="vendor" type="transporter" label="Preferred transporter" value={transporter} onChange={setTransporter} />
           {c.tallyLedger ? (
             <FormField label="Tally ledger" hint="Linked once (C14).">
               <input type="text" value={c.tallyLedger} disabled />

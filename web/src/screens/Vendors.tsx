@@ -6,9 +6,10 @@ import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
 import { AddressFields, addressErrors, addressText, CheckIn, ContactFields, contactErrors, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
 import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when } from '../masters/kit';
+import { CorrectGstin, ReplaceAction, ReplaceLinks, type PartyRef } from '../masters/party';
 import { navigate } from '../router';
 import { Notice, Problem } from '../ui';
-import { AddAddress, AddContact, GstinBlock } from './Customers';
+import { AddAddress, AddContact, GstinBlock, RequestList, type ChangeRequest } from './Customers';
 
 export const TYPE_LABELS: Record<string, string> = {
   supplier: 'Supplier',
@@ -43,6 +44,7 @@ interface VendorRow {
   permitValidTo: string | null;
   creditDays: number;
   linkedByPan: number;
+  replacedBy: PartyRef | null;
 }
 
 function Holds({ r }: { r: Pick<VendorRow, 'purchaseHold' | 'paymentHold'> }) {
@@ -69,10 +71,10 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
       fixed={transporters ? { type: 'transporter' } : undefined}
       searchHint="Search name, code, GSTIN, city or phone"
       greyed={(r) => r.status !== 'active'}
-      open={(r) => `/vendors/${r.id}`}
+      open={(r) => `${transporters ? '/transporters' : '/vendors'}/${r.id}`}
       actions={
         canCreate ? (
-          <button className="primary" type="button" onClick={() => navigate(transporters ? '/vendors/new?type=transporter' : '/vendors/new')}>
+          <button className="primary" type="button" onClick={() => navigate(transporters ? '/transporters/new' : '/vendors/new')}>
             {transporters ? 'Add a transporter' : 'Add a vendor'}
           </button>
         ) : null
@@ -103,6 +105,7 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
               <div className="small muted">
                 {r.types.map((t) => TYPE_LABELS[t] ?? t).join(', ')}
                 {r.linkedByPan ? ` · linked by PAN to ${r.linkedByPan} more` : ''}
+                {r.replacedBy ? ` · replaced by ${r.replacedBy.code} ${r.replacedBy.legalName}` : ''}
               </div>
             </>
           ),
@@ -195,12 +198,14 @@ interface VendorFull extends VendorRow {
   bankAccounts: { id: number; accountName: string; accountNumber: string; ifsc: string; status: string; requestedAt: string; requestedBy: string; requestedById: number; decidedAt: string | null; decidedBy: string | null; decisionNote: string | null; retiredBy: string | null; retireReason: string | null }[];
   freightContracts: { id: number; fromCity: string; toCity: string; vehicleType: string; rateBasis: string; rate: number; minimumCharge: number | null; effectiveFrom: string; effectiveTo: string | null; status: string; finalizedBy: string | null; finalizedAt: string | null }[];
   linked: { id: number; code: string; legalName: string; gstin: string | null; stateName: string }[];
+  replaces: PartyRef[];
+  inUse: string | null;
+  requests: ChangeRequest[];
 }
 
-export function VendorFormScreen({ id }: { id?: number }) {
+export function VendorFormScreen({ id, home = '/vendors', startType = new URLSearchParams(window.location.search).get('type') }: { id?: number; home?: string; startType?: string | null }) {
   const states = useStates();
   const isNew = id === undefined;
-  const startType = new URLSearchParams(window.location.search).get('type');
   const f = useForm<VendorState>(
     {
       legalName: '',
@@ -306,10 +311,10 @@ export function VendorFormScreen({ id }: { id?: number }) {
     try {
       if (isNew) {
         const r = await api<{ id: number }>('POST', '/vendors', body);
-        navigate(`/vendors/${r.id}`);
+        navigate(`${home}/${r.id}`);
       } else {
         await api('PUT', `/vendors/${id}`, body);
-        navigate(`/vendors/${id}`);
+        navigate(`${home}/${id}`);
       }
     } catch (err) {
       if (err instanceof ApiError) f.setServerErrors(err.fields);
@@ -327,7 +332,7 @@ export function VendorFormScreen({ id }: { id?: number }) {
         void save();
       }}
     >
-      <Section title={isNew ? 'Vendor' : `Edit ${loaded!.code}`} aside={isNew ? undefined : 'The GSTIN never changes. Addresses, contacts, bank accounts and holds are changed on the vendor’s page.'}>
+      <Section title={isNew ? 'Vendor' : `Edit ${loaded!.code}`} aside={isNew ? undefined : 'The GSTIN stays fixed. A typing mistake is corrected with “Correct GSTIN” before first use; a new GSTIN is a new vendor, and this one is marked “Replaced by”. Addresses, contacts, bank accounts and holds are changed on the vendor’s page.'}>
         <TextIn f={f} path="legalName" label="Vendor name (as on the GST certificate)" required wide />
         {similar.length ? (
           <p className="warn-line small" role="status">
@@ -409,7 +414,7 @@ export function VendorFormScreen({ id }: { id?: number }) {
         <button className="primary" type="submit" disabled={!valid}>
           {isNew ? 'Save vendor' : 'Save'}
         </button>
-        <button className="secondary" type="button" onClick={() => navigate(isNew ? '/vendors' : `/vendors/${id}`)}>
+        <button className="secondary" type="button" onClick={() => navigate(isNew ? home : `${home}/${id}`)}>
           Cancel
         </button>
         {!valid ? <span className="small muted">{blocked ? 'This GSTIN already belongs to a vendor.' : 'Fill the fields marked * to save.'}</span> : null}
@@ -423,11 +428,14 @@ export function VendorFormScreen({ id }: { id?: number }) {
 interface Can {
   edit: boolean;
   approveBank: boolean;
+  approve: boolean;
+  correctGstin: boolean;
   history: boolean;
   finalize: boolean;
+  reactivateDirectly: boolean;
 }
 
-export function VendorViewScreen({ id }: { id: number }) {
+export function VendorViewScreen({ id, home = '/vendors' }: { id: number; home?: string }) {
   const [data, setData] = useState<{ vendor: VendorFull; may: Can; me: number } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -446,18 +454,19 @@ export function VendorViewScreen({ id }: { id: number }) {
   const { vendor: v, may, me } = data;
   const base = `/vendors/${v.id}`;
   const act = async (path: string, body: unknown, done: string) => {
-    await api('POST', path, body);
-    setNotice(done);
+    const r = await api<{ applied?: boolean }>('POST', path, body);
+    setNotice(r.applied === false ? 'Sent for approval by an Owner or the Accounts head.' : done);
     await reload();
   };
   const isTransporter = v.types.includes('transporter');
+  const pendingReactivation = v.requests.some((r) => r.status === 'pending' && r.kind === 'reactivate');
   return (
     <div className="view">
       <div className="view-head card card-wide">
         <div>
           <div className="small muted">
-            <a href={isTransporter ? '/transporters' : '/vendors'} onClick={(e) => (e.preventDefault(), navigate(isTransporter ? '/transporters' : '/vendors'))}>
-              {isTransporter ? 'Transporters' : 'Vendors'}
+            <a href={home} onClick={(e) => (e.preventDefault(), navigate(home))}>
+              {home === '/transporters' ? 'Transporters' : 'Vendors'}
             </a>{' '}
             / <code>{v.code}</code>
           </div>
@@ -474,10 +483,11 @@ export function VendorViewScreen({ id }: { id: number }) {
               </Badge>
             ))}
           </div>
+          <ReplaceLinks kind="vendor" replacedBy={v.replacedBy} replaces={v.replaces} />
         </div>
         {may.edit ? (
           <div className="view-actions">
-            <button type="button" className="secondary" onClick={() => navigate(`${base}/edit`)}>
+            <button type="button" className="secondary" onClick={() => navigate(`${home}/${v.id}/edit`)}>
               Edit
             </button>
             {v.status === 'active' ? (
@@ -485,8 +495,13 @@ export function VendorViewScreen({ id }: { id: number }) {
                 <ReasonAction label="Block" kind="danger" placeholder="Why?" onConfirm={(reason) => act(`${base}/status`, { status: 'blocked', reason }, 'Blocked. Nobody can use this vendor on a new document.')} />
                 <ReasonAction label="Make inactive" placeholder="Why?" onConfirm={(reason) => act(`${base}/status`, { status: 'inactive', reason }, 'Made inactive.')} />
               </>
-            ) : (
-              <ReasonAction label="Make active again" kind="primary" placeholder="Why?" onConfirm={(reason) => act(`${base}/status`, { status: 'active', reason }, 'Active again.')} />
+            ) : pendingReactivation || v.replacedBy ? null : (
+              <ReasonAction
+                label={may.reactivateDirectly ? 'Make active again' : 'Ask to make active again'}
+                kind="primary"
+                placeholder="Why?"
+                onConfirm={(reason) => act(`${base}/status`, { status: 'active', reason }, 'Active again.')}
+              />
             )}
             {v.purchaseHold ? (
               <ReasonAction label="Release purchase hold" placeholder="Why?" onConfirm={(reason) => act(`${base}/hold`, { hold: 'purchase', on: false, reason }, 'Purchase hold released.')} />
@@ -501,12 +516,38 @@ export function VendorViewScreen({ id }: { id: number }) {
           </div>
         ) : null}
       </div>
+      {(may.edit && !v.replacedBy) || (may.correctGstin && v.gstin && !v.inUse && !v.replacedBy) ? (
+        <div className="row card card-wide party-changes">
+          {may.edit && !v.replacedBy ? (
+            <ReplaceAction
+              kind="vendor"
+              self={v}
+              type={isTransporter ? 'transporter' : undefined}
+              onDone={async (n) => {
+                setNotice(`${v.code} is now inactive and replaced by ${n.code} ${n.legalName}. Old documents keep working; new ones use ${n.code}.`);
+                await reload();
+              }}
+            />
+          ) : null}
+          {may.correctGstin && v.gstin && !v.inUse && !v.replacedBy ? (
+            <CorrectGstin
+              kind="vendor"
+              id={v.id}
+              current={v.gstin}
+              onDone={async () => {
+                setNotice('GSTIN corrected. The change and its reason are in the History tab.');
+                await reload();
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
       {notice ? <Notice>{notice}</Notice> : null}
       <Problem message={problem} />
       <div className="card card-wide">
         <Tabs
           tabs={[
-            { key: 'details', label: 'Details', content: <VendorDetails v={v} may={may} onChanged={reload} /> },
+            { key: 'details', label: 'Details', content: <VendorDetails v={v} may={may} me={me} onChanged={reload} /> },
             { key: 'bank', label: `Bank accounts (${v.bankAccounts.filter((b) => b.status === 'approved' || b.status === 'pending').length})`, content: <BankAccounts v={v} may={may} me={me} onChanged={reload} setNotice={setNotice} /> },
             ...(isTransporter ? [{ key: 'freight', label: `Freight contracts (${v.freightContracts.length})`, content: <FreightContracts v={v} may={may} onChanged={reload} setNotice={setNotice} /> }] : []),
             ...(may.history ? [{ key: 'history', label: 'History', content: <History endpoint={`${base}/history`} /> }] : []),
@@ -517,7 +558,7 @@ export function VendorViewScreen({ id }: { id: number }) {
   );
 }
 
-function VendorDetails({ v, may, onChanged }: { v: VendorFull; may: Can; onChanged: () => Promise<void> }) {
+function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me: number; onChanged: () => Promise<void> }) {
   const [addingAddress, setAddingAddress] = useState(false);
   const [addingContact, setAddingContact] = useState(false);
   const base = `/vendors/${v.id}`;
@@ -557,6 +598,12 @@ function VendorDetails({ v, may, onChanged }: { v: VendorFull; may: Can; onChang
           {v.importBatchId ? ` · from import #${v.importBatchId}` : ''}
         </dd>
       </dl>
+      {v.requests.length ? (
+        <>
+          <h3>Requests</h3>
+          <RequestList requests={v.requests} may={may} me={me} onChanged={onChanged} describe={() => 'Make the vendor active again'} path="/vendor-requests" />
+        </>
+      ) : null}
       <h3>Same PAN, other GSTIN (linked)</h3>
       {v.linked.length ? (
         <ul className="plain">
@@ -681,7 +728,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
                     <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/bank-accounts/${b.id}/reject`, { note }).then(onChanged)} />
                   </span>
                 ) : b.status === 'pending' && b.requestedById === me ? (
-                  <span className="small muted">Someone else approves it.</span>
+                  <span className="small muted">Another Owner approves it (V08).</span>
                 ) : b.status === 'approved' && may.edit ? (
                   <ReasonAction label="Retire" placeholder="Why? e.g. account closed" onConfirm={(reason) => api('POST', `/bank-accounts/${b.id}/retire`, { reason }).then(onChanged)} />
                 ) : null}
@@ -715,7 +762,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
                   await api('POST', `/vendors/${v.id}/bank-accounts`, f.value);
                   setAdding(false);
                   f.replace({ accountName: '', accountNumber: '', ifsc: '' });
-                  setNotice('Bank account saved. It waits for approval by someone else.');
+                  setNotice('Bank account saved. It waits for approval by an Owner (another Owner if you are one).');
                   await onChanged();
                 } catch (err) {
                   if (err instanceof ApiError) f.setServerErrors(err.fields);

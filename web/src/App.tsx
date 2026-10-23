@@ -101,7 +101,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     { path: '/customers', label: 'Customers', show: can('customer.view'), group: 'Masters' },
     { path: '/vendors', label: 'Vendors', show: can('vendor.view'), group: 'Masters' },
     { path: '/transporters', label: 'Transporters', show: can('vendor.view'), group: 'Masters' },
-    { path: '/approvals', label: 'Approvals', show: can('customer.credit.override') || can('vendor.bank.approve'), group: 'Masters' },
+    { path: '/approvals', label: 'Approvals', show: can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'), group: 'Masters' },
     { path: '/import/customers', label: 'Import customers', show: can('master.import'), group: 'Masters' },
     { path: '/import/vendors', label: 'Import vendors', show: can('master.import'), group: 'Masters' },
     { path: '/users', label: 'Users & roles', show: can('user.view'), group: 'Administration' },
@@ -122,9 +122,13 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/vendors' && can('vendor.view')) return { page: <VendorsScreen canCreate={can('vendor.create')} /> };
     if (path === '/transporters' && can('vendor.view')) return { page: <VendorsScreen canCreate={can('vendor.create')} transporters /> };
     if (path === '/vendors/new' && can('vendor.create')) return { page: <VendorFormScreen />, title: 'Add a vendor' };
+    // A transporter opened from Transporters keeps "Transporters" highlighted (owner, 24 Oct 2026).
+    if (path === '/transporters/new' && can('vendor.create')) return { page: <VendorFormScreen home="/transporters" startType="transporter" />, title: 'Add a transporter' };
+    if ((m = match('/transporters/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`te${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Edit transporter' };
+    if ((m = match('/transporters/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={`t${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Transporter' };
     if ((m = match('/vendors/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`e${m.id}`} id={Number(m.id)} />, title: 'Edit vendor' };
     if ((m = match('/vendors/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor' };
-    if (path === '/approvals' && (can('customer.credit.override') || can('vendor.bank.approve'))) return { page: <ApprovalsScreen /> };
+    if (path === '/approvals' && (can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'))) return { page: <ApprovalsScreen /> };
     if (path === '/import/customers' && can('master.import')) return { page: <ImportScreen kind="customers" /> };
     if (path === '/import/vendors' && can('master.import')) return { page: <ImportScreen kind="vendors" /> };
     if (path === '/users' && can('user.view')) return { page: <UsersRolesScreen myId={me.user.id} /> };

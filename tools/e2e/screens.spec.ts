@@ -24,6 +24,7 @@ test('Screens — customers: list, empty form, view tabs, edit', async ({ page }
   await actAs(page, 'owner', '/customers');
   await expect(page.getByText(/\d+ customers/)).toBeVisible();
   await expect(page.locator('tr.greyed', { hasText: 'DEMO Bharat Moulds Pvt Ltd' })).toBeVisible();
+  await expect(page.getByText('Credit limit missing').first()).toBeVisible();
   await shot(page, '01-customers-list');
   const exported = page.waitForEvent('download');
   await page.getByRole('link', { name: 'Export to Excel' }).click();
@@ -39,10 +40,10 @@ test('Screens — customers: list, empty form, view tabs, edit', async ({ page }
   await page.getByRole('button', { name: 'Change credit terms' }).first().click();
   await shot(page, '07-customer-view-plants');
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('cell', { name: 'Customer added' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /^Customer C-\d{5} DEMO Pune Precision Dies Pvt Ltd\s*added$/ })).toBeVisible();
   await shot(page, '08-customer-view-history');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  await expect(page.getByText(/The GSTIN never changes/)).toBeVisible();
+  await expect(page.getByText(/The GSTIN stays fixed/)).toBeVisible();
   await shot(page, '09-customer-edit');
 });
 
@@ -67,14 +68,17 @@ test('Screens — vendors and transporters: list, form, view tabs', async ({ pag
   await expect(page.getByText(/Permit expired on/)).toBeVisible();
   await shot(page, '14-transporters-list');
   await openFromList(page, '/transporters', 'Roadways', /DEMO Roadways/);
+  // B3: a transporter opened from Transporters keeps "Transporters" highlighted.
+  await expect(page).toHaveURL(/\/transporters\/\d+$/);
+  await expect(page.locator('nav button.active')).toHaveText('Transporters');
   await page.getByRole('tab', { name: /Freight contracts/ }).click();
   await page.getByRole('row', { name: /Mumbai → Pune/ }).getByRole('button', { name: 'Finalize' }).click();
   await expect(page.getByText('Contract finalized.')).toBeVisible();
   await shot(page, '15-transporter-freight-contracts');
 });
 
-test('Screens — approvals waiting for the Accounts head', async ({ page }) => {
-  // Sales asks for longer credit and enters a new bank account; the Accounts head sees both.
+test('Screens — approvals: the Accounts head sees customers and vendors, an Owner also bank accounts', async ({ page }) => {
+  // Sales asks for longer credit and enters a new bank account. Bank accounts are for Owners only (V08, 24 Oct 2026).
   await actAs(page, 'sales', '/customers');
   const list = await (await page.request.get('/customers?q=Chakan')).json();
   const pune = await (await page.request.get(`/customers/${list.customers[0].id}`)).json();
@@ -85,6 +89,9 @@ test('Screens — approvals waiting for the Accounts head', async ({ page }) => 
   const r2 = await page.request.post(`/vendors/${mills.vendors[0].id}/bank-accounts`, { headers: { origin: ORIGIN }, data: { accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000555666777', ifsc: 'SBIN0001234' } });
   expect(r2.status()).toBe(201);
   await actAs(page, 'head', '/approvals');
+  await expect(page.getByText('60 days · limit ₹6,00,000')).toBeVisible();
+  await expect(page.getByText('000555666777')).toHaveCount(0);
+  await actAs(page, 'owner', '/approvals');
   await expect(page.getByText('60 days · limit ₹6,00,000')).toBeVisible();
   await expect(page.getByText('000555666777')).toBeVisible();
   await shot(page, '16-approvals');

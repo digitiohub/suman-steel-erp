@@ -117,12 +117,16 @@ test('Flow 3 — C07: block a customer, ask to make it active again, the Account
   await page.getByRole('cell', { name: /DEMO Kolhapur Forgings LLP/ }).click();
   await expect(page.locator('.view-head .tag.ok')).toHaveText('Active');
   await page.getByRole('tab', { name: 'History' }).click();
-  await expect(page.getByRole('cell', { name: 'Request changed' }).first()).toBeVisible();
+  // B1 (owner, 24 Oct 2026): the history speaks plainly — people by name, the record by code and name, India time.
+  await expect(page.getByRole('cell', { name: /Request to make active again\s*changed/ }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: /status: pending → approved/ }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: 'DEMO Accounts Head' }).first()).toBeVisible();
+  await expect(page.getByRole('cell', { name: /^\d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$/ }).first()).toBeVisible();
   await beat(page, 1500);
   await saveGif(page, testInfo, 'flow-3-block-and-reactivate');
 });
 
-test('Flow 4 — V08: add a vendor with a bank account; another person approves the account', async ({ page }, testInfo) => {
+test('Flow 4 — V08: add a vendor with a bank account; only an Owner approves the account', async ({ page }, testInfo) => {
   await startRecording(page);
   await actAs(page, 'sales', '/vendors');
   await page.getByRole('button', { name: 'Add a vendor' }).click();
@@ -138,13 +142,20 @@ test('Flow 4 — V08: add a vendor with a bank account; another person approves 
   await fill(page, { accountName: 'DEMO Satara Bright Bars', accountNumber: '000123456789', ifsc: 'HDFC0001234' });
   await beat(page);
   await page.getByRole('button', { name: 'Save account' }).click();
-  await expect(page.getByText('Bank account saved. It waits for approval by someone else.')).toBeVisible();
+  await expect(page.getByText('Bank account saved. It waits for approval by an Owner (another Owner if you are one).')).toBeVisible();
   await expect(page.getByRole('cell', { name: 'Pending approval' })).toBeVisible();
   await expect(page.getByText('•••• 6789')).toBeVisible();
   await expect(page.getByText('000123456789')).toHaveCount(0);
   await beat(page, 1200);
 
+  // The Accounts head no longer sees bank accounts on Approvals (owner, 24 Oct 2026).
   await actAs(page, 'head', '/approvals');
+  await expect(page.getByRole('heading', { name: /Customers \(/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Vendor bank accounts/ })).toHaveCount(0);
+  await expect(page.getByText('000123456789')).toHaveCount(0);
+  await beat(page, 1200);
+
+  await actAs(page, 'owner', '/approvals');
   const row = page.getByRole('row', { name: /DEMO Satara Bright Bars/ });
   await expect(row).toContainText('000123456789');
   await beat(page, 1200);
@@ -156,7 +167,7 @@ test('Flow 4 — V08: add a vendor with a bank account; another person approves 
   await expect(page.getByRole('row', { name: /DEMO Satara Bright Bars/ })).toContainText('•••• 6789');
   await page.getByRole('cell', { name: /DEMO Satara Bright Bars/ }).click();
   await page.getByRole('tab', { name: /Bank accounts/ }).click();
-  await expect(page.getByRole('cell', { name: /Approved/ })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /Approved/ })).toContainText('DEMO Owner');
   await beat(page, 1500);
   await saveGif(page, testInfo, 'flow-4-vendor-bank-account-approval');
 });
@@ -228,4 +239,72 @@ test('Flow 5 — C16: import customers with 2 bad rows, download the problem row
   await beat(page, 1500);
   await shot(page, '18-import-done-past-imports');
   await saveGif(page, testInfo, 'flow-5-import-fix-and-reimport');
+});
+
+test('Flow 6 — 2A-REPL: the firm gets a new GSTIN; add the new customer and mark the old one "Replaced by"', async ({ page }, testInfo) => {
+  await startRecording(page);
+  // 1. Add the new customer. The similar-name warning points to the old one (C06, B4).
+  await actAs(page, 'sales', '/customers/new');
+  await fill(page, { legalName: 'DEMO Kolhapur Forgings Pvt Ltd' });
+  await expect(page.getByText(/Similar name already in the ERP: DEMO Kolhapur Forgings LLP \(C-\d{5}, Maharashtra\)/)).toBeVisible();
+  await beat(page, 1500);
+  await fill(page, {
+    gstin: gstin('27AAHCK5010X1Z'),
+    'plants.0.creditBasis': 'credit',
+    'plants.0.creditDays': '30',
+    'plants.0.creditLimit': '300000',
+    'plants.0.billing.line1': 'B-12, Shiroli MIDC',
+    'plants.0.billing.city': 'Kolhapur',
+    'plants.0.billing.pincode': '416122',
+  });
+  await expect(page.getByText('State: Maharashtra')).toBeVisible();
+  await shot(page, '21-customer-new-similar-name');
+  await page.getByRole('button', { name: 'Save customer' }).click();
+  await expect(page.getByRole('heading', { name: 'DEMO Kolhapur Forgings Pvt Ltd' })).toBeVisible();
+  const newCode = (await page.locator('.view-head code').first().textContent())!;
+  await beat(page);
+
+  // 2. Open the old one and mark it "Replaced by" the new one, with a reason.
+  await page.getByRole('link', { name: 'Customers' }).click();
+  await page.getByRole('searchbox', { name: 'Search customers' }).fill('Kolhapur Forgings LLP');
+  await expect(page.getByRole('row')).toHaveCount(2);
+  await page.getByRole('cell', { name: /DEMO Kolhapur Forgings LLP/ }).click();
+  const oldCode = (await page.locator('.view-head code').first().textContent())!;
+  await page.getByRole('button', { name: 'Replaced by…' }).click();
+  await page.getByRole('searchbox', { name: 'New customer that replaces it' }).fill('Kolhapur');
+  await page.getByRole('option', { name: new RegExp(`${newCode} DEMO Kolhapur Forgings Pvt Ltd`) }).click();
+  await page.getByRole('textbox', { name: 'Reason for the replacement' }).fill('Converted from LLP to a company: new PAN and GSTIN');
+  await beat(page, 1200);
+  await shot(page, '22-customer-replaced-by-dialog');
+  await page.getByRole('button', { name: 'Mark as replaced' }).click();
+  await expect(page.getByText(`${oldCode} is now inactive and replaced by ${newCode} DEMO Kolhapur Forgings Pvt Ltd.`, { exact: false })).toBeVisible();
+  await expect(page.locator('.view-head .tag.off')).toHaveText('Inactive');
+  await expect(page.getByRole('link', { name: `${newCode} DEMO Kolhapur Forgings Pvt Ltd` })).toBeVisible();
+  await expect(page.getByRole('button', { name: /make active again/i })).toHaveCount(0);
+  await beat(page, 1500);
+  await shot(page, '23-customer-replaced-old-record');
+
+  // 3. The new one shows "Replaces".
+  await page.getByRole('link', { name: `${newCode} DEMO Kolhapur Forgings Pvt Ltd` }).click();
+  await expect(page.getByText('Replaces')).toBeVisible();
+  await expect(page.getByRole('link', { name: `${oldCode} DEMO Kolhapur Forgings LLP` })).toBeVisible();
+  await beat(page, 1200);
+
+  // 4. A picker never offers the old one: typing its name shows one greyed line pointing to the new one.
+  await page.getByRole('link', { name: 'Customers' }).click();
+  await page.getByRole('searchbox', { name: 'Search customers' }).fill('Hadapsar');
+  await page.getByRole('cell', { name: /DEMO Hadapsar Dies/ }).click();
+  await page.getByRole('button', { name: 'Replaced by…' }).click();
+  await page.getByRole('searchbox', { name: 'New customer that replaces it' }).fill('Kolhapur Forgings LLP');
+  const hint = page.locator('.replaced-hint');
+  await expect(hint).toContainText(`${oldCode} DEMO Kolhapur Forgings LLP — inactive, replaced by ${newCode} DEMO Kolhapur Forgings Pvt Ltd`);
+  await expect(page.getByRole('option', { name: /DEMO Kolhapur Forgings LLP/ })).toHaveCount(0);
+  await expect(hint.getByRole('button', { name: `Pick ${newCode}` })).toBeVisible();
+  await beat(page, 1500);
+  await shot(page, '24-picker-replaced-line');
+  await hint.getByRole('button', { name: `Pick ${newCode}` }).click();
+  await expect(page.locator('.picked')).toContainText(`${newCode} DEMO Kolhapur Forgings Pvt Ltd`);
+  await beat(page, 1200);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await saveGif(page, testInfo, 'flow-6-replaced-by');
 });

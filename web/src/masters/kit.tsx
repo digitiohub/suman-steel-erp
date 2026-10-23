@@ -24,7 +24,7 @@ export function StatusBadge({ status, reason }: { status: string; reason?: strin
   );
 }
 
-export function Badge({ children, kind = 'plain', title }: { children: ReactNode; kind?: 'plain' | 'warn' | 'off' | 'ok' | 'info'; title?: string }) {
+export function Badge({ children, kind = 'plain', title }: { children: ReactNode; kind?: 'plain' | 'warn' | 'off' | 'ok' | 'info' | 'missing'; title?: string }) {
   return (
     <span className={`tag ${kind === 'plain' ? '' : kind}`} title={title}>
       {children}
@@ -327,38 +327,36 @@ export function ReasonAction({
 
 // ---------- history from the activity log ----------
 
+// The server words every entry (owner, 24 Oct 2026): people by name, parties
+// and plants by code and name, India time, no internal ids.
 interface HistoryEntry {
   id: number;
   at: string;
   userName: string | null;
-  ip: string | null;
   tableName: string;
-  recordId: string;
   action: string;
-  changes: Record<string, { old?: unknown; new?: unknown }>;
+  recordLabel: string;
+  changes: Record<string, { old?: string; new?: string }>;
   reason: string | null;
 }
 
-const TABLE_WORDS: Record<string, string> = {
-  customer: 'Customer',
-  customer_site: 'Plant',
-  address: 'Address',
-  contact: 'Contact',
-  change_request: 'Request',
-  vendor: 'Vendor',
-  vendor_bank_account: 'Bank account',
-  freight_contract: 'Freight contract',
-};
 const ACTION_WORDS: Record<string, string> = { insert: 'added', update: 'changed', delete: 'removed' };
 
+/** "23 Oct 2026, 23:49", India time. */
 export function when(iso: string): string {
-  return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+  return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 }
 
-function show(v: unknown): string {
-  if (v === undefined || v === null || v === '') return '—';
-  if (typeof v === 'boolean') return v ? 'yes' : 'no';
-  return typeof v === 'string' ? v : JSON.stringify(v);
+export function Changes({ action, changes }: { action: string; changes: Record<string, { old?: string; new?: string }> }) {
+  return (
+    <>
+      {Object.entries(changes).map(([field, v]) => (
+        <div key={field}>
+          <strong>{field}</strong>: {action === 'update' ? `${v.old ?? '—'} → ${v.new ?? '—'}` : (v.new ?? v.old ?? '—')}
+        </div>
+      ))}
+    </>
+  );
 }
 
 export function History({ endpoint }: { endpoint: string }) {
@@ -388,16 +386,11 @@ export function History({ endpoint }: { endpoint: string }) {
             <td className="small">{when(e.at)}</td>
             <td>{e.userName ?? <span className="muted">system</span>}</td>
             <td>
-              {TABLE_WORDS[e.tableName] ?? e.tableName} {ACTION_WORDS[e.action] ?? e.action}
+              {e.recordLabel}
+              <div className="small muted">{ACTION_WORDS[e.action] ?? e.action}</div>
             </td>
             <td className="small">
-              {Object.entries(e.changes)
-                .filter(([field]) => !['id', 'created_at', 'created_by', 'requested_at'].includes(field))
-                .map(([field, v]) => (
-                  <div key={field}>
-                    <strong>{field.replace(/_/g, ' ')}</strong>: {e.action === 'update' ? `${show(v.old)} → ${show(v.new)}` : show(v.new ?? v.old)}
-                  </div>
-                ))}
+              <Changes action={e.action} changes={e.changes} />
             </td>
             <td className="small">{e.reason ?? ''}</td>
           </tr>
