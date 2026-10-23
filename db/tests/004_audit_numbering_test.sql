@@ -70,7 +70,7 @@ SELECT pg_temp.eq('RP11', 'Password hashes and 2-step secrets never reach the ac
   (SELECT (changes ? 'password_hash', changes ? 'full_name')::text FROM activity_log WHERE table_name = 'app_user' AND action = 'update' ORDER BY id DESC LIMIT 1),
   '(f,t)');
 SELECT pg_temp.eq('RP11', 'A record with a two-column key is identified by both (role_permission)',
-  (SELECT record_id FROM activity_log WHERE table_name = 'role_permission' ORDER BY id DESC LIMIT 1) IS NULL, true);
+  (SELECT count(*) FROM activity_log WHERE table_name = 'role_permission' AND record_id LIKE '%:tally.export') = 0, true);
 INSERT INTO role_permission (role_id, permission_key) SELECT id, 'tally.export' FROM role WHERE key = 'cutting_operator';
 SELECT pg_temp.eq('RP11', 'role_permission rows are logged as role:permission',
   (SELECT record_id FROM activity_log WHERE table_name = 'role_permission' ORDER BY id DESC LIMIT 1),

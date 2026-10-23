@@ -104,10 +104,7 @@ SELECT pg_temp.ok('C08', 'Sales may put a credit hold with a reason',
 SELECT pg_temp.fails('C08', 'Sales cannot release a credit hold',
   $q$UPDATE customer SET credit_hold = false, credit_hold_reason = NULL WHERE legal_name = 'DEMO Hand Dies'$q$);
 SELECT pg_temp.act('DEMO Accounts Head');
-SELECT pg_temp.fails('C08', 'The Accounts head cannot release a credit hold (the Owner releases it)',
-  $q$UPDATE customer SET credit_hold = false, credit_hold_reason = NULL WHERE legal_name = 'DEMO Hand Dies'$q$);
-SELECT pg_temp.act('DEMO Owner');
-SELECT pg_temp.ok('C08', 'An Owner releases the credit hold',
+SELECT pg_temp.ok('C08', 'The Accounts head releases the credit hold (customer.credit.override, owner 24 Oct 2026)',
   $q$UPDATE customer SET credit_hold = false, credit_hold_reason = NULL WHERE legal_name = 'DEMO Hand Dies'$q$);
 SELECT pg_temp.act('DEMO Accounts Head');
 SELECT pg_temp.fails('C09', 'The Accounts head cannot set "No limit" (Owner only)',
@@ -147,8 +144,11 @@ SELECT pg_temp.ok('V08', 'A new bank account starts pending',
 SELECT pg_temp.fails('V08', 'Sales cannot approve a bank account (vendor.bank.approve)',
   $q$UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.act('DEMO Accounts Head');
-SELECT pg_temp.ok('V08', 'The Accounts head approves it',
+SELECT pg_temp.fails('V08', 'The Accounts head cannot approve a bank account (Owners only, 24 Oct 2026)',
   $q$UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Accounts Head'), decided_at = now() WHERE account_number = '000123456789'$q$);
+SELECT pg_temp.act('DEMO Owner');
+SELECT pg_temp.ok('V08', 'An Owner approves it',
+  $q$UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.fails('V08', 'An account number is never edited (a changed account is a new account, pending again)',
   $q$UPDATE vendor_bank_account SET account_number = '000999999999' WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.fails('V08', 'Retiring an account needs a reason',
@@ -176,8 +176,7 @@ SELECT pg_temp.ok('C04', 'An unregistered customer saves with its state',
   $q$WITH c AS (INSERT INTO customer (legal_name, is_unregistered, state_code) VALUES ('DEMO Shree Tools', true, '27') RETURNING id),
           s AS (INSERT INTO customer_site (customer_id, site_no, plant_name, credit_basis) SELECT id, 1, 'DEMO Shree Tools', 'advance' FROM c RETURNING id)
      INSERT INTO address (customer_site_id, kind, is_default, line1, city, state_code, pincode) SELECT id, 'billing', true, 'Shop 2', 'Bhiwandi', '27', '421302' FROM s$q$);
-SELECT pg_temp.fails('C16', 'The same unregistered customer (same name and state) again is refused',
-  $q$INSERT INTO customer (legal_name, is_unregistered, state_code) VALUES ('demo shree tools ', true, '27')$q$);
+-- (Owner 24 Oct 2026: the same unregistered party is name + state + city or PIN; the server checks it — see 006 and the server tests.)
 SELECT pg_temp.ok('C16', 'The same name in another state is a different unregistered customer',
   $q$WITH c AS (INSERT INTO customer (legal_name, is_unregistered, state_code) VALUES ('DEMO Shree Tools', true, '24') RETURNING id),
           s AS (INSERT INTO customer_site (customer_id, site_no, plant_name, credit_basis) SELECT id, 1, 'DEMO Shree Tools', 'advance' FROM c RETURNING id)
