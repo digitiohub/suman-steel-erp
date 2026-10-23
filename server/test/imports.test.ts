@@ -325,6 +325,23 @@ describe('C16 — Rows of one file that are the same party (review, 24 Oct 2026)
     expect(res.json().rows[1].reasons).toEqual(['Same party as row 2 — same name, state and PIN.']);
   });
 
+  it('V12 — Two unregistered vendors in one file with the same PAN: the second is a problem row; the other vendors still import', async () => {
+    const headers = ['Vendor name', 'Unregistered (Yes/No)', 'State (for unregistered)', 'PAN (unregistered only)', 'Types', 'Address line 1', 'City', 'PIN code'];
+    const row = (name: string, pan: string, city: string, pin: string) => ({ 'Vendor name': name, 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'PAN (unregistered only)': pan, Types: 'machining', 'Address line 1': 'Shed 4', City: city, 'PIN code': pin });
+    const fileBase64 = await xlsx(
+      headers,
+      [row('DEMO Pan One Works', 'AAAPP1030P', 'Satara', '415004'), row('DEMO Pan Two Works', 'AAAPP1030P', 'Sangli', '416416'), row('DEMO Pan Three Works', 'AAAPP1031P', 'Karad', '415110')],
+      [],
+      'Vendors',
+    );
+    const res = await post(head, '/imports/vendors/check', { fileName: 'pan-reuse.xlsx', fileBase64 });
+    expect(res.json().counts).toMatchObject({ ready: 2, problem: 1 });
+    expect(res.json().rows[1].reasons).toEqual(['The PAN AAAPP1030P is also given in row 2 for another unregistered vendor.']);
+    const commit = await post(head, '/imports/vendors/commit', { fileName: 'pan-reuse.xlsx', fileBase64 });
+    expect(commit.statusCode).toBe(201);
+    expect(commit.json()).toMatchObject({ imported: 2, problems: 1 });
+  });
+
   it('C16 — Two unregistered rows with the same name, state and city but a different PIN are one customer with two plants, as on the form', async () => {
     const unreg = (plantName: string, pin: string) =>
       customerRow('DEMO Same City Tools', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'Plant name': plantName, City: 'Nashik', 'PIN code': pin });

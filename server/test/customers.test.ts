@@ -166,6 +166,19 @@ describe('Customers — credit (C09, C10, C11)', () => {
     expect(list.json().customers[0].credit).toBe('Advance');
   });
 
+  it('C09 — A credit limit with paise is accepted exactly (₹300000.10, ₹300000.15); more than two decimals is refused', async () => {
+    const limits = [300000.1, '300000.15', 1234567.89];
+    for (const [n, creditLimit] of limits.entries()) {
+      const name = `DEMO Paise Dies ${n + 1}`;
+      const res = await post(sales, '/customers', customerBody(name, gstin('27', `AAACP${9020 + n}Q`), [plant(name, { creditDays: 30, creditLimit })]));
+      expect(res.statusCode).toBe(201);
+      const c = (await get(sales, `/customers/${res.json().id}`)).json().customer;
+      expect(c.plants[0].creditLimit).toBe(Number(creditLimit));
+    }
+    const bad = await post(sales, '/customers', customerBody('DEMO Paise Dies X', gstin('27', 'AAACP9029Q'), [plant('DEMO Paise Dies X', { creditDays: 30, creditLimit: '300000.105' })]));
+    expect(bad.json().fields['plants.0.creditLimit']).toMatch(/amount in rupees/);
+  });
+
   it('C09 — A credit customer without a limit is flagged: a limit is needed before the first order', async () => {
     const list = await get(sales, '/customers?q=Kolhapur');
     expect(list.json().customers[0].limitNeeded).toBe(true);

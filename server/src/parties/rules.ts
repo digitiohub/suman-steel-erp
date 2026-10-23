@@ -222,6 +222,11 @@ function numberOf(v: number | string | null | undefined): number | null {
   return Number(t);
 }
 
+/** At most two decimals (whole paise). ₹300000.10 × 100 is 30000009.999999996 in floating point, so allow for that. */
+function wholePaise(n: number): boolean {
+  return Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
+}
+
 export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Credit | null {
   const basis = c.creditBasis;
   let ok = true;
@@ -245,7 +250,7 @@ export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Cr
     ok = false;
   }
   if (limit !== null) {
-    if (Number.isNaN(limit) || limit <= 0 || limit > MAX_AMOUNT || Math.round(limit * 100) !== limit * 100) {
+    if (Number.isNaN(limit) || limit <= 0 || limit > MAX_AMOUNT || !wholePaise(limit)) {
       errors[`${at}.creditLimit`] = 'The credit limit is an amount in rupees above 0, for example 300000.';
       ok = false;
     } else if (noLimit) {

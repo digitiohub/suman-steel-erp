@@ -711,6 +711,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
   const owners = await ledgerOwners(db, checked.map((c) => c.vendor.tallyLedger).filter((x): x is string => Boolean(x)));
   const seen = new Map<string, number>();
   const ledgerSeen = new Map<string, number>();
+  const panSeen = new Map<string, number>();
   const plan: { row: number; vendor: Vendor }[] = [];
   for (const { result, vendor } of checked) {
     const key = vendor.gstin ?? vendorKey(vendor);
@@ -725,6 +726,12 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
       result.reasons = [vendor.gstin ? `Same GSTIN as row ${seen.get(key)}.` : `Same party as row ${seen.get(key)} — ${group.why(vendor)}.`];
       continue;
     }
+    // An unregistered vendor's PAN is unique (V04, as on the form), within the file as against the ERP.
+    if (!vendor.gstin && vendor.pan && panSeen.has(vendor.pan)) {
+      result.status = 'problem';
+      result.reasons = [`The PAN ${vendor.pan} is also given in row ${panSeen.get(vendor.pan)} for another unregistered vendor.`];
+      continue;
+    }
     if (vendor.tallyLedger) {
       const lk = vendor.tallyLedger.toLowerCase();
       if (owners.has(lk) || ledgerSeen.has(lk)) {
@@ -735,6 +742,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
       ledgerSeen.set(lk, result.rowNumber);
     }
     seen.set(key, result.rowNumber);
+    if (!vendor.gstin && vendor.pan) panSeen.set(vendor.pan, result.rowNumber);
     plan.push({ row: result.rowNumber, vendor });
   }
   // V04: a similar name is a warning, never a refusal. Only for the first rows, to keep the check fast.
