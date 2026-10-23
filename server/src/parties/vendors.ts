@@ -75,8 +75,8 @@ export async function insertVendor(db: Db, v: Vendor, ctx: Ctx): Promise<{ id: n
       v.insuranceValidTo, v.permitValidTo, ctx.userId, ctx.batchId ?? null],
   );
   const vendor = rows[0]!;
-  if (v.address) await insertAddress(db, { vendorId: vendor.id }, 'billing', v.address, true);
-  if (v.contact) await insertContact(db, { vendorId: vendor.id }, v.contact, true);
+  if (v.address) await insertAddress(db, { vendorId: vendor.id }, 'billing', v.address, true, ctx.batchId ?? null);
+  if (v.contact) await insertContact(db, { vendorId: vendor.id }, v.contact, true, ctx.batchId ?? null);
   if (v.tallyLedger) {
     const ledgerId = await linkTallyLedger(db, { name: v.tallyLedger, group: 'Sundry Creditors', batchId: ctx.batchId ?? null });
     await db.query(`INSERT INTO erp.vendor_ledger (company_id, vendor_id, ledger_id) SELECT company_id, $1, id FROM erp.tally_ledger WHERE id = $2`, [vendor.id, ledgerId]);

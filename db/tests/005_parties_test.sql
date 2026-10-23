@@ -77,12 +77,12 @@ VALUES ('customer', 'excel', 'customers.xlsx', 2, 2, 0, 0, pg_temp.uid('DEMO Acc
 CREATE FUNCTION pg_temp.batch(k text) RETURNS bigint LANGUAGE sql AS $$ SELECT max(id) FROM erp.import_batch WHERE kind = k $$;
 WITH c AS (INSERT INTO customer (legal_name, gstin, pan, state_code, import_batch_id) VALUES ('DEMO Imported Dies', pg_temp.mk_gstin('27AAICD0001A1Z'), 'AAICD0001A', '27', pg_temp.batch('customer')) RETURNING id),
      s AS (INSERT INTO customer_site (customer_id, site_no, plant_name, credit_basis, credit_days, import_batch_id) SELECT id, 1, 'DEMO Imported Dies — Main', 'credit', 45, pg_temp.batch('customer') FROM c RETURNING id),
-     a AS (INSERT INTO address (customer_site_id, kind, is_default, line1, city, state_code, pincode) SELECT id, 'billing', true, 'Gala 4', 'Thane', '27', '400601' FROM s RETURNING customer_site_id)
-INSERT INTO contact (customer_site_id, name, mobile) SELECT customer_site_id, 'DEMO Buyer', '9000000001' FROM a;
+     a AS (INSERT INTO address (customer_site_id, kind, is_default, line1, city, state_code, pincode, import_batch_id) SELECT id, 'billing', true, 'Gala 4', 'Thane', '27', '400601', pg_temp.batch('customer') FROM s RETURNING customer_site_id)
+INSERT INTO contact (customer_site_id, name, mobile, import_batch_id) SELECT customer_site_id, 'DEMO Buyer', '9000000001', pg_temp.batch('customer') FROM a;
 -- A second plant imported under the customer entered by hand.
 WITH s AS (INSERT INTO customer_site (customer_id, site_no, plant_name, credit_basis, import_batch_id)
            SELECT id, 2, 'DEMO Hand Dies — Chakan', 'advance', pg_temp.batch('customer') FROM customer WHERE legal_name = 'DEMO Hand Dies' RETURNING id)
-INSERT INTO address (customer_site_id, kind, is_default, line1, city, state_code, pincode) SELECT id, 'billing', true, 'Chakan MIDC', 'Pune', '27', '410501' FROM s;
+INSERT INTO address (customer_site_id, kind, is_default, line1, city, state_code, pincode, import_batch_id) SELECT id, 'billing', true, 'Chakan MIDC', 'Pune', '27', '410501', pg_temp.batch('customer') FROM s;
 INSERT INTO tally_ledger (company_id, name, tally_group, import_batch_id) VALUES (1, 'DEMO Imported Dies', 'Sundry Debtors', pg_temp.batch('customer'));
 INSERT INTO customer_ledger (company_id, customer_id, ledger_id)
 SELECT 1, c.id, t.id FROM customer c, tally_ledger t WHERE c.legal_name = 'DEMO Imported Dies' AND t.name = 'DEMO Imported Dies';
@@ -102,6 +102,9 @@ SELECT pg_temp.act('DEMO Sales');
 SELECT pg_temp.ok('C08', 'Sales may put a credit hold with a reason',
   $q$UPDATE customer SET credit_hold = true, credit_hold_reason = 'over 90 days' WHERE legal_name = 'DEMO Hand Dies'$q$);
 SELECT pg_temp.fails('C08', 'Sales cannot release a credit hold',
+  $q$UPDATE customer SET credit_hold = false, credit_hold_reason = NULL WHERE legal_name = 'DEMO Hand Dies'$q$);
+SELECT pg_temp.act('DEMO Accounts Head');
+SELECT pg_temp.fails('C08', 'The Accounts head cannot release a credit hold (the Owner releases it)',
   $q$UPDATE customer SET credit_hold = false, credit_hold_reason = NULL WHERE legal_name = 'DEMO Hand Dies'$q$);
 SELECT pg_temp.act('DEMO Owner');
 SELECT pg_temp.ok('C08', 'An Owner releases the credit hold',
@@ -207,6 +210,10 @@ SELECT pg_temp.fails('C16', 'Undo is refused once a record of the import is used
   $q$SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), 'wrong file')$q$);
 TRUNCATE erp.test_document;
 SELECT pg_temp.eq('C16', 'With the document gone, nothing is in use', import_batch_in_use(pg_temp.batch('customer')), NULL::text);
+INSERT INTO contact (customer_site_id, name, mobile) SELECT id, 'DEMO Added By Hand', '9000000002' FROM customer_site WHERE plant_name = 'DEMO Imported Dies — Main';
+SELECT pg_temp.eq('C16', 'A contact added by hand after the import blocks the undo (it would be lost)',
+  import_batch_in_use(pg_temp.batch('customer')), 'an address or contact was added to one of its records after the import');
+UPDATE contact SET import_batch_id = pg_temp.batch('customer') WHERE name = 'DEMO Added By Hand';  -- treated as imported for the rest of the test
 SELECT set_config('erp.reason', 'Import undone: wrong file', false);
 SELECT pg_temp.ok('C16', 'An Owner undoes an unused import',
   $q$SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), 'wrong file')$q$);

@@ -25,6 +25,9 @@ test('Screens — customers: list, empty form, view tabs, edit', async ({ page }
   await expect(page.getByText(/\d+ customers/)).toBeVisible();
   await expect(page.locator('tr.greyed', { hasText: 'DEMO Bharat Moulds Pvt Ltd' })).toBeVisible();
   await shot(page, '01-customers-list');
+  const exported = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Export to Excel' }).click();
+  expect((await exported).suggestedFilename()).toBe('customers.xlsx');
   await page.getByRole('button', { name: 'Add a customer' }).click();
   await page.getByRole('button', { name: 'Save customer' }).click({ force: true }).catch(() => undefined);
   await shot(page, '02-customer-new-form');
@@ -97,6 +100,9 @@ test('Screens — import vendors from a Tally XML file: the column mapping', asy
   const file = path.join(os.tmpdir(), 'DEMO Tally creditors.xml');
   await writeFile(file, xml);
   await actAs(page, 'owner', '/import/vendors');
+  const template = page.waitForEvent('download');
+  await page.getByRole('link', { name: 'Download blank template' }).click();
+  expect((await template).suggestedFilename()).toBe('vendors-template.xlsx');
   await page.getByLabel('File to import').setInputFiles(file);
   await expect(page.getByText(/a Tally export \(XML\), 2 rows/)).toBeVisible();
   await page.getByRole('combobox', { name: 'Column for Types' }).selectOption('__value');

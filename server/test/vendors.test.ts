@@ -1,5 +1,6 @@
 // Vendors and transporters (V01–V12, T01–T06). Every test is named after the rule it proves.
 
+import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 import { badCheckDigit, gstin, vendorBody } from './partyFixtures.js';
@@ -165,12 +166,24 @@ describe('Vendors — bank accounts (V08)', () => {
     expect((await vendor(millsId)).bankAccounts.find((b: { id: number }) => b.id === accountId).status).toBe('retired');
   });
 
-  it('V08 — History never shows a full account number', async () => {
+  it('V08 — The history, the activity log and its Excel export never show a full account number', async () => {
     const hres = await get(head, `/vendors/${millsId}/history`);
     expect(hres.statusCode).toBe(200);
     const entries = hres.json().entries;
     expect(entries.some((e: { tableName: string }) => e.tableName === 'vendor_bank_account')).toBe(true);
     expect(JSON.stringify(entries)).not.toContain('000123456789');
+    // …nor the activity log screen and its exports.
+    const log = await get(head, '/activity-log?table=vendor_bank_account');
+    expect(log.statusCode).toBe(200);
+    expect(log.body).toContain('•••• 6789');
+    expect(log.body).not.toContain('000123456789');
+    const exp = await get(head, '/activity-log/export.xlsx?table=vendor_bank_account');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(exp.rawPayload as unknown as ArrayBuffer);
+    const cells: string[] = [];
+    wb.worksheets[0]!.eachRow((r) => r.eachCell((c) => void cells.push(String(c.value))));
+    expect(cells.join(' ')).toContain('•••• 6789');
+    expect(cells.join(' ')).not.toContain('000123456789');
   });
 });
 

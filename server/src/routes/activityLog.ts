@@ -43,6 +43,14 @@ function whereClause(f: LogFilter): { sql: string; params: unknown[] } {
   return { sql: parts.length ? `WHERE ${parts.join(' AND ')}` : '', params };
 }
 
+/** A bank account number never leaves the server in full in the activity log (V08): last 4 digits only. */
+export function redact(e: Entry): Entry {
+  if (e.table_name !== 'vendor_bank_account' || !e.changes?.account_number) return e;
+  const mask = (v: unknown) => (v === undefined || v === null ? v : `•••• ${String(v).slice(-4)}`);
+  const a = e.changes.account_number;
+  return { ...e, changes: { ...e.changes, account_number: { ...(a.old !== undefined ? { old: mask(a.old) } : {}), ...(a.new !== undefined ? { new: mask(a.new) } : {}) } } };
+}
+
 const SELECT = `SELECT l.id, l.at, u.full_name AS user_name, host(l.ip) AS ip, l.user_agent, l.table_name, l.record_id, l.action, l.changes, l.reason
                 FROM erp.activity_log l LEFT JOIN erp.app_user u ON u.id = l.user_id`;
 
@@ -54,7 +62,7 @@ export async function queryLog(db: Db, f: LogFilter, page: number, pageSize: num
     pageSize,
     (page - 1) * pageSize,
   ]);
-  return { entries: rows, total: Number(total.rows[0]?.n ?? 0) };
+  return { entries: rows.map(redact), total: Number(total.rows[0]?.n ?? 0) };
 }
 
 /** Every matching row, newest first, in batches: exports have no row limit. */
@@ -67,7 +75,7 @@ async function* allRows(db: Db, f: LogFilter): AsyncGenerator<Entry> {
       [...w.params, lastId],
     );
     if (rows.length === 0) return;
-    for (const r of rows) yield r;
+    for (const r of rows) yield redact(r);
     lastId = rows[rows.length - 1]!.id;
   }
 }

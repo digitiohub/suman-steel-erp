@@ -101,7 +101,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
       may: {
         edit: may(request, 'customer.edit'),
         approve: may(request, 'customer.credit.override'),
-        releaseHold: may(request, 'customer.credit.override'),
+        releaseHold: request.user!.isOwner,
         history: may(request, 'activity.log.view'),
         noLimit: request.user!.isOwner,
       },
@@ -201,7 +201,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     },
   );
 
-  // C08: one credit hold, with a reason. Released by someone with customer.credit.override, with a reason.
+  // C08: one credit hold, with a reason, seen everywhere. Released by an Owner, with a reason.
   app.post<{ Params: { id: number }; Body: { reason: string } }>(
     '/customers/:id/hold',
     { config: { permission: 'customer.edit' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } },
@@ -219,9 +219,10 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     },
   );
 
+  // C08: the Owner releases the hold, with a reason.
   app.post<{ Params: { id: number }; Body: { reason: string } }>(
     '/customers/:id/release-hold',
-    { config: { permission: 'customer.credit.override' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } },
+    { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } },
     async (request) => {
       const reason = reasonOf(request.body);
       await withActor(app.db, actorOf(request, `Credit hold released: ${reason}`), async (db) => {

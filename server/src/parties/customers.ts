@@ -73,21 +73,21 @@ export async function newCustomerClashes(db: Db, c: Customer, ctx: Ctx): Promise
 
 // ---------- saving ----------
 
-async function insertAddress(db: Db, owner: { siteId?: number; vendorId?: number }, kind: 'billing' | 'delivery', a: Address, isDefault: boolean): Promise<number> {
+async function insertAddress(db: Db, owner: { siteId?: number; vendorId?: number }, kind: 'billing' | 'delivery', a: Address, isDefault: boolean, batchId: number | null = null): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO erp.address (customer_site_id, vendor_id, kind, is_default, line1, line2, city, state_code, pincode)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-    [owner.siteId ?? null, owner.vendorId ?? null, kind, isDefault, a.line1, a.line2, a.city, a.stateCode, a.pincode],
+    `INSERT INTO erp.address (customer_site_id, vendor_id, kind, is_default, line1, line2, city, state_code, pincode, import_batch_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+    [owner.siteId ?? null, owner.vendorId ?? null, kind, isDefault, a.line1, a.line2, a.city, a.stateCode, a.pincode, batchId],
   );
   return rows[0]!.id;
 }
 export { insertAddress };
 
-export async function insertContact(db: Db, owner: { siteId?: number; vendorId?: number }, c: Contact, isPrimary: boolean): Promise<number> {
+export async function insertContact(db: Db, owner: { siteId?: number; vendorId?: number }, c: Contact, isPrimary: boolean, batchId: number | null = null): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO erp.contact (customer_site_id, vendor_id, name, designation, mobile, whatsapp, email, is_primary)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-    [owner.siteId ?? null, owner.vendorId ?? null, c.name, c.designation, c.mobile, c.whatsapp, c.email, isPrimary],
+    `INSERT INTO erp.contact (customer_site_id, vendor_id, name, designation, mobile, whatsapp, email, is_primary, import_batch_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+    [owner.siteId ?? null, owner.vendorId ?? null, c.name, c.designation, c.mobile, c.whatsapp, c.email, isPrimary, batchId],
   );
   return rows[0]!.id;
 }
@@ -99,9 +99,9 @@ export async function insertPlant(db: Db, customerId: number, siteNo: number, p:
     [customerId, siteNo, p.plantName, p.creditBasis, p.creditDays, p.creditLimit, p.noLimit, p.noLimit ? ctx.userId : null, ctx.batchId ?? null],
   );
   const siteId = rows[0]!.id;
-  await insertAddress(db, { siteId }, 'billing', p.billing, true);
-  await insertAddress(db, { siteId }, 'delivery', p.delivery, true);
-  if (p.contact) await insertContact(db, { siteId }, p.contact, true);
+  await insertAddress(db, { siteId }, 'billing', p.billing, true, ctx.batchId ?? null);
+  await insertAddress(db, { siteId }, 'delivery', p.delivery, true, ctx.batchId ?? null);
+  if (p.contact) await insertContact(db, { siteId }, p.contact, true, ctx.batchId ?? null);
   if (p.tallyLedger) {
     const ledgerId = await linkTallyLedger(db, { name: p.tallyLedger, group: 'Sundry Debtors', batchId: ctx.batchId ?? null });
     await db.query(`INSERT INTO erp.customer_ledger (company_id, customer_id, customer_site_id, ledger_id) SELECT company_id, $1, $2, id FROM erp.tally_ledger WHERE id = $3`, [customerId, siteId, ledgerId]);

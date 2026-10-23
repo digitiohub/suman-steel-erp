@@ -536,6 +536,11 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     const plantKey = `${key}|${plant.plantName.toLowerCase()}`;
     const same = customer.gstin ? 'Same GSTIN' : 'Same unregistered customer';
 
+    if (existing && customer.gstin && existing.legal_name.trim().toLowerCase() !== customer.legalName.toLowerCase()) {
+      result.status = 'problem';
+      result.reasons = [`This GSTIN belongs to ${existing.legal_name} (${existing.code}) in the ERP, but the file says “${customer.legalName}”. Check the GSTIN, or write the name as it is in the ERP.`];
+      continue;
+    }
     if (existing && plantsOf.get(existing.id)?.has(plant.plantName.toLowerCase())) {
       result.status = 'exists';
       result.reasons = [`Already in the ERP: ${existing.legal_name} (${existing.code}) — ${plant.plantName}.`];

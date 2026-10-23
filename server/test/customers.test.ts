@@ -237,14 +237,15 @@ describe('Customers — status and hold (C07, C08, C15)', () => {
     expect((await customer(puneId)).status).toBe('active');
   });
 
-  it('C08 — One credit hold with a reason; Sales cannot release it; the Accounts head releases it with a reason, recorded', async () => {
+  it('C08 — One credit hold with a reason; Sales and the Accounts head cannot release it; the Owner releases it with a reason, recorded', async () => {
     expect((await post(sales, `/customers/${puneId}/hold`, { reason: '' })).statusCode).toBe(400);
     expect((await post(sales, `/customers/${puneId}/hold`, { reason: 'over 90 days outstanding' })).statusCode).toBe(200);
     expect((await post(sales, `/customers/${puneId}/hold`, { reason: 'again' })).statusCode).toBe(409);
     expect((await post(sales, `/customers/${puneId}/release-hold`, { reason: 'paid' })).statusCode).toBe(403);
     let c = await customer(puneId);
     expect(c).toMatchObject({ creditHold: true, creditHoldReason: 'over 90 days outstanding', creditHoldBy: 'DEMO Sales' });
-    expect((await post(head, `/customers/${puneId}/release-hold`, { reason: 'paid in full' })).statusCode).toBe(200);
+    expect((await post(head, `/customers/${puneId}/release-hold`, { reason: 'paid in full' })).statusCode).toBe(403);
+    expect((await post(owner, `/customers/${puneId}/release-hold`, { reason: 'paid in full' })).statusCode).toBe(200);
     c = await customer(puneId);
     expect(c.creditHold).toBe(false);
     const { rows } = await t.pool.query(`SELECT reason FROM erp.activity_log WHERE table_name = 'customer' AND record_id = $1 ORDER BY id DESC LIMIT 1`, [String(puneId)]);

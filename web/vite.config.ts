@@ -7,10 +7,11 @@ const apiPaths = ['/health', '/auth', '/users', '/roles', '/settings', '/securit
 
 export default defineConfig({
   plugins: [react()],
-  // A page opened or refreshed in the browser (it asks for HTML) gets the app itself; data requests go to the server.
+  // A page opened or refreshed in the browser (it asks for HTML) gets the app itself; data requests and
+  // file downloads (a path ending in .xlsx, .pdf …) go to the server.
   server: {
     proxy: Object.fromEntries(
-      apiPaths.map((p) => [p, { target: server, bypass: (req: { headers: { accept?: string } }) => (req.headers.accept?.includes('text/html') ? '/index.html' : undefined) }]),
+      apiPaths.map((p) => [p, { target: server, bypass: (req: { url?: string; headers: { accept?: string } }) => (req.headers.accept?.includes('text/html') && !/\.[a-z0-9]+$/i.test((req.url ?? '').split('?')[0]!) ? '/index.html' : undefined) }]),
     ),
   },
   test: { environment: 'happy-dom' },

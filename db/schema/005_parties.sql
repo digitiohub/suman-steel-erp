@@ -82,15 +82,15 @@ END $$;
 -- -----------------------------------------------------------------------------
 
 -- C07: making a Blocked or Inactive customer Active again is approved by the
---      Owner or the Accounts head. C08: releasing a credit hold likewise
---      (customer.credit.override: Owners and Accounts head, owner's table of 12 Oct 2026).
+--      Owner or the Accounts head (customer.credit.override: Owners and Accounts
+--      head, owner's table of 12 Oct 2026). C08: the Owner releases a credit hold.
 CREATE FUNCTION customer_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.status <> 'active' AND NEW.status = 'active' THEN
     PERFORM erp.require_actor('customer.credit.override', 'make a blocked or inactive customer active again');
   END IF;
   IF OLD.credit_hold AND NOT NEW.credit_hold THEN
-    PERFORM erp.require_actor('customer.credit.override', 'release a credit hold');
+    PERFORM erp.require_actor('owner', 'release a credit hold');
   END IF;
   IF NEW.gstin IS DISTINCT FROM OLD.gstin OR NEW.is_unregistered IS DISTINCT FROM OLD.is_unregistered THEN
     RAISE EXCEPTION 'A customer''s GSTIN is not changed: one customer is one GSTIN (C06)' USING ERRCODE = 'restrict_violation';
@@ -223,6 +223,8 @@ ALTER TABLE customer      ADD COLUMN import_batch_id bigint REFERENCES import_ba
 ALTER TABLE customer_site ADD COLUMN import_batch_id bigint REFERENCES import_batch;
 ALTER TABLE vendor        ADD COLUMN import_batch_id bigint REFERENCES import_batch;
 ALTER TABLE tally_ledger  ADD COLUMN import_batch_id bigint REFERENCES import_batch;
+ALTER TABLE address       ADD COLUMN import_batch_id bigint REFERENCES import_batch;
+ALTER TABLE contact       ADD COLUMN import_batch_id bigint REFERENCES import_batch;
 CREATE INDEX customer_batch_ix ON customer (import_batch_id) WHERE import_batch_id IS NOT NULL;
 CREATE INDEX site_batch_ix     ON customer_site (import_batch_id) WHERE import_batch_id IS NOT NULL;
 CREATE INDEX vendor_batch_ix   ON vendor (import_batch_id) WHERE import_batch_id IS NOT NULL;
@@ -230,10 +232,7 @@ CREATE INDEX vendor_batch_ix   ON vendor (import_batch_id) WHERE import_batch_id
 -- Does a row belong to the import batch being undone?
 CREATE FUNCTION row_in_import_batch(tbl text, r jsonb, b bigint) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT CASE
-    WHEN tbl IN ('customer', 'customer_site', 'vendor', 'tally_ledger') THEN (r->>'import_batch_id')::bigint IS NOT DISTINCT FROM b
-    WHEN tbl IN ('address', 'contact') THEN
-         EXISTS (SELECT 1 FROM erp.customer_site s WHERE s.id = (r->>'customer_site_id')::bigint AND s.import_batch_id = b)
-      OR EXISTS (SELECT 1 FROM erp.vendor v WHERE v.id = (r->>'vendor_id')::bigint AND v.import_batch_id = b)
+    WHEN tbl IN ('customer', 'customer_site', 'vendor', 'tally_ledger', 'address', 'contact') THEN (r->>'import_batch_id')::bigint IS NOT DISTINCT FROM b
     ELSE false
   END
 $$;
@@ -269,6 +268,13 @@ BEGIN
   SELECT c.legal_name INTO found FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id
    WHERE c.id = ANY (customers) AND s.import_batch_id IS DISTINCT FROM p_batch LIMIT 1;
   IF found IS NOT NULL THEN RETURN format('%s has a plant that was added after the import', found); END IF;
+
+  -- Something entered by hand afterwards would be lost with the batch: refuse instead.
+  SELECT 'an address or contact was added to one of its records after the import' INTO found
+    FROM (SELECT import_batch_id FROM erp.address WHERE id = ANY (addresses)
+          UNION ALL SELECT import_batch_id FROM erp.contact WHERE id = ANY (contacts)) x
+   WHERE x.import_batch_id IS DISTINCT FROM p_batch LIMIT 1;
+  IF found IS NOT NULL THEN RETURN found; END IF;
 
   SELECT 'a change request is open or recorded for one of its records' INTO found FROM erp.change_request
    WHERE (entity = 'customer' AND entity_id = ANY (customers)) OR (entity = 'customer_site' AND entity_id = ANY (sites))
@@ -324,10 +330,8 @@ BEGIN
   END IF;
 
   PERFORM set_config('erp.undo_batch', p_batch::text, true);
-  DELETE FROM erp.contact WHERE customer_site_id IN (SELECT id FROM erp.customer_site WHERE import_batch_id = p_batch)
-                             OR vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch);
-  DELETE FROM erp.address WHERE customer_site_id IN (SELECT id FROM erp.customer_site WHERE import_batch_id = p_batch)
-                             OR vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch);
+  DELETE FROM erp.contact WHERE import_batch_id = p_batch;
+  DELETE FROM erp.address WHERE import_batch_id = p_batch;
   DELETE FROM erp.customer_ledger WHERE customer_site_id IN (SELECT id FROM erp.customer_site WHERE import_batch_id = p_batch)
                                      OR customer_id IN (SELECT id FROM erp.customer WHERE import_batch_id = p_batch);
   DELETE FROM erp.vendor_ledger WHERE vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch);

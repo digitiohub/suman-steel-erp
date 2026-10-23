@@ -134,7 +134,7 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
       customerRow('DEMO Wrong Digit Dies', badCheckDigit(gstin('27', 'AAACW1005E'))),
       customerRow('DEMO Delta Dies', D),
       customerRow('DEMO No City Dies', gstin('27', 'AAACN1006F'), { City: '' }),
-      customerRow('DEMO New Plant Of Alpha', A, { 'Plant name': 'DEMO Alpha Dies — Talegaon Plant' }),
+      customerRow('DEMO Alpha Dies Pvt Ltd', A, { 'Plant name': 'DEMO Alpha Dies — Talegaon Plant' }),
       customerRow('DEMO Bad Phone', gstin('27', 'AAACP1007G'), { Mobile: '12345' }),
       customerRow('DEMO Bad State', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Atlantis' }),
     ]);
@@ -176,6 +176,13 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
     expect(recheck.json().counts).toMatchObject({ ready: 2, exists: 1 }); // the duplicate row of Delta now already exists
   });
 
+  it('C16 — A GSTIN already in the ERP under another name is refused, never attached to that customer', async () => {
+    const file2 = await xlsx(CUSTOMER_HEADERS, [customerRow('DEMO Someone Else Pvt Ltd', A, { 'Plant name': 'DEMO Someone Else — Plant' })]);
+    const res = await post(head, '/imports/customers/check', { fileName: 'wrong-name.xlsx', fileBase64: file2 });
+    expect(res.json().counts).toMatchObject({ ready: 0, problem: 1 });
+    expect(res.json().rows[0].reasons[0]).toMatch(/^This GSTIN belongs to DEMO Alpha Dies Pvt Ltd \(C-\d{5}\) in the ERP, but the file says “DEMO Someone Else Pvt Ltd”/);
+  });
+
   it('C16 — Undo: Owners only; refused while a later import added a plant to one of its customers', async () => {
     expect((await post(head, `/import-batches/${batchId}/undo`, { reason: 'wrong file' })).statusCode).toBe(403);
     const second = (await t.request({ method: 'GET', url: '/import-batches', cookie: as(owner) })).json().batches[0];
@@ -211,6 +218,19 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
     const log = await t.pool.query(`SELECT count(*)::int AS n FROM erp.activity_log WHERE table_name = 'customer' AND action = 'delete' AND reason = $1`, [`Import #${batchId} undone: wrong file`]);
     expect(log.rows[0].n).toBe(4);
     expect((await post(owner, `/import-batches/${batchId}/undo`, { reason: 'again' })).json().error).toMatch(/already undone/);
+  });
+
+  it('C16 — Undo is refused when a contact was added by hand after the import (it would be lost)', async () => {
+    const small = await xlsx(CUSTOMER_HEADERS, [customerRow('DEMO Hand Contact Dies', gstin('27', 'AAACH1013N'))]);
+    const commit = await post(head, '/imports/customers/commit', { fileName: 'small.xlsx', fileBase64: small });
+    expect(commit.statusCode).toBe(201);
+    const { rows } = await t.pool.query(`SELECT c.id, s.id AS site FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = 'DEMO Hand Contact Dies'`);
+    const added = await post(head, `/customers/${rows[0].id}/plants/${rows[0].site}/contacts`, { contact: { name: 'DEMO New Buyer', mobile: '9000000009' } });
+    expect(added.statusCode).toBe(201);
+    const res = await post(owner, `/import-batches/${commit.json().batchId}/undo`, { reason: 'wrong file' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe('This import cannot be undone: an address or contact was added to one of its records after the import');
+    expect((await t.pool.query(`SELECT count(*)::int AS n FROM erp.contact WHERE name = 'DEMO New Buyer'`)).rows[0].n).toBe(1);
   });
 });
 
