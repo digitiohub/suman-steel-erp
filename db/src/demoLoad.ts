@@ -1,0 +1,58 @@
+// Loads the demo data — and refuses to anywhere else than a demo database.
+//
+//   ERP_ENV=demo DATABASE_URL=postgres://…/suman_erp_demo npm run demo:load
+//
+// Two locks, both required: ERP_ENV must be "demo", and the database's own
+// name must end in "_demo". Real servers (ERP_ENV=test or live) never get
+// demo rows; the server also refuses to start there if any are found.
+// See docs/ops/demo_data.md.
+
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import type pg from 'pg';
+import { migrate } from './migrate.js';
+
+export const DEMO_FIXTURE = path.resolve(import.meta.dirname, '../tests/fixtures/demo_parties.sql');
+
+export class DemoRefused extends Error {}
+
+export interface DemoLoadResult {
+  database: string;
+  customers: number;
+  plants: number;
+  vendors: number;
+  freightContracts: number;
+}
+
+export async function loadDemo(client: pg.Client, env: NodeJS.ProcessEnv = process.env): Promise<DemoLoadResult> {
+  if (env.ERP_ENV !== 'demo') {
+    throw new DemoRefused(`Refused: demo data is loaded only with ERP_ENV=demo (it is "${env.ERP_ENV ?? 'not set'}").`);
+  }
+  const { rows } = await client.query<{ db: string }>('SELECT current_database() AS db');
+  const database = rows[0]!.db;
+  if (!database.endsWith('_demo')) {
+    throw new DemoRefused(`Refused: the database "${database}" does not end in _demo, so it is not a demo database.`);
+  }
+
+  await migrate(client);
+  const already = await client.query<{ n: number }>('SELECT count(*)::int AS n FROM erp.demo_rows()');
+  if (already.rows[0]!.n > 0) {
+    throw new DemoRefused(`Refused: "${database}" already holds demo data. Use a fresh _demo database.`);
+  }
+
+  const sql = await readFile(DEMO_FIXTURE, 'utf8');
+  await client.query('BEGIN');
+  try {
+    await client.query(sql);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  }
+  const counts = await client.query<{ customers: number; plants: number; vendors: number; contracts: number }>(
+    `SELECT (SELECT count(*)::int FROM erp.customer) AS customers, (SELECT count(*)::int FROM erp.customer_site) AS plants,
+            (SELECT count(*)::int FROM erp.vendor) AS vendors, (SELECT count(*)::int FROM erp.freight_contract) AS contracts`,
+  );
+  const c = counts.rows[0]!;
+  return { database, customers: c.customers, plants: c.plants, vendors: c.vendors, freightContracts: c.contracts };
+}

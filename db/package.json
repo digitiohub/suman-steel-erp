@@ -5,7 +5,8 @@
   "scripts": {
     "migrate": "node --env-file-if-exists=../.env --import=tsx src/cli.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "demo:load": "node --env-file-if-exists=../.env --import=tsx src/demoCli.ts"
   },
   "dependencies": {
     "pg": "^8.23.1"

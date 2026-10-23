@@ -20,7 +20,8 @@
     "dev:server": "npm run dev --workspace server",
     "dev:web": "npm run dev --workspace web",
     "setup:owner": "npm run setup:owner --workspace server --",
-    "screenshots": "node --env-file-if-exists=.env --import=tsx tools/screenshots/take.ts"
+    "screenshots": "node --env-file-if-exists=.env --import=tsx tools/screenshots/take.ts",
+    "demo:load": "npm run demo:load --workspace db"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
