@@ -7,6 +7,7 @@ import { useForm } from '../masters/form';
 import { AddressFields, addressErrors, addressText, CheckIn, ContactFields, contactErrors, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
 import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when } from '../masters/kit';
 import { CorrectGstin, ReplaceAction, ReplaceLinks, type PartyRef } from '../masters/party';
+import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
 import { Notice, Problem } from '../ui';
 import { AddAddress, AddContact, GstinBlock, RequestList, type ChangeRequest } from './Customers';
@@ -196,7 +197,7 @@ interface VendorFull extends VendorRow {
   addresses: { id: number; kind: string; isDefault: boolean; line1: string; line2: string | null; city: string; pincode: string; stateName: string; isActive: boolean }[];
   contacts: { id: number; name: string; mobile: string | null; email: string | null; isPrimary: boolean; isActive: boolean }[];
   bankAccounts: { id: number; accountName: string; accountNumber: string; ifsc: string; status: string; requestedAt: string; requestedBy: string; requestedById: number; decidedAt: string | null; decidedBy: string | null; decisionNote: string | null; retiredBy: string | null; retireReason: string | null }[];
-  freightContracts: { id: number; fromCity: string; toCity: string; vehicleType: string; rateBasis: string; rate: number; minimumCharge: number | null; effectiveFrom: string; effectiveTo: string | null; status: string; finalizedBy: string | null; finalizedAt: string | null }[];
+  freightContracts: { id: number; fromCity: string; toCity: string; vehicleType: string; rateBasis: string; rate: string; minimumCharge: string | null; effectiveFrom: string; effectiveTo: string | null; status: string; finalizedBy: string | null; finalizedAt: string | null }[];
   linked: { id: number; code: string; legalName: string; gstin: string | null; stateName: string }[];
   replaces: PartyRef[];
   inUse: string | null;
@@ -883,7 +884,9 @@ function ContractForm({ vendorId, contract, onDone, onCancel }: { vendorId: numb
       const e: Record<string, string> = {};
       if (!c.fromCity.trim()) e.fromCity = 'Enter where the route starts.';
       if (!c.toCity.trim()) e.toCity = 'Enter where the route ends.';
-      if (!(Number(c.rate) > 0)) e.rate = 'Enter the rate in rupees, above 0.';
+      const rate = decimalText(c.rate, RUPEE_PLACES);
+      if (rate === null || rate === 'bad' || !isPositive(rate)) e.rate = 'Enter the rate in rupees, above 0, with at most 2 decimals.';
+      if (decimalText(c.minimumCharge, RUPEE_PLACES) === 'bad') e.minimumCharge = 'The minimum charge is an amount in rupees with at most 2 decimals, or empty.';
       if (!c.effectiveFrom) e.effectiveFrom = 'Enter the date the rate starts.';
       if (c.effectiveTo && c.effectiveFrom && c.effectiveTo < c.effectiveFrom) e.effectiveTo = 'The last date cannot be before the start date.';
       return e;

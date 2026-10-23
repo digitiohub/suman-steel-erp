@@ -268,7 +268,7 @@ export async function getCustomer(db: Db, id: number): Promise<Record<string, un
   if (!customer) return null;
   const plants = await db.query(
     `SELECT cs.id, cs.site_no AS "siteNo", cs.plant_name AS "plantName", cs.is_active AS "isActive",
-            cs.credit_basis AS "creditBasis", cs.credit_days AS "creditDays", cs.credit_limit::float8 AS "creditLimit", cs.no_limit AS "noLimit",
+            cs.credit_basis AS "creditBasis", cs.credit_days AS "creditDays", cs.credit_limit::text AS "creditLimit", cs.no_limit AS "noLimit",
             nu.full_name AS "noLimitApprovedBy",
             (SELECT t.name FROM erp.customer_ledger cl JOIN erp.tally_ledger t ON t.id = cl.ledger_id WHERE cl.customer_site_id = cs.id LIMIT 1) AS "tallyLedger"
        FROM erp.customer_site cs LEFT JOIN erp.app_user nu ON nu.id = cs.no_limit_approved_by

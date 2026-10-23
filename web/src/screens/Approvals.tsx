@@ -14,7 +14,7 @@ import { creditText } from './Customers';
 interface CustomerRequest {
   id: number;
   kind: 'reactivate' | 'credit_terms';
-  proposed: { creditBasis: string; creditDays: number | null; creditLimit: number | null; noLimit: boolean };
+  proposed: { creditBasis: string; creditDays: number | null; creditLimit: string | number | null; noLimit: boolean };
   reason: string;
   requestedAt: string;
   requestedBy: string;
@@ -25,7 +25,7 @@ interface CustomerRequest {
   plantName: string | null;
   currentBasis: string | null;
   currentDays: number | null;
-  currentLimit: number | null;
+  currentLimit: string | null;
   currentNoLimit: boolean | null;
   currentStatus: string;
   currentStatusReason: string | null;

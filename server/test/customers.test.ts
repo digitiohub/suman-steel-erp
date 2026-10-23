@@ -85,7 +85,7 @@ describe('Customers — saving (C01, C04, C05, C06)', () => {
     expect(c.plants).toHaveLength(2);
     bhosariId = c.plants[0].id;
     chakanId = c.plants[1].id;
-    expect(c.plants[1]).toMatchObject({ plantName: 'DEMO Pune Precision Dies — Chakan Plant', creditDays: 45, creditLimit: 500000 });
+    expect(c.plants[1]).toMatchObject({ plantName: 'DEMO Pune Precision Dies — Chakan Plant', creditDays: 45, creditLimit: '500000.00' });
     const kinds = c.plants[1].addresses.map((a: { kind: string; isDefault: boolean; city: string }) => `${a.kind}:${a.isDefault}:${a.city}`);
     expect(kinds).toEqual(expect.arrayContaining(['billing:true:Pune', 'delivery:true:Chakan']));
     expect(c.plants[0].contacts[0]).toMatchObject({ name: 'DEMO Anil', mobile: '9000000001', isPrimary: true });
@@ -167,16 +167,27 @@ describe('Customers — credit (C09, C10, C11)', () => {
   });
 
   it('C09 — A credit limit with paise is accepted exactly (₹300000.10, ₹300000.15); more than two decimals is refused', async () => {
-    const limits = [300000.1, '300000.15', 1234567.89];
-    for (const [n, creditLimit] of limits.entries()) {
+    // Money is exact decimal text end to end (CLAUDE.md): what is typed is what is stored and shown.
+    const limits: [number | string, string][] = [
+      ['300000.10', '300000.10'],
+      ['300000.15', '300000.15'],
+      [300000.1, '300000.10'],
+      ['0.01', '0.01'],
+      ['99999999.99', '99999999.99'],
+      ['₹3,00,000.50', '300000.50'],
+      ['1234567.89', '1234567.89'],
+    ];
+    for (const [n, [creditLimit, stored]] of limits.entries()) {
       const name = `DEMO Paise Dies ${n + 1}`;
       const res = await post(sales, '/customers', customerBody(name, gstin('27', `AAACP${9020 + n}Q`), [plant(name, { creditDays: 30, creditLimit })]));
       expect(res.statusCode).toBe(201);
       const c = (await get(sales, `/customers/${res.json().id}`)).json().customer;
-      expect(c.plants[0].creditLimit).toBe(Number(creditLimit));
+      expect(c.plants[0].creditLimit).toBe(stored);
     }
-    const bad = await post(sales, '/customers', customerBody('DEMO Paise Dies X', gstin('27', 'AAACP9029Q'), [plant('DEMO Paise Dies X', { creditDays: 30, creditLimit: '300000.105' })]));
-    expect(bad.json().fields['plants.0.creditLimit']).toMatch(/amount in rupees/);
+    for (const wrong of ['300000.105', '0', '0.00', '-5', '1e6', 'abc']) {
+      const bad = await post(sales, '/customers', customerBody('DEMO Paise Dies X', gstin('27', 'AAACP9029Q'), [plant('DEMO Paise Dies X', { creditDays: 30, creditLimit: wrong })]));
+      expect(bad.json().fields['plants.0.creditLimit']).toMatch(/amount in rupees/);
+    }
   });
 
   it('C09 — A credit customer without a limit is flagged: a limit is needed before the first order', async () => {
@@ -209,7 +220,7 @@ describe('Customers — credit (C09, C10, C11)', () => {
     expect(res.statusCode).toBe(202);
     requestId = res.json().requestId;
     const c = await customer(puneId);
-    expect(c.plants[0]).toMatchObject({ creditDays: 30, creditLimit: 300000 });
+    expect(c.plants[0]).toMatchObject({ creditDays: 30, creditLimit: '300000.00' });
     expect(c.requests[0]).toMatchObject({ kind: 'credit_terms', status: 'pending', requestedBy: 'DEMO Sales' });
     const again = await post(sales, `/customers/${puneId}/plants/${bhosariId}/credit-terms`, { creditBasis: 'credit', creditDays: 90, reason: 'again' });
     expect(again.statusCode).toBe(409);
@@ -224,7 +235,7 @@ describe('Customers — credit (C09, C10, C11)', () => {
     expect(own.json().error).toMatch(/cannot approve your own/);
     const ok = await post(head, `/change-requests/${requestId}/approve`, { note: 'checked payments' });
     expect(ok.statusCode).toBe(200);
-    expect((await customer(puneId)).plants[0]).toMatchObject({ creditDays: 60, creditLimit: 400000 });
+    expect((await customer(puneId)).plants[0]).toMatchObject({ creditDays: 60, creditLimit: '400000.00' });
     const twice = await post(head, `/change-requests/${requestId}/approve`);
     expect(twice.statusCode).toBe(409);
     // The Owner decides the head's request.
@@ -235,7 +246,7 @@ describe('Customers — credit (C09, C10, C11)', () => {
   it('C11 — An Owner’s change applies at once (Owners are exempt from maker–checker)', async () => {
     const res = await post(owner, `/customers/${puneId}/plants/${chakanId}/credit-terms`, { creditBasis: 'credit', creditDays: 40, creditLimit: 450000, reason: 'Owner decision' });
     expect(res.statusCode).toBe(200);
-    expect((await customer(puneId)).plants[1]).toMatchObject({ creditDays: 40, creditLimit: 450000 });
+    expect((await customer(puneId)).plants[1]).toMatchObject({ creditDays: 40, creditLimit: '450000.00' });
   });
 });
 

@@ -414,7 +414,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
       const { rows } = await app.db.query(
         `SELECT r.id, r.kind, r.proposed, r.reason, r.requested_at AS "requestedAt", ru.full_name AS "requestedBy", r.requested_by AS "requestedById",
                 c.id AS "customerId", c.code, c.legal_name AS "legalName", s.plant_name AS "plantName",
-                s.credit_basis AS "currentBasis", s.credit_days AS "currentDays", s.credit_limit::float8 AS "currentLimit", s.no_limit AS "currentNoLimit",
+                s.credit_basis AS "currentBasis", s.credit_days AS "currentDays", s.credit_limit::text AS "currentLimit", s.no_limit AS "currentNoLimit",
                 c.status AS "currentStatus", c.status_reason AS "currentStatusReason"
            FROM erp.change_request r JOIN erp.app_user ru ON ru.id = r.requested_by
            LEFT JOIN erp.customer_site s ON r.entity = 'customer_site' AND s.id = r.entity_id

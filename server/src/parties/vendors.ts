@@ -203,7 +203,7 @@ export async function getVendor(db: Db, id: number, today: string, canSeeFullAcc
   );
   const contracts = await db.query(
     `SELECT f.id, f.from_city AS "fromCity", f.to_city AS "toCity", f.vehicle_type AS "vehicleType", f.rate_basis AS "rateBasis",
-            f.rate::float8 AS rate, f.minimum_charge::float8 AS "minimumCharge",
+            f.rate::text AS rate, f.minimum_charge::text AS "minimumCharge",
             to_char(lower(f.effective), 'YYYY-MM-DD') AS "effectiveFrom",
             to_char(upper(f.effective) - 1, 'YYYY-MM-DD') AS "effectiveTo",
             f.status, fu.full_name AS "finalizedBy", f.finalized_at AS "finalizedAt"

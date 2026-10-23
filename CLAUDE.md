@@ -20,6 +20,8 @@ This repository holds the production ERP for **SUMAN STEELS INDIA LLP**, a stock
 - **Every rule gets a test named after the rule**, for example `C06 — Same plant name again is refused`. A phase is done only when its tests pass.
 - **Permissions are enforced on the server** for every request, never by hiding buttons. The database repeats the checks it can (constraints, triggers) as a second line of defence.
 - **Masters and posted documents are never deleted.** They are deactivated or reversed, with a reason.
+- **Money and weights are exact decimals, never floating point.** Read every amount as decimal text and count its decimals on the text: 2 for rupees, 3 for kilograms. Store it in PostgreSQL `numeric`, and calculate in the database, in whole paise or grams (BigInt), or with a decimal library. Never use a JavaScript `number`, `parseFloat`, `toFixed`, `× 100` / `× 1000` tricks or `::float` casts for money or weight. Use `server/src/decimal.ts` and `web/src/masters/decimal.ts`; `server/test/exactMoney.test.ts` scans the code for this.
+- **A green import Check never fails at Import.** Check tests every unique rule of the tables the import writes, both against the ERP and against earlier rows of the same file, with a plain reason ("Same PAN as row 7"). Import re-runs the same check and saves only its green rows. A new unique index on those tables must be added to `IMPORT_UNIQUE_RULES` in `server/src/parties/importer.ts`, with a test; `server/test/importParity.test.ts` fails until it is.
 
 ## Data and secrets
 

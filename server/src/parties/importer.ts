@@ -130,7 +130,9 @@ function cellText(v: ExcelJS.CellValue): string {
     if ('error' in v) return '';
     return '';
   }
-  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2)));
+  // A number cell is a double inside the file: read it as the 15 significant digits Excel shows, then the
+  // rules count its decimals on that text. Never rounded to 2 here: ₹300000.105 must be refused, not cut.
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(15)));
   return String(v).trim();
 }
 
@@ -430,6 +432,31 @@ export interface RowResult {
   values: Record<string, string>;
 }
 
+/**
+ * Every unique rule on the tables the import writes, and how Check keeps Import from ever hitting it
+ * (a green Check never fails at Import). The test "C16 / V12 — Every unique rule …" compares this list
+ * with the database: a new unique index on these tables fails the tests until it is checked here.
+ * Bank accounts are never imported, so vendor_bank_account is not written by the import.
+ */
+export const IMPORT_UNIQUE_RULES: Record<string, { checkedAgainstErp: string; checkedInFile: string }> = {
+  customer_gstin_uq: { checkedAgainstErp: 'joins the existing customer as a plant; a different name is a problem row', checkedInFile: 'rows join one customer; a different name is a problem row ("Same GSTIN as row N")' },
+  customer_site_name_uq: { checkedAgainstErp: '"already in the ERP"', checkedInFile: 'problem row ("Same GSTIN and plant name as row N")' },
+  customer_ledger_one_party: { checkedAgainstErp: 'problem row ("already linked to …")', checkedInFile: 'problem row ("Same Tally ledger as row N" / "named on two plants")' },
+  customer_ledger_uq: { checkedAgainstErp: 'by construction: plants added to a customer are linked plant-wise', checkedInFile: 'by construction: customerLevelLedger() links a customer at most once' },
+  tally_ledger_name_uq: { checkedAgainstErp: 'by construction: linkTallyLedger() reuses a ledger of the same name', checkedInFile: 'by construction: the same' },
+  customer_code_key: { checkedAgainstErp: 'by construction: the code is generated', checkedInFile: 'by construction' },
+  customer_site_customer_id_site_no_key: { checkedAgainstErp: 'by construction: nextSiteNo()', checkedInFile: 'by construction' },
+  address_default_site_uq: { checkedAgainstErp: 'by construction: one default billing and one delivery address per new plant', checkedInFile: 'by construction' },
+  contact_primary_site_uq: { checkedAgainstErp: 'by construction: one main contact per new plant', checkedInFile: 'by construction' },
+  vendor_gstin_uq: { checkedAgainstErp: '"already in the ERP"', checkedInFile: 'problem row ("Same GSTIN as row N")' },
+  vendor_pan_unregistered_uq: { checkedAgainstErp: '"already in the ERP"', checkedInFile: 'problem row ("Same PAN as row N")' },
+  vendor_ledger_ledger_id_key: { checkedAgainstErp: 'problem row ("already linked to …")', checkedInFile: 'problem row ("Same Tally ledger as row N")' },
+  vendor_code_key: { checkedAgainstErp: 'by construction: the code is generated', checkedInFile: 'by construction' },
+  address_default_vendor_uq: { checkedAgainstErp: 'by construction: one default address per new vendor', checkedInFile: 'by construction' },
+  contact_primary_vendor_uq: { checkedAgainstErp: 'by construction: one main contact per new vendor', checkedInFile: 'by construction' },
+};
+export const IMPORT_TABLES = ['customer', 'customer_site', 'vendor', 'address', 'contact', 'tally_ledger', 'customer_ledger', 'vendor_ledger'];
+
 interface CustomerPlanItem {
   key: string;
   existingId: number | null;
@@ -581,7 +608,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
       }
       if (earlier && earlier.key !== key) {
         result.status = 'problem';
-        result.reasons = [`The Tally ledger “${plant.tallyLedger}” is also given in row ${earlier.row} for another customer.`];
+        result.reasons = [`Same Tally ledger as row ${earlier.row} (“${plant.tallyLedger}”), for another customer: a ledger belongs to one party.`];
         continue;
       }
       ledgerRow.set(lk, { row: result.rowNumber, key });
@@ -729,14 +756,14 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
     // An unregistered vendor's PAN is unique (V04, as on the form), within the file as against the ERP.
     if (!vendor.gstin && vendor.pan && panSeen.has(vendor.pan)) {
       result.status = 'problem';
-      result.reasons = [`The PAN ${vendor.pan} is also given in row ${panSeen.get(vendor.pan)} for another unregistered vendor.`];
+      result.reasons = [`Same PAN as row ${panSeen.get(vendor.pan)} (${vendor.pan}): an unregistered vendor's PAN is unique.`];
       continue;
     }
     if (vendor.tallyLedger) {
       const lk = vendor.tallyLedger.toLowerCase();
       if (owners.has(lk) || ledgerSeen.has(lk)) {
         result.status = 'problem';
-        result.reasons = [owners.has(lk) ? `The Tally ledger “${vendor.tallyLedger}” is already linked to ${owners.get(lk)}.` : `The Tally ledger “${vendor.tallyLedger}” is also given in row ${ledgerSeen.get(lk)}.`];
+        result.reasons = [owners.has(lk) ? `The Tally ledger “${vendor.tallyLedger}” is already linked to ${owners.get(lk)}.` : `Same Tally ledger as row ${ledgerSeen.get(lk)} (“${vendor.tallyLedger}”): a ledger belongs to one party.`];
         continue;
       }
       ledgerSeen.set(lk, result.rowNumber);

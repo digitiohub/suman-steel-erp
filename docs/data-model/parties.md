@@ -47,6 +47,25 @@ All the checks of `001_masters.sql` still apply (codes never change, never delet
 
 A ledger named on every plant of a new customer is linked once, to the customer. Otherwise each plant needs its own ledger: a ledger repeated on some plants only is a problem row at *Check the file*, never a refused import. Check and Import use the same linking plan (`customerLevelLedger()` in `importer.ts`), and Import re-runs the check on the same file, so a file that checks green imports exactly its green rows.
 
+## A green Check never fails at Import (C16, V12)
+
+`IMPORT_UNIQUE_RULES` in `server/src/parties/importer.ts` lists every unique index on the tables the import writes, and how Check covers it, against the ERP and within the file:
+
+| Unique rule | Against the ERP | Within the file |
+|---|---|---|
+| `customer_gstin_uq` | joins the customer as a plant; another name → problem row | rows join one customer; another name → "Same GSTIN as row N" |
+| `customer_site_name_uq` | "already in the ERP" | "Same GSTIN and plant name as row N" |
+| `customer_ledger_one_party`, `vendor_ledger_ledger_id_key` | "already linked to …" (customer or vendor) | "Same Tally ledger as row N"; "named on two plants" |
+| `vendor_gstin_uq` | "already in the ERP" | "Same GSTIN as row N" |
+| `vendor_pan_unregistered_uq` | "already in the ERP" | "Same PAN as row N" |
+| `customer_ledger_uq`, `tally_ledger_name_uq`, codes, plant numbers, default address, main contact | by construction (one link per customer; an existing ledger is reused; generated; one of each per new record) | by construction |
+
+`server/test/importParity.test.ts` compares the list with the database and breaks each rule once within a file and once against the ERP. Import re-runs the same check on the same file and saves only its green rows.
+
+## Money is exact
+
+Credit limits, freight rates and minimum charges are read as decimal text (at most 2 decimals, counted on the text), checked against their column's size, stored in `numeric` and returned as text ("300000.10"). Nothing is converted to a floating-point number (`server/src/decimal.ts`, `web/src/masters/decimal.ts`).
+
 ## Import batches and undo
 
 Every import is a row in `import_batch` (who, when, file name, source, counts) and every imported customer, plant, vendor and Tally ledger carries its batch number. All imported rows are written in one transaction: all or none.

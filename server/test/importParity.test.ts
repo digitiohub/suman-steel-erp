@@ -1,0 +1,159 @@
+// C16 / V12 — a green Check never fails at Import. Every unique rule on the
+// tables the import writes is listed in IMPORT_UNIQUE_RULES (importer.ts) and
+// compared here with the database. Each rule that a file can break is then
+// broken twice: only within the file, and only against what is already in the
+// ERP. Check must show the row as not ready with a plain reason, and Import
+// must save exactly the rows Check showed green.
+
+import ExcelJS from 'exceljs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { IMPORT_TABLES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
+import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
+import { gstin } from './partyFixtures.js';
+
+let t: TestApp;
+let head: DemoUser;
+let cookie: string;
+
+beforeAll(async () => {
+  t = await makeTestApp();
+  head = await t.createUser({ fullName: 'DEMO Accounts Head', email: 'head@example.test', roles: ['accounts_head'] });
+  cookie = await t.login(head);
+});
+afterAll(() => t.close());
+
+type Row = Record<string, string | number>;
+type Kind = 'customers' | 'vendors';
+
+const CUSTOMER_HEADERS = ['Customer name', 'Unregistered (Yes/No)', 'GSTIN', 'State (for unregistered)', 'Plant name', 'Address line 1', 'City', 'PIN code', 'Contact person', 'Mobile', 'Credit days (or Advance)', 'Credit limit (₹)', 'Tally ledger name'];
+const VENDOR_HEADERS = ['Vendor name', 'Unregistered (Yes/No)', 'State (for unregistered)', 'PAN (unregistered only)', 'GSTIN', 'Types', 'Address line 1', 'City', 'PIN code', 'Tally ledger name'];
+
+async function file(kind: Kind, rows: Row[]): Promise<string> {
+  const headers = kind === 'customers' ? CUSTOMER_HEADERS : VENDOR_HEADERS;
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(kind === 'customers' ? 'Customers' : 'Vendors');
+  ws.addRow(headers);
+  for (const r of rows) ws.addRow(headers.map((h) => r[h] ?? null));
+  return Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+}
+
+const customer = (name: string, g: string, extra: Row = {}): Row => ({
+  'Customer name': name, GSTIN: g, 'Plant name': name, 'Address line 1': 'Plot 7, MIDC', City: 'Pune', 'PIN code': '411026',
+  'Contact person': 'DEMO Buyer', Mobile: '9000000001', 'Credit days (or Advance)': 30, 'Credit limit (₹)': '200000.10', ...extra,
+});
+const vendor = (name: string, extra: Row = {}): Row => ({ 'Vendor name': name, Types: 'supplier', 'Address line 1': 'Shed 2', City: 'Pune', 'PIN code': '411026', ...extra });
+const unregVendor = (name: string, pan: string, city: string, pin: string, extra: Row = {}): Row =>
+  vendor(name, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'PAN (unregistered only)': pan, City: city, 'PIN code': pin, ...extra });
+
+const post = (url: string, payload: unknown) => t.request({ method: 'POST', url, cookie, payload: payload as Record<string, unknown> });
+
+/** Check, then Import: the row at `badRow` (1-based in the sheet, with the header as row 1) is never ready; Import saves exactly the green rows. */
+async function checkThenImport(kind: Kind, rows: Row[], badRow: number, reason: RegExp, fileName: string): Promise<void> {
+  const fileBase64 = await file(kind, rows);
+  const check = (await post(`/imports/${kind}/check`, { fileName, fileBase64 })).json();
+  const bad = check.rows.find((r: { rowNumber: number }) => r.rowNumber === badRow);
+  expect(bad.status, `row ${badRow} should not be ready: ${JSON.stringify(bad)}`).not.toBe('ready');
+  expect(bad.reasons.join(' ')).toMatch(reason);
+  const green = check.counts.ready as number;
+  expect(green).toBeGreaterThan(0);
+  const commit = await post(`/imports/${kind}/commit`, { fileName, fileBase64 });
+  expect(commit.statusCode, JSON.stringify(commit.json())).toBe(201);
+  expect(commit.json().imported).toBe(green);
+}
+
+describe('C16 / V12 — A green Check never fails at Import', () => {
+  it('C16 / V12 — Every unique rule on the tables the import writes is checked by Check (the list matches the database)', async () => {
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class c ON c.oid = x.indrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'erp' AND x.indisunique AND NOT x.indisprimary AND c.relname = ANY ($1) ORDER BY 1`,
+      [IMPORT_TABLES],
+    );
+    expect(rows.map((r) => r.name)).toEqual(Object.keys(IMPORT_UNIQUE_RULES).sort());
+  });
+
+  // ---------- broken only within the file ----------
+
+  it('C16 — customer_gstin_uq within the file: the same GSTIN under another name is a problem row naming the earlier row', async () => {
+    const g = gstin('27', 'AAACF2001A');
+    await checkThenImport('customers', [customer('DEMO File Gstin Dies', g), customer('DEMO File Gstin Other', g, { 'Plant name': 'DEMO Other plant' }), customer('DEMO File Good One', gstin('27', 'AAACF2002A'))], 3, /Same GSTIN as row 2/, 'f-gstin.xlsx');
+  });
+
+  it('C16 — customer_site_name_uq within the file: the same customer and plant name twice is a problem row naming the earlier row', async () => {
+    const g = gstin('27', 'AAACF2003A');
+    await checkThenImport('customers', [customer('DEMO File Plant Dies', g), customer('DEMO File Plant Dies', g)], 3, /Same GSTIN and plant name as row 2/, 'f-plant.xlsx');
+  });
+
+  it('C16 — customer_ledger_one_party within the file: one ledger on two customers (any case) is a problem row naming the earlier row', async () => {
+    await checkThenImport(
+      'customers',
+      [customer('DEMO File Ledger One', gstin('27', 'AAACF2004A'), { 'Tally ledger name': 'DEMO Shared Ledger' }), customer('DEMO File Ledger Two', gstin('27', 'AAACF2005A'), { 'Tally ledger name': 'demo shared ledger' })],
+      3,
+      /Same Tally ledger as row 2/,
+      'f-ledger.xlsx',
+    );
+  });
+
+  it('C14 / C16 — customer_ledger_one_party within the file: one ledger on two of three plants is a problem row', async () => {
+    const g = gstin('27', 'AAACF2006A');
+    const plant = (n: number, ledger: string) => customer('DEMO File Split Dies', g, { 'Plant name': `DEMO File Split — Plant ${n}`, 'Tally ledger name': ledger });
+    await checkThenImport('customers', [plant(1, 'DEMO Split L'), plant(2, 'DEMO Split L'), plant(3, '')], 3, /named on two plants of this customer/, 'f-split.xlsx');
+  });
+
+  it('V12 — vendor_gstin_uq within the file: the same GSTIN twice is a problem row naming the earlier row', async () => {
+    const g = gstin('27', 'AAACF2007A');
+    await checkThenImport('vendors', [vendor('DEMO File Gstin Mills', { GSTIN: g }), vendor('DEMO File Gstin Copy', { GSTIN: g }), vendor('DEMO File Good Mills', { GSTIN: gstin('27', 'AAACF2008A') })], 3, /Same GSTIN as row 2/, 'v-gstin.xlsx');
+  });
+
+  it('V12 — vendor_pan_unregistered_uq within the file: the same PAN on two unregistered vendors is a problem row ("Same PAN as row 2")', async () => {
+    await checkThenImport('vendors', [unregVendor('DEMO File Pan One', 'AAAPF2009A', 'Satara', '415004'), unregVendor('DEMO File Pan Two', 'AAAPF2009A', 'Sangli', '416416')], 3, /Same PAN as row 2/, 'v-pan.xlsx');
+  });
+
+  it('V12 — vendor_ledger_ledger_id_key within the file: one ledger on two vendors is a problem row naming the earlier row', async () => {
+    await checkThenImport(
+      'vendors',
+      [vendor('DEMO File Ledger Mills', { GSTIN: gstin('27', 'AAACF2010A'), 'Tally ledger name': 'DEMO Vendor Shared' }), vendor('DEMO File Ledger Works', { GSTIN: gstin('27', 'AAACF2011A'), 'Tally ledger name': 'DEMO VENDOR SHARED' })],
+      3,
+      /Same Tally ledger as row 2/,
+      'v-ledger.xlsx',
+    );
+  });
+
+  // ---------- broken only against the ERP ----------
+
+  it('C16 — customer_gstin_uq against the ERP: a GSTIN already in the ERP under another name is a problem row', async () => {
+    await checkThenImport('customers', [customer('DEMO Erp Gstin Renamed', gstin('27', 'AAACF2001A')), customer('DEMO Erp Good Two', gstin('27', 'AAACF2012A'))], 2, /belongs to DEMO File Gstin Dies/, 'e-gstin.xlsx');
+  });
+
+  it('C16 — customer_site_name_uq against the ERP: a plant already in the ERP is "already in the ERP"', async () => {
+    await checkThenImport('customers', [customer('DEMO File Plant Dies', gstin('27', 'AAACF2003A')), customer('DEMO Erp Good Three', gstin('27', 'AAACF2013A'))], 2, /Already in the ERP/, 'e-plant.xlsx');
+  });
+
+  it('C16 — customer_ledger_one_party against the ERP: a ledger linked to a customer or a vendor is a problem row', async () => {
+    await checkThenImport(
+      'customers',
+      [customer('DEMO Erp Ledger A', gstin('27', 'AAACF2014A'), { 'Tally ledger name': 'DEMO Shared Ledger' }), customer('DEMO Erp Ledger B', gstin('27', 'AAACF2015A'), { 'Tally ledger name': 'DEMO Vendor Shared' }), customer('DEMO Erp Good Four', gstin('27', 'AAACF2016A'))],
+      2,
+      /already linked to DEMO File Ledger One/,
+      'e-ledger.xlsx',
+    );
+  });
+
+  it('V12 — vendor_gstin_uq against the ERP: a GSTIN already in the ERP is "already in the ERP"', async () => {
+    await checkThenImport('vendors', [vendor('DEMO File Gstin Mills', { GSTIN: gstin('27', 'AAACF2007A') }), vendor('DEMO Erp Good Mills', { GSTIN: gstin('27', 'AAACF2017A') })], 2, /Already in the ERP/, 'ev-gstin.xlsx');
+  });
+
+  it('V12 — vendor_pan_unregistered_uq against the ERP: an unregistered PAN already in the ERP is "already in the ERP"', async () => {
+    await checkThenImport('vendors', [unregVendor('DEMO Erp Pan Elsewhere', 'AAAPF2009A', 'Karad', '415110'), unregVendor('DEMO Erp Pan Good', 'AAAPF2018A', 'Karad', '415110')], 2, /Already in the ERP/, 'ev-pan.xlsx');
+  });
+
+  it('V12 — vendor_ledger_ledger_id_key against the ERP: a ledger linked to a vendor or a customer is a problem row', async () => {
+    await checkThenImport(
+      'vendors',
+      [vendor('DEMO Erp Ledger Mills', { GSTIN: gstin('27', 'AAACF2019A'), 'Tally ledger name': 'DEMO Vendor Shared' }), vendor('DEMO Erp Ledger Works', { GSTIN: gstin('27', 'AAACF2020A'), 'Tally ledger name': 'DEMO Shared Ledger' }), vendor('DEMO Erp Good Works', { GSTIN: gstin('27', 'AAACF2021A') })],
+      2,
+      /already linked to DEMO File Ledger Mills/,
+      'ev-ledger.xlsx',
+    );
+  });
+});

@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, message } from '../api';
 import { navigate } from '../router';
 import { Problem } from '../ui';
+import { decimalText, groupIndian, RUPEE_PLACES } from './decimal';
 
 // ---------- badges ----------
 
@@ -435,9 +436,13 @@ export function useStates(): State[] {
   return states;
 }
 
-export function rupees(n: number | null | undefined): string {
-  if (n === null || n === undefined) return '—';
-  return `₹${new Intl.NumberFormat('en-IN', Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)}`;
+/** "₹3,00,000" or "₹3,00,000.10" from the exact decimal text the server sends; never through a float. */
+export function rupees(n: string | number | null | undefined): string {
+  if (n === null || n === undefined || n === '') return '—';
+  const text = decimalText(String(n), RUPEE_PLACES);
+  if (text === null || text === 'bad') return String(n);
+  const [whole, paise] = text.split('.') as [string, string];
+  return `₹${groupIndian(whole)}${paise === '00' ? '' : `.${paise}`}`;
 }
 
 export const PIN = /^[1-9][0-9]{5}$/;

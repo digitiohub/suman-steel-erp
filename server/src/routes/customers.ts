@@ -292,7 +292,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
   );
 
   // C11: credit terms of a plant. An Owner's change applies at once; anyone else's waits for the Owner or the Accounts head.
-  app.post<{ Params: { id: number; siteId: number }; Body: { creditBasis: string; creditDays?: number | null; creditLimit?: number | null; noLimit?: boolean; reason: string } }>(
+  app.post<{ Params: { id: number; siteId: number }; Body: { creditBasis: string; creditDays?: number | null; creditLimit?: number | string | null; noLimit?: boolean; reason: string } }>(
     '/customers/:id/plants/:siteId/credit-terms',
     { config: { permission: 'customer.edit' }, schema: { params: { type: 'object', properties: { id, siteId: id } }, body: anyObject } },
     async (request, reply) => {
@@ -440,7 +440,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
         if (cr.kind === 'reactivate') {
           await db.query(`UPDATE erp.customer SET status = 'active', status_reason = NULL WHERE id = $1`, [cr.entity_id]);
         } else if (cr.kind === 'credit_terms') {
-          const p = cr.proposed as { creditBasis: string; creditDays: number | null; creditLimit: number | null; noLimit: boolean };
+          const p = cr.proposed as { creditBasis: string; creditDays: number | null; creditLimit: string | number | null; noLimit: boolean };
           if (p.noLimit && !user.isOwner) throw new FlowError(403, 'Only an Owner can approve “No limit”.');
           await db.query(
             `UPDATE erp.customer_site SET credit_basis = $2, credit_days = $3, credit_limit = $4, no_limit = $5, no_limit_approved_by = CASE WHEN $5 THEN $6::bigint END WHERE id = $1`,

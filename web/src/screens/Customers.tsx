@@ -6,6 +6,7 @@ import { useForm } from '../masters/form';
 import { AddressFields, addressErrors, addressText, CheckIn, ContactFields, contactErrors, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
 import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when, type State } from '../masters/kit';
 import { CorrectGstin, PartyPicker, ReplaceAction, ReplaceLinks, SimilarNames, useSimilarCustomers, type PartyRef } from '../masters/party';
+import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
 import { Notice, Problem } from '../ui';
 
@@ -159,8 +160,8 @@ function creditErrors(p: { creditBasis: string; creditDays: string; creditLimit:
     if (!p.creditDays.trim()) e[`${at}.creditDays`] = 'Enter the credit days.';
     else if (!Number.isInteger(d) || d < 1 || d > 365) e[`${at}.creditDays`] = 'Credit days must be a whole number from 1 to 365.';
   }
-  const lim = p.creditLimit.replace(/[,₹\s]/g, '');
-  if (lim && (!/^\d+(\.\d{1,2})?$/.test(lim) || Number(lim) <= 0)) e[`${at}.creditLimit`] = 'The credit limit is an amount in rupees above 0, for example 300000.';
+  const lim = decimalText(p.creditLimit, RUPEE_PLACES);
+  if (lim === 'bad' || (lim !== null && !isPositive(lim))) e[`${at}.creditLimit`] = 'The credit limit is an amount in rupees above 0, with at most 2 decimals, for example 300000 or 300000.50.';
   if (lim && p.noLimit) e[`${at}.creditLimit`] = 'Choose either a credit limit or “No limit”, not both.';
 }
 
@@ -195,7 +196,7 @@ function plantBody(p: PlantState) {
     plantName: p.plantName,
     creditBasis: p.creditBasis || null,
     creditDays: p.creditBasis === 'credit' ? p.creditDays : null,
-    creditLimit: p.creditLimit.replace(/[,₹\s]/g, '') || null,
+    creditLimit: (decimalText(p.creditLimit, RUPEE_PLACES) as string | null) ?? null,
     noLimit: p.noLimit,
     billing: p.billing,
     deliverySameAsBilling: p.deliverySame,
@@ -424,7 +425,7 @@ interface Plant {
   isActive: boolean;
   creditBasis: 'credit' | 'advance';
   creditDays: number | null;
-  creditLimit: number | null;
+  creditLimit: string | null;
   noLimit: boolean;
   noLimitApprovedBy: string | null;
   tallyLedger: string | null;
@@ -475,14 +476,14 @@ interface Can {
   replace: boolean;
 }
 
-export function creditText(p: { creditBasis: string; creditDays: number | null; creditLimit: number | null; noLimit: boolean }): string {
+export function creditText(p: { creditBasis: string; creditDays: number | null; creditLimit: string | number | null; noLimit: boolean }): string {
   if (p.creditBasis === 'advance') return 'Advance';
   return `${p.creditDays} days · ${p.noLimit ? 'No limit' : p.creditLimit ? `limit ${rupees(p.creditLimit)}` : 'credit limit missing'}`;
 }
 
 function describeRequest(r: ChangeRequest): string {
   if (r.kind === 'reactivate') return 'Make the customer active again';
-  const p = r.proposed as { creditBasis: string; creditDays: number | null; creditLimit: number | null; noLimit: boolean };
+  const p = r.proposed as { creditBasis: string; creditDays: number | null; creditLimit: string | number | null; noLimit: boolean };
   return `Credit terms → ${creditText(p)}`;
 }
 
@@ -909,7 +910,7 @@ function CreditTermsForm({ p, isOwner, onSave, onCancel }: { p: Plant; isOwner: 
           disabled={Object.keys(f.clientErrors).length > 0}
           onClick={async () => {
             try {
-              await onSave({ creditBasis: t.creditBasis, creditDays: t.creditBasis === 'credit' ? t.creditDays : null, creditLimit: t.creditLimit.replace(/[,₹\s]/g, '') || null, noLimit: t.noLimit, reason: t.reason });
+              await onSave({ creditBasis: t.creditBasis, creditDays: t.creditBasis === 'credit' ? t.creditDays : null, creditLimit: (decimalText(t.creditLimit, RUPEE_PLACES) as string | null) ?? null, noLimit: t.noLimit, reason: t.reason });
             } catch (err) {
               if (err instanceof ApiError) f.setServerErrors(err.fields);
               setProblem(message(err));

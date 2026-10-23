@@ -336,7 +336,7 @@ describe('C16 — Rows of one file that are the same party (review, 24 Oct 2026)
     );
     const res = await post(head, '/imports/vendors/check', { fileName: 'pan-reuse.xlsx', fileBase64 });
     expect(res.json().counts).toMatchObject({ ready: 2, problem: 1 });
-    expect(res.json().rows[1].reasons).toEqual(['The PAN AAAPP1030P is also given in row 2 for another unregistered vendor.']);
+    expect(res.json().rows[1].reasons).toEqual(["Same PAN as row 2 (AAAPP1030P): an unregistered vendor's PAN is unique."]);
     const commit = await post(head, '/imports/vendors/commit', { fileName: 'pan-reuse.xlsx', fileBase64 });
     expect(commit.statusCode).toBe(201);
     expect(commit.json()).toMatchObject({ imported: 2, problems: 1 });
@@ -436,6 +436,28 @@ describe('C16 — Rows of one file that are the same party (review, 24 Oct 2026)
       { legal_name: 'DEMO Good One Dies', plants: 1 },
       { legal_name: 'DEMO Good Two Dies', plants: 1 },
     ]);
+  });
+});
+
+describe('C16 — Money in an imported file is exact', () => {
+  it('C09 / C16 — Credit limits typed as Excel numbers or text keep every paisa (300000.10, 300000.15, 0.01, 99999999.99); a third decimal is a problem row, never rounded', async () => {
+    const limits: [string, number | string, string | null][] = [
+      ['DEMO Exact One', 300000.1, '300000.10'],
+      ['DEMO Exact Two', 300000.15, '300000.15'],
+      ['DEMO Exact Three', 0.01, '0.01'],
+      ['DEMO Exact Four', '99999999.99', '99999999.99'],
+      ['DEMO Exact Five', 300000.105, null],
+    ];
+    const rowsIn = limits.map(([name, limit], n) => customerRow(name, gstin('27', `AAACX${3001 + n}X`), { 'Credit limit (₹)': limit }));
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, rowsIn);
+    const check = (await post(head, '/imports/customers/check', { fileName: 'exact.xlsx', fileBase64 })).json();
+    expect(check.counts).toEqual({ ready: 4, problem: 1, exists: 0, skipped: 0 });
+    expect(check.rows[4].reasons.join(' ')).toMatch(/at most 2 decimals/);
+    expect((await post(head, '/imports/customers/commit', { fileName: 'exact.xlsx', fileBase64 })).statusCode).toBe(201);
+    for (const [name, , stored] of limits.filter((l) => l[2])) {
+      const { rows } = await t.pool.query(`SELECT s.credit_limit::text AS l FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = $1`, [name]);
+      expect(rows[0].l).toBe(stored);
+    }
   });
 });
 

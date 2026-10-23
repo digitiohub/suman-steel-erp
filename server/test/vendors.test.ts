@@ -276,7 +276,12 @@ describe('Transporters and freight contracts (T01–T06)', () => {
     const ok = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: 2.5, minimumCharge: 1500, effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31' });
     expect(ok.statusCode).toBe(201);
     contractId = ok.json().id;
-    expect((await vendor(roadwaysId)).freightContracts[0]).toMatchObject({ fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: 2.5, effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', status: 'draft' });
+    // T05: rupees are exact decimals — 3 decimals or a rate above the column's size is refused at the form, never by the database.
+    for (const rate of ['2.555', '0', '10000000000.00']) {
+      const refused = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'Thane', toCity: 'Nashik', rateBasis: 'per_kg', rate, effectiveFrom: '2026-04-01' });
+      expect(refused.json().fields.rate).toMatch(/rupees, above 0, with at most 2 decimals/);
+    }
+    expect((await vendor(roadwaysId)).freightContracts[0]).toMatchObject({ fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: '2.50', minimumCharge: '1500.00', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', status: 'draft' });
   });
 
   it('T06 — Overlapping dates for the same route are refused; the next period may start the day after', async () => {
@@ -297,7 +302,7 @@ describe('Transporters and freight contracts (T01–T06)', () => {
     expect((await post(purchase, `/freight-contracts/${contractId}/reopen`, { reason: 'diesel price' })).statusCode).toBe(403);
     expect((await post(owner, `/freight-contracts/${contractId}/reopen`, { reason: 'diesel price' })).statusCode).toBe(200);
     expect((await put(purchase, `/freight-contracts/${contractId}`, change)).statusCode).toBe(200);
-    expect((await vendor(roadwaysId)).freightContracts.find((c: { id: number }) => c.id === contractId).rate).toBe(2.6);
+    expect((await vendor(roadwaysId)).freightContracts.find((c: { id: number }) => c.id === contractId).rate).toBe('2.60');
   });
 });
 

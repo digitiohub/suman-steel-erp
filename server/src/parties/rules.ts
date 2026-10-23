@@ -3,6 +3,8 @@
 // database-dependent checks (duplicates, links) are in customers.ts and
 // vendors.ts. Every message is written for the person at the screen.
 
+import { columnMaxUnits, parseRupees } from '../decimal.js';
+
 export type FieldErrors = Record<string, string>;
 
 export const VENDOR_TYPES = ['supplier', 'machining', 'grinding', 'heat_treatment', 'transporter', 'broker'] as const;
@@ -65,7 +67,9 @@ const PIN = /^[1-9][0-9]{5}$/;
 const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const UDYAM = /^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-export const MAX_AMOUNT = 999_999_999_999.99;
+// The largest amounts the columns hold, in paise: credit_limit numeric(14,2), rate and minimum_charge numeric(12,2).
+const CREDIT_LIMIT_MAX = columnMaxUnits(14);
+const FREIGHT_MAX = columnMaxUnits(12);
 
 // ---------- addresses and contacts (C04, C12, C13) ----------
 
@@ -210,7 +214,8 @@ export interface CreditInput {
 export interface Credit {
   creditBasis: 'credit' | 'advance';
   creditDays: number | null;
-  creditLimit: number | null;
+  /** Exact decimal rupees, e.g. "300000.10" (never a float). */
+  creditLimit: string | null;
   noLimit: boolean;
 }
 
@@ -222,11 +227,6 @@ function numberOf(v: number | string | null | undefined): number | null {
   return Number(t);
 }
 
-/** At most two decimals (whole paise). ₹300000.10 × 100 is 30000009.999999996 in floating point, so allow for that. */
-function wholePaise(n: number): boolean {
-  return Math.abs(n * 100 - Math.round(n * 100)) < 1e-6;
-}
-
 export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Credit | null {
   const basis = c.creditBasis;
   let ok = true;
@@ -235,7 +235,7 @@ export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Cr
     return null;
   }
   const days = numberOf(c.creditDays);
-  const limit = numberOf(c.creditLimit);
+  const limit = parseRupees(c.creditLimit);
   const noLimit = Boolean(c.noLimit);
   if (basis === 'credit') {
     if (days === null) {
@@ -250,8 +250,8 @@ export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Cr
     ok = false;
   }
   if (limit !== null) {
-    if (Number.isNaN(limit) || limit <= 0 || limit > MAX_AMOUNT || !wholePaise(limit)) {
-      errors[`${at}.creditLimit`] = 'The credit limit is an amount in rupees above 0, for example 300000.';
+    if (!limit.ok || limit.units <= 0n || limit.units > CREDIT_LIMIT_MAX) {
+      errors[`${at}.creditLimit`] = 'The credit limit is an amount in rupees above 0, with at most 2 decimals, for example 300000 or 300000.50.';
       ok = false;
     } else if (noLimit) {
       errors[`${at}.creditLimit`] = 'Choose either a credit limit or “No limit”, not both.';
@@ -259,7 +259,7 @@ export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Cr
     }
   }
   if (!ok) return null;
-  return { creditBasis: basis, creditDays: basis === 'credit' ? days : null, creditLimit: noLimit ? null : limit, noLimit };
+  return { creditBasis: basis, creditDays: basis === 'credit' ? days : null, creditLimit: noLimit || !limit ? null : (limit as { value: string }).value, noLimit };
 }
 
 // ---------- customers (C04–C06, C09–C13, C17) ----------
@@ -481,8 +481,9 @@ export interface Freight {
   toCity: string;
   vehicleType: string;
   rateBasis: (typeof RATE_BASES)[number];
-  rate: number;
-  minimumCharge: number | null;
+  /** Exact decimal rupees (never a float). */
+  rate: string;
+  minimumCharge: string | null;
   effectiveFrom: string;
   effectiveTo: string | null;
 }
@@ -493,21 +494,21 @@ export function checkFreight(input: FreightInput): { errors: FieldErrors; value:
   const toCity = clean(input.toCity);
   const vehicleType = clean(input.vehicleType) || 'any';
   const basis = clean(input.rateBasis);
-  const rate = numberOf(input.rate as number | string | null);
-  const minimum = numberOf(input.minimumCharge as number | string | null);
+  const rate = parseRupees(input.rate);
+  const minimum = parseRupees(input.minimumCharge);
   const from = clean(input.effectiveFrom);
   const to = clean(input.effectiveTo);
   if (!fromCity) errors.fromCity = 'Enter where the route starts.';
   if (!toCity) errors.toCity = 'Enter where the route ends.';
   if (!(RATE_BASES as readonly string[]).includes(basis)) errors.rateBasis = 'Choose per kg, per tonne or per trip.';
-  if (rate === null || Number.isNaN(rate) || rate <= 0 || rate > MAX_AMOUNT) errors.rate = 'Enter the rate in rupees, above 0.';
-  if (minimum !== null && (Number.isNaN(minimum) || minimum < 0 || minimum > MAX_AMOUNT)) errors.minimumCharge = 'The minimum charge is an amount in rupees, or empty.';
+  if (!rate || !rate.ok || rate.units <= 0n || rate.units > FREIGHT_MAX) errors.rate = 'Enter the rate in rupees, above 0, with at most 2 decimals.';
+  if (minimum && (!minimum.ok || minimum.units > FREIGHT_MAX)) errors.minimumCharge = 'The minimum charge is an amount in rupees with at most 2 decimals, or empty.';
   if (!validDate(from)) errors.effectiveFrom = 'Enter the date the rate starts.';
   if (to && !validDate(to)) errors.effectiveTo = 'Enter the last date of the rate, or leave it empty for “until changed”.';
   if (validDate(from) && to && validDate(to) && to < from) errors.effectiveTo = 'The last date cannot be before the start date.';
   if (Object.keys(errors).length) return { errors, value: null };
   return {
     errors,
-    value: { fromCity, toCity, vehicleType, rateBasis: basis as Freight['rateBasis'], rate: rate!, minimumCharge: minimum, effectiveFrom: from, effectiveTo: to || null },
+    value: { fromCity, toCity, vehicleType, rateBasis: basis as Freight['rateBasis'], rate: (rate as { value: string }).value, minimumCharge: minimum && minimum.ok ? minimum.value : null, effectiveFrom: from, effectiveTo: to || null },
   };
 }
