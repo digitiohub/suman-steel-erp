@@ -303,6 +303,40 @@ describe('C16 / V12 — Tally files', () => {
   });
 });
 
+describe('C16 — Rows of one file that are the same party (review, 24 Oct 2026)', () => {
+  it('C16 — Two unregistered rows with the same name, state and PIN but a different city label are one customer with two plants, as on the form', async () => {
+    const unreg = (plantName: string, city: string) =>
+      customerRow('DEMO Same Pin Tools', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'Plant name': plantName, City: city, 'PIN code': '411018' });
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, [unreg('DEMO Same Pin Tools — Pimpri', 'Pimpri'), unreg('DEMO Same Pin Tools — Pimpri Colony', 'Pimpri Colony')]);
+    const res = await post(head, '/imports/customers/check', { fileName: 'same-pin.xlsx', fileBase64 });
+    expect(res.json().counts).toEqual({ ready: 2, problem: 0, exists: 0, skipped: 0 });
+    expect(res.json().rows[1].note).toMatch(/further plant of the customer in row 2/);
+    expect((await post(head, '/imports/customers/commit', { fileName: 'same-pin.xlsx', fileBase64 })).json()).toMatchObject({ imported: 2 });
+    const { rows } = await t.pool.query(`SELECT count(DISTINCT c.id)::int AS customers, count(s.id)::int AS plants FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = 'DEMO Same Pin Tools'`);
+    expect(rows[0]).toEqual({ customers: 1, plants: 2 });
+  });
+
+  it('V12 — Two unregistered vendor rows with the same name, state and PIN but a different city label are one vendor: the second is refused', async () => {
+    const headers = ['Vendor name', 'Unregistered (Yes/No)', 'State (for unregistered)', 'Types', 'Address line 1', 'City', 'PIN code'];
+    const row = (city: string) => ({ 'Vendor name': 'DEMO Same Pin Works', 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', Types: 'machining', 'Address line 1': 'Gala 3', City: city, 'PIN code': '411018' });
+    const fileBase64 = await xlsx(headers, [row('Pimpri'), row('Pimpri Colony')], [], 'Vendors');
+    const res = await post(head, '/imports/vendors/check', { fileName: 'same-pin-vendors.xlsx', fileBase64 });
+    expect(res.json().counts).toMatchObject({ ready: 1, problem: 1 });
+  });
+
+  it('C14 — A ledger repeated on some plants of a new customer, but not all, is a problem row before import, not a failed import', async () => {
+    const D = gstin('27', 'AAACD1020D');
+    const plantRow = (plantName: string, ledger: string) => customerRow('DEMO Ledger Split Dies', D, { 'Plant name': plantName, 'Tally ledger name': ledger });
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, [plantRow('DEMO Ledger Split — One', 'DEMO Split A'), plantRow('DEMO Ledger Split — Two', 'DEMO Split A'), plantRow('DEMO Ledger Split — Three', '')]);
+    const res = await post(head, '/imports/customers/check', { fileName: 'ledgers.xlsx', fileBase64 });
+    expect(res.json().counts).toEqual({ ready: 2, problem: 1, exists: 0, skipped: 0 });
+    expect(res.json().rows[1].reasons[0]).toMatch(/“DEMO Split A” is also given for another plant of this customer in row 2/);
+    const commit = await post(head, '/imports/customers/commit', { fileName: 'ledgers.xlsx', fileBase64 });
+    expect(commit.statusCode).toBe(201);
+    expect(commit.json()).toMatchObject({ imported: 2, problems: 1 });
+  });
+});
+
 describe('C16 / V12 — Safe files', () => {
   it('C16 — Formulas are read as their values', async () => {
     const row = customerRow('DEMO Formula Dies', gstin('27', 'AAACF1012M'), { 'Credit days (or Advance)': { formula: '15*2', result: 30 } as ExcelJS.CellFormulaValue });

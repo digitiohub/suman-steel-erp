@@ -22,7 +22,7 @@ The server sets `erp.user_id` for every write (`withActor`). When it is set, the
 | Changing a GSTIN, except a typing-mistake correction by a holder of `master.approve` while the party is not used on any document | C06, 2A-REPL | 2A-REPL — … |
 | Making a vendor active again without `master.approve` | V06 | V06 — Sales cannot make a vendor active directly |
 | Making a replaced party active again; a "Replaced by" link set without `master.approve`, changed, points to an inactive or replaced party, or sits on an active party | 2A-REPL | 2A-REPL — … |
-| A bank account entered as already approved; editing an account's number; approving without `vendor.bank.approve` (Owners only since 24 Oct 2026); an Owner approving the account they entered; reusing a rejected or retired account | V08 | V08 — … |
+| A bank account entered as already approved; editing an account's number; approving without `vendor.bank.approve` (Owners only since 24 Oct 2026); the same account pending or approved twice (a rejected or retired account may be entered again as a new pending record, `008`); an Owner approving the account they entered; reusing a rejected or retired account | V08 | V08 — … |
 | Finalizing or reopening a freight contract by anyone but an Owner | T06 | T06 — Only an Owner finalizes / reopens |
 
 `005` first refused a second unregistered party with the same name in the same state (marked `[PENDING Q-2a-1]` in its comments). The owner's answer of 24 Oct 2026 replaced that rule, so `006` drops those two indexes and the server applies the new one (below). A migration that has already run is never edited, so the old comments stay in `005`.
@@ -32,7 +32,7 @@ All the checks of `001_masters.sql` still apply (codes never change, never delet
 ## Which records are the same party (owner, 24 Oct 2026)
 
 - **Registered:** the GSTIN decides (C06, V04).
-- **Unregistered:** the same party only when name + state + city (or PIN) match. The same name and state in another city is another party, saved with a "similar name" warning. Checked by `server/src/parties/identity.ts` for the forms and the import alike.
+- **Unregistered:** the same party only when name + state + city (or PIN) match. The same name and state in another city is another party, saved with a "similar name" warning. Checked by `server/src/parties/identity.ts` for the forms and the import alike. Within one import file, rows are grouped by the same rule (a matching city **or** PIN), so a file never makes two records the form would refuse.
 - **Similar names** are a warning, never a refusal, for customers and vendors. Names are compared without case, spaces, punctuation and the words Pvt, Private, Ltd, Limited, LLP and M/s (`erp.name_key()`, mirrored by `nameKey()` on the server).
 
 ## A changed GSTIN or name: "Replaced by" (2A-REPL)
@@ -42,6 +42,10 @@ All the checks of `001_masters.sql` still apply (codes never change, never delet
 - **Correct GSTIN** is only for a typing mistake on a registered party; an unregistered party that registers is always handled with "Replaced by". The link is set once and never changed; a replaced party is never made active again. Both records show the link ("Replaced by C-00078" / "Replaces C-00012").
 - **Pickers** for new documents offer only active parties. Typing the name or code of a replaced party shows one greyed line: "C-00012 Old Name — inactive, replaced by C-00078 New Name", with a button to pick the new one.
 - **What still works on an old party:** receipts and payments against its old documents, credit and debit notes against them, statements and reports. Nothing new can be started on it: no quotation, order, challan, invoice, PO or job work. The database function `erp.party_usable_for_new_document(kind, id)` answers "may a new document use it?" (active, not replaced). The document tables of Phases 3–4 will call it in their own checks, and their tests will cover both lists. Until then, the rule is recorded here and tested on the function and the pickers.
+
+## Tally ledgers on imported plants (C14)
+
+A ledger named on every plant of a new customer is linked once, to the customer. Otherwise each plant needs its own ledger: a ledger repeated on some plants only is a problem row at *Check the file*, never a refused import.
 
 ## Import batches and undo
 

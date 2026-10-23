@@ -285,8 +285,13 @@ export function registerVendorRoutes(app: FastifyInstance): void {
       const { errors, value } = checkBankAccount(request.body);
       if (!value) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request, 'New bank account, waiting for approval'), async (db) => {
-        const dup = await db.query('SELECT status FROM erp.vendor_bank_account WHERE vendor_id = $1 AND account_number = $2 AND ifsc = $3', [request.params.id, value.accountNumber, value.ifsc]);
-        if (dup.rows[0]) throw new FieldsError({ accountNumber: `This account is already recorded for this vendor (${dup.rows[0].status}).` });
+        // A rejected or retired account may be entered again (e.g. with the holder's name corrected): it is a new
+        // record that waits for a fresh approval; the old one keeps its history.
+        const dup = await db.query(
+          `SELECT status FROM erp.vendor_bank_account WHERE vendor_id = $1 AND account_number = $2 AND ifsc = $3 AND status IN ('pending', 'approved')`,
+          [request.params.id, value.accountNumber, value.ifsc],
+        );
+        if (dup.rows[0]) throw new FieldsError({ accountNumber: `This account is already recorded for this vendor (${dup.rows[0].status === 'pending' ? 'waiting for approval' : 'approved'}).` });
         const r = await db.query<{ id: number }>(
           'INSERT INTO erp.vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by, requested_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
           [request.params.id, value.accountName, value.accountNumber, value.ifsc, request.user!.id, app.clock.now()],

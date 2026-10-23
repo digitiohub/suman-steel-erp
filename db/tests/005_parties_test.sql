@@ -157,6 +157,16 @@ SELECT pg_temp.ok('V08', 'An approved account is retired with a reason',
   $q$UPDATE vendor_bank_account SET status = 'retired', retired_by = pg_temp.uid('DEMO Accounts Head'), retired_at = now(), retire_reason = 'vendor closed this account' WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.fails('V08', 'A retired account cannot be approved again',
   $q$UPDATE vendor_bank_account SET status = 'approved', retired_by = NULL, retired_at = NULL, retire_reason = NULL WHERE account_number = '000123456789'$q$);
+-- Review finding, 24 Oct 2026 (008): a rejected or retired account may be entered again as a new pending record.
+SELECT pg_temp.act('DEMO Sales');
+SELECT pg_temp.ok('V08', 'A retired or rejected account is entered again as a new record, pending a fresh approval; the old one keeps its history',
+  $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by)
+     SELECT id, 'DEMO Hand Mills Pvt Ltd', '000123456789', 'HDFC0000123', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Hand Mills'$q$);
+SELECT pg_temp.fails('V08', 'The same account cannot be pending or approved twice',
+  $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by)
+     SELECT id, 'DEMO Hand Mills', '000123456789', 'HDFC0000123', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Hand Mills'$q$);
+SELECT pg_temp.eq('V08', 'Both records are kept: the retired one and the new pending one',
+  (SELECT string_agg(status, ',' ORDER BY id) FROM vendor_bank_account WHERE account_number = '000123456789'), 'retired,pending');
 
 -- ---------- T06: freight contracts ----------
 SELECT pg_temp.act('DEMO Accounts Head');

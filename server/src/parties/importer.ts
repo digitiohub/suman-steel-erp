@@ -509,8 +509,10 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     const { rows } = await db.query<{ id: number; code: string; legal_name: string; gstin: string }>('SELECT id, code, legal_name, gstin FROM erp.customer WHERE gstin = ANY ($1)', [gstins]);
     for (const r of rows) byGstin.set(r.gstin, r);
   }
-  // Unregistered: the same customer only when name + state + city (or PIN) match (owner, 24 Oct 2026).
-  const placeKey = (c: Customer) => `${nameKey(c.legalName)}|${c.stateCode}|${c.plants[0]!.billing.city.toLowerCase()}`;
+  // Unregistered: the same customer only when name + state + city (or PIN) match (owner, 24 Oct 2026),
+  // within the file as against the ERP.
+  const group = unregisteredGrouper();
+  const placeKey = (c: Customer) => group(c, c.legalName, c.stateCode, c.plants[0]!.billing);
   const byUnreg = new Map<string, { id: number; code: string; legal_name: string }>();
   for (const c of checked.filter((x) => !x.customer.gstin)) {
     const k = placeKey(c.customer);
@@ -582,6 +584,28 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     item.plants.push({ row: result.rowNumber, plant });
     plan.set(key, item);
   }
+  // A ledger named on several plants of one customer is linked once for the whole customer, and only when
+  // every plant names it (C14). Otherwise each plant needs its own ledger: the repeats are problem rows,
+  // found here rather than refused by the database at import time.
+  for (const item of plan.values()) {
+    const named = new Set(item.plants.map((p) => p.plant.tallyLedger?.toLowerCase() ?? ''));
+    if (item.existingId === null && named.size === 1) continue;
+    const firstRow = new Map<string, number>();
+    item.plants = item.plants.filter(({ row, plant }) => {
+      const lk = plant.tallyLedger?.toLowerCase();
+      if (!lk) return true;
+      const earlier = firstRow.get(lk);
+      if (earlier === undefined) {
+        firstRow.set(lk, row);
+        return true;
+      }
+      const r = results.find((x) => x.rowNumber === row)!;
+      r.status = 'problem';
+      r.note = null;
+      r.reasons = [`The Tally ledger “${plant.tallyLedger}” is also given for another plant of this customer in row ${earlier}. Give each plant its own ledger, or the same ledger for every plant of a new customer.`];
+      return false;
+    });
+  }
   // A similar name is a warning, never a refusal. Only for the first new customers, to keep the check fast.
   for (const item of [...plan.values()].filter((i) => i.existingId === null).slice(0, 300)) {
     const note = similarNote(await similarParties(db, 'customer', item.customer.legalName), 'customer');
@@ -591,6 +615,33 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     }
   }
   return { results, counts: counts(results), customerPlan: [...plan.values()], vendorPlan: [] };
+}
+
+/**
+ * Rows of one file that are the same unregistered party: name + state + city or PIN (owner, 24 Oct 2026),
+ * the rule sameUnregistered() applies against the ERP. One key per party; each record keeps its key.
+ */
+function unregisteredGrouper(): (ref: object, name: string, state: string, place: { city?: string | null; pincode?: string | null } | null) => string {
+  const groups: { key: string; name: string; state: string; cities: Set<string>; pins: Set<string> }[] = [];
+  const keys = new WeakMap<object, string>();
+  return (ref, name, state, place) => {
+    const known = keys.get(ref);
+    if (known) return known;
+    const nk = nameKey(name);
+    const city = (place?.city ?? '').trim().toLowerCase();
+    const pin = (place?.pincode ?? '').trim();
+    let g = groups.find(
+      (x) => x.name === nk && x.state === state && ((city && x.cities.has(city)) || (pin && x.pins.has(pin)) || (!city && !pin && x.cities.size === 0 && x.pins.size === 0)),
+    );
+    if (!g) {
+      g = { key: `unregistered|${nk}|${state}|${groups.length}`, name: nk, state, cities: new Set(), pins: new Set() };
+      groups.push(g);
+    }
+    if (city) g.cities.add(city);
+    if (pin) g.pins.add(pin);
+    keys.set(ref, g.key);
+    return g.key;
+  };
 }
 
 async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: State[], codes: Set<string>): Promise<CheckOutcome> {
@@ -621,7 +672,8 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
     for (const r of rows) byGstin.set(r.gstin, r);
   }
   // Unregistered: name + state + city (or PIN); an unregistered vendor's PAN stays unique.
-  const vendorKey = (v: Vendor) => `${nameKey(v.legalName)}|${v.stateCode}|${(v.address?.city ?? '').toLowerCase()}`;
+  const group = unregisteredGrouper();
+  const vendorKey = (v: Vendor) => group(v, v.legalName, v.stateCode, v.address);
   const byUnreg = new Map<string, { code: string; legal_name: string }>();
   const byPan = new Map<string, { code: string; legal_name: string }>();
   for (const c of checked.filter((x) => !x.vendor.gstin)) {

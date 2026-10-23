@@ -179,6 +179,16 @@ describe('Vendors — bank accounts (V08)', () => {
     expect((await post(owner2, `/bank-accounts/${own.json().id}/reject`, { note: 'cheque does not match' })).statusCode).toBe(200);
   });
 
+  it('V08 — A rejected account is entered again with the holder’s name corrected: a new record, pending a fresh Owner approval; the rejected one stays in the history', async () => {
+    const again = await post(purchase, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
+    expect(again.statusCode).toBe(201);
+    expect(again.json().status).toBe('pending');
+    const twice = await post(purchase, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
+    expect(twice.json().fields.accountNumber).toMatch(/already recorded for this vendor \(waiting for approval\)/);
+    const same = (await vendor(millsId)).bankAccounts.filter((b: { accountNumber: string }) => b.accountNumber.endsWith('4321'));
+    expect(same.map((b: { status: string }) => b.status).sort()).toEqual(['pending', 'rejected']);
+  });
+
   it('V08 — An Owner approves; the list shows the approved account’s last 4 digits; it can be retired with a reason', async () => {
     expect((await post(owner, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(200);
     expect((await post(owner, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(409);
