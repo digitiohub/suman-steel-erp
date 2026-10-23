@@ -45,7 +45,7 @@ All the checks of `001_masters.sql` still apply (codes never change, never delet
 
 ## Tally ledgers on imported plants (C14)
 
-A ledger named on every plant of a new customer is linked once, to the customer. Otherwise each plant needs its own ledger: a ledger repeated on some plants only is a problem row at *Check the file*, never a refused import.
+A ledger named on every plant of a new customer is linked once, to the customer. Otherwise each plant needs its own ledger: a ledger repeated on some plants only is a problem row at *Check the file*, never a refused import. Check and Import use the same linking plan (`customerLevelLedger()` in `importer.ts`), and Import re-runs the check on the same file, so a file that checks green imports exactly its green rows.
 
 ## Import batches and undo
 

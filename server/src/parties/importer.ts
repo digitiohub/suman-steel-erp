@@ -437,6 +437,16 @@ interface CustomerPlanItem {
   plants: { row: number; plant: Plant }[];
 }
 
+/**
+ * The linking plan for Tally ledgers (C14), used by both Check and Import so that they always agree:
+ * a new customer whose every plant names the same ledger is linked once, at customer level; otherwise
+ * each plant is linked to its own ledger.
+ */
+function customerLevelLedger(item: CustomerPlanItem): string | null {
+  const named = new Set(item.plants.map((p) => p.plant.tallyLedger?.toLowerCase() ?? ''));
+  return item.existingId === null && named.size === 1 && item.plants[0]!.plant.tallyLedger ? item.plants[0]!.plant.tallyLedger : null;
+}
+
 export interface CheckOutcome {
   results: RowResult[];
   counts: Record<RowStatus, number>;
@@ -588,8 +598,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
   // every plant names it (C14). Otherwise each plant needs its own ledger: the repeats are problem rows,
   // found here rather than refused by the database at import time.
   for (const item of plan.values()) {
-    const named = new Set(item.plants.map((p) => p.plant.tallyLedger?.toLowerCase() ?? ''));
-    if (item.existingId === null && named.size === 1) continue;
+    if (customerLevelLedger(item)) continue;
     const firstRow = new Map<string, number>();
     item.plants = item.plants.filter(({ row, plant }) => {
       const lk = plant.tallyLedger?.toLowerCase();
@@ -602,7 +611,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
       const r = results.find((x) => x.rowNumber === row)!;
       r.status = 'problem';
       r.note = null;
-      r.reasons = [`The Tally ledger “${plant.tallyLedger}” is also given for another plant of this customer in row ${earlier}. Give each plant its own ledger, or the same ledger for every plant of a new customer.`];
+      r.reasons = [`Tally ledger “${plant.tallyLedger}” is named on two plants of this customer (rows ${earlier} and ${row}); give each plant its own ledger, or the same ledger on every plant.`];
       return false;
     });
   }
@@ -762,9 +771,8 @@ export async function commitImport(
     if (kind === 'customer') {
       for (const item of outcome.customerPlan) {
         current = item.plants[0]!.row;
-        const ledgers = new Set(item.plants.map((p) => p.plant.tallyLedger?.toLowerCase() ?? ''));
-        // One ledger for the whole customer when every plant names the same one; otherwise plant-wise ledgers.
-        const customerLedger = ledgers.size === 1 && item.plants[0]!.plant.tallyLedger && item.existingId === null ? item.plants[0]!.plant.tallyLedger : null;
+        // The same linking plan as the check: one ledger for the whole customer, or plant-wise ledgers.
+        const customerLedger = customerLevelLedger(item);
         const plants = item.plants.map((p) => ({ ...p, plant: { ...p.plant, tallyLedger: customerLedger ? null : p.plant.tallyLedger } }));
         if (item.existingId === null) {
           await insertCustomer(db, { ...item.customer, tallyLedger: customerLedger, plants: plants.map((p) => p.plant) }, batchCtx);

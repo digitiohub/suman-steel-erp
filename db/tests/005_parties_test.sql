@@ -167,6 +167,21 @@ SELECT pg_temp.fails('V08', 'The same account cannot be pending or approved twic
      SELECT id, 'DEMO Hand Mills', '000123456789', 'HDFC0000123', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Hand Mills'$q$);
 SELECT pg_temp.eq('V08', 'Both records are kept: the retired one and the new pending one',
   (SELECT string_agg(status, ',' ORDER BY id) FROM vendor_bank_account WHERE account_number = '000123456789'), 'retired,pending');
+INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by)
+SELECT id, 'DEMO Hnad Mills', '000222333444', 'HDFC0000222', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Hand Mills';
+SELECT pg_temp.act('DEMO Owner');
+UPDATE vendor_bank_account SET status = 'rejected', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now(), decision_note = 'name misspelt' WHERE account_number = '000222333444';
+SELECT pg_temp.fails('V08', 'A rejected account is never reopened or edited (it stays in history unchanged)',
+  $q$UPDATE vendor_bank_account SET status = 'pending', decided_by = NULL, decided_at = NULL WHERE account_number = '000222333444'$q$);
+SELECT pg_temp.act('DEMO Sales');
+SELECT pg_temp.ok('V08', 'After a rejection the corrected account is entered again as a new pending record',
+  $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by)
+     SELECT id, 'DEMO Hand Mills', '000222333444', 'HDFC0000222', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Hand Mills'$q$);
+SELECT pg_temp.act('DEMO Owner');
+SELECT pg_temp.ok('V08', 'An Owner approves the resubmitted account',
+  $q$UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000222333444' AND status = 'pending'$q$);
+SELECT pg_temp.eq('V08', 'History keeps the rejected entry unchanged next to the approved one',
+  (SELECT string_agg(status || ':' || account_name, ',' ORDER BY id) FROM vendor_bank_account WHERE account_number = '000222333444'), 'rejected:DEMO Hnad Mills,approved:DEMO Hand Mills');
 
 -- ---------- T06: freight contracts ----------
 SELECT pg_temp.act('DEMO Accounts Head');

@@ -364,16 +364,61 @@ describe('C16 — Rows of one file that are the same party (review, 24 Oct 2026)
     expect(res.json().rows[1].note ?? '').not.toMatch(/further plant/);
   });
 
-  it('C14 — A ledger repeated on some plants of a new customer, but not all, is a problem row before import, not a failed import', async () => {
-    const D = gstin('27', 'AAACD1020D');
-    const plantRow = (plantName: string, ledger: string) => customerRow('DEMO Ledger Split Dies', D, { 'Plant name': plantName, 'Tally ledger name': ledger });
-    const fileBase64 = await xlsx(CUSTOMER_HEADERS, [plantRow('DEMO Ledger Split — One', 'DEMO Split A'), plantRow('DEMO Ledger Split — Two', 'DEMO Split A'), plantRow('DEMO Ledger Split — Three', '')]);
-    const res = await post(head, '/imports/customers/check', { fileName: 'ledgers.xlsx', fileBase64 });
+  const ledgerFile = (gst: string, name: string, ledgers: string[]) =>
+    xlsx(CUSTOMER_HEADERS, ledgers.map((l, n) => customerRow(name, gst, { 'Plant name': `${name} — Plant ${n + 1}`, 'Tally ledger name': l })));
+
+  it('C14 / C16 — Ledgers A, A and blank on three plants of a new customer: the second A is a problem row with a plain reason; the rest import', async () => {
+    const fileBase64 = await ledgerFile(gstin('27', 'AAACD1020D'), 'DEMO Ledger Split Dies', ['DEMO Split A', 'DEMO Split A', '']);
+    const res = await post(head, '/imports/customers/check', { fileName: 'ledgers-aa-blank.xlsx', fileBase64 });
     expect(res.json().counts).toEqual({ ready: 2, problem: 1, exists: 0, skipped: 0 });
-    expect(res.json().rows[1].reasons[0]).toMatch(/“DEMO Split A” is also given for another plant of this customer in row 2/);
-    const commit = await post(head, '/imports/customers/commit', { fileName: 'ledgers.xlsx', fileBase64 });
+    expect(res.json().rows[1].reasons).toEqual(['Tally ledger “DEMO Split A” is named on two plants of this customer (rows 2 and 3); give each plant its own ledger, or the same ledger on every plant.']);
+    const commit = await post(head, '/imports/customers/commit', { fileName: 'ledgers-aa-blank.xlsx', fileBase64 });
     expect(commit.statusCode).toBe(201);
     expect(commit.json()).toMatchObject({ imported: 2, problems: 1 });
+  });
+
+  it('C14 / C16 — Ledgers A, A and B on three plants of a new customer: the second A is a problem row; A and B are linked plant-wise', async () => {
+    const fileBase64 = await ledgerFile(gstin('27', 'AAACE1021E'), 'DEMO Ledger Mix Dies', ['DEMO Mix A', 'DEMO Mix A', 'DEMO Mix B']);
+    const res = await post(head, '/imports/customers/check', { fileName: 'ledgers-aab.xlsx', fileBase64 });
+    expect(res.json().counts).toEqual({ ready: 2, problem: 1, exists: 0, skipped: 0 });
+    expect(res.json().rows[1].reasons[0]).toMatch(/“DEMO Mix A” is named on two plants of this customer \(rows 2 and 3\)/);
+    expect((await post(head, '/imports/customers/commit', { fileName: 'ledgers-aab.xlsx', fileBase64 })).statusCode).toBe(201);
+    const { rows } = await t.pool.query(
+      `SELECT t.name, cl.customer_site_id IS NOT NULL AS plant_wise FROM erp.customer_ledger cl JOIN erp.tally_ledger t ON t.id = cl.ledger_id
+        JOIN erp.customer c ON c.id = cl.customer_id WHERE c.legal_name = 'DEMO Ledger Mix Dies' ORDER BY t.name`,
+    );
+    expect(rows).toEqual([{ name: 'DEMO Mix A', plant_wise: true }, { name: 'DEMO Mix B', plant_wise: true }]);
+  });
+
+  it('C14 / C16 — Ledger A on every plant of a new customer is linked once, at customer level', async () => {
+    const fileBase64 = await ledgerFile(gstin('27', 'AAACF1022F'), 'DEMO Ledger Same Dies', ['DEMO Same L', 'DEMO Same L']);
+    expect((await post(head, '/imports/customers/check', { fileName: 'ledgers-same.xlsx', fileBase64 })).json().counts).toMatchObject({ ready: 2, problem: 0 });
+    expect((await post(head, '/imports/customers/commit', { fileName: 'ledgers-same.xlsx', fileBase64 })).statusCode).toBe(201);
+    const { rows } = await t.pool.query(
+      `SELECT count(*)::int AS n, bool_and(cl.customer_site_id IS NULL) AS customer_level FROM erp.customer_ledger cl JOIN erp.customer c ON c.id = cl.customer_id WHERE c.legal_name = 'DEMO Ledger Same Dies'`,
+    );
+    expect(rows[0]).toEqual({ n: 1, customer_level: true });
+  });
+
+  it('C16 — Check and Import agree: after a green check, one customer with clashing ledgers never rolls back the others; every green row is imported', async () => {
+    const rowsIn = [
+      customerRow('DEMO Good One Dies', gstin('27', 'AAACH1024H'), { 'Plant name': 'DEMO Good One Dies', 'Tally ledger name': 'DEMO Good One' }),
+      ...['DEMO Clash L', 'DEMO Clash L', ''].map((l, n) => customerRow('DEMO Clash Dies', gstin('27', 'AAACG1023G'), { 'Plant name': `DEMO Clash Dies — Plant ${n + 1}`, 'Tally ledger name': l })),
+      customerRow('DEMO Good Two Dies', gstin('27', 'AAACJ1025J'), { 'Plant name': 'DEMO Good Two Dies', 'Tally ledger name': 'DEMO Good Two' }),
+    ];
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, rowsIn);
+    const check = (await post(head, '/imports/customers/check', { fileName: 'mixed-ledgers.xlsx', fileBase64 })).json();
+    const green = check.rows.filter((r: { status: string }) => r.status === 'ready').map((r: { rowNumber: number }) => r.rowNumber);
+    expect(check.counts).toEqual({ ready: 4, problem: 1, exists: 0, skipped: 0 });
+    const commit = await post(head, '/imports/customers/commit', { fileName: 'mixed-ledgers.xlsx', fileBase64 });
+    expect(commit.statusCode).toBe(201);
+    expect(commit.json()).toMatchObject({ imported: green.length, problems: 1 });
+    const { rows } = await t.pool.query(`SELECT legal_name, (SELECT count(*)::int FROM erp.customer_site s WHERE s.customer_id = c.id) AS plants FROM erp.customer c WHERE legal_name IN ('DEMO Good One Dies', 'DEMO Clash Dies', 'DEMO Good Two Dies') ORDER BY legal_name`);
+    expect(rows).toEqual([
+      { legal_name: 'DEMO Clash Dies', plants: 2 },
+      { legal_name: 'DEMO Good One Dies', plants: 1 },
+      { legal_name: 'DEMO Good Two Dies', plants: 1 },
+    ]);
   });
 });
 

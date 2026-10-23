@@ -187,6 +187,31 @@ describe('Vendors — bank accounts (V08)', () => {
     expect(twice.json().fields.accountNumber).toMatch(/already recorded for this vendor \(waiting for approval\)/);
     const same = (await vendor(millsId)).bankAccounts.filter((b: { accountNumber: string }) => b.accountNumber.endsWith('4321'));
     expect(same.map((b: { status: string }) => b.status).sort()).toEqual(['pending', 'rejected']);
+    // …approved by an Owner under the usual V08 rules; then it cannot be entered a third time while approved.
+    expect((await post(head, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(403);
+    expect((await post(owner, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(200);
+    const third = await post(purchase, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
+    expect(third.json().fields.accountNumber).toMatch(/already recorded for this vendor \(approved\)/);
+    const after = (await vendor(millsId)).bankAccounts.filter((b: { accountNumber: string }) => b.accountNumber.endsWith('4321'));
+    expect(after.map((b: { status: string; accountName: string }) => `${b.status}:${b.accountName}`).sort()).toEqual(['approved:DEMO Gujarat Steel Mills Pvt Ltd', 'rejected:DEMO Gujarat Steel Mills']);
+    // The history shows both entries: the rejected one unchanged, and the new one.
+    const history = (await get(head, `/vendors/${millsId}/history`)).json().entries as { tableName: string; recordId: string; action: string; changes: Record<string, { new?: string }> }[];
+    const ids = new Set(after.map((b: { id: number }) => String(b.id)));
+    const bankEntries = history.filter((e) => e.tableName === 'vendor_bank_account' && ids.has(e.recordId));
+    expect(new Set(bankEntries.map((e) => e.recordId)).size).toBe(2);
+    expect(bankEntries.filter((e) => e.action === 'insert')).toHaveLength(2);
+    expect(JSON.stringify(bankEntries)).not.toContain('000987654321');
+    expect((await post(purchase, `/bank-accounts/${again.json().id}/retire`, { reason: 'DEMO: test account no longer used' })).statusCode).toBe(200);
+  });
+
+  it('V08 — A resubmitted account an Owner entered is approved by another Owner, never by that Owner', async () => {
+    const first = await post(owner2, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujrat Steel Mills', accountNumber: '000444555666', ifsc: 'SBIN0000444' });
+    expect((await post(owner, `/bank-accounts/${first.json().id}/reject`, { note: 'name misspelt' })).statusCode).toBe(200);
+    const again = await post(owner2, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000444555666', ifsc: 'SBIN0000444' });
+    expect(again.statusCode).toBe(201);
+    expect((await post(owner2, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(403);
+    expect((await post(owner, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(200);
+    expect((await post(purchase, `/bank-accounts/${again.json().id}/retire`, { reason: 'DEMO: test account no longer used' })).statusCode).toBe(200);
   });
 
   it('V08 — An Owner approves; the list shows the approved account’s last 4 digits; it can be retired with a reason', async () => {
