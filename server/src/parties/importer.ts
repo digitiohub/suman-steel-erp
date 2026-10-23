@@ -512,7 +512,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
   // Unregistered: the same customer only when name + state + city (or PIN) match (owner, 24 Oct 2026),
   // within the file as against the ERP.
   const group = unregisteredGrouper();
-  const placeKey = (c: Customer) => group(c, c.legalName, c.stateCode, c.plants[0]!.billing);
+  const placeKey = (c: Customer) => group.key(c, c.legalName, c.stateCode, c.plants[0]!.billing);
   const byUnreg = new Map<string, { id: number; code: string; legal_name: string }>();
   for (const c of checked.filter((x) => !x.customer.gstin)) {
     const k = placeKey(c.customer);
@@ -557,7 +557,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     }
     if (plantRow.has(plantKey)) {
       result.status = 'problem';
-      result.reasons = [`${same} and plant name as row ${plantRow.get(plantKey)}.`];
+      result.reasons = [customer.gstin ? `${same} and plant name as row ${plantRow.get(plantKey)}.` : `Same party as row ${plantRow.get(plantKey)} — ${group.why(customer)} — and the same plant name.`];
       continue;
     }
     if (plant.tallyLedger) {
@@ -579,7 +579,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     if (!first) firstRowOf.set(key, { row: result.rowNumber, name: customer.legalName });
     plantRow.set(plantKey, result.rowNumber);
     if (existing) result.note = `Adds a plant to ${existing.legal_name} (${existing.code}).`;
-    else if (first) result.note = `A further plant of the customer in row ${first.row}.`;
+    else if (first) result.note = `A further plant of the customer in row ${first.row}${customer.gstin ? '' : ` (same party: ${group.why(customer)})`}.`;
     const item = plan.get(key) ?? { key, existingId: existing?.id ?? null, customer, plants: [] };
     item.plants.push({ row: result.rowNumber, plant });
     plan.set(key, item);
@@ -619,28 +619,40 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
 
 /**
  * Rows of one file that are the same unregistered party: name + state + city or PIN (owner, 24 Oct 2026),
- * the rule sameUnregistered() applies against the ERP. One key per party; each record keeps its key.
+ * the rule sameUnregistered() applies against the ERP and the form. One key per party; each record keeps
+ * its key, and why it joined an earlier row ("same name, state and PIN").
  */
-function unregisteredGrouper(): (ref: object, name: string, state: string, place: { city?: string | null; pincode?: string | null } | null) => string {
+function unregisteredGrouper(): {
+  key: (ref: object, name: string, state: string, place: { city?: string | null; pincode?: string | null } | null) => string;
+  why: (ref: object) => string | null;
+} {
   const groups: { key: string; name: string; state: string; cities: Set<string>; pins: Set<string> }[] = [];
-  const keys = new WeakMap<object, string>();
-  return (ref, name, state, place) => {
-    const known = keys.get(ref);
-    if (known) return known;
-    const nk = nameKey(name);
-    const city = (place?.city ?? '').trim().toLowerCase();
-    const pin = (place?.pincode ?? '').trim();
-    let g = groups.find(
-      (x) => x.name === nk && x.state === state && ((city && x.cities.has(city)) || (pin && x.pins.has(pin)) || (!city && !pin && x.cities.size === 0 && x.pins.size === 0)),
-    );
-    if (!g) {
-      g = { key: `unregistered|${nk}|${state}|${groups.length}`, name: nk, state, cities: new Set(), pins: new Set() };
-      groups.push(g);
-    }
-    if (city) g.cities.add(city);
-    if (pin) g.pins.add(pin);
-    keys.set(ref, g.key);
-    return g.key;
+  const keys = new WeakMap<object, { key: string; why: string | null }>();
+  return {
+    key: (ref, name, state, place) => {
+      const known = keys.get(ref);
+      if (known) return known.key;
+      const nk = nameKey(name);
+      const city = (place?.city ?? '').trim().toLowerCase();
+      const pin = (place?.pincode ?? '').trim();
+      let why: string | null = null;
+      let g = groups.find((x) => {
+        if (x.name !== nk || x.state !== state) return false;
+        if (pin && x.pins.has(pin)) why = 'same name, state and PIN';
+        else if (city && x.cities.has(city)) why = 'same name, state and city';
+        else if (!city && !pin && x.cities.size === 0 && x.pins.size === 0) why = 'same name and state, no address';
+        return why !== null;
+      });
+      if (!g) {
+        g = { key: `unregistered|${nk}|${state}|${groups.length}`, name: nk, state, cities: new Set(), pins: new Set() };
+        groups.push(g);
+      }
+      if (city) g.cities.add(city);
+      if (pin) g.pins.add(pin);
+      keys.set(ref, { key: g.key, why });
+      return g.key;
+    },
+    why: (ref) => keys.get(ref)?.why ?? null,
   };
 }
 
@@ -673,7 +685,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
   }
   // Unregistered: name + state + city (or PIN); an unregistered vendor's PAN stays unique.
   const group = unregisteredGrouper();
-  const vendorKey = (v: Vendor) => group(v, v.legalName, v.stateCode, v.address);
+  const vendorKey = (v: Vendor) => group.key(v, v.legalName, v.stateCode, v.address);
   const byUnreg = new Map<string, { code: string; legal_name: string }>();
   const byPan = new Map<string, { code: string; legal_name: string }>();
   for (const c of checked.filter((x) => !x.vendor.gstin)) {
@@ -701,7 +713,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
     }
     if (seen.has(key)) {
       result.status = 'problem';
-      result.reasons = [vendor.gstin ? `Same GSTIN as row ${seen.get(key)}.` : `Same unregistered vendor as row ${seen.get(key)}.`];
+      result.reasons = [vendor.gstin ? `Same GSTIN as row ${seen.get(key)}.` : `Same party as row ${seen.get(key)} — ${group.why(vendor)}.`];
       continue;
     }
     if (vendor.tallyLedger) {

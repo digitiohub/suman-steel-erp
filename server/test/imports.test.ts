@@ -310,7 +310,7 @@ describe('C16 — Rows of one file that are the same party (review, 24 Oct 2026)
     const fileBase64 = await xlsx(CUSTOMER_HEADERS, [unreg('DEMO Same Pin Tools — Pimpri', 'Pimpri'), unreg('DEMO Same Pin Tools — Pimpri Colony', 'Pimpri Colony')]);
     const res = await post(head, '/imports/customers/check', { fileName: 'same-pin.xlsx', fileBase64 });
     expect(res.json().counts).toEqual({ ready: 2, problem: 0, exists: 0, skipped: 0 });
-    expect(res.json().rows[1].note).toMatch(/further plant of the customer in row 2/);
+    expect(res.json().rows[1].note).toMatch(/further plant of the customer in row 2 \(same party: same name, state and PIN\)/);
     expect((await post(head, '/imports/customers/commit', { fileName: 'same-pin.xlsx', fileBase64 })).json()).toMatchObject({ imported: 2 });
     const { rows } = await t.pool.query(`SELECT count(DISTINCT c.id)::int AS customers, count(s.id)::int AS plants FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = 'DEMO Same Pin Tools'`);
     expect(rows[0]).toEqual({ customers: 1, plants: 2 });
@@ -322,6 +322,46 @@ describe('C16 — Rows of one file that are the same party (review, 24 Oct 2026)
     const fileBase64 = await xlsx(headers, [row('Pimpri'), row('Pimpri Colony')], [], 'Vendors');
     const res = await post(head, '/imports/vendors/check', { fileName: 'same-pin-vendors.xlsx', fileBase64 });
     expect(res.json().counts).toMatchObject({ ready: 1, problem: 1 });
+    expect(res.json().rows[1].reasons).toEqual(['Same party as row 2 — same name, state and PIN.']);
+  });
+
+  it('C16 — Two unregistered rows with the same name, state and city but a different PIN are one customer with two plants, as on the form', async () => {
+    const unreg = (plantName: string, pin: string) =>
+      customerRow('DEMO Same City Tools', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'Plant name': plantName, City: 'Nashik', 'PIN code': pin });
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, [unreg('DEMO Same City Tools — Satpur', '422007'), unreg('DEMO Same City Tools — Ambad', '422010')]);
+    const res = await post(head, '/imports/customers/check', { fileName: 'same-city.xlsx', fileBase64 });
+    expect(res.json().counts).toEqual({ ready: 2, problem: 0, exists: 0, skipped: 0 });
+    expect(res.json().rows[1].note).toMatch(/further plant of the customer in row 2 \(same party: same name, state and city\)/);
+    expect((await post(head, '/imports/customers/commit', { fileName: 'same-city.xlsx', fileBase64 })).json()).toMatchObject({ imported: 2 });
+    const { rows } = await t.pool.query(`SELECT count(DISTINCT c.id)::int AS customers, count(s.id)::int AS plants FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = 'DEMO Same City Tools'`);
+    expect(rows[0]).toEqual({ customers: 1, plants: 2 });
+  });
+
+  it('C16 — The same unregistered party twice in one file with the same plant name is a problem row naming the earlier row', async () => {
+    const unreg = (city: string) =>
+      customerRow('DEMO Twice Tools', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'Plant name': 'DEMO Twice Tools', City: city, 'PIN code': '411019' });
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, [unreg('Chinchwad'), unreg('Chinchwad Gaon')]);
+    const res = await post(head, '/imports/customers/check', { fileName: 'twice.xlsx', fileBase64 });
+    expect(res.json().counts).toMatchObject({ ready: 1, problem: 1 });
+    expect(res.json().rows[1].reasons).toEqual(['Same party as row 2 — same name, state and PIN — and the same plant name.']);
+  });
+
+  it('V12 — Two unregistered vendor rows with the same name, state and city but a different PIN are one vendor: the second is refused', async () => {
+    const headers = ['Vendor name', 'Unregistered (Yes/No)', 'State (for unregistered)', 'Types', 'Address line 1', 'City', 'PIN code'];
+    const row = (pin: string) => ({ 'Vendor name': 'DEMO Same City Works', 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', Types: 'grinding', 'Address line 1': 'Gala 9', City: 'Nashik', 'PIN code': pin });
+    const fileBase64 = await xlsx(headers, [row('422007'), row('422010')], [], 'Vendors');
+    const res = await post(head, '/imports/vendors/check', { fileName: 'same-city-vendors.xlsx', fileBase64 });
+    expect(res.json().counts).toMatchObject({ ready: 1, problem: 1 });
+    expect(res.json().rows[1].reasons).toEqual(['Same party as row 2 — same name, state and city.']);
+  });
+
+  it('C16 / V12 — The same name and state in another city with another PIN is another party (a similar-name warning only), as on the form', async () => {
+    const unreg = (city: string, pin: string) =>
+      customerRow('DEMO Two Towns Tools', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'Plant name': `DEMO Two Towns Tools — ${city}`, City: city, 'PIN code': pin });
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, [unreg('Satara', '415004'), unreg('Sangli', '416416')]);
+    const res = await post(head, '/imports/customers/check', { fileName: 'two-towns.xlsx', fileBase64 });
+    expect(res.json().counts).toEqual({ ready: 2, problem: 0, exists: 0, skipped: 0 });
+    expect(res.json().rows[1].note ?? '').not.toMatch(/further plant/);
   });
 
   it('C14 — A ledger repeated on some plants of a new customer, but not all, is a problem row before import, not a failed import', async () => {
