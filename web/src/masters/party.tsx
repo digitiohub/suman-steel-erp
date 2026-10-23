@@ -1,7 +1,8 @@
 // Customers and vendors alike (owner, 24 Oct 2026):
 //   PartyPicker   — offers only active parties; typing an old name or code shows
 //                   one greyed line pointing to the party that replaced it
-//   ReplaceAction — "Replaced by → new code", with a reason (2A-REPL)
+//   ReplaceAction — "Replaced by → new code", with a reason (2A-REPL); only an
+//                   Owner or the Accounts head, others see it disabled
 //   ReplaceLinks  — "Replaced by C-00078" / "Replaces C-00012" on both records
 //   CorrectGstin  — a GSTIN typed wrongly, corrected before first use (2A-REPL)
 //   SimilarNames  — a similar name is a warning, never a refusal (C06, V04)
@@ -159,12 +160,23 @@ export function ReplaceLinks({ kind, replacedBy, replaces }: { kind: Kind; repla
 }
 
 /** Mark this party "Replaced by" another, with a reason. It becomes inactive at once. */
-export function ReplaceAction({ kind, self, type, onDone }: { kind: Kind; self: PartyRef; type?: string; onDone: (newOne: PartyRef) => Promise<void> }) {
+export function ReplaceAction({ kind, self, type, allowed, onDone }: { kind: Kind; self: PartyRef; type?: string; allowed: boolean; onDone: (newOne: PartyRef) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [target, setTarget] = useState<PartyRef | null>(null);
   const [reason, setReason] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  if (!allowed)
+    return (
+      <span className="act">
+        <button type="button" className="secondary" disabled aria-describedby={`replace-note-${self.id}`}>
+          Replaced by…
+        </button>
+        <span id={`replace-note-${self.id}`} className="small muted">
+          Ask an Owner or the Accounts head
+        </span>
+      </span>
+    );
   if (!open)
     return (
       <button type="button" className="secondary" onClick={() => setOpen(true)}>

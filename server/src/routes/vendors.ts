@@ -100,6 +100,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
         approveBank: may(request, 'vendor.bank.approve'),
         approve: may(request, 'master.approve'),
         correctGstin: may(request, 'master.approve'),
+        replace: may(request, 'master.approve'),
         history: may(request, 'activity.log.view'),
         finalize: request.user!.isOwner,
         reactivateDirectly: request.user!.isOwner,

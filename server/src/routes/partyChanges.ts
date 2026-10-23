@@ -27,11 +27,12 @@ export function registerPartyChangeRoutes(app: FastifyInstance): void {
   for (const kind of ['customer', 'vendor'] as const) {
     const base = `/${kind}s/:id`;
 
-    // "Replaced by → new code", with a reason. The old record becomes inactive (no approval needed this way).
+    // "Replaced by → new code", with a reason. Only an Owner or the Accounts head marks it (owner, 24 Oct 2026);
+    // the old record becomes inactive at once. An unregistered party that later registers is handled this way too.
     app.post<{ Params: { id: number }; Body: { replacedById: number; reason: string } }>(
       `${base}/replace`,
       {
-        config: { permission: `${kind}.edit` },
+        config: { permission: 'master.approve' },
         schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['replacedById', 'reason'], properties: { replacedById: id, reason: { type: 'string', maxLength: 500 } } } },
       },
       async (request) => {

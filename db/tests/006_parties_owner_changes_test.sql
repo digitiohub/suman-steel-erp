@@ -131,7 +131,11 @@ SELECT pg_temp.fails('2A-REPL', 'A party that is still active cannot carry a "Re
   $q$UPDATE customer SET replaced_by_id = pg_temp.cid('DEMO New Name Dies') WHERE legal_name = 'DEMO Old Name Dies'$q$);
 SELECT pg_temp.fails('2A-REPL', 'A party cannot replace itself',
   $q$UPDATE customer SET status = 'inactive', status_reason = 'x', replaced_by_id = id WHERE legal_name = 'DEMO Old Name Dies'$q$);
-SELECT pg_temp.ok('2A-REPL', 'Replace: the old party becomes inactive with the link (no approval needed this way)',
+-- Owner, 24 Oct 2026 (second answer): only an Owner or the Accounts head (master.approve) marks "Replaced by".
+SELECT pg_temp.fails('2A-REPL', 'Sales cannot mark a party "Replaced by"',
+  $q$UPDATE customer SET status = 'inactive', status_reason = 'GSTIN changed', replaced_by_id = pg_temp.cid('DEMO New Name Dies') WHERE legal_name = 'DEMO Old Name Dies'$q$);
+SELECT pg_temp.act('DEMO Accounts Head');
+SELECT pg_temp.ok('2A-REPL', 'Replace: the Accounts head marks the old party "Replaced by"; it becomes inactive with the link',
   $q$UPDATE customer SET status = 'inactive', status_reason = 'GSTIN changed', replaced_by_id = pg_temp.cid('DEMO New Name Dies') WHERE legal_name = 'DEMO Old Name Dies'$q$);
 SELECT pg_temp.eq('2A-REPL', 'The new party shows which one it replaces',
   (SELECT legal_name FROM customer WHERE replaced_by_id = pg_temp.cid('DEMO New Name Dies')), 'DEMO Old Name Dies');

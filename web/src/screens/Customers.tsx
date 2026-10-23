@@ -472,6 +472,7 @@ interface Can {
   history: boolean;
   noLimit: boolean;
   correctGstin: boolean;
+  replace: boolean;
 }
 
 export function creditText(p: { creditBasis: string; creditDays: number | null; creditLimit: number | null; noLimit: boolean }): string {
@@ -561,10 +562,11 @@ export function CustomerViewScreen({ id }: { id: number }) {
           </div>
         ) : null}
       </div>
-      {(may.edit && !c.replacedBy) || (may.correctGstin && c.gstin && !c.inUse && !c.replacedBy) ? (
+      {((may.edit || may.replace) && !c.replacedBy) || (may.correctGstin && c.gstin && !c.inUse && !c.replacedBy) ? (
         <div className="row card card-wide party-changes">
-          {may.edit && !c.replacedBy ? (
+          {(may.edit || may.replace) && !c.replacedBy ? (
             <ReplaceAction
+              allowed={may.replace}
               kind="customer"
               self={c}
               onDone={async (n) => {

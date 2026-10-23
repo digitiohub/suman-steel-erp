@@ -241,7 +241,7 @@ test('Flow 5 — C16: import customers with 2 bad rows, download the problem row
   await saveGif(page, testInfo, 'flow-5-import-fix-and-reimport');
 });
 
-test('Flow 6 — 2A-REPL: the firm gets a new GSTIN; add the new customer and mark the old one "Replaced by"', async ({ page }, testInfo) => {
+test('Flow 6 — 2A-REPL: the firm gets a new GSTIN; Sales adds the new customer, the Accounts head marks the old one "Replaced by"', async ({ page }, testInfo) => {
   await startRecording(page);
   // 1. Add the new customer. The similar-name warning points to the old one (C06, B4).
   await actAs(page, 'sales', '/customers/new');
@@ -263,12 +263,20 @@ test('Flow 6 — 2A-REPL: the firm gets a new GSTIN; add the new customer and ma
   const newCode = (await page.locator('.view-head code').first().textContent())!;
   await beat(page);
 
-  // 2. Open the old one and mark it "Replaced by" the new one, with a reason.
+  // 2. Sales opens the old one: "Replaced by…" is for an Owner or the Accounts head only (owner, 24 Oct 2026).
   await page.getByRole('link', { name: 'Customers' }).click();
   await page.getByRole('searchbox', { name: 'Search customers' }).fill('Kolhapur Forgings LLP');
   await expect(page.getByRole('row')).toHaveCount(2);
   await page.getByRole('cell', { name: /DEMO Kolhapur Forgings LLP/ }).click();
   const oldCode = (await page.locator('.view-head code').first().textContent())!;
+  const oldUrl = new URL(page.url()).pathname;
+  await expect(page.getByRole('button', { name: 'Replaced by…' })).toBeDisabled();
+  await expect(page.getByText('Ask an Owner or the Accounts head')).toBeVisible();
+  await beat(page, 1500);
+  await shot(page, '25-replaced-by-disabled-for-sales');
+
+  // 3. The Accounts head marks it "Replaced by" the new one, with a reason.
+  await actAs(page, 'head', oldUrl);
   await page.getByRole('button', { name: 'Replaced by…' }).click();
   await page.getByRole('searchbox', { name: 'New customer that replaces it' }).fill('Kolhapur');
   await page.getByRole('option', { name: new RegExp(`${newCode} DEMO Kolhapur Forgings Pvt Ltd`) }).click();
@@ -283,13 +291,13 @@ test('Flow 6 — 2A-REPL: the firm gets a new GSTIN; add the new customer and ma
   await beat(page, 1500);
   await shot(page, '23-customer-replaced-old-record');
 
-  // 3. The new one shows "Replaces".
+  // 4. The new one shows "Replaces".
   await page.getByRole('link', { name: `${newCode} DEMO Kolhapur Forgings Pvt Ltd` }).click();
   await expect(page.getByText('Replaces')).toBeVisible();
   await expect(page.getByRole('link', { name: `${oldCode} DEMO Kolhapur Forgings LLP` })).toBeVisible();
   await beat(page, 1200);
 
-  // 4. A picker never offers the old one: typing its name shows one greyed line pointing to the new one.
+  // 5. A picker never offers the old one: typing its name shows one greyed line pointing to the new one.
   await page.getByRole('link', { name: 'Customers' }).click();
   await page.getByRole('searchbox', { name: 'Search customers' }).fill('Hadapsar');
   await page.getByRole('cell', { name: /DEMO Hadapsar Dies/ }).click();

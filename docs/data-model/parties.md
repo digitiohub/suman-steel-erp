@@ -1,7 +1,7 @@
 # Customers, vendors, transporters and import — design notes
 
 **Status:** Phase 2, step 2a · 23 October 2026, changed for the owner's answers of 24 October 2026 · written by Claude, to be checked by the independent reviewer
-**Files:** [`db/schema/005_parties.sql`](../../db/schema/005_parties.sql) and [`006_parties_owner_changes.sql`](../../db/schema/006_parties_owner_changes.sql) (the tables are in `001_masters.sql`) · tests in [`db/tests/005_parties_test.sql`](../../db/tests/005_parties_test.sql), [`006_parties_owner_changes_test.sql`](../../db/tests/006_parties_owner_changes_test.sql), `server/test/{customers,vendors,replace,imports,demoLock}.test.ts`, `db/test/demoLoad.test.ts`, `tools/e2e/*.spec.ts` · server code in `server/src/parties/` and `server/src/routes/{customers,vendors,imports}.ts` · screens in `web/src/screens/{Customers,Vendors,Approvals,Import}.tsx` and `web/src/masters/`
+**Files:** [`db/schema/005_parties.sql`](../../db/schema/005_parties.sql) [`006_parties_owner_changes.sql`](../../db/schema/006_parties_owner_changes.sql) and [`007_replaced_by_approver.sql`](../../db/schema/007_replaced_by_approver.sql) (the tables are in `001_masters.sql`) · tests in [`db/tests/005_parties_test.sql`](../../db/tests/005_parties_test.sql), [`006_parties_owner_changes_test.sql`](../../db/tests/006_parties_owner_changes_test.sql), `server/test/{customers,vendors,replace,imports,demoLock}.test.ts`, `db/test/demoLoad.test.ts`, `tools/e2e/*.spec.ts` · server code in `server/src/parties/` and `server/src/routes/{customers,vendors,imports}.ts` · screens in `web/src/screens/{Customers,Vendors,Approvals,Import}.tsx` and `web/src/masters/`
 **Rules:** C01–C17, V01–V12, T01–T06 ([`docs/blueprint/Masters.md`](../blueprint/Masters.md))
 
 ## One set of rules for forms and import
@@ -21,7 +21,7 @@ The server sets `erp.user_id` for every write (`withActor`). When it is set, the
 | Deciding a change request as someone other than the recorded decider; deciding twice | C07, C11 | C11 — … |
 | Changing a GSTIN, except a typing-mistake correction by a holder of `master.approve` while the party is not used on any document | C06, 2A-REPL | 2A-REPL — … |
 | Making a vendor active again without `master.approve` | V06 | V06 — Sales cannot make a vendor active directly |
-| Making a replaced party active again; a "Replaced by" link that is changed, points to an inactive or replaced party, or sits on an active party | 2A-REPL | 2A-REPL — … |
+| Making a replaced party active again; a "Replaced by" link set without `master.approve`, changed, points to an inactive or replaced party, or sits on an active party | 2A-REPL | 2A-REPL — … |
 | A bank account entered as already approved; editing an account's number; approving without `vendor.bank.approve` (Owners only since 24 Oct 2026); an Owner approving the account they entered; reusing a rejected or retired account | V08 | V08 — … |
 | Finalizing or reopening a freight contract by anyone but an Owner | T06 | T06 — Only an Owner finalizes / reopens |
 
@@ -38,7 +38,8 @@ All the checks of `001_masters.sql` still apply (codes never change, never delet
 ## A changed GSTIN or name: "Replaced by" (2A-REPL)
 
 - **A typing mistake** in a GSTIN is corrected by an Owner or the Accounts head (`master.approve`), with a reason, logged, and only while the party is not used on any document. "Used" is found the same way as for import undo: any foreign key from a table that is not itself a master (`erp.party_in_use`).
-- **A real change** (new GSTIN, new firm): the user adds the new party, then marks the old one "Replaced by → new code" with a reason. The old one becomes Inactive at once, with no approval needed in this direction. The link is set once and never changed; a replaced party is never made active again. Both records show the link ("Replaced by C-00078" / "Replaces C-00012").
+- **A real change** (new GSTIN, new firm, or an unregistered party that registers): the user adds the new party. Then an Owner or the Accounts head (`master.approve`) marks the old one "Replaced by → new code" with a reason; others see the button disabled with "Ask an Owner or the Accounts head". The old one becomes Inactive at once. The database repeats the permission check (`007_replaced_by_approver.sql`).
+- **Correct GSTIN** is only for a typing mistake on a registered party; an unregistered party that registers is always handled with "Replaced by". The link is set once and never changed; a replaced party is never made active again. Both records show the link ("Replaced by C-00078" / "Replaces C-00012").
 - **Pickers** for new documents offer only active parties. Typing the name or code of a replaced party shows one greyed line: "C-00012 Old Name — inactive, replaced by C-00078 New Name", with a button to pick the new one.
 - **What still works on an old party:** receipts and payments against its old documents, credit and debit notes against them, statements and reports. Nothing new can be started on it: no quotation, order, challan, invoice, PO or job work. The database function `erp.party_usable_for_new_document(kind, id)` answers "may a new document use it?" (active, not replaced). The document tables of Phases 3–4 will call it in their own checks, and their tests will cover both lists. Until then, the rule is recorded here and tested on the function and the pickers.
 
@@ -65,7 +66,7 @@ See [`docs/ops/demo_data.md`](../ops/demo_data.md). `erp.demo_rows()` lists ever
 | See / add / change vendors and transporters, holds, addresses, contacts, bank accounts (entering), freight contracts (draft) | `vendor.view` / `vendor.create` / `vendor.edit` |
 | Approve or reject a bank account | `vendor.bank.approve` — **Owners only**; an account an Owner entered is approved by another Owner. Bank accounts are never imported, and appear on Approvals only for Owners (V08) |
 | Approve or reject a request to make a vendor active again; correct a GSTIN typing mistake | `master.approve` (Owners, Accounts head), never the person who asked; an Owner's own reactivation applies at once (V06) |
-| Mark a party "Replaced by" | `customer.edit` / `vendor.edit` |
+| Mark a party "Replaced by" | `master.approve` (Owners, Accounts head), with a reason, logged |
 | Finalize or reopen a freight contract; undo an import | Owner only |
 | Import customers or vendors | `master.import` |
 | A record's History tab | `activity.log.view` — in plain words: people by name, parties and plants by code and name, India time, no internal ids |

@@ -26,7 +26,7 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `product.edit` | Change a product (density, HSN, reorder level, Tally link) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `tax.edit` | Change HSN codes, GST rates with a date, and charges | ✓ | ✓ |  |  |  |  |  |  |
 | `master.import` | Import masters from Excel or Tally | ✓ | ✓ |  |  |  |  |  |  |
-| `master.approve` | Approve making a blocked or inactive vendor active again; correct a GSTIN typed wrongly before the party is used | ✓ | ✓ |  |  |  |  |  |  |
+| `master.approve` | Approve making a blocked or inactive vendor active again; correct a GSTIN typed wrongly before the party is used; mark a customer or vendor "Replaced by" another | ✓ | ✓ |  |  |  |  |  |  |
 | **Purchase** | | |  |  |  |  |  |  |  |
 | `purchase.requisition.create` | Raise a purchase requisition (no approval needed for now) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
 | `purchase.order.create` | Make and confirm a purchase order | ✓ |  |  |  | ✓ |  |  |  |
@@ -103,4 +103,5 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - Vendor bank accounts: approved only by an Owner, and never by the person who entered the account — not even an Owner (another of the three Owners approves).
 - Vendors made active again: approved by an Owner or the Accounts head (`master.approve`), never by the person who asked; an Owner's own change applies at once — the same as customers (C07).
 - Credit hold: the Accounts head may also release it, with a reason (C08).
-- GSTIN typed wrongly: corrected by an Owner or the Accounts head (`master.approve`), with a reason, only before the party is used on any document.
+- GSTIN typed wrongly: corrected by an Owner or the Accounts head (`master.approve`), with a reason, only before the party is used on any document. Only for a registered party.
+- "Replaced by" (second answer of 24 Oct 2026): marked only by an Owner or the Accounts head (`master.approve`), with a reason, logged. Others see the button disabled with "Ask an Owner or the Accounts head". An unregistered customer who later registers is handled the same way: add the registered customer, mark the old one "Replaced by".

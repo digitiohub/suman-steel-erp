@@ -79,14 +79,26 @@ describe('2A-REPL — correcting a GSTIN typed wrongly', () => {
 });
 
 describe('2A-REPL — Replaced by', () => {
-  it('2A-REPL — Replace: the new party is added, the old one is marked "Replaced by" with a reason and becomes inactive', async () => {
+  it('2A-REPL — Only an Owner or the Accounts head marks "Replaced by"; Sales is refused and told whom to ask', async () => {
     newId = (await post(sales, '/customers', customerBody('DEMO Other Moulds Pvt Ltd', NEW, [plant('DEMO Other Moulds Pvt Ltd')]))).json().id;
-    expect((await post(sales, `/customers/${oldId}/replace`, { replacedById: newId, reason: '' })).json().fields.reason).toBeTruthy();
-    expect((await post(sales, `/customers/${oldId}/replace`, { replacedById: oldId, reason: 'x' })).json().fields.replacedById).toMatch(/cannot replace itself/);
-    const res = await post(sales, `/customers/${oldId}/replace`, { replacedById: newId, reason: `GSTIN changed from ${OLD} to ${NEW}` });
+    const res = await post(sales, `/customers/${oldId}/replace`, { replacedById: newId, reason: 'GSTIN changed' });
+    expect(res.statusCode).toBe(403);
+    const view = (await get(sales, `/customers/${oldId}`)).json();
+    expect(view.may.replace).toBe(false);
+    expect((await get(head, `/customers/${oldId}`)).json().may.replace).toBe(true);
+    expect((await get(owner, `/customers/${oldId}`)).json().may.replace).toBe(true);
+    expect((await get(sales, `/customers/${oldId}`)).json().customer.status).toBe('active');
+  });
+
+  it('2A-REPL — Replace: the new party is added, the Accounts head marks the old one "Replaced by" with a reason; it becomes inactive and it is logged', async () => {
+    expect((await post(head, `/customers/${oldId}/replace`, { replacedById: newId, reason: '' })).json().fields.reason).toBeTruthy();
+    expect((await post(head, `/customers/${oldId}/replace`, { replacedById: oldId, reason: 'x' })).json().fields.replacedById).toMatch(/cannot replace itself/);
+    const res = await post(head, `/customers/${oldId}/replace`, { replacedById: newId, reason: `GSTIN changed from ${OLD} to ${NEW}` });
     expect(res.statusCode).toBe(200);
     const old = (await get(sales, `/customers/${oldId}`)).json().customer;
     expect(old).toMatchObject({ status: 'inactive', statusReason: expect.stringMatching(/^Replaced by C-\d{5}: GSTIN changed from/), replacedBy: { id: newId, legalName: 'DEMO Other Moulds Pvt Ltd' } });
+    const { rows } = await t.pool.query(`SELECT reason, user_id FROM erp.activity_log WHERE table_name = 'customer' AND record_id = $1 AND action = 'update' ORDER BY id DESC LIMIT 1`, [String(oldId)]);
+    expect(rows[0]).toMatchObject({ reason: `Replaced: GSTIN changed from ${OLD} to ${NEW}`, user_id: head.id });
   });
 
   it('2A-REPL — Both records show the link: "Replaced by" on the old one, "Replaces" on the new one', async () => {
@@ -98,8 +110,8 @@ describe('2A-REPL — Replaced by', () => {
 
   it('2A-REPL — A replaced party stays inactive: it cannot be made active again, replaced twice, or replace another', async () => {
     expect((await post(owner, `/customers/${oldId}/reactivate`, { reason: 'mistake' })).json().error).toMatch(/replaced by another one and stays inactive/);
-    expect((await post(sales, `/customers/${oldId}/replace`, { replacedById: typoId, reason: 'again' })).statusCode).toBe(409);
-    expect((await post(sales, `/customers/${typoId}/replace`, { replacedById: oldId, reason: 'x' })).json().fields.replacedById).toMatch(/is not active/);
+    expect((await post(head, `/customers/${oldId}/replace`, { replacedById: typoId, reason: 'again' })).statusCode).toBe(409);
+    expect((await post(head, `/customers/${typoId}/replace`, { replacedById: oldId, reason: 'x' })).json().fields.replacedById).toMatch(/is not active/);
   });
 
   it('2A-REPL — New document pickers never offer it; typing its old name or code shows one line pointing to the new one', async () => {
@@ -120,10 +132,20 @@ describe('2A-REPL — Replaced by', () => {
     expect(history[0].changes['replaced by'].new).toMatch(/^C-\d{5} DEMO Other Moulds Pvt Ltd$/);
   });
 
+  it('2A-REPL — An unregistered customer who later registers is handled with "Replaced by"; Correct GSTIN refuses an unregistered one', async () => {
+    const unreg = (await post(sales, '/customers', { ...customerBody('DEMO Registers Later Tools', null, [plant('DEMO Registers Later Tools')]), unregistered: true, stateCode: '27' })).json().id;
+    const res = await post(head, `/customers/${unreg}/correct-gstin`, { gstin: gstin('27', 'AAOCL7011F'), reason: 'now registered' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/unregistered/);
+    const reg = (await post(sales, '/customers', customerBody('DEMO Registers Later Tools', gstin('27', 'AAOCL7011F'), [plant('DEMO Registers Later Tools')]))).json().id;
+    expect((await post(head, `/customers/${unreg}/replace`, { replacedById: reg, reason: 'Registered for GST from 1 Nov' })).statusCode).toBe(200);
+    expect((await get(head, `/customers/${reg}`)).json().customer.replaces[0].id).toBe(unreg);
+  });
+
   it('2A-REPL — Vendors are replaced the same way and leave the vendor picker', async () => {
     const a = (await post(sales, '/vendors', vendorBody('DEMO Old Roadlines', gstin('27', 'AAOCR7007E'), ['transporter']))).json().id;
     const b = (await post(sales, '/vendors', vendorBody('DEMO New Roadlines', gstin('27', 'AANCR7008E'), ['transporter']))).json().id;
-    expect((await post(sales, `/vendors/${a}/replace`, { replacedById: b, reason: 'Firm renamed' })).statusCode).toBe(200);
+    expect((await post(head, `/vendors/${a}/replace`, { replacedById: b, reason: 'Firm renamed' })).statusCode).toBe(200);
     const picker = (await get(sales, '/vendors?type=transporter&forPicker=true&q=Roadlines')).json();
     expect(picker.vendors.map((v: { id: number }) => v.id)).toEqual([b]);
     expect(picker.replaced[0]).toMatchObject({ id: a, replacedBy: { id: b } });

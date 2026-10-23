@@ -430,6 +430,7 @@ interface Can {
   approveBank: boolean;
   approve: boolean;
   correctGstin: boolean;
+  replace: boolean;
   history: boolean;
   finalize: boolean;
   reactivateDirectly: boolean;
@@ -516,10 +517,11 @@ export function VendorViewScreen({ id, home = '/vendors' }: { id: number; home?:
           </div>
         ) : null}
       </div>
-      {(may.edit && !v.replacedBy) || (may.correctGstin && v.gstin && !v.inUse && !v.replacedBy) ? (
+      {((may.edit || may.replace) && !v.replacedBy) || (may.correctGstin && v.gstin && !v.inUse && !v.replacedBy) ? (
         <div className="row card card-wide party-changes">
-          {may.edit && !v.replacedBy ? (
+          {(may.edit || may.replace) && !v.replacedBy ? (
             <ReplaceAction
+              allowed={may.replace}
               kind="vendor"
               self={v}
               type={isTransporter ? 'transporter' : undefined}

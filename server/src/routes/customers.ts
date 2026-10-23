@@ -105,6 +105,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
         approve: may(request, 'customer.credit.override'),
         releaseHold: may(request, 'customer.credit.override'),
         correctGstin: may(request, 'master.approve'),
+        replace: may(request, 'master.approve'),
         history: may(request, 'activity.log.view'),
         noLimit: request.user!.isOwner,
       },
