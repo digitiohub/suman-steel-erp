@@ -1,0 +1,482 @@
+// One screen pattern for every master, built once (owner, 13 Oct 2026):
+//   ListPage  — search, filters, sort, paging, count, export to Excel;
+//               inactive and blocked rows greyed with a badge
+//   Section / FormField — a form in sections, required fields marked, the
+//               error in plain words next to the field
+//   Tabs      — the view page (details, plants or bank accounts, history)
+//   History   — the record's history from the activity log
+// No placeholder buttons: a feature that is not built has no button.
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, message } from '../api';
+import { navigate } from '../router';
+import { Problem } from '../ui';
+
+// ---------- badges ----------
+
+export function StatusBadge({ status, reason }: { status: string; reason?: string | null }) {
+  if (status === 'active') return <span className="tag ok">Active</span>;
+  const label = status === 'blocked' ? 'Blocked' : status === 'inactive' ? 'Inactive' : status;
+  return (
+    <span className="tag off" title={reason ?? undefined}>
+      {label}
+    </span>
+  );
+}
+
+export function Badge({ children, kind = 'plain', title }: { children: ReactNode; kind?: 'plain' | 'warn' | 'off' | 'ok' | 'info'; title?: string }) {
+  return (
+    <span className={`tag ${kind === 'plain' ? '' : kind}`} title={title}>
+      {children}
+    </span>
+  );
+}
+
+// ---------- list page ----------
+
+export interface ListColumn<T> {
+  key: string;
+  label: string;
+  render: (row: T) => ReactNode;
+  sort?: string;
+  width?: string | number;
+}
+
+export interface ListFilter {
+  key: string;
+  label: string;
+  options: { value: string; label: string }[];
+}
+
+export interface ListPageProps<T extends { id: number }> {
+  endpoint: string;
+  dataKey: string;
+  noun: [singular: string, plural: string];
+  columns: ListColumn<T>[];
+  filters: ListFilter[];
+  fixed?: Record<string, string>;
+  searchHint: string;
+  open: (row: T) => string;
+  greyed: (row: T) => boolean;
+  actions?: ReactNode;
+  defaultSort?: string;
+}
+
+export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
+  const [q, setQ] = useState('');
+  const [typed, setTyped] = useState('');
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [sort, setSort] = useState(props.defaultSort ?? 'name');
+  const [dir, setDir] = useState<'asc' | 'desc'>('asc');
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
+  const [data, setData] = useState<{ rows: T[]; total: number } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  // Search as you type, a moment after the last key.
+  useEffect(() => {
+    const h = setTimeout(() => {
+      setQ(typed.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(h);
+  }, [typed]);
+
+  const query = useMemo(() => {
+    const p = new URLSearchParams();
+    if (q) p.set('q', q);
+    for (const [k, v] of Object.entries({ ...filters, ...(props.fixed ?? {}) })) if (v) p.set(k, v);
+    p.set('sort', sort);
+    p.set('dir', dir);
+    return p;
+  }, [q, filters, sort, dir, props.fixed]);
+
+  useEffect(() => {
+    const p = new URLSearchParams(query);
+    p.set('page', String(page));
+    p.set('pageSize', String(pageSize));
+    let live = true;
+    api<Record<string, unknown>>('GET', `${props.endpoint}?${p}`)
+      .then((r) => {
+        if (!live) return;
+        setData({ rows: r[props.dataKey] as T[], total: r.total as number });
+        setProblem(null);
+      })
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
+  }, [query, page, props.endpoint, props.dataKey]);
+
+  const pages = data ? Math.max(1, Math.ceil(data.total / pageSize)) : 1;
+
+  function sortBy(key: string) {
+    if (sort === key) setDir(dir === 'asc' ? 'desc' : 'asc');
+    else {
+      setSort(key);
+      setDir('asc');
+    }
+    setPage(1);
+  }
+
+  return (
+    <section className="card card-wide list-page">
+      <div className="list-tools">
+        <input
+          type="search"
+          className="search"
+          aria-label={`Search ${props.noun[1]}`}
+          placeholder={props.searchHint}
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+        {props.filters.map((f) => (
+          <label key={f.key} className="filter">
+            <span className="small muted">{f.label}</span>
+            <select value={filters[f.key] ?? ''} onChange={(e) => (setFilters({ ...filters, [f.key]: e.target.value }), setPage(1))}>
+              {f.options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        <span className="grow" />
+        <a className="button-link" href={`${props.endpoint}/export.xlsx?${query}`}>
+          Export to Excel
+        </a>
+        {props.actions}
+      </div>
+      <p className="small muted count">{data ? `${data.total} ${data.total === 1 ? props.noun[0] : props.noun[1]}` : 'Loading…'}</p>
+      <Problem message={problem} />
+      <table className="list">
+        <thead>
+          <tr>
+            {props.columns.map((c) => (
+              <th key={c.key} style={c.width ? { width: c.width } : undefined}>
+                {c.sort ? (
+                  <button type="button" className="sort" onClick={() => sortBy(c.sort!)}>
+                    {c.label}
+                    {sort === c.sort ? (dir === 'asc' ? ' ▲' : ' ▼') : ''}
+                  </button>
+                ) : (
+                  c.label
+                )}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data?.rows.map((row) => (
+            <tr key={row.id} className={props.greyed(row) ? 'greyed' : ''} onClick={() => navigate(props.open(row))}>
+              {props.columns.map((c) => (
+                <td key={c.key}>{c.render(row)}</td>
+              ))}
+            </tr>
+          ))}
+          {data && data.rows.length === 0 ? (
+            <tr>
+              <td colSpan={props.columns.length} className="muted">
+                {q || Object.values(filters).some(Boolean) ? 'Nothing matches the search.' : `No ${props.noun[1]} yet.`}
+              </td>
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+      {pages > 1 ? (
+        <div className="row pager">
+          <button className="secondary" type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            Previous
+          </button>
+          <span className="small muted">
+            Page {page} of {pages}
+          </span>
+          <button className="secondary" type="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+            Next
+          </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+// ---------- forms ----------
+
+export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+  return (
+    <fieldset className="section">
+      <legend>
+        {title}
+        {aside ? <span className="section-aside">{aside}</span> : null}
+      </legend>
+      {children}
+    </fieldset>
+  );
+}
+
+export function FormField({ label, required, error, hint, children, wide }: { label: string; required?: boolean; error?: string | null; hint?: ReactNode; children: ReactNode; wide?: boolean }) {
+  return (
+    <div className={`field${error ? ' has-error' : ''}${wide ? ' wide' : ''}`}>
+      <label>
+        <span className="field-label">
+          {label}
+          {required ? (
+            <span className="required" aria-label="required">
+              {' '}
+              *
+            </span>
+          ) : null}
+        </span>
+        {children}
+      </label>
+      {error ? (
+        <span className="field-error" role="alert">
+          {error}
+        </span>
+      ) : hint ? (
+        <span className="field-hint">{hint}</span>
+      ) : null}
+    </div>
+  );
+}
+
+/** A row of fields side by side. */
+export function Fields({ children }: { children: ReactNode }) {
+  return <div className="fields">{children}</div>;
+}
+
+// ---------- tabs ----------
+
+export function Tabs({ tabs, initial }: { tabs: { key: string; label: string; content: ReactNode }[]; initial?: string }) {
+  const [active, setActive] = useState(initial ?? tabs[0]?.key);
+  const current = tabs.find((t) => t.key === active) ?? tabs[0];
+  return (
+    <div className="tabs">
+      <div className="tab-bar" role="tablist">
+        {tabs.map((t) => (
+          <button key={t.key} type="button" role="tab" aria-selected={t.key === current?.key} className={t.key === current?.key ? 'active' : ''} onClick={() => setActive(t.key)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel">{current?.content}</div>
+    </div>
+  );
+}
+
+// ---------- an action that needs a reason ----------
+
+export function ReasonAction({
+  label,
+  confirmLabel,
+  placeholder,
+  kind = 'secondary',
+  onConfirm,
+}: {
+  label: string;
+  confirmLabel?: string;
+  placeholder: string;
+  kind?: 'secondary' | 'danger' | 'primary';
+  onConfirm: (reason: string) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (open) input.current?.focus();
+  }, [open]);
+  if (!open)
+    return (
+      <button type="button" className={kind} onClick={() => setOpen(true)}>
+        {label}
+      </button>
+    );
+  return (
+    <span className="reason-box">
+      <input ref={input} type="text" aria-label={`Reason: ${label}`} placeholder={placeholder} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <button
+        type="button"
+        className={kind}
+        disabled={!reason.trim() || busy}
+        onClick={async () => {
+          setBusy(true);
+          setProblem(null);
+          try {
+            await onConfirm(reason.trim());
+            setOpen(false);
+            setReason('');
+          } catch (err) {
+            setProblem(message(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {confirmLabel ?? label}
+      </button>
+      <button type="button" className="link-button" onClick={() => (setOpen(false), setReason(''), setProblem(null))}>
+        Cancel
+      </button>
+      {problem ? <span className="field-error">{problem}</span> : null}
+    </span>
+  );
+}
+
+// ---------- history from the activity log ----------
+
+interface HistoryEntry {
+  id: number;
+  at: string;
+  userName: string | null;
+  ip: string | null;
+  tableName: string;
+  recordId: string;
+  action: string;
+  changes: Record<string, { old?: unknown; new?: unknown }>;
+  reason: string | null;
+}
+
+const TABLE_WORDS: Record<string, string> = {
+  customer: 'Customer',
+  customer_site: 'Plant',
+  address: 'Address',
+  contact: 'Contact',
+  change_request: 'Request',
+  vendor: 'Vendor',
+  vendor_bank_account: 'Bank account',
+  freight_contract: 'Freight contract',
+};
+const ACTION_WORDS: Record<string, string> = { insert: 'added', update: 'changed', delete: 'removed' };
+
+export function when(iso: string): string {
+  return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
+}
+
+function show(v: unknown): string {
+  if (v === undefined || v === null || v === '') return '—';
+  if (typeof v === 'boolean') return v ? 'yes' : 'no';
+  return typeof v === 'string' ? v : JSON.stringify(v);
+}
+
+export function History({ endpoint }: { endpoint: string }) {
+  const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ entries: HistoryEntry[] }>('GET', endpoint)
+      .then((r) => setEntries(r.entries))
+      .catch((err) => setProblem(message(err)));
+  }, [endpoint]);
+  if (problem) return <Problem message={problem} />;
+  if (!entries) return <p className="muted">Loading…</p>;
+  return (
+    <table className="history">
+      <thead>
+        <tr>
+          <th>When</th>
+          <th>Who</th>
+          <th>What</th>
+          <th>Change</th>
+          <th>Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        {entries.map((e) => (
+          <tr key={e.id}>
+            <td className="small">{when(e.at)}</td>
+            <td>{e.userName ?? <span className="muted">system</span>}</td>
+            <td>
+              {TABLE_WORDS[e.tableName] ?? e.tableName} {ACTION_WORDS[e.action] ?? e.action}
+            </td>
+            <td className="small">
+              {Object.entries(e.changes)
+                .filter(([field]) => !['id', 'created_at', 'created_by', 'requested_at'].includes(field))
+                .map(([field, v]) => (
+                  <div key={field}>
+                    <strong>{field.replace(/_/g, ' ')}</strong>: {e.action === 'update' ? `${show(v.old)} → ${show(v.new)}` : show(v.new ?? v.old)}
+                  </div>
+                ))}
+            </td>
+            <td className="small">{e.reason ?? ''}</td>
+          </tr>
+        ))}
+        {entries.length === 0 ? (
+          <tr>
+            <td colSpan={5} className="muted">
+              No history yet.
+            </td>
+          </tr>
+        ) : null}
+      </tbody>
+    </table>
+  );
+}
+
+// ---------- GSTIN (the server checks again) ----------
+
+const GSTIN_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+export function gstinLooksRight(g: string): boolean {
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z][0-9A-Z][0-9A-Z]$/.test(g)) return false;
+  let sum = 0;
+  for (let i = 0; i < 14; i++) {
+    const p = GSTIN_CHARS.indexOf(g[i]!) * (i % 2 === 0 ? 1 : 2);
+    sum += Math.floor(p / 36) + (p % 36);
+  }
+  return GSTIN_CHARS[(36 - (sum % 36)) % 36] === g[14];
+}
+
+export interface State {
+  code: string;
+  name: string;
+}
+
+export function useStates(): State[] {
+  const [states, setStates] = useState<State[]>([]);
+  useEffect(() => {
+    api<{ states: State[] }>('GET', '/parties/states')
+      .then((r) => setStates(r.states))
+      .catch(() => setStates([]));
+  }, []);
+  return states;
+}
+
+export function rupees(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '—';
+  return `₹${new Intl.NumberFormat('en-IN', Number.isInteger(n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n)}`;
+}
+
+export const PIN = /^[1-9][0-9]{5}$/;
+export const MOBILE = /^(\+?91[\s-]?|0)?[6-9][0-9]{4}[\s-]?[0-9]{5}$/;
+export const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+// ---------- a button that runs a request and says if it failed ----------
+
+export function ActButton({ label, kind = 'secondary', run }: { label: string; kind?: 'primary' | 'secondary' | 'danger' | 'link-button'; run: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <span className="act">
+      <button
+        type="button"
+        className={kind}
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setProblem(null);
+          try {
+            await run();
+          } catch (err) {
+            setProblem(message(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {label}
+      </button>
+      {problem ? <span className="field-error">{problem}</span> : null}
+    </span>
+  );
+}

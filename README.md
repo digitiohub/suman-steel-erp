@@ -40,6 +40,9 @@ npm run setup:owner -- --name "Full Name" --email "owner@example.com"
                                         # the first Owner: prints a one-time link (30 minutes) on which
                                         # the Owner sets his own password and 2-step verification
 npm run screenshots                     # pictures of every screen with demo users → docs/screenshots/
+npm run e2e                             # browser flows on a throwaway _demo database (Playwright)
+npm run e2e:record                      # the same, plus screenshots and GIFs → docs/screens/phase2a/
+ERP_ENV=demo npm run demo:load          # demo data, only into a database whose name ends in _demo (docs/ops/demo_data.md)
 ```
 
 All settings come from environment variables (`.env.example` lists them, with placeholders). `.env` is only a local convenience and is never committed. `APP_ENCRYPTION_KEY` protects every user's 2-step secret: on the hosting provider it lives in the secret store, never in the code. `TRUST_PROXY` must equal the number of proxies in front of the server (1 on managed hosting), so the office-only login check sees the real client address and never one a visitor typed into a header.

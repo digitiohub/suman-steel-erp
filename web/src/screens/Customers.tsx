@@ -1,0 +1,1028 @@
+// Customers (C01–C17): list, new customer with its plants, view with tabs, edit.
+
+import { useCallback, useEffect, useState } from 'react';
+import { api, ApiError, message } from '../api';
+import { useForm } from '../masters/form';
+import { AddressFields, addressErrors, addressText, CheckIn, ContactFields, contactErrors, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
+import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when, type State } from '../masters/kit';
+import { navigate } from '../router';
+import { Notice, Problem } from '../ui';
+
+// ---------- list ----------
+
+interface CustomerRow {
+  id: number;
+  code: string;
+  legalName: string;
+  gstin: string | null;
+  stateName: string;
+  status: string;
+  statusReason: string | null;
+  creditHold: boolean;
+  plants: number;
+  city: string | null;
+  phone: string | null;
+  credit: string | null;
+  limitNeeded: boolean;
+  linkedByPan: number;
+}
+
+export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
+  return (
+    <ListPage<CustomerRow>
+      endpoint="/customers"
+      dataKey="customers"
+      noun={['customer', 'customers']}
+      searchHint="Search name, code, GSTIN, city or phone"
+      greyed={(r) => r.status !== 'active'}
+      open={(r) => `/customers/${r.id}`}
+      actions={
+        canCreate ? (
+          <button className="primary" type="button" onClick={() => navigate('/customers/new')}>
+            Add a customer
+          </button>
+        ) : null
+      }
+      filters={[
+        {
+          key: 'status',
+          label: 'Status',
+          options: [
+            { value: '', label: 'All' },
+            { value: 'active', label: 'Active' },
+            { value: 'inactive', label: 'Inactive' },
+            { value: 'blocked', label: 'Blocked' },
+            { value: 'hold', label: 'On credit hold' },
+          ],
+        },
+        {
+          key: 'type',
+          label: 'Type',
+          options: [
+            { value: '', label: 'All' },
+            { value: 'registered', label: 'GST registered' },
+            { value: 'unregistered', label: 'Unregistered' },
+          ],
+        },
+      ]}
+      columns={[
+        { key: 'code', label: 'Code', sort: 'code', render: (r) => <code>{r.code}</code>, width: 90 },
+        {
+          key: 'name',
+          label: 'Customer',
+          sort: 'name',
+          render: (r) => (
+            <>
+              <strong>{r.legalName}</strong>
+              <div className="small muted">
+                {r.plants} {r.plants === 1 ? 'plant' : 'plants'}
+                {r.linkedByPan ? ` · linked by PAN to ${r.linkedByPan} more` : ''}
+              </div>
+            </>
+          ),
+        },
+        { key: 'gstin', label: 'GSTIN', render: (r) => (r.gstin ? <code>{r.gstin}</code> : <Badge>Unregistered</Badge>) },
+        { key: 'state', label: 'State', sort: 'state', render: (r) => r.stateName },
+        { key: 'city', label: 'City', render: (r) => r.city ?? '' },
+        { key: 'phone', label: 'Phone', render: (r) => r.phone ?? '' },
+        { key: 'credit', label: 'Credit', render: (r) => (r.credit === 'Advance' ? <Badge kind="info">Advance</Badge> : (r.credit ?? '')) },
+        {
+          key: 'status',
+          label: 'Status',
+          render: (r) => (
+            <>
+              <StatusBadge status={r.status} reason={r.statusReason} />
+              {r.creditHold ? <Badge kind="warn">Credit hold</Badge> : null}
+              {r.limitNeeded ? <Badge kind="warn" title="A credit limit is needed before the first order (C09)">No limit set</Badge> : null}
+            </>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
+// ---------- the form ----------
+
+interface PlantState {
+  plantName: string;
+  creditBasis: '' | 'credit' | 'advance';
+  creditDays: string;
+  creditLimit: string;
+  noLimit: boolean;
+  billing: AddressState;
+  deliverySame: boolean;
+  delivery: AddressState;
+  contact: ContactState;
+  tallyLedger: string;
+}
+
+interface CustomerState {
+  legalName: string;
+  unregistered: boolean;
+  gstin: string;
+  stateCode: string;
+  preferredTransporterId: string;
+  tallyLedger: string;
+  plants: PlantState[];
+}
+
+const emptyPlant = (name = ''): PlantState => ({
+  plantName: name,
+  creditBasis: '',
+  creditDays: '',
+  creditLimit: '',
+  noLimit: false,
+  billing: emptyAddress(),
+  deliverySame: true,
+  delivery: emptyAddress(),
+  contact: emptyContact(),
+  tallyLedger: '',
+});
+
+function creditErrors(p: { creditBasis: string; creditDays: string; creditLimit: string; noLimit: boolean }, at: string, e: Record<string, string>): void {
+  if (!p.creditBasis) e[`${at}.creditBasis`] = 'Choose Credit or Advance.';
+  if (p.creditBasis === 'credit') {
+    const d = Number(p.creditDays);
+    if (!p.creditDays.trim()) e[`${at}.creditDays`] = 'Enter the credit days.';
+    else if (!Number.isInteger(d) || d < 1 || d > 365) e[`${at}.creditDays`] = 'Credit days must be a whole number from 1 to 365.';
+  }
+  const lim = p.creditLimit.replace(/[,₹\s]/g, '');
+  if (lim && (!/^\d+(\.\d{1,2})?$/.test(lim) || Number(lim) <= 0)) e[`${at}.creditLimit`] = 'The credit limit is an amount in rupees above 0, for example 300000.';
+  if (lim && p.noLimit) e[`${at}.creditLimit`] = 'Choose either a credit limit or “No limit”, not both.';
+}
+
+function plantErrors(p: PlantState, at: string, e: Record<string, string>): void {
+  if (!p.plantName.trim()) e[`${at}.plantName`] = 'Enter the plant’s name heading, for example “Pune Precision Dies — Bhosari Plant”.';
+  creditErrors(p, at, e);
+  addressErrors(p.billing, `${at}.billing`, e, true);
+  if (!p.deliverySame) addressErrors(p.delivery, `${at}.delivery`, e, true);
+  contactErrors(p.contact, `${at}.contact`, e);
+}
+
+function customerErrors(c: CustomerState): Record<string, string> {
+  const e: Record<string, string> = {};
+  if (!c.legalName.trim()) e.legalName = 'Enter the customer’s name.';
+  if (c.unregistered) {
+    if (!c.stateCode) e.stateCode = 'Choose the state.';
+  } else if (!c.gstin.trim()) e.gstin = 'Enter the GSTIN, or tick Unregistered.';
+  else if (c.gstin.trim().length !== 15) e.gstin = `A GSTIN has 15 characters; this one has ${c.gstin.trim().length}.`;
+  else if (!gstinLooksRight(c.gstin.trim())) e.gstin = 'GSTIN check digit wrong — please look for a typing mistake.';
+  const names = new Map<string, number>();
+  c.plants.forEach((p, i) => {
+    plantErrors(p, `plants.${i}`, e);
+    const k = p.plantName.trim().toLowerCase();
+    if (k && names.has(k)) e[`plants.${i}.plantName`] = `Two plants have the same name (plant ${names.get(k)! + 1} and plant ${i + 1}).`;
+    names.set(k, i);
+  });
+  return e;
+}
+
+function plantBody(p: PlantState) {
+  return {
+    plantName: p.plantName,
+    creditBasis: p.creditBasis || null,
+    creditDays: p.creditBasis === 'credit' ? p.creditDays : null,
+    creditLimit: p.creditLimit.replace(/[,₹\s]/g, '') || null,
+    noLimit: p.noLimit,
+    billing: p.billing,
+    deliverySameAsBilling: p.deliverySame,
+    delivery: p.deliverySame ? null : p.delivery,
+    contact: p.contact,
+    tallyLedger: p.tallyLedger || null,
+  };
+}
+
+interface GstinInfo {
+  problem: string | null;
+  stateName?: string;
+  pan?: string;
+  existing?: { id: number; code: string; legalName: string; message: string } | null;
+  samePan?: { id: number; code: string; legalName: string; stateName: string; gstin: string }[];
+}
+
+function useGstinInfo(gstin: string, endpoint: string): GstinInfo | null {
+  const [info, setInfo] = useState<GstinInfo | null>(null);
+  useEffect(() => {
+    const g = gstin.trim().toUpperCase();
+    setInfo(null);
+    if (g.length !== 15 || !gstinLooksRight(g)) return;
+    let live = true;
+    api<GstinInfo>('GET', `${endpoint}?gstin=${encodeURIComponent(g)}`)
+      .then((r) => live && setInfo(r))
+      .catch(() => live && setInfo(null));
+    return () => {
+      live = false;
+    };
+  }, [gstin, endpoint]);
+  return info;
+}
+
+export function GstinBlock({ f, info, kind }: { f: ReturnType<typeof useForm<any>>; info: GstinInfo | null; kind: 'customer' | 'vendor' }) {  // eslint-disable-line @typescript-eslint/no-explicit-any
+  const clash = info?.existing?.message;
+  return (
+    <>
+      <TextIn f={f} path="gstin" label="GSTIN" required upper placeholder="15 characters" width={220} hint="State and PAN are filled in from it." />
+      {clash ? (
+        <p className="field-error" role="alert">
+          {clash}{' '}
+          <a href={`/${kind}s/${info!.existing!.id}`} onClick={(e) => (e.preventDefault(), navigate(`/${kind}s/${info!.existing!.id}`))}>
+            Open it
+          </a>
+        </p>
+      ) : null}
+      {info && !info.problem ? (
+        <p className="filled small">
+          State: <strong>{info.stateName}</strong> · PAN: <strong>{info.pan}</strong>
+          {info.samePan?.length ? (
+            <span className="linked">
+              {' '}
+              · Same PAN, linked: {info.samePan.map((s) => `${s.legalName} (${s.stateName}, ${s.code})`).join(', ')}
+            </span>
+          ) : null}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+interface Transporter {
+  id: number;
+  code: string;
+  legalName: string;
+}
+
+function useTransporters(): Transporter[] {
+  const [list, setList] = useState<Transporter[]>([]);
+  useEffect(() => {
+    api<{ vendors: Transporter[] }>('GET', '/vendors?type=transporter&forPicker=true&pageSize=200')
+      .then((r) => setList(r.vendors))
+      .catch(() => setList([]));
+  }, []);
+  return list;
+}
+
+function PlantFields({ f, at, states, isOwner, onRemove, index }: { f: ReturnType<typeof useForm<any>>; at: string; states: State[]; isOwner: boolean; onRemove?: () => void; index: number }) {  // eslint-disable-line @typescript-eslint/no-explicit-any
+  const p = at.split('.').reduce((o: any, k) => o?.[k], f.value) as PlantState;  // eslint-disable-line @typescript-eslint/no-explicit-any
+  return (
+    <div className="plant-box">
+      <div className="plant-head">
+        <strong>Plant {index + 1}</strong>
+        {onRemove ? (
+          <button type="button" className="link-button" onClick={onRemove}>
+            Remove this plant
+          </button>
+        ) : null}
+      </div>
+      <TextIn f={f} path={`${at}.plantName`} label="Plant name heading" required wide placeholder="e.g. Pune Precision Dies — Bhosari Plant" />
+      <h4>Credit terms</h4>
+      <Fields>
+        <SelectIn f={f} path={`${at}.creditBasis`} label="Payment" required options={[{ value: '', label: 'Choose…' }, { value: 'credit', label: 'Credit' }, { value: 'advance', label: 'Advance (pays before delivery)' }]} />
+        {p.creditBasis === 'credit' ? <TextIn f={f} path={`${at}.creditDays`} label="Credit days" required inputMode="numeric" width={110} /> : null}
+        <TextIn f={f} path={`${at}.creditLimit`} label="Credit limit (₹)" inputMode="numeric" width={160} hint={p.noLimit ? undefined : 'Needed before the first order.'} />
+        {isOwner ? <CheckIn f={f} path={`${at}.noLimit`} label="No limit (Owner only)" /> : null}
+      </Fields>
+      <h4>Billing address</h4>
+      <AddressFields f={f} at={`${at}.billing`} states={states} required />
+      <CheckIn f={f} path={`${at}.deliverySame`} label="Deliver to the billing address" />
+      {!p.deliverySame ? (
+        <>
+          <h4>Delivery address</h4>
+          <AddressFields f={f} at={`${at}.delivery`} states={states} required showState />
+        </>
+      ) : null}
+      <h4>Contact</h4>
+      <ContactFields f={f} at={`${at}.contact`} />
+      <TextIn f={f} path={`${at}.tallyLedger`} label="Tally ledger for this plant (only if you keep plant-wise ledgers)" />
+    </div>
+  );
+}
+
+export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
+  const states = useStates();
+  const transporters = useTransporters();
+  const f = useForm<CustomerState>(
+    { legalName: '', unregistered: false, gstin: '', stateCode: '', preferredTransporterId: '', tallyLedger: '', plants: [emptyPlant()] },
+    customerErrors,
+  );
+  const info = useGstinInfo(f.value.unregistered ? '' : f.value.gstin, '/customers/gstin-check');
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const blocked = Boolean(info?.existing);
+  const valid = Object.keys(f.clientErrors).length === 0 && !blocked;
+
+  // The first plant's name heading starts as the customer's name.
+  const first = f.value.plants[0]!;
+  function setName(v: string) {
+    if (first.plantName === '' || first.plantName === f.value.legalName) f.set('plants.0.plantName', v);
+    f.set('legalName', v);
+  }
+
+  async function save() {
+    f.setSubmitted(true);
+    if (!valid) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const c = f.value;
+      const r = await api<{ id: number }>('POST', '/customers', {
+        legalName: c.legalName,
+        unregistered: c.unregistered,
+        gstin: c.unregistered ? null : c.gstin,
+        stateCode: c.unregistered ? c.stateCode : null,
+        preferredTransporterId: c.preferredTransporterId ? Number(c.preferredTransporterId) : null,
+        tallyLedger: c.tallyLedger || null,
+        plants: c.plants.map(plantBody),
+      });
+      navigate(`/customers/${r.id}`);
+    } catch (err) {
+      if (err instanceof ApiError) f.setServerErrors(err.fields);
+      setProblem(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      className="card card-wide master-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <Section title="Customer">
+        <FormField label="Customer name (as on the GST certificate)" required error={f.error('legalName')} wide>
+          <input type="text" name="legalName" value={f.value.legalName} onChange={(e) => setName(e.target.value)} onBlur={() => f.touch('legalName')} />
+        </FormField>
+        <CheckIn f={f} path="unregistered" label="Unregistered (no GSTIN)" />
+        {f.value.unregistered ? (
+          <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.map((s) => ({ value: s.code, label: s.name }))]} />
+        ) : (
+          <GstinBlock f={f} info={info} kind="customer" />
+        )}
+      </Section>
+      <Section title={f.value.plants.length === 1 ? 'Plant' : `Plants (${f.value.plants.length})`} aside="Each plant has its own addresses, contact and credit terms (C06).">
+        {f.value.plants.map((_, i) => (
+          <PlantFields
+            key={i}
+            f={f}
+            at={`plants.${i}`}
+            index={i}
+            states={states}
+            isOwner={isOwner}
+            onRemove={i > 0 ? () => f.set('plants', f.value.plants.filter((__, j) => j !== i)) : undefined}
+          />
+        ))}
+        <button type="button" className="secondary" onClick={() => f.set('plants', [...f.value.plants, emptyPlant()])}>
+          Add another plant
+        </button>
+      </Section>
+      <Section title="Other">
+        <Fields>
+          <SelectIn
+            f={f}
+            path="preferredTransporterId"
+            label="Preferred transporter"
+            hint="Fills the sales order (C17)."
+            options={[{ value: '', label: 'None' }, ...transporters.map((t) => ({ value: String(t.id), label: `${t.legalName} (${t.code})` }))]}
+          />
+          <TextIn f={f} path="tallyLedger" label="Tally ledger name" hint="Exactly as in Tally (C14). Optional." />
+        </Fields>
+      </Section>
+      <Problem message={problem} />
+      <div className="form-actions">
+        <button className="primary" type="submit" disabled={!valid || busy}>
+          Save customer
+        </button>
+        <button className="secondary" type="button" onClick={() => navigate('/customers')}>
+          Cancel
+        </button>
+        {!valid ? <span className="small muted">{blocked ? 'This GSTIN already belongs to a customer.' : 'Fill the fields marked * to save.'}</span> : null}
+      </div>
+    </form>
+  );
+}
+
+// ---------- view ----------
+
+interface Address {
+  id: number;
+  kind: 'billing' | 'delivery';
+  isDefault: boolean;
+  line1: string;
+  line2: string | null;
+  city: string;
+  pincode: string;
+  stateName: string;
+  isActive: boolean;
+}
+interface Contact {
+  id: number;
+  name: string;
+  mobile: string | null;
+  email: string | null;
+  isPrimary: boolean;
+  isActive: boolean;
+}
+interface Plant {
+  id: number;
+  siteNo: number;
+  plantName: string;
+  isActive: boolean;
+  creditBasis: 'credit' | 'advance';
+  creditDays: number | null;
+  creditLimit: number | null;
+  noLimit: boolean;
+  noLimitApprovedBy: string | null;
+  tallyLedger: string | null;
+  addresses: Address[];
+  contacts: Contact[];
+}
+interface ChangeRequest {
+  id: number;
+  entity: string;
+  entityId: number;
+  kind: string;
+  proposed: Record<string, unknown>;
+  reason: string;
+  status: string;
+  requestedAt: string;
+  requestedBy: string;
+  requestedById: number;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionNote: string | null;
+}
+interface CustomerFull extends Omit<CustomerRow, 'plants'> {
+  pan: string | null;
+  unregistered: boolean;
+  creditHoldReason: string | null;
+  creditHoldBy: string | null;
+  creditHoldAt: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  importBatchId: number | null;
+  preferredTransporterId: number | null;
+  preferredTransporterName: string | null;
+  preferredTransporterCode: string | null;
+  tallyLedger: string | null;
+  plants: Plant[];
+  requests: ChangeRequest[];
+  linked: { id: number; code: string; legalName: string; gstin: string; stateName: string; status: string }[];
+}
+interface Can {
+  edit: boolean;
+  approve: boolean;
+  releaseHold: boolean;
+  history: boolean;
+  noLimit: boolean;
+}
+
+export function creditText(p: { creditBasis: string; creditDays: number | null; creditLimit: number | null; noLimit: boolean }): string {
+  if (p.creditBasis === 'advance') return 'Advance';
+  return `${p.creditDays} days · ${p.noLimit ? 'No limit' : p.creditLimit ? `limit ${rupees(p.creditLimit)}` : 'no limit set yet'}`;
+}
+
+function describeRequest(r: ChangeRequest): string {
+  if (r.kind === 'reactivate') return 'Make the customer active again';
+  const p = r.proposed as { creditBasis: string; creditDays: number | null; creditLimit: number | null; noLimit: boolean };
+  return `Credit terms → ${creditText(p)}`;
+}
+
+export function CustomerViewScreen({ id }: { id: number }) {
+  const [data, setData] = useState<{ customer: CustomerFull; may: Can; me: number } | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setData(await api('GET', `/customers/${id}`));
+      setProblem(null);
+    } catch (err) {
+      setProblem(message(err));
+    }
+  }, [id]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  async function act(path: string, body: unknown, done: string) {
+    const r = await api<{ applied?: boolean }>('POST', path, body);
+    setNotice(r.applied === false ? 'Sent for approval by an Owner or the Accounts head.' : done);
+    await reload();
+  }
+
+  if (!data) return <Problem message={problem ?? 'Loading…'} />;
+  const { customer: c, may, me } = data;
+  const pending = c.requests.filter((r) => r.status === 'pending');
+
+  return (
+    <div className="view">
+      <div className="view-head card card-wide">
+        <div>
+          <div className="small muted">
+            <a href="/customers" onClick={(e) => (e.preventDefault(), navigate('/customers'))}>
+              Customers
+            </a>{' '}
+            / <code>{c.code}</code>
+          </div>
+          <h2>{c.legalName}</h2>
+          <div>
+            <StatusBadge status={c.status} reason={c.statusReason} />
+            {c.statusReason ? <span className="small muted"> {c.statusReason}</span> : null}
+            {c.creditHold ? (
+              <Badge kind="warn" title={c.creditHoldReason ?? undefined}>
+                Credit hold: {c.creditHoldReason}
+              </Badge>
+            ) : null}
+            {c.limitNeeded ? <Badge kind="warn">A plant has no credit limit yet — needed before the first order</Badge> : null}
+          </div>
+        </div>
+        {may.edit ? (
+          <div className="view-actions">
+            <button type="button" className="secondary" onClick={() => navigate(`/customers/${c.id}/edit`)}>
+              Edit
+            </button>
+            {c.status === 'active' ? (
+              <>
+                <ReasonAction label="Block" kind="danger" placeholder="Why? e.g. cheque bounced 12 Oct" onConfirm={(reason) => act(`/customers/${c.id}/status`, { status: 'blocked', reason }, 'Blocked. Nobody can choose this customer on a new document.')} />
+                <ReasonAction label="Make inactive" placeholder="Why?" onConfirm={(reason) => act(`/customers/${c.id}/status`, { status: 'inactive', reason }, 'Made inactive.')} />
+              </>
+            ) : pending.some((r) => r.kind === 'reactivate') ? null : (
+              <ReasonAction
+                label={may.noLimit ? 'Make active again' : 'Ask to make active again'}
+                kind="primary"
+                placeholder="Why? e.g. payment received"
+                onConfirm={(reason) => act(`/customers/${c.id}/reactivate`, { reason }, 'Active again.')}
+              />
+            )}
+            {c.creditHold ? (
+              may.releaseHold ? <ReasonAction label="Release credit hold" placeholder="Why?" onConfirm={(reason) => act(`/customers/${c.id}/release-hold`, { reason }, 'Credit hold released.')} /> : null
+            ) : (
+              <ReasonAction label="Put on credit hold" placeholder="Why?" onConfirm={(reason) => act(`/customers/${c.id}/hold`, { reason }, 'On credit hold: new orders, challans and invoices are stopped.')} />
+            )}
+          </div>
+        ) : null}
+      </div>
+      {notice ? <Notice>{notice}</Notice> : null}
+      <Problem message={problem} />
+      <div className="card card-wide">
+        <Tabs
+          tabs={[
+            { key: 'details', label: 'Details', content: <CustomerDetails c={c} may={may} me={me} onChanged={reload} setNotice={setNotice} /> },
+            { key: 'plants', label: `Plants (${c.plants.length})`, content: <CustomerPlants c={c} may={may} onChanged={reload} setNotice={setNotice} /> },
+            ...(may.history ? [{ key: 'history', label: 'History', content: <History endpoint={`/customers/${c.id}/history`} /> }] : []),
+          ]}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function RequestList({ requests, may, me, onChanged, describe }: { requests: ChangeRequest[]; may: { approve: boolean }; me: number; onChanged: () => Promise<void>; describe: (r: ChangeRequest) => string }) {
+  if (requests.length === 0) return <p className="muted small">No requests.</p>;
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>Request</th>
+          <th>Asked by</th>
+          <th>Reason</th>
+          <th>Status</th>
+          <th />
+        </tr>
+      </thead>
+      <tbody>
+        {requests.map((r) => (
+          <tr key={r.id}>
+            <td>{describe(r)}</td>
+            <td className="small">
+              {r.requestedBy}
+              <br />
+              {when(r.requestedAt)}
+            </td>
+            <td className="small">{r.reason}</td>
+            <td>
+              {r.status === 'pending' ? <Badge kind="warn">Waiting for approval</Badge> : <Badge kind={r.status === 'approved' ? 'ok' : 'off'}>{r.status === 'approved' ? 'Approved' : 'Rejected'}</Badge>}
+              {r.decidedBy ? (
+                <div className="small muted">
+                  {r.decidedBy}
+                  {r.decisionNote ? `: ${r.decisionNote}` : ''}
+                </div>
+              ) : null}
+            </td>
+            <td>
+              {r.status === 'pending' && may.approve && r.requestedById !== me ? (
+                <span className="row">
+                  <ActButton label="Approve" kind="primary" run={() => api('POST', `/change-requests/${r.id}/approve`, {}).then(onChanged)} />
+                  <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/change-requests/${r.id}/reject`, { note }).then(onChanged)} />
+                </span>
+              ) : r.status === 'pending' && r.requestedById === me ? (
+                <span className="small muted">Someone else approves it.</span>
+              ) : null}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function CustomerDetails({ c, may, me, onChanged }: { c: CustomerFull; may: Can; me: number; onChanged: () => Promise<void>; setNotice: (s: string) => void }) {
+  return (
+    <div className="details">
+      <dl className="facts">
+        <dt>Code</dt>
+        <dd>
+          <code>{c.code}</code>
+        </dd>
+        <dt>GSTIN</dt>
+        <dd>{c.gstin ? <code>{c.gstin}</code> : <Badge>Unregistered</Badge>}</dd>
+        <dt>PAN</dt>
+        <dd>{c.pan ?? '—'}</dd>
+        <dt>State</dt>
+        <dd>{c.stateName}</dd>
+        <dt>Preferred transporter</dt>
+        <dd>{c.preferredTransporterName ? `${c.preferredTransporterName} (${c.preferredTransporterCode})` : '—'}</dd>
+        <dt>Tally ledger</dt>
+        <dd>{c.tallyLedger ?? '—'}</dd>
+        <dt>Added</dt>
+        <dd>
+          {when(c.createdAt)}
+          {c.createdBy ? ` by ${c.createdBy}` : ''}
+          {c.importBatchId ? ` · from import #${c.importBatchId}` : ''}
+        </dd>
+      </dl>
+      <h3>Same PAN in other states (linked)</h3>
+      {c.linked.length === 0 ? (
+        <p className="muted small">None.</p>
+      ) : (
+        <ul className="plain">
+          {c.linked.map((l) => (
+            <li key={l.id}>
+              <a href={`/customers/${l.id}`} onClick={(e) => (e.preventDefault(), navigate(`/customers/${l.id}`))}>
+                {l.legalName}
+              </a>{' '}
+              — {l.stateName}, <code>{l.gstin}</code> ({l.code}) <StatusBadge status={l.status} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>Requests</h3>
+      <RequestList requests={c.requests} may={may} me={me} onChanged={onChanged} describe={describeRequest} />
+    </div>
+  );
+}
+
+function CustomerPlants({ c, may, onChanged, setNotice }: { c: CustomerFull; may: Can; onChanged: () => Promise<void>; setNotice: (s: string) => void }) {
+  const [adding, setAdding] = useState(false);
+  return (
+    <div>
+      {c.plants.map((p) => (
+        <PlantCard key={p.id} c={c} p={p} may={may} onChanged={onChanged} setNotice={setNotice} />
+      ))}
+      {may.edit ? adding ? <AddPlant c={c} isOwner={may.noLimit} onDone={async () => (setAdding(false), setNotice('Plant added.'), await onChanged())} onCancel={() => setAdding(false)} /> : (
+        <button type="button" className="secondary" onClick={() => setAdding(true)}>
+          Add a plant
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function AddPlant({ c, isOwner, onDone, onCancel }: { c: CustomerFull; isOwner: boolean; onDone: () => Promise<void>; onCancel: () => void }) {
+  const states = useStates();
+  const f = useForm<{ plant: PlantState }>({ plant: emptyPlant() }, (v) => {
+    const e: Record<string, string> = {};
+    plantErrors(v.plant, 'plant', e);
+    const taken = c.plants.find((p) => p.plantName.trim().toLowerCase() === v.plant.plantName.trim().toLowerCase());
+    if (taken) e['plant.plantName'] = `This customer already has a plant called “${taken.plantName}”. Give the new plant its own name.`;
+    return e;
+  });
+  const [problem, setProblem] = useState<string | null>(null);
+  const valid = Object.keys(f.clientErrors).length === 0;
+  return (
+    <form
+      className="add-box"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        f.setSubmitted(true);
+        if (!valid) return;
+        try {
+          await api('POST', `/customers/${c.id}/plants`, plantBody(f.value.plant));
+          await onDone();
+        } catch (err) {
+          if (err instanceof ApiError) f.setServerErrors(err.fields);
+          setProblem(message(err));
+        }
+      }}
+    >
+      <h3>New plant</h3>
+      <PlantFields f={f} at="plant" index={c.plants.length} states={states} isOwner={isOwner} />
+      <Problem message={problem} />
+      <div className="form-actions">
+        <button className="primary" type="submit" disabled={!valid}>
+          Save plant
+        </button>
+        <button className="secondary" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Plant; may: Can; onChanged: () => Promise<void>; setNotice: (s: string) => void }) {
+  const [editingTerms, setEditingTerms] = useState(false);
+  const [addingAddress, setAddingAddress] = useState(false);
+  const [addingContact, setAddingContact] = useState(false);
+  const pending = c.requests.find((r) => r.status === 'pending' && r.entity === 'customer_site' && r.entityId === p.id);
+  const base = `/customers/${c.id}`;
+  return (
+    <section className={`plant-card${p.isActive ? '' : ' greyed'}`}>
+      <header className="plant-head">
+        <div>
+          <h3>{p.plantName}</h3>
+          <span className="small muted">
+            {c.code}/{String(p.siteNo).padStart(2, '0')}
+          </span>{' '}
+          {p.isActive ? null : <Badge kind="off">Inactive</Badge>}
+          {p.tallyLedger ? <Badge>Tally: {p.tallyLedger}</Badge> : null}
+        </div>
+        {may.edit ? (
+          <div className="row">
+            <ReasonAction label="Rename" confirmLabel="Save name" placeholder="New plant name" onConfirm={(name) => api('PUT', `${base}/plants/${p.id}`, { plantName: name, isActive: p.isActive }).then(onChanged)} />
+            {p.isActive ? (
+              <ReasonAction label="Deactivate plant" placeholder="Why?" onConfirm={(reason) => api('PUT', `${base}/plants/${p.id}`, { plantName: p.plantName, isActive: false, reason }).then(onChanged)} />
+            ) : (
+              <ActButton label="Make plant active" run={() => api('PUT', `${base}/plants/${p.id}`, { plantName: p.plantName, isActive: true }).then(onChanged)} />
+            )}
+          </div>
+        ) : null}
+      </header>
+      <div className="plant-grid">
+        <div>
+          <h4>Credit terms</h4>
+          <p>
+            {creditText(p)}
+            {p.noLimit && p.noLimitApprovedBy ? <span className="small muted"> (approved by {p.noLimitApprovedBy})</span> : null}
+          </p>
+          {pending ? (
+            <p className="small">
+              <Badge kind="warn">Waiting for approval</Badge> {describeRequest(pending)} — asked by {pending.requestedBy}
+            </p>
+          ) : may.edit && !editingTerms ? (
+            <button type="button" className="secondary" onClick={() => setEditingTerms(true)}>
+              Change credit terms
+            </button>
+          ) : null}
+          {editingTerms ? (
+            <CreditTermsForm
+              p={p}
+              isOwner={may.noLimit}
+              onCancel={() => setEditingTerms(false)}
+              onSave={async (body) => {
+                const r = await api<{ applied: boolean }>('POST', `${base}/plants/${p.id}/credit-terms`, body);
+                setEditingTerms(false);
+                setNotice(r.applied ? 'Credit terms changed.' : 'Sent for approval by an Owner or the Accounts head (C11).');
+                await onChanged();
+              }}
+            />
+          ) : null}
+        </div>
+        <div>
+          <h4>Addresses</h4>
+          <ul className="plain">
+            {p.addresses.map((a) => (
+              <li key={a.id} className={a.isActive ? '' : 'greyed'}>
+                <Badge>{a.kind === 'billing' ? 'Billing' : 'Delivery'}</Badge>
+                {a.isDefault ? <Badge kind="ok">Default</Badge> : null}
+                {a.isActive ? null : <Badge kind="off">Inactive</Badge>} {addressText(a)}
+                {may.edit && a.isActive && !a.isDefault ? (
+                  <span className="row inline-actions">
+                    <ActButton label="Make default" kind="link-button" run={() => api('POST', `${base}/addresses/${a.id}/default`, {}).then(onChanged)} />
+                    <ReasonAction label="Deactivate" placeholder="Why?" onConfirm={(reason) => api('POST', `${base}/addresses/${a.id}/deactivate`, { reason }).then(onChanged)} />
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {may.edit ? addingAddress ? <AddAddress base={`${base}/plants/${p.id}/addresses`} onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
+            <button type="button" className="secondary" onClick={() => setAddingAddress(true)}>
+              Add an address
+            </button>
+          ) : null}
+        </div>
+        <div>
+          <h4>Contacts</h4>
+          <ul className="plain">
+            {p.contacts.map((ct) => (
+              <li key={ct.id} className={ct.isActive ? '' : 'greyed'}>
+                {ct.name}
+                {ct.isPrimary ? <Badge kind="ok">Main</Badge> : null}
+                {ct.isActive ? null : <Badge kind="off">Inactive</Badge>}
+                <span className="small muted"> {[ct.mobile, ct.email].filter(Boolean).join(' · ')}</span>
+                {may.edit && ct.isActive ? (
+                  <span className="inline-actions">
+                    <ReasonAction label="Deactivate" placeholder="Why? e.g. left the company" onConfirm={(reason) => api('POST', `${base}/contacts/${ct.id}/deactivate`, { reason }).then(onChanged)} />
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {may.edit ? addingContact ? <AddContact path={`${base}/plants/${p.id}/contacts`} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
+            <button type="button" className="secondary" onClick={() => setAddingContact(true)}>
+              Add a contact
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function CreditTermsForm({ p, isOwner, onSave, onCancel }: { p: Plant; isOwner: boolean; onSave: (body: unknown) => Promise<void>; onCancel: () => void }) {
+  const f = useForm(
+    { terms: { creditBasis: p.creditBasis as string, creditDays: p.creditDays ? String(p.creditDays) : '', creditLimit: p.creditLimit ? String(p.creditLimit) : '', noLimit: p.noLimit, reason: '' } },
+    (v) => {
+      const e: Record<string, string> = {};
+      creditErrors(v.terms, 'terms', e);
+      if (!v.terms.reason.trim()) e['terms.reason'] = 'Give a reason for the change.';
+      return e;
+    },
+  );
+  const [problem, setProblem] = useState<string | null>(null);
+  const t = f.value.terms;
+  return (
+    <div className="add-box">
+      <Fields>
+        <SelectIn f={f} path="terms.creditBasis" label="Payment" required options={[{ value: 'credit', label: 'Credit' }, { value: 'advance', label: 'Advance' }]} />
+        {t.creditBasis === 'credit' ? <TextIn f={f} path="terms.creditDays" label="Credit days" required inputMode="numeric" width={100} /> : null}
+        <TextIn f={f} path="terms.creditLimit" label="Credit limit (₹)" inputMode="numeric" width={150} />
+        {isOwner ? <CheckIn f={f} path="terms.noLimit" label="No limit (Owner only)" /> : null}
+      </Fields>
+      <TextIn f={f} path="terms.reason" label="Reason" required wide />
+      <p className="small muted">{isOwner ? 'As an Owner, your change applies at once.' : 'An Owner or the Accounts head approves it before it applies (C11).'}</p>
+      <Problem message={problem} />
+      <div className="form-actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={Object.keys(f.clientErrors).length > 0}
+          onClick={async () => {
+            try {
+              await onSave({ creditBasis: t.creditBasis, creditDays: t.creditBasis === 'credit' ? t.creditDays : null, creditLimit: t.creditLimit.replace(/[,₹\s]/g, '') || null, noLimit: t.noLimit, reason: t.reason });
+            } catch (err) {
+              if (err instanceof ApiError) f.setServerErrors(err.fields);
+              setProblem(message(err));
+            }
+          }}
+        >
+          {isOwner ? 'Change terms' : 'Ask for approval'}
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function AddAddress({ base, onDone, onCancel, vendor }: { base: string; onDone: () => Promise<void>; onCancel: () => void; vendor?: boolean }) {
+  const states = useStates();
+  const f = useForm({ kind: 'billing', isDefault: false, address: emptyAddress() }, (v) => {
+    const e: Record<string, string> = {};
+    addressErrors(v.address, 'address', e, true);
+    return e;
+  });
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <div className="add-box">
+      <Fields>
+        {vendor ? null : <SelectIn f={f} path="kind" label="Kind" options={[{ value: 'billing', label: 'Billing' }, { value: 'delivery', label: 'Delivery' }]} />}
+        <CheckIn f={f} path="isDefault" label="Make it the default" />
+      </Fields>
+      <AddressFields f={f} at="address" states={states} required showState />
+      <Problem message={problem} />
+      <div className="form-actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={Object.keys(f.clientErrors).length > 0}
+          onClick={async () => {
+            try {
+              await api('POST', base, vendor ? { address: f.value.address, isDefault: f.value.isDefault } : f.value);
+              await onDone();
+            } catch (err) {
+              if (err instanceof ApiError) f.setServerErrors(err.fields);
+              setProblem(message(err));
+            }
+          }}
+        >
+          Save address
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function AddContact({ path, onDone, onCancel }: { path: string; onDone: () => Promise<void>; onCancel: () => void }) {
+  const f = useForm({ contact: emptyContact(), isPrimary: false }, (v) => {
+    const e: Record<string, string> = {};
+    contactErrors(v.contact, 'contact', e);
+    if (!v.contact.name.trim()) e['contact.name'] = 'Enter the contact person’s name.';
+    return e;
+  });
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <div className="add-box">
+      <ContactFields f={f} at="contact" />
+      <CheckIn f={f} path="isPrimary" label="Main contact" />
+      <Problem message={problem} />
+      <div className="form-actions">
+        <button
+          type="button"
+          className="primary"
+          disabled={Object.keys(f.clientErrors).length > 0}
+          onClick={async () => {
+            try {
+              await api('POST', path, f.value);
+              await onDone();
+            } catch (err) {
+              if (err instanceof ApiError) f.setServerErrors(err.fields);
+              setProblem(message(err));
+            }
+          }}
+        >
+          Save contact
+        </button>
+        <button type="button" className="secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------- edit ----------
+
+export function CustomerEditScreen({ id }: { id: number }) {
+  const transporters = useTransporters();
+  const [c, setC] = useState<CustomerFull | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const f = useForm({ legalName: '', preferredTransporterId: '', tallyLedger: '' }, (v): Record<string, string> => (v.legalName.trim() ? {} : { legalName: 'Enter the customer’s name.' }));
+  useEffect(() => {
+    api<{ customer: CustomerFull }>('GET', `/customers/${id}`)
+      .then((r) => {
+        setC(r.customer);
+        f.replace({ legalName: r.customer.legalName, preferredTransporterId: r.customer.preferredTransporterId ? String(r.customer.preferredTransporterId) : '', tallyLedger: r.customer.tallyLedger ?? '' });
+      })
+      .catch((err) => setProblem(message(err)));
+  }, [id]);
+  if (!c) return <Problem message={problem ?? 'Loading…'} />;
+  const valid = Object.keys(f.clientErrors).length === 0;
+  return (
+    <form
+      className="card card-wide master-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        try {
+          await api('PUT', `/customers/${id}`, { legalName: f.value.legalName, preferredTransporterId: f.value.preferredTransporterId ? Number(f.value.preferredTransporterId) : null, tallyLedger: f.value.tallyLedger || null });
+          navigate(`/customers/${id}`);
+        } catch (err) {
+          if (err instanceof ApiError) f.setServerErrors(err.fields);
+          setProblem(message(err));
+        }
+      }}
+    >
+      <Section title={`Edit ${c.code}`} aside="The GSTIN never changes: one customer is one GSTIN (C06). Plants, addresses, contacts and credit terms are changed on the Plants tab.">
+        <TextIn f={f} path="legalName" label="Customer name" required wide />
+        <Fields>
+          <SelectIn f={f} path="preferredTransporterId" label="Preferred transporter" options={[{ value: '', label: 'None' }, ...transporters.map((t) => ({ value: String(t.id), label: `${t.legalName} (${t.code})` }))]} />
+          {c.tallyLedger ? (
+            <FormField label="Tally ledger" hint="Linked once (C14).">
+              <input type="text" value={c.tallyLedger} disabled />
+            </FormField>
+          ) : (
+            <TextIn f={f} path="tallyLedger" label="Tally ledger name" hint="Exactly as in Tally. Linked once (C14)." />
+          )}
+        </Fields>
+      </Section>
+      <Problem message={problem} />
+      <div className="form-actions">
+        <button className="primary" type="submit" disabled={!valid}>
+          Save
+        </button>
+        <button className="secondary" type="button" onClick={() => navigate(`/customers/${id}`)}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export type { ChangeRequest };
