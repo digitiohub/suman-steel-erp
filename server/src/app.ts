@@ -11,6 +11,7 @@ import { registerActivityLogRoutes } from './routes/activityLog.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerCustomerRoutes } from './routes/customers.js';
 import { registerImportRoutes } from './routes/imports.js';
+import { registerPartyChangeRoutes } from './routes/partyChanges.js';
 import { registerVendorRoutes } from './routes/vendors.js';
 import { FieldsError } from './parties/common.js';
 import { registerNumberingRoutes } from './routes/numbering.js';
@@ -115,6 +116,7 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerCustomerRoutes(app);
   registerVendorRoutes(app);
   registerImportRoutes(app);
+  registerPartyChangeRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

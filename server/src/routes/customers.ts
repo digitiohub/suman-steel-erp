@@ -6,7 +6,7 @@ import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { assertDifferentPerson } from '../auth/makerChecker.js';
 import { FieldsError, linkTallyLedger, loadStates, rethrowDb, stateCodes, tallyLedgerOwner } from '../parties/common.js';
-import { createCustomer, customerHistory, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
+import { createCustomer, customerHistory, replacedMatches, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
 import { checkAddress, checkContact, checkCredit, checkCustomer, checkPlant, clean, gstinProblem, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
 import { sendWorkbook } from '../parties/excel.js';
 
@@ -53,7 +53,9 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
 
   app.get<{ Querystring: CustomerListFilter }>('/customers', { config: { permission: 'customer.view' }, schema: { querystring: listQuery } }, async (request) => {
     const r = await listCustomers(app.db, request.query);
-    return { customers: r.rows, total: r.total };
+    // In a picker, a replaced customer is never offered; typing its old name shows its replacement (2A-REPL).
+    const replaced = request.query.forPicker && request.query.q ? await replacedMatches(app.db, 'customer', request.query.q) : undefined;
+    return { customers: r.rows, total: r.total, ...(replaced ? { replaced } : {}) };
   });
 
   app.get<{ Querystring: CustomerListFilter }>('/customers/export.xlsx', { config: { permission: 'customer.view' }, schema: { querystring: listQuery } }, async (request, reply) => {
@@ -101,7 +103,8 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
       may: {
         edit: may(request, 'customer.edit'),
         approve: may(request, 'customer.credit.override'),
-        releaseHold: request.user!.isOwner,
+        releaseHold: may(request, 'customer.credit.override'),
+        correctGstin: may(request, 'master.approve'),
         history: may(request, 'activity.log.view'),
         noLimit: request.user!.isOwner,
       },
@@ -201,7 +204,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     },
   );
 
-  // C08: one credit hold, with a reason, seen everywhere. Released by an Owner, with a reason.
+  // C08: one credit hold, with a reason, seen everywhere. Released by an Owner or the Accounts head, with a reason.
   app.post<{ Params: { id: number }; Body: { reason: string } }>(
     '/customers/:id/hold',
     { config: { permission: 'customer.edit' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } },
@@ -219,10 +222,10 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     },
   );
 
-  // C08: the Owner releases the hold, with a reason.
+  // C08: released by an Owner or the Accounts head (customer.credit.override, owner 24 Oct 2026), with a reason.
   app.post<{ Params: { id: number }; Body: { reason: string } }>(
     '/customers/:id/release-hold',
-    { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } },
+    { config: { permission: 'customer.credit.override' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } },
     async (request) => {
       const reason = reasonOf(request.body);
       await withActor(app.db, actorOf(request, `Credit hold released: ${reason}`), async (db) => {

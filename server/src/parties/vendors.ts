@@ -2,8 +2,10 @@
 // database-dependent checks, and saving. Used by the screens and the import.
 
 import type { Db } from '../db.js';
+import { readable } from '../humanize.js';
 import { FieldsError, likePattern, linkTallyLedger, maskAccount, paging, tallyLedgerOwner } from './common.js';
 import { insertAddress, insertContact, type Ctx } from './customers.js';
+import { sameUnregistered } from './identity.js';
 import { msmeProtected, type FieldErrors, type Vendor } from './rules.js';
 
 export interface ExistingVendor {
@@ -15,28 +17,6 @@ export interface ExistingVendor {
 export async function vendorByGstin(db: Db, gstin: string): Promise<ExistingVendor | null> {
   const { rows } = await db.query<ExistingVendor>(`SELECT id, code, legal_name AS "legalName" FROM erp.vendor WHERE gstin = $1`, [gstin]);
   return rows[0] ?? null;
-}
-
-export async function unregisteredVendor(db: Db, name: string, stateCode: string, pan: string | null): Promise<ExistingVendor | null> {
-  const { rows } = await db.query<ExistingVendor>(
-    `SELECT id, code, legal_name AS "legalName" FROM erp.vendor
-      WHERE gstin IS NULL AND ((lower(btrim(legal_name)) = lower(btrim($1)) AND state_code = $2) OR (pan IS NOT NULL AND pan = $3))
-      ORDER BY id LIMIT 1`,
-    [name, stateCode, pan],
-  );
-  return rows[0] ?? null;
-}
-
-/** Vendors whose names look like this one: a warning, never a refusal (V04). */
-export async function similarVendors(db: Db, name: string, exceptId: number | null = null): Promise<ExistingVendor[]> {
-  if (name.trim().length < 3) return [];
-  const { rows } = await db.query<ExistingVendor>(
-    `SELECT id, code, legal_name AS "legalName" FROM erp.vendor
-      WHERE erp.similarity(lower(legal_name), lower($1)) > 0.45 AND id IS DISTINCT FROM $2
-      ORDER BY erp.similarity(lower(legal_name), lower($1)) DESC LIMIT 5`,
-    [name, exceptId],
-  );
-  return rows;
 }
 
 /** Same PAN, other GSTIN: one company's branches in other states, linked (V04). */
@@ -56,8 +36,13 @@ export async function newVendorClashes(db: Db, v: Vendor): Promise<FieldErrors> 
     const other = await vendorByGstin(db, v.gstin);
     if (other) errors.gstin = `This GSTIN already belongs to ${other.legalName} (${other.code}).`;
   } else {
-    const other = await unregisteredVendor(db, v.legalName, v.stateCode, v.pan);
-    if (other) errors.legalName = `This unregistered vendor already exists: ${other.legalName} (${other.code}).`;
+    // Owner 24 Oct 2026: the same unregistered party only when name + state + city (or PIN) match.
+    const other = await sameUnregistered(db, 'vendor', v.legalName, v.stateCode, v.address ? [v.address] : []);
+    if (other) errors.legalName = `This unregistered vendor already exists in the same state and city: ${other.legalName} (${other.code}).`;
+    if (v.pan) {
+      const samePan = await db.query<ExistingVendor>(`SELECT id, code, legal_name AS "legalName" FROM erp.vendor WHERE gstin IS NULL AND pan = $1`, [v.pan]);
+      if (samePan.rows[0]) errors.pan = `This PAN already belongs to ${samePan.rows[0].legalName} (${samePan.rows[0].code}).`;
+    }
   }
   if (v.tallyLedger) {
     const owner = await tallyLedgerOwner(db, v.tallyLedger);
@@ -141,7 +126,8 @@ const VENDOR_ROW = `
   (SELECT ct.mobile FROM erp.contact ct WHERE ct.vendor_id = v.id AND ct.is_active ORDER BY ct.is_primary DESC, ct.id LIMIT 1) AS phone,
   (SELECT b.account_number FROM erp.vendor_bank_account b WHERE b.vendor_id = v.id AND b.status = 'approved' ORDER BY b.id DESC LIMIT 1) AS "bankAccount",
   (SELECT count(*)::int FROM erp.vendor_bank_account b WHERE b.vendor_id = v.id AND b.status = 'pending') AS "bankPending",
-  (SELECT count(*)::int FROM erp.vendor o WHERE o.pan = v.pan AND o.id <> v.id) AS "linkedByPan"`;
+  (SELECT count(*)::int FROM erp.vendor o WHERE o.pan = v.pan AND o.id <> v.id) AS "linkedByPan",
+  (SELECT json_build_object('id', r.id, 'code', r.code, 'legalName', r.legal_name) FROM erp.vendor r WHERE r.id = v.replaced_by_id) AS "replacedBy"`;
 
 function present(row: Record<string, unknown>, today: string): Record<string, unknown> {
   const out = { ...row };
@@ -237,6 +223,17 @@ export async function getVendor(db: Db, id: number, today: string, canSeeFullAcc
     })),
     freightContracts: contracts.rows,
     linked: await samePanVendors(db, vendor.pan as string | null, id),
+    replaces: (await db.query(`SELECT id, code, legal_name AS "legalName" FROM erp.vendor WHERE replaced_by_id = $1 ORDER BY code`, [id])).rows,
+    inUse: (await db.query<{ why: string | null }>(`SELECT erp.party_in_use('vendor', $1) AS why`, [id])).rows[0]!.why,
+    requests: (
+      await db.query(
+        `SELECT r.id, r.entity, r.entity_id AS "entityId", r.kind, r.proposed, r.reason, r.status, r.requested_at AS "requestedAt",
+                ru.full_name AS "requestedBy", r.requested_by AS "requestedById", r.decided_at AS "decidedAt", du.full_name AS "decidedBy", r.decision_note AS "decisionNote"
+           FROM erp.change_request r JOIN erp.app_user ru ON ru.id = r.requested_by LEFT JOIN erp.app_user du ON du.id = r.decided_by
+          WHERE r.entity = 'vendor' AND r.entity_id = $1 ORDER BY r.id DESC LIMIT 50`,
+        [id],
+      )
+    ).rows,
   };
 }
 
@@ -247,18 +244,21 @@ export async function vendorHistory(db: Db, id: number): Promise<Record<string, 
         UNION ALL SELECT 'address', id::text FROM erp.address WHERE vendor_id = $1::bigint
         UNION ALL SELECT 'contact', id::text FROM erp.contact WHERE vendor_id = $1::bigint
         UNION ALL SELECT 'vendor_bank_account', id::text FROM erp.vendor_bank_account WHERE vendor_id = $1::bigint
-        UNION ALL SELECT 'freight_contract', id::text FROM erp.freight_contract WHERE transporter_id = $1::bigint)
+        UNION ALL SELECT 'freight_contract', id::text FROM erp.freight_contract WHERE transporter_id = $1::bigint
+        UNION ALL SELECT 'change_request', id::text FROM erp.change_request WHERE entity = 'vendor' AND entity_id = $1::bigint)
      SELECT l.id, l.at, u.full_name AS "userName", host(l.ip) AS ip, l.table_name AS "tableName", l.record_id AS "recordId", l.action, l.changes, l.reason
        FROM erp.activity_log l JOIN keys k ON k.t = l.table_name AND k.r = l.record_id
        LEFT JOIN erp.app_user u ON u.id = l.user_id
       ORDER BY l.id DESC LIMIT 500`,
     [id],
   );
-  // Never show a full bank account number in the history either.
-  return rows.map((r) => {
+  // Never show a full bank account number in the history either; then in words.
+  const masked = rows.map((r) => {
     if (r.tableName !== 'vendor_bank_account' || !r.changes?.account_number) return r;
     const c = { ...r.changes, account_number: { ...r.changes.account_number } };
     for (const k of ['old', 'new'] as const) if (c.account_number[k]) c.account_number[k] = maskAccount(String(c.account_number[k]));
     return { ...r, changes: c };
   });
+  const words = await readable(db, masked.map((r) => ({ table: r.tableName, record: r.recordId, changes: r.changes })));
+  return masked.map((r, i) => ({ ...r, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel }));
 }

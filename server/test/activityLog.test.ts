@@ -72,7 +72,7 @@ describe('RP11 — Activity log', () => {
 
     const byRecord = await t.request({ method: 'GET', url: '/activity-log?table=material&record=DEMO', cookie: ownerCookie });
     expect(byRecord.json().total).toBe(2);
-    expect(byRecord.json().entries[0].changes).toEqual({ default_density: { old: 7.85, new: 7.8 } });
+    expect(byRecord.json().entries[0].changes).toEqual({ 'default density': { old: '7.85', new: '7.8' } });
 
     const byText = await t.request({ method: 'GET', url: '/activity-log?q=alloy', cookie: ownerCookie });
     expect(byText.json().total).toBe(1);

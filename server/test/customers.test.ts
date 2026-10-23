@@ -129,13 +129,30 @@ describe('Customers — saving (C01, C04, C05, C06)', () => {
     expect(check.json().samePan.map((x: { gstin: string }) => x.gstin)).toEqual([PUNE]);
   });
 
-  it('C04 — An unregistered customer saves with its state; the same name in the same state again is refused [PENDING Q-2a-1]', async () => {
-    const first = await post(sales, '/customers', customerBody('DEMO Shree Ganesh Tools', null, [plant('DEMO Shree Ganesh Tools', { creditBasis: 'advance', creditDays: null, creditLimit: null })]));
+  it('C04 — An unregistered customer is the same party only when name, state and city (or PIN) match; another city is allowed with a similar-name warning', async () => {
+    const adv = { creditBasis: 'advance', creditDays: null, creditLimit: null };
+    const first = await post(sales, '/customers', customerBody('DEMO Shree Ganesh Tools', null, [plant('DEMO Shree Ganesh Tools', adv)]));
     expect(first.statusCode).toBe(201);
-    const again = await post(sales, '/customers', customerBody('demo shree ganesh tools', null, [plant('x', { creditBasis: 'advance', creditDays: null, creditLimit: null })]));
-    expect(again.json().fields.legalName).toMatch(/already exists in this state/);
+    // Same name (other case, "Pvt Ltd" added), same state, same city: the same party, refused.
+    const again = await post(sales, '/customers', customerBody('demo shree ganesh tools pvt. ltd.', null, [plant('x', adv)]));
+    expect(again.json().fields.legalName).toMatch(/already exists in the same state and city: DEMO Shree Ganesh Tools \(C-\d{5}\)/);
+    // Same PIN in another spelling of the city: still the same party.
+    const samePin = await post(sales, '/customers', customerBody('DEMO Shree Ganesh Tools', null, [plant('y', { ...adv, billing: { line1: 'Shop 9', city: 'Pune City', pincode: '411026' } })]));
+    expect(samePin.json().fields.legalName).toMatch(/already exists in the same state and city/);
+    // Another city: a different party, saved, and the similar name is shown as a warning.
+    const check = await get(sales, `/customers/check?name=${encodeURIComponent('DEMO Shree Ganesh Tools')}`);
+    expect(check.json().similar.map((x: { legalName: string }) => x.legalName)).toContain('DEMO Shree Ganesh Tools');
+    const other = await post(sales, '/customers', customerBody('DEMO Shree Ganesh Tools', null, [plant('DEMO Shree Ganesh Tools — Nashik', { ...adv, billing: address('Nashik', '422007') })]));
+    expect(other.statusCode).toBe(201);
     const withGstin = await post(sales, '/customers', { ...customerBody('DEMO Y', null), gstin: KOLHAPUR });
     expect(withGstin.json().fields.gstin).toMatch(/unregistered party has no GSTIN/);
+  });
+
+  it('C06 — A similar customer name shows a warning, ignoring case, spaces, punctuation and Pvt, Ltd, Private, Limited, LLP, M/s', async () => {
+    const res = await get(sales, `/customers/check?name=${encodeURIComponent('M/s Pune-Precision Dies Private Limited')}`);
+    expect(res.json().similar.map((x: { legalName: string }) => x.legalName)).toContain('DEMO Pune Precision Dies Pvt Ltd');
+    const none = await get(sales, `/customers/check?name=${encodeURIComponent('Completely Different Name')}`);
+    expect(none.json().similar).toEqual([]);
   });
 });
 
@@ -166,6 +183,9 @@ describe('Customers — credit (C09, C10, C11)', () => {
     expect(ok.statusCode).toBe(201);
     const c = await customer(ok.json().id);
     expect(c.plants[0]).toMatchObject({ noLimit: true, creditLimit: null, noLimitApprovedBy: 'DEMO Owner' });
+    // The list tells the Owner's "No limit" apart from a missing credit limit (owner, 24 Oct 2026).
+    const rel = (await get(sales, '/customers?q=Reliable')).json().customers[0];
+    expect(rel).toMatchObject({ noLimit: true, limitNeeded: false });
     const both = await post(owner, '/customers', customerBody('DEMO Both Dies', gstin('27', 'AAACB9012D'), [plant('DEMO Both Dies', { creditLimit: 5000, noLimit: true })]));
     expect(both.json().fields['plants.0.creditLimit']).toMatch(/either a credit limit or “No limit”/);
   });
@@ -237,15 +257,15 @@ describe('Customers — status and hold (C07, C08, C15)', () => {
     expect((await customer(puneId)).status).toBe('active');
   });
 
-  it('C08 — One credit hold with a reason; Sales and the Accounts head cannot release it; the Owner releases it with a reason, recorded', async () => {
+  it('C08 — One credit hold with a reason; Sales cannot release it; the Accounts head releases it with a reason, recorded', async () => {
     expect((await post(sales, `/customers/${puneId}/hold`, { reason: '' })).statusCode).toBe(400);
     expect((await post(sales, `/customers/${puneId}/hold`, { reason: 'over 90 days outstanding' })).statusCode).toBe(200);
     expect((await post(sales, `/customers/${puneId}/hold`, { reason: 'again' })).statusCode).toBe(409);
     expect((await post(sales, `/customers/${puneId}/release-hold`, { reason: 'paid' })).statusCode).toBe(403);
     let c = await customer(puneId);
     expect(c).toMatchObject({ creditHold: true, creditHoldReason: 'over 90 days outstanding', creditHoldBy: 'DEMO Sales' });
-    expect((await post(head, `/customers/${puneId}/release-hold`, { reason: 'paid in full' })).statusCode).toBe(403);
-    expect((await post(owner, `/customers/${puneId}/release-hold`, { reason: 'paid in full' })).statusCode).toBe(200);
+    expect((await post(head, `/customers/${puneId}/release-hold`, { reason: '' })).statusCode).toBe(400);
+    expect((await post(head, `/customers/${puneId}/release-hold`, { reason: 'paid in full' })).statusCode).toBe(200);
     c = await customer(puneId);
     expect(c.creditHold).toBe(false);
     const { rows } = await t.pool.query(`SELECT reason FROM erp.activity_log WHERE table_name = 'customer' AND record_id = $1 ORDER BY id DESC LIMIT 1`, [String(puneId)]);
@@ -342,7 +362,23 @@ describe('Customers — list, export, history, permissions', () => {
     expect(res.statusCode).toBe(200);
     const entries = res.json().entries;
     expect(entries.some((e: { tableName: string; action: string }) => e.tableName === 'customer' && e.action === 'insert')).toBe(true);
-    expect(entries.some((e: { tableName: string; changes: Record<string, unknown> }) => e.tableName === 'customer_site' && 'credit_days' in e.changes)).toBe(true);
+    expect(entries.some((e: { tableName: string; changes: Record<string, unknown> }) => e.tableName === 'customer_site' && 'credit days' in e.changes)).toBe(true);
+  });
+
+  it('History — people by name, parties and plants by code and name, times in India time; no internal ids', async () => {
+    const entries = (await get(head, `/customers/${puneId}/history`)).json().entries as { tableName: string; recordLabel: string; changes: Record<string, { old?: string; new?: string }> }[];
+    const text = JSON.stringify(entries.map((e) => ({ r: e.recordLabel, c: e.changes })));
+    // No raw keys or ids …
+    expect(text).not.toMatch(/customer_site_id|customer_id|requested_by|decided_by|"id"/);
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
+    // … but names and codes.
+    const plantRow = entries.find((e) => e.tableName === 'customer_site' && e.changes.customer)!;
+    expect(plantRow.changes.customer!.new).toMatch(/^C-\d{5} DEMO Pune Precision Dies Pvt Ltd$/);
+    expect(plantRow.recordLabel).toMatch(/^Plant C-\d{5}\/0\d DEMO Pune Precision Dies — /);
+    const request = entries.find((e) => e.tableName === 'change_request' && e.changes['requested by'])!;
+    expect(request.changes['requested by']!.new).toBe('DEMO Sales');
+    const decided = entries.find((e) => e.tableName === 'change_request' && e.changes['decided at']?.new)!;
+    expect(decided.changes['decided at']!.new).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$/);
   });
 
   it('Permissions — View only sees customers but cannot add or change one', async () => {

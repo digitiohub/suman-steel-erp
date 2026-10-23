@@ -113,7 +113,26 @@ describe('Vendors — status and holds (V06, V09)', () => {
     expect((await post(purchase, `/vendors/${millsId}/status`, { status: 'blocked', reason: 'quality complaint' })).statusCode).toBe(200);
     expect((await get(purchase, '/vendors?q=Gujarat')).json().vendors.find((v: { id: number }) => v.id === millsId).status).toBe('blocked');
     expect((await get(purchase, '/vendors?q=Gujarat&forPicker=true')).json().vendors.map((v: { id: number }) => v.id)).not.toContain(millsId);
-    expect((await post(purchase, `/vendors/${millsId}/status`, { status: 'active', reason: 'resolved' })).statusCode).toBe(200);
+  });
+
+  it('V06 — Making a vendor active again is a request approved by an Owner or the Accounts head, never the person who asked', async () => {
+    const ask = await post(purchase, `/vendors/${millsId}/status`, { status: 'active', reason: 'complaint resolved' });
+    expect(ask.statusCode).toBe(202);
+    expect((await vendor(millsId)).status).toBe('blocked');
+    expect((await vendor(millsId)).requests[0]).toMatchObject({ kind: 'reactivate', status: 'pending', requestedBy: 'DEMO Purchase' });
+    expect((await post(purchase, `/vendors/${millsId}/status`, { status: 'active', reason: 'again' })).statusCode).toBe(409);
+    expect((await post(purchase, `/vendor-requests/${ask.json().requestId}/approve`)).statusCode).toBe(403);
+    expect((await get(head, '/approvals')).json().vendorRequests.map((r: { id: number }) => r.id)).toContain(ask.json().requestId);
+    expect((await post(head, `/vendor-requests/${ask.json().requestId}/approve`, { note: 'checked' })).statusCode).toBe(200);
+    expect((await vendor(millsId)).status).toBe('active');
+    // The Accounts head's own request goes to someone else; an Owner's own change applies at once.
+    await post(head, `/vendors/${millsId}/status`, { status: 'inactive', reason: 'pause' });
+    const own = await post(head, `/vendors/${millsId}/status`, { status: 'active', reason: 'resume' });
+    expect(own.statusCode).toBe(202);
+    expect((await post(head, `/vendor-requests/${own.json().requestId}/approve`)).json().error).toMatch(/cannot approve your own/);
+    expect((await post(owner, `/vendor-requests/${own.json().requestId}/reject`, { note: 'keep paused' })).statusCode).toBe(200);
+    expect((await post(owner, `/vendors/${millsId}/status`, { status: 'active', reason: 'Owner decision' })).statusCode).toBe(200);
+    expect((await vendor(millsId)).status).toBe('active');
   });
 
   it('V09 — Purchase hold and payment hold, each with a reason', async () => {
@@ -144,8 +163,13 @@ describe('Vendors — bank accounts (V08)', () => {
     expect((await post(purchase, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(403);
   });
 
-  it('V08 — The approver sees the full number to check it; the person who entered it cannot approve it, not even an Owner', async () => {
-    const approvals = (await get(head, '/approvals')).json().bankAccounts;
+  it('V08 — Only Owners approve bank accounts (24 Oct 2026); the Accounts head cannot and does not see them waiting', async () => {
+    expect((await post(head, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(403);
+    expect((await get(head, '/approvals')).json().bankAccounts).toBeUndefined();
+  });
+
+  it('V08 — The approving Owner sees the full number to check it; an Owner who entered an account cannot approve it — another Owner does', async () => {
+    const approvals = (await get(owner, '/approvals')).json().bankAccounts;
     expect(approvals.find((b: { id: number }) => b.id === accountId).accountNumber).toBe('000123456789');
     const own = await post(owner, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
     const refused = await post(owner, `/bank-accounts/${own.json().id}/approve`);
@@ -155,9 +179,9 @@ describe('Vendors — bank accounts (V08)', () => {
     expect((await post(owner2, `/bank-accounts/${own.json().id}/reject`, { note: 'cheque does not match' })).statusCode).toBe(200);
   });
 
-  it('V08 — The Accounts head approves; the list shows the approved account’s last 4 digits; it can be retired with a reason', async () => {
-    expect((await post(head, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(200);
-    expect((await post(head, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(409);
+  it('V08 — An Owner approves; the list shows the approved account’s last 4 digits; it can be retired with a reason', async () => {
+    expect((await post(owner, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(200);
+    expect((await post(owner, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(409);
     const row = (await get(sales, '/vendors?q=Gujarat')).json().vendors.find((v: { id: number }) => v.id === millsId);
     expect(row.bankAccount).toBe('•••• 6789');
     expect(JSON.stringify((await get(sales, '/vendors?q=Gujarat')).json())).not.toContain('000123456789');

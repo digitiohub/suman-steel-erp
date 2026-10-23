@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import type { FastifyInstance } from 'fastify';
 import PDFDocument from 'pdfkit';
 import type { Db } from '../db.js';
+import { readable, tableWord } from '../humanize.js';
 
 export interface LogFilter {
   from?: string;
@@ -25,6 +26,16 @@ interface Entry {
   action: string;
   changes: Record<string, { old?: unknown; new?: unknown }>;
   reason: string | null;
+  /** The record in words: "Customer C-00001 DEMO Pune Precision Dies Pvt Ltd". */
+  recordLabel?: string;
+  tableLabel?: string;
+}
+
+/** Masked, then in words (people by name, parties by code and name, India time, no internal ids). */
+async function inWords(db: Db, rows: Entry[]): Promise<Entry[]> {
+  const masked = rows.map(redact);
+  const words = await readable(db, masked.map((e) => ({ table: e.table_name, record: e.record_id, changes: e.changes })));
+  return masked.map((e, i) => ({ ...e, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel, tableLabel: tableWord(e.table_name) }));
 }
 
 function whereClause(f: LogFilter): { sql: string; params: unknown[] } {
@@ -62,7 +73,7 @@ export async function queryLog(db: Db, f: LogFilter, page: number, pageSize: num
     pageSize,
     (page - 1) * pageSize,
   ]);
-  return { entries: rows.map(redact), total: Number(total.rows[0]?.n ?? 0) };
+  return { entries: await inWords(db, rows), total: Number(total.rows[0]?.n ?? 0) };
 }
 
 /** Every matching row, newest first, in batches: exports have no row limit. */
@@ -75,7 +86,7 @@ async function* allRows(db: Db, f: LogFilter): AsyncGenerator<Entry> {
       [...w.params, lastId],
     );
     if (rows.length === 0) return;
-    for (const r of rows) yield redact(r);
+    for (const r of await inWords(db, rows)) yield r;
     lastId = rows[rows.length - 1]!.id;
   }
 }
@@ -84,7 +95,7 @@ const IST = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: '2
 
 function changesText(changes: Entry['changes']): string {
   return Object.entries(changes)
-    .map(([k, v]) => `${k}: ${v.old === undefined ? '' : JSON.stringify(v.old)} → ${v.new === undefined ? '' : JSON.stringify(v.new)}`)
+    .map(([k, v]) => (v.old === undefined ? `${k}: ${String(v.new)}` : v.new === undefined ? `${k}: ${String(v.old)} (removed)` : `${k}: ${String(v.old)} → ${String(v.new)}`))
     .join('\n');
 }
 
@@ -131,15 +142,15 @@ export function registerActivityLogRoutes(app: FastifyInstance): void {
         { header: 'Who', key: 'who', width: 20 },
         { header: 'Address', key: 'ip', width: 16 },
         { header: 'Device', key: 'ua', width: 30 },
-        { header: 'Table', key: 'table', width: 18 },
-        { header: 'Record', key: 'record', width: 14 },
+        { header: 'What', key: 'table', width: 18 },
+        { header: 'Record', key: 'record', width: 40 },
         { header: 'Action', key: 'action', width: 10 },
         { header: 'Old → new', key: 'changes', width: 60 },
         { header: 'Reason', key: 'reason', width: 30 },
       ];
       ws.getRow(1).font = { bold: true };
       for await (const r of allRows(app.db, request.query)) {
-        ws.addRow({ at: IST.format(r.at), who: r.user_name ?? '', ip: r.ip ?? '', ua: r.user_agent ?? '', table: r.table_name, record: r.record_id, action: r.action, changes: changesText(r.changes), reason: r.reason ?? '' });
+        ws.addRow({ at: IST.format(r.at), who: r.user_name ?? '', ip: r.ip ?? '', ua: r.user_agent ?? '', table: r.tableLabel ?? r.table_name, record: r.recordLabel ?? r.record_id, action: r.action, changes: changesText(r.changes), reason: r.reason ?? '' });
       }
       const buffer = await wb.xlsx.writeBuffer();
       return reply
@@ -163,7 +174,7 @@ export function registerActivityLogRoutes(app: FastifyInstance): void {
       const cols = [
         { label: 'When (IST)', w: 100 },
         { label: 'Who', w: 80 },
-        { label: 'Table / record', w: 100 },
+        { label: 'Record', w: 100 },
         { label: 'Action', w: 45 },
         { label: 'Old → new', w: 330 },
         { label: 'Reason', w: 110 },
@@ -181,7 +192,7 @@ export function registerActivityLogRoutes(app: FastifyInstance): void {
       };
       header();
       for await (const r of allRows(app.db, request.query)) {
-        const cells = [IST.format(r.at), r.user_name ?? '', `${r.table_name} ${r.record_id}`, r.action, changesText(r.changes), r.reason ?? ''];
+        const cells = [IST.format(r.at), r.user_name ?? '', r.recordLabel ?? `${r.table_name} ${r.record_id}`, r.action, changesText(r.changes), r.reason ?? ''];
         const height = Math.max(...cells.map((t, i) => doc.heightOfString(t, { width: cols[i]!.w - 4 })));
         if (doc.y + height > doc.page.height - doc.page.margins.bottom) {
           doc.addPage();

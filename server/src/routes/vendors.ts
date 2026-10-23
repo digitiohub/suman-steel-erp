@@ -9,8 +9,10 @@ import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, state
 import { insertAddress, insertContact } from '../parties/customers.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { checkAddress, checkBankAccount, checkContact, checkFreight, checkVendor, clean, gstinProblem, normaliseGstin, VENDOR_TYPES, type FieldErrors, type VendorInput } from '../parties/rules.js';
-import { createVendor, exportVendors, getVendor, listVendors, samePanVendors, similarVendors, vendorByGstin, vendorHistory, type VendorListFilter } from '../parties/vendors.js';
+import { createVendor, exportVendors, getVendor, listVendors, samePanVendors, vendorByGstin, vendorHistory, type VendorListFilter } from '../parties/vendors.js';
 import { may } from './customers.js';
+import { replacedMatches } from '../parties/customers.js';
+import { similarParties } from '../parties/identity.js';
 
 const id = { type: 'integer', minimum: 1 };
 const reasonBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } } };
@@ -48,7 +50,8 @@ async function vendorExists(app: FastifyInstance, vendorId: number): Promise<{ r
 export function registerVendorRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: VendorListFilter }>('/vendors', { config: { permission: 'vendor.view' }, schema: { querystring: listQuery } }, async (request) => {
     const r = await listVendors(app.db, request.query, todayIn(app));
-    return { vendors: r.rows, total: r.total };
+    const replaced = request.query.forPicker && request.query.q ? await replacedMatches(app.db, 'vendor', request.query.q) : undefined;
+    return { vendors: r.rows, total: r.total, ...(replaced ? { replaced } : {}) };
   });
 
   app.get<{ Querystring: VendorListFilter }>('/vendors/export.xlsx', { config: { permission: 'vendor.view' }, schema: { querystring: listQuery } }, async (request, reply) => {
@@ -65,7 +68,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     '/vendors/check',
     { config: { permission: 'vendor.view' }, schema: { querystring: { type: 'object', properties: { gstin: { type: 'string', maxLength: 30 }, name: { type: 'string', maxLength: 200 } } } } },
     async (request) => {
-      const out: Record<string, unknown> = { similar: request.query.name ? await similarVendors(app.db, request.query.name) : [] };
+      const out: Record<string, unknown> = { similar: request.query.name ? await similarParties(app.db, 'vendor', request.query.name) : [] };
       if (request.query.gstin) {
         const gstin = normaliseGstin(request.query.gstin);
         const states = await loadStates(app.db);
@@ -92,7 +95,15 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     if (!v) throw new FlowError(404, 'No such vendor.');
     return {
       vendor: v,
-      may: { edit: may(request, 'vendor.edit'), approveBank: may(request, 'vendor.bank.approve'), history: may(request, 'activity.log.view'), finalize: request.user!.isOwner },
+      may: {
+        edit: may(request, 'vendor.edit'),
+        approveBank: may(request, 'vendor.bank.approve'),
+        approve: may(request, 'master.approve'),
+        correctGstin: may(request, 'master.approve'),
+        history: may(request, 'activity.log.view'),
+        finalize: request.user!.isOwner,
+        reactivateDirectly: request.user!.isOwner,
+      },
       me: request.user!.id,
     };
   });
@@ -144,20 +155,39 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     return { ok: true };
   });
 
-  // V06: status with a reason for Inactive and Blocked.
+  // V06: status with a reason for Inactive and Blocked. Making it active again (owner, 24 Oct 2026):
+  // approved by an Owner or the Accounts head, never by the person who asked; an Owner's own change applies at once.
   app.post<{ Params: { id: number }; Body: { status: 'active' | 'inactive' | 'blocked'; reason: string } }>(
     '/vendors/:id/status',
     {
       config: { permission: 'vendor.edit' },
       schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['status', 'reason'], properties: { status: { type: 'string', enum: ['active', 'inactive', 'blocked'] }, reason: { type: 'string', maxLength: 500 } } } },
     },
-    async (request) => {
+    async (request, reply) => {
       const reason = reasonOf(request.body);
-      await withActor(app.db, actorOf(request, reason), async (db) => {
-        const r = await db.query('UPDATE erp.vendor SET status = $2, status_reason = CASE WHEN $2 = \'active\' THEN NULL ELSE $3 END WHERE id = $1', [request.params.id, request.body.status, reason]);
-        if (r.rowCount === 0) throw new FlowError(404, 'No such vendor.');
+      const user = request.user!;
+      const result = await withActor(app.db, actorOf(request, reason), async (db) => {
+        const cur = await db.query<{ status: string; replaced_by_id: number | null }>('SELECT status, replaced_by_id FROM erp.vendor WHERE id = $1 FOR UPDATE', [request.params.id]);
+        if (!cur.rows[0]) throw new FlowError(404, 'No such vendor.');
+        if (request.body.status !== 'active') {
+          await db.query('UPDATE erp.vendor SET status = $2, status_reason = $3 WHERE id = $1', [request.params.id, request.body.status, reason]);
+          return { applied: true };
+        }
+        if (cur.rows[0].status === 'active') throw new FlowError(409, 'This vendor is already active.');
+        if (cur.rows[0].replaced_by_id) throw new FlowError(409, 'This vendor was replaced by another one and stays inactive.');
+        if (user.isOwner) {
+          await db.query(`UPDATE erp.vendor SET status = 'active', status_reason = NULL WHERE id = $1`, [request.params.id]);
+          return { applied: true };
+        }
+        const open = await db.query(`SELECT 1 FROM erp.change_request WHERE entity = 'vendor' AND entity_id = $1 AND kind = 'reactivate' AND status = 'pending'`, [request.params.id]);
+        if (open.rows.length) throw new FlowError(409, 'A request to make this vendor active again is already waiting for approval.');
+        const r = await db.query<{ id: number }>(
+          `INSERT INTO erp.change_request (entity, entity_id, kind, proposed, reason, requested_by) VALUES ('vendor', $1, 'reactivate', '{"status":"active"}', $2, $3) RETURNING id`,
+          [request.params.id, reason, user.id],
+        );
+        return { applied: false, requestId: r.rows[0]!.id };
       }).catch(rethrowDb);
-      return { ok: true };
+      return reply.code(result.applied ? 200 : 202).send(result);
     },
   );
 
@@ -386,6 +416,15 @@ export function registerVendorRoutes(app: FastifyInstance): void {
           WHERE r.status = 'pending' AND r.entity IN ('customer', 'customer_site') ORDER BY r.id`,
       );
       out.customerRequests = rows;
+    }
+    if (may(request, 'master.approve')) {
+      const { rows } = await app.db.query(
+        `SELECT r.id, r.kind, r.reason, r.requested_at AS "requestedAt", ru.full_name AS "requestedBy", r.requested_by AS "requestedById",
+                v.id AS "vendorId", v.code, v.legal_name AS "legalName", v.status AS "currentStatus", v.status_reason AS "currentStatusReason"
+           FROM erp.change_request r JOIN erp.app_user ru ON ru.id = r.requested_by JOIN erp.vendor v ON v.id = r.entity_id
+          WHERE r.status = 'pending' AND r.entity = 'vendor' ORDER BY r.id`,
+      );
+      out.vendorRequests = rows;
     }
     if (may(request, 'vendor.bank.approve')) {
       const { rows } = await app.db.query(

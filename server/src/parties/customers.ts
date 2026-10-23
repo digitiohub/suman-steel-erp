@@ -2,7 +2,9 @@
 // checks, and saving. Used by the customer screens and by the import.
 
 import type { Db } from '../db.js';
+import { readable } from '../humanize.js';
 import { FieldsError, likePattern, linkTallyLedger, paging, tallyLedgerOwner } from './common.js';
+import { sameUnregistered } from './identity.js';
 import type { Address, Contact, Customer, FieldErrors, Plant } from './rules.js';
 
 export interface Ctx {
@@ -24,14 +26,6 @@ export async function customerByGstin(db: Db, gstin: string): Promise<ExistingCu
   return rows[0] ?? null;
 }
 
-export async function unregisteredCustomer(db: Db, name: string, stateCode: string): Promise<ExistingCustomer | null> {
-  const { rows } = await db.query<ExistingCustomer>(
-    `SELECT id, code, legal_name AS "legalName" FROM erp.customer WHERE gstin IS NULL AND lower(btrim(legal_name)) = lower(btrim($1)) AND state_code = $2`,
-    [name, stateCode],
-  );
-  return rows[0] ?? null;
-}
-
 export function gstinClashMessage(c: ExistingCustomer): string {
   return `This GSTIN already belongs to ${c.legalName} (${c.code}). To add a plant, open that customer and choose “Add a plant”.`;
 }
@@ -48,8 +42,9 @@ export async function newCustomerClashes(db: Db, c: Customer, ctx: Ctx): Promise
     const other = await customerByGstin(db, c.gstin);
     if (other) errors.gstin = gstinClashMessage(other);
   } else {
-    const other = await unregisteredCustomer(db, c.legalName, c.stateCode);
-    if (other) errors.legalName = `An unregistered customer with this name already exists in this state: ${other.legalName} (${other.code}).`;
+    // Owner 24 Oct 2026: the same unregistered party only when name + state + city (or PIN) match.
+    const other = await sameUnregistered(db, 'customer', c.legalName, c.stateCode, c.plants.map((p) => p.billing));
+    if (other) errors.legalName = `This unregistered customer already exists in the same state and city: ${other.legalName} (${other.code}). To add a plant, open that customer.`;
   }
   if (c.preferredTransporterId !== null && !(await isActiveTransporter(db, c.preferredTransporterId))) {
     errors.preferredTransporterId = 'Choose an active transporter.';
@@ -191,7 +186,9 @@ const CUSTOMER_ROW = `
      FROM erp.customer_site cs WHERE cs.customer_id = c.id) AS credit,
   EXISTS (SELECT 1 FROM erp.customer_site cs WHERE cs.customer_id = c.id AND cs.is_active
            AND cs.credit_basis = 'credit' AND cs.credit_limit IS NULL AND NOT cs.no_limit) AS "limitNeeded",
-  (SELECT count(*)::int FROM erp.customer o WHERE o.pan = c.pan AND o.id <> c.id) AS "linkedByPan"`;
+  (SELECT count(*)::int FROM erp.customer o WHERE o.pan = c.pan AND o.id <> c.id) AS "linkedByPan",
+  EXISTS (SELECT 1 FROM erp.customer_site cs WHERE cs.customer_id = c.id AND cs.is_active AND cs.no_limit) AS "noLimit",
+  (SELECT json_build_object('id', r.id, 'code', r.code, 'legalName', r.legal_name) FROM erp.customer r WHERE r.id = c.replaced_by_id) AS "replacedBy"`;
 
 export async function listCustomers(db: Db, f: CustomerListFilter): Promise<{ rows: Record<string, unknown>[]; total: number }> {
   const { where, params } = customerWhere(f);
@@ -222,6 +219,34 @@ export async function exportCustomers(db: Db, f: CustomerListFilter): Promise<Re
        ${where.replace(/\bs\.name\b/g, 'st.name')}
       ORDER BY ${order.replace(/\bs\.name\b/g, 'st.name')}`,
     params,
+  );
+  return rows;
+}
+
+/**
+ * For a picker on a new document (2A-REPL): inactive or blocked customers that
+ * match the search and were replaced, each with the record that replaces it
+ * (followed to the end of the chain). Shown as one greyed line, never picked.
+ */
+export async function replacedMatches(db: Db, kind: 'customer' | 'vendor', q: string): Promise<Record<string, unknown>[]> {
+  const term = q.trim();
+  if (term.length < 2) return [];
+  const table = kind === 'customer' ? 'erp.customer' : 'erp.vendor';
+  const { rows } = await db.query(
+    `WITH RECURSIVE hit AS (
+        SELECT p.id, p.code, p.legal_name, p.status, p.replaced_by_id FROM ${table} p
+         WHERE p.status <> 'active' AND p.replaced_by_id IS NOT NULL
+           AND (p.legal_name ILIKE $1 OR p.code ILIKE $1 OR erp.name_key(p.legal_name) LIKE '%' || erp.name_key($2) || '%')
+         LIMIT 10),
+      chain AS (
+        SELECT h.id AS start, r.id, r.code, r.legal_name, r.status, r.replaced_by_id, 1 AS depth FROM hit h JOIN ${table} r ON r.id = h.replaced_by_id
+        UNION ALL
+        SELECT c.start, r.id, r.code, r.legal_name, r.status, r.replaced_by_id, c.depth + 1 FROM chain c JOIN ${table} r ON r.id = c.replaced_by_id WHERE c.depth < 10)
+     SELECT h.id, h.code, h.legal_name AS "legalName", h.status,
+            (SELECT json_build_object('id', c.id, 'code', c.code, 'legalName', c.legal_name, 'status', c.status)
+               FROM chain c WHERE c.start = h.id ORDER BY c.depth DESC LIMIT 1) AS "replacedBy"
+       FROM hit h ORDER BY h.code`,
+    [likePattern(term), term],
   );
   return rows;
 }
@@ -283,6 +308,8 @@ export async function getCustomer(db: Db, id: number): Promise<Record<string, un
     })),
     requests: requests.rows,
     linked: linked.rows,
+    replaces: (await db.query(`SELECT id, code, legal_name AS "legalName" FROM erp.customer WHERE replaced_by_id = $1 ORDER BY code`, [id])).rows,
+    inUse: (await db.query<{ why: string | null }>(`SELECT erp.party_in_use('customer', $1) AS why`, [id])).rows[0]!.why,
   };
 }
 
@@ -303,5 +330,6 @@ export async function customerHistory(db: Db, id: number): Promise<Record<string
       ORDER BY l.id DESC LIMIT 500`,
     [id],
   );
-  return rows;
+  const words = await readable(db, rows.map((r) => ({ table: r.tableName, record: r.recordId, changes: r.changes })));
+  return rows.map((r, i) => ({ ...r, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel }));
 }

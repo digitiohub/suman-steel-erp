@@ -16,7 +16,8 @@ import { loadStates, tallyLedgerOwner, type State } from './common.js';
 import { insertCustomer, insertPlant, nextSiteNo, type Ctx } from './customers.js';
 import { addSheet, workbookBuffer } from './excel.js';
 import { checkCustomer, checkVendor, clean, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type Vendor, type VendorInput } from './rules.js';
-import { insertVendor, similarVendors } from './vendors.js';
+import { nameKey, sameUnregistered, similarNote, similarParties } from './identity.js';
+import { insertVendor } from './vendors.js';
 
 export type Kind = 'customer' | 'vendor';
 export type Source = 'excel' | 'tally_excel' | 'tally_xml';
@@ -508,14 +509,14 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     const { rows } = await db.query<{ id: number; code: string; legal_name: string; gstin: string }>('SELECT id, code, legal_name, gstin FROM erp.customer WHERE gstin = ANY ($1)', [gstins]);
     for (const r of rows) byGstin.set(r.gstin, r);
   }
-  const unregKeys = checked.filter((c) => !c.customer.gstin).map((c) => `${c.customer.legalName.toLowerCase()}|${c.customer.stateCode}`);
+  // Unregistered: the same customer only when name + state + city (or PIN) match (owner, 24 Oct 2026).
+  const placeKey = (c: Customer) => `${nameKey(c.legalName)}|${c.stateCode}|${c.plants[0]!.billing.city.toLowerCase()}`;
   const byUnreg = new Map<string, { id: number; code: string; legal_name: string }>();
-  if (unregKeys.length) {
-    const { rows } = await db.query<{ id: number; code: string; legal_name: string; k: string }>(
-      `SELECT id, code, legal_name, lower(btrim(legal_name)) || '|' || state_code AS k FROM erp.customer WHERE gstin IS NULL AND lower(btrim(legal_name)) || '|' || state_code = ANY ($1)`,
-      [unregKeys],
-    );
-    for (const r of rows) byUnreg.set(r.k, r);
+  for (const c of checked.filter((x) => !x.customer.gstin)) {
+    const k = placeKey(c.customer);
+    if (byUnreg.has(k)) continue;
+    const found = await sameUnregistered(db, 'customer', c.customer.legalName, c.customer.stateCode, [c.customer.plants[0]!.billing]);
+    if (found) byUnreg.set(k, { id: found.id, code: found.code, legal_name: found.legalName });
   }
   const existingIds = [...byGstin.values(), ...byUnreg.values()].map((c) => c.id);
   const plantsOf = new Map<number, Set<string>>();
@@ -531,7 +532,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
   const ledgerRow = new Map<string, { row: number; key: string }>();
   for (const { result, customer } of checked) {
     const plant = customer.plants[0]!;
-    const key = customer.gstin ?? `${customer.legalName.toLowerCase()}|${customer.stateCode}`;
+    const key = customer.gstin ?? placeKey(customer);
     const existing = customer.gstin ? byGstin.get(customer.gstin) : byUnreg.get(key);
     const plantKey = `${key}|${plant.plantName.toLowerCase()}`;
     const same = customer.gstin ? 'Same GSTIN' : 'Same unregistered customer';
@@ -581,6 +582,14 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     item.plants.push({ row: result.rowNumber, plant });
     plan.set(key, item);
   }
+  // A similar name is a warning, never a refusal. Only for the first new customers, to keep the check fast.
+  for (const item of [...plan.values()].filter((i) => i.existingId === null).slice(0, 300)) {
+    const note = similarNote(await similarParties(db, 'customer', item.customer.legalName), 'customer');
+    if (note) {
+      const r = results.find((x) => x.rowNumber === item.plants[0]!.row)!;
+      r.note = r.note ? `${r.note} ${note}` : note;
+    }
+  }
   return { results, counts: counts(results), customerPlan: [...plan.values()], vendorPlan: [] };
 }
 
@@ -611,16 +620,19 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
     const { rows } = await db.query<{ code: string; legal_name: string; gstin: string }>('SELECT code, legal_name, gstin FROM erp.vendor WHERE gstin = ANY ($1)', [gstins]);
     for (const r of rows) byGstin.set(r.gstin, r);
   }
-  const unreg = checked.filter((c) => !c.vendor.gstin);
+  // Unregistered: name + state + city (or PIN); an unregistered vendor's PAN stays unique.
+  const vendorKey = (v: Vendor) => `${nameKey(v.legalName)}|${v.stateCode}|${(v.address?.city ?? '').toLowerCase()}`;
   const byUnreg = new Map<string, { code: string; legal_name: string }>();
   const byPan = new Map<string, { code: string; legal_name: string }>();
-  if (unreg.length) {
-    const { rows } = await db.query<{ code: string; legal_name: string; k: string; pan: string | null }>(
-      `SELECT code, legal_name, pan, lower(btrim(legal_name)) || '|' || state_code AS k FROM erp.vendor WHERE gstin IS NULL`,
-    );
-    for (const r of rows) {
-      byUnreg.set(r.k, r);
-      if (r.pan) byPan.set(r.pan, r);
+  for (const c of checked.filter((x) => !x.vendor.gstin)) {
+    const k = vendorKey(c.vendor);
+    if (!byUnreg.has(k)) {
+      const found = await sameUnregistered(db, 'vendor', c.vendor.legalName, c.vendor.stateCode, c.vendor.address ? [c.vendor.address] : []);
+      if (found) byUnreg.set(k, { code: found.code, legal_name: found.legalName });
+    }
+    if (c.vendor.pan && !byPan.has(c.vendor.pan)) {
+      const { rows } = await db.query<{ code: string; legal_name: string }>('SELECT code, legal_name FROM erp.vendor WHERE gstin IS NULL AND pan = $1', [c.vendor.pan]);
+      if (rows[0]) byPan.set(c.vendor.pan, rows[0]);
     }
   }
   const owners = await ledgerOwners(db, checked.map((c) => c.vendor.tallyLedger).filter((x): x is string => Boolean(x)));
@@ -628,7 +640,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
   const ledgerSeen = new Map<string, number>();
   const plan: { row: number; vendor: Vendor }[] = [];
   for (const { result, vendor } of checked) {
-    const key = vendor.gstin ?? `${vendor.legalName.toLowerCase()}|${vendor.stateCode}`;
+    const key = vendor.gstin ?? vendorKey(vendor);
     const existing = vendor.gstin ? byGstin.get(vendor.gstin) : (byUnreg.get(key) ?? (vendor.pan ? byPan.get(vendor.pan) : undefined));
     if (existing) {
       result.status = 'exists';
@@ -654,11 +666,8 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
   }
   // V04: a similar name is a warning, never a refusal. Only for the first rows, to keep the check fast.
   for (const item of plan.slice(0, 300)) {
-    const similar = await similarVendors(db, item.vendor.legalName);
-    if (similar.length) {
-      const r = results.find((x) => x.rowNumber === item.row)!;
-      r.note = `Similar name already in the ERP: ${similar.map((s) => `${s.legalName} (${s.code})`).join(', ')}. Check it is not the same vendor.`;
-    }
+    const note = similarNote(await similarParties(db, 'vendor', item.vendor.legalName), 'vendor');
+    if (note) results.find((x) => x.rowNumber === item.row)!.note = note;
   }
   return { results, counts: counts(results), customerPlan: [], vendorPlan: plan };
 }
