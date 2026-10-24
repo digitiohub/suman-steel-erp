@@ -1,7 +1,7 @@
 // Money and weights are exact decimals, never floating point (CLAUDE.md, AGENTS.md).
 
 import { describe, expect, it } from 'vitest';
-import { fromPaise, paise, parseKg, parseRupees } from '../src/decimal.js';
+import { fromPaise, paise, parseKg, parseRupees, roundedText, tooManyDecimals } from '../src/decimal.js';
 
 describe('Money and weights — exact decimals', () => {
   it('Money — rupee amounts keep every paisa: ₹300000.10, ₹300000.15, ₹0.01, ₹99999999.99', () => {
@@ -49,5 +49,14 @@ describe('Money and weights — exact decimals', () => {
     let grams = 0n;
     for (let i = 0; i < 1000; i++) grams += (parseKg('0.001') as { units: bigint }).units;
     expect(grams).toBe(1000n);
+  });
+  it('Money — a refused amount is told how to round it, worked on the digits: 300000.1000000001 → 300000.10, 300000.105 → 300000.11, 99.995 → 100.00', () => {
+    expect(roundedText('300000.1000000001', 2)).toBe('300000.10');
+    expect(roundedText('300000.105', 2)).toBe('300000.11');
+    expect(roundedText('99.995', 2)).toBe('100.00');
+    expect(roundedText('0.004', 2)).toBe('0.00');
+    expect(roundedText('15.4135', 3)).toBe('15.414');
+    expect(roundedText('abc', 2)).toBeNull();
+    expect(tooManyDecimals('Credit limit', '300000.1000000001', 2)).toBe('Credit limit 300000.1000000001 has more than 2 decimals — round it to 300000.10.');
   });
 });

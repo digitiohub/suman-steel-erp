@@ -70,6 +70,8 @@ Rows of the file that resolve to the same customer in the ERP (an unregistered c
 
 Credit limits, freight rates and minimum charges must reach the server as text (a JSON number is refused: it was rounded before the server saw it), are read as decimal text (at most 2 decimals, counted on the text), checked against their column's size, stored in `numeric` and returned as text ("300000.10"). Nothing is converted to a floating-point number (`server/src/decimal.ts`, `web/src/masters/decimal.ts`).
 
+In an imported file, an Excel number cell (typed, or a formula's result) is read from its stored value by its shortest exact form (`String(v)`), never rounded (`toPrecision`, number formats) before the decimals are counted. Too many decimals is a problem row that says what to type instead, worked out on the digits: "Credit limit 300000.1000000001 has more than 2 decimals — round it in Excel to 300000.10." A kilogram column, when one is imported, follows the same path with 3 decimals (`parseKg`, `tooManyDecimals`).
+
 ## Import batches and undo
 
 Every import is a row in `import_batch` (who, when, file name, source, counts) and every imported customer, plant, vendor and Tally ledger carries its batch number. All imported rows are written in one transaction: all or none.

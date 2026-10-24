@@ -3,7 +3,7 @@
 // database-dependent checks (duplicates, links) are in customers.ts and
 // vendors.ts. Every message is written for the person at the screen.
 
-import { columnMaxUnits, parseRupees } from '../decimal.js';
+import { columnMaxUnits, parseRupees, RUPEE_PLACES, tooManyDecimals } from '../decimal.js';
 
 export type FieldErrors = Record<string, string>;
 
@@ -256,7 +256,9 @@ export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Cr
     if (!limit.ok || limit.units <= 0n || limit.units > CREDIT_LIMIT_MAX) {
       errors[`${at}.creditLimit`] = !limit.ok && limit.reason === 'not-text'
         ? 'Send the credit limit as text, for example "300000.50": a number loses its decimals before it can be checked.'
-        : 'The credit limit is an amount in rupees above 0, with at most 2 decimals, for example 300000 or 300000.50.';
+        : !limit.ok && limit.reason === 'places'
+          ? tooManyDecimals('Credit limit', String(c.creditLimit), RUPEE_PLACES)
+          : 'The credit limit is an amount in rupees above 0, with at most 2 decimals, for example 300000 or 300000.50.';
       ok = false;
     } else if (noLimit) {
       errors[`${at}.creditLimit`] = 'Choose either a credit limit or “No limit”, not both.';
@@ -507,8 +509,10 @@ export function checkFreight(input: FreightInput): { errors: FieldErrors; value:
   if (!toCity) errors.toCity = 'Enter where the route ends.';
   if (!(RATE_BASES as readonly string[]).includes(basis)) errors.rateBasis = 'Choose per kg, per tonne or per trip.';
   if (rate && !rate.ok && rate.reason === 'not-text') errors.rate = 'Send the rate as text, for example "2.50": a number loses its decimals before it can be checked.';
+  else if (rate && !rate.ok && rate.reason === 'places') errors.rate = tooManyDecimals('Rate', String(input.rate), RUPEE_PLACES);
   else if (!rate || !rate.ok || rate.units <= 0n || rate.units > FREIGHT_MAX) errors.rate = 'Enter the rate in rupees, above 0, with at most 2 decimals.';
   if (minimum && !minimum.ok && minimum.reason === 'not-text') errors.minimumCharge = 'Send the minimum charge as text, for example "1500": a number loses its decimals before it can be checked.';
+  else if (minimum && !minimum.ok && minimum.reason === 'places') errors.minimumCharge = tooManyDecimals('Minimum charge', String(input.minimumCharge), RUPEE_PLACES);
   else if (minimum && (!minimum.ok || minimum.units > FREIGHT_MAX)) errors.minimumCharge = 'The minimum charge is an amount in rupees with at most 2 decimals, or empty.';
   if (!validDate(from)) errors.effectiveFrom = 'Enter the date the rate starts.';
   if (to && !validDate(to)) errors.effectiveTo = 'Enter the last date of the rate, or leave it empty for “until changed”.';

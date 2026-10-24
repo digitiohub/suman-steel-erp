@@ -279,7 +279,7 @@ describe('Transporters and freight contracts (T01–T06)', () => {
     // T05: rupees are exact decimals — 3 decimals or a rate above the column's size is refused at the form, never by the database.
     for (const rate of ['2.555', '0', '10000000000.00']) {
       const refused = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'Thane', toCity: 'Nashik', rateBasis: 'per_kg', rate, effectiveFrom: '2026-04-01' });
-      expect(refused.json().fields.rate).toMatch(/rupees, above 0, with at most 2 decimals/);
+      expect(refused.json().fields.rate).toMatch(rate === '2.555' ? /^Rate 2\.555 has more than 2 decimals — round it to 2\.56\.$/ : /rupees, above 0, with at most 2 decimals/);
     }
     expect((await vendor(roadwaysId)).freightContracts[0]).toMatchObject({ fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: '2.50', minimumCharge: '1500.00', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31', status: 'draft' });
   });

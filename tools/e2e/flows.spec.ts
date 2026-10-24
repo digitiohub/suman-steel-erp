@@ -315,3 +315,81 @@ test('Flow 6 — 2A-REPL: the firm gets a new GSTIN; Sales adds the new customer
   await page.getByRole('button', { name: 'Cancel' }).click();
   await saveGif(page, testInfo, 'flow-6-replaced-by');
 });
+
+test('Flow 7 — V06: a vendor made active again is approved or rejected, from Approvals and from the vendor page', async ({ page }, testInfo) => {
+  await startRecording(page);
+  const openVendor = async (q: string, name: RegExp) => {
+    await page.goto('/vendors');
+    await page.getByRole('searchbox', { name: 'Search vendors' }).fill(q);
+    await expect(page.getByRole('row')).toHaveCount(2);
+    await page.getByRole('cell', { name }).click();
+    await expect(page.locator('.view-head h1, .view-head h2').first()).toBeVisible();
+  };
+  const blockAndAsk = async (q: string, name: RegExp, why: string) => {
+    await openVendor(q, name);
+    if (await page.getByRole('button', { name: 'Block' }).count()) {
+      await page.getByRole('button', { name: 'Block' }).click();
+      await page.getByRole('textbox', { name: 'Reason: Block' }).fill('Wrong material sent twice');
+      await page.getByRole('button', { name: 'Block' }).click();
+      await expect(page.getByText('Blocked. Nobody can use this vendor on a new document.')).toBeVisible();
+    }
+    await page.getByRole('button', { name: 'Ask to make active again' }).click();
+    await page.getByRole('textbox', { name: 'Reason: Ask to make active again' }).fill(why);
+    await page.getByRole('button', { name: 'Ask to make active again' }).click();
+    await expect(page.getByText('Sent for approval by an Owner or the Accounts head.')).toBeVisible();
+    await expect(page.locator('.view-head .tag.off')).toHaveText('Blocked');
+    await beat(page);
+  };
+
+  // 1. Sales blocks two vendors and asks to make each active again.
+  await actAs(page, 'sales', '/vendors');
+  await blockAndAsk('Machining', /DEMO Precision Machining Works/, 'Material replaced on 22 Oct');
+  await blockAndAsk('Brokers', /DEMO Steel Brokers/, 'Broker apologised');
+
+  // 2. On Approvals the Accounts head approves one and rejects the other.
+  await actAs(page, 'head', '/approvals');
+  const machining = page.getByRole('row', { name: /DEMO Precision Machining Works/ });
+  await expect(machining).toContainText('Make active again');
+  await expect(machining).toContainText('Material replaced on 22 Oct');
+  await beat(page, 1200);
+  await machining.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByText('Approved: DEMO Precision Machining Works is active again.')).toBeVisible();
+  const brokers = page.getByRole('row', { name: /DEMO Steel Brokers/ });
+  await brokers.getByRole('button', { name: 'Reject' }).click();
+  await page.getByRole('textbox', { name: 'Reason: Reject' }).fill('Not before the dispute is settled');
+  await page.getByRole('button', { name: 'Reject' }).click();
+  await expect(page.getByText('Rejected: DEMO Steel Brokers.')).toBeVisible();
+  await expect(page.getByRole('row', { name: /DEMO Steel Brokers|DEMO Precision Machining Works/ })).toHaveCount(0);
+  await beat(page, 1200);
+  await openVendor('Machining', /DEMO Precision Machining Works/);
+  await expect(page.locator('.view-head .tag.ok')).toHaveText('Active');
+  await openVendor('Brokers', /DEMO Steel Brokers/);
+  await expect(page.locator('.view-head .tag.off')).toHaveText('Blocked');
+
+  // 3. Sales asks again for the rejected one, twice over; the Accounts head decides on the vendor page.
+  await actAs(page, 'sales', '/vendors');
+  await blockAndAsk('Brokers', /DEMO Steel Brokers/, 'Dispute settled on 23 Oct');
+  await actAs(page, 'head', '/vendors');
+  await openVendor('Brokers', /DEMO Steel Brokers/);
+  const requests = page.locator('table', { hasText: 'Make the vendor active again' });
+  await expect(requests.getByRole('row', { name: /Not before the dispute is settled/ })).toContainText('Rejected');
+  const second = requests.getByRole('row', { name: /Dispute settled on 23 Oct/ });
+  await expect(second).toContainText('Waiting for approval');
+  await beat(page, 1200);
+  await second.getByRole('button', { name: 'Reject' }).click();
+  await page.getByRole('textbox', { name: 'Reason: Reject' }).fill('Settlement letter not received');
+  await page.getByRole('button', { name: 'Reject' }).click();
+  await expect(second).toContainText('Rejected');
+  await expect(page.locator('.view-head .tag.off')).toHaveText('Blocked');
+
+  await actAs(page, 'sales', '/vendors');
+  await blockAndAsk('Brokers', /DEMO Steel Brokers/, 'Settlement letter attached');
+  await actAs(page, 'head', '/vendors');
+  await openVendor('Brokers', /DEMO Steel Brokers/);
+  const third = page.locator('table', { hasText: 'Make the vendor active again' }).getByRole('row', { name: /Settlement letter attached/ });
+  await third.getByRole('button', { name: 'Approve' }).click();
+  await expect(third).toContainText('Approved');
+  await expect(page.locator('.view-head .tag.ok')).toHaveText('Active');
+  await beat(page, 1500);
+  await saveGif(page, testInfo, 'flow-7-vendor-reactivation');
+});

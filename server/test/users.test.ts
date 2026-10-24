@@ -373,5 +373,31 @@ describe('Screens — every server address is passed on by the development serve
     const listed = new Set([...config.match(/const apiPaths = \[([^\]]*)\]/)![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!));
     const prefixes = new Set(t.app.routeDeclarations.map((r) => `/${r.url.split('/')[1]}`).filter((p) => p !== '/'));
     expect([...prefixes].filter((p) => !listed.has(p)).sort()).toEqual([]);
+    // Production routing, once it is written (deploy/): every Caddyfile names every prefix too.
+    const { existsSync, readdirSync } = await import('node:fs');
+    const deploy = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../deploy');
+    const caddyfiles = existsSync(deploy) ? readdirSync(deploy, { recursive: true, encoding: 'utf8' }).filter((f) => /(^|\/)Caddyfile/.test(f)) : [];
+    for (const f of caddyfiles) {
+      const text = readFileSync(path.join(deploy, f), 'utf8');
+      expect([...prefixes].filter((p) => !new RegExp(`${p}(/|\\*|\\s|$)`, 'm').test(text)).sort(), `deploy/${f}`).toEqual([]);
+    }
+  });
+
+  it('Routes — every address a screen calls is one the server has, so no button calls nowhere', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const src = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/src');
+    const prefixes = new Set(t.app.routeDeclarations.map((r) => `/${r.url.split('/')[1]}`));
+    const called = new Map<string, string>();
+    for (const f of readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((n) => /\.tsx?$/.test(n))) {
+      const text = readFileSync(path.join(src, f), 'utf8');
+      // api('POST', `/vendor-requests/${id}/approve`) and downloadPost(`/imports/...`): the first fixed path segment.
+      for (const m of text.matchAll(/(?:api(?:<[^>]*>)?\('(?:GET|POST|PUT|PATCH|DELETE)',\s*|download(?:Post|Get)?\()[`']\/([a-z][a-z-]*)/g)) called.set(`/${m[1]}`, f);
+      // Download links: href={`/activity-log/export.pdf?…`}.
+      for (const m of text.matchAll(/href=\{`\/([a-z][a-z-]*)[^`]*\.(?:xlsx|pdf)/g)) called.set(`/${m[1]}`, f);
+    }
+    expect(called.size).toBeGreaterThan(10);
+    expect([...called].filter(([p]) => !prefixes.has(p)).map(([p, f]) => `${p} (${f})`)).toEqual([]);
   });
 });

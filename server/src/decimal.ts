@@ -52,3 +52,25 @@ export function fromPaise(units: bigint): string {
   const s = (neg ? -units : units).toString().padStart(3, '0');
   return `${neg ? '-' : ''}${s.slice(0, -2)}.${s.slice(-2)}`;
 }
+
+/**
+ * The text rounded half up to `places` decimals, for telling a person what to type instead
+ * ("300000.1000000001" → "300000.10"). Worked on the digits, never as a number. null when not a decimal.
+ */
+export function roundedText(input: string, places: number): string | null {
+  const t = input.replace(/[,\s₹]/g, '').replace(/^rs\.?/i, '');
+  const m = /^(\d+)(?:\.(\d*))?$/.exec(t);
+  if (!m) return null;
+  const frac = m[2] ?? '';
+  let units = BigInt(m[1]! + frac.slice(0, places).padEnd(places, '0'));
+  if ((frac[places] ?? '0') >= '5') units += 1n;
+  const s = units.toString().padStart(places + 1, '0');
+  return places ? `${s.slice(0, -places)}.${s.slice(-places)}` : s;
+}
+
+/** "Credit limit 300000.1000000001 has more than 2 decimals — round it to 300000.10." */
+export function tooManyDecimals(label: string, input: string, places: number): string {
+  const shown = input.trim();
+  const rounded = roundedText(shown, places);
+  return `${label} ${shown} has more than ${places} decimals${rounded ? ` — round it to ${rounded}` : ''}.`;
+}

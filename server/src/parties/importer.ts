@@ -412,6 +412,7 @@ function reasonsFrom(errors: FieldErrors, kind: Kind, v: Record<string, string>)
     if (path.endsWith('stateCode') && path.startsWith('plants')) continue; // the plant's state follows the customer's
     if (path === 'stateCode' && (v.state ?? '').trim()) m = `State “${v.state}” is not an Indian state name.`;
     if (path.endsWith('creditBasis')) m = 'Credit days missing: write the number of days, or Advance.';
+    if (path.endsWith('creditLimit')) m = m.replace(' — round it to ', ' — round it in Excel to ');
     if (path.endsWith('contact.name') && !v.contactName) m = 'Contact person missing for the mobile or email given.';
     if (!out.includes(m)) out.push(m);
   }

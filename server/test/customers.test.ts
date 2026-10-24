@@ -186,9 +186,14 @@ describe('Customers — credit (C09, C10, C11)', () => {
     // A JSON number has already lost its extra decimals (999999999999.99001 arrives as 999999999999.99): refused, text required.
     const asNumber = await post(sales, '/customers', customerBody('DEMO Paise Dies N', gstin('27', 'AAACP9028Q'), [plant('DEMO Paise Dies N', { creditDays: 30, creditLimit: JSON.parse('999999999999.99001') as number })]));
     expect(asNumber.json().fields['plants.0.creditLimit']).toMatch(/Send the credit limit as text/);
+    const tooMany: Record<string, string> = {
+      '300000.105': 'Credit limit 300000.105 has more than 2 decimals — round it to 300000.11.',
+      '999999999999.99001': 'Credit limit 999999999999.99001 has more than 2 decimals — round it to 999999999999.99.',
+    };
     for (const wrong of ['300000.105', '999999999999.99001', '0', '0.00', '-5', '1e6', 'abc']) {
       const bad = await post(sales, '/customers', customerBody('DEMO Paise Dies X', gstin('27', 'AAACP9029Q'), [plant('DEMO Paise Dies X', { creditDays: 30, creditLimit: wrong })]));
-      expect(bad.json().fields['plants.0.creditLimit']).toMatch(/amount in rupees/);
+      if (tooMany[wrong]) expect(bad.json().fields['plants.0.creditLimit']).toBe(tooMany[wrong]);
+      else expect(bad.json().fields['plants.0.creditLimit']).toMatch(/amount in rupees/);
     }
   });
 

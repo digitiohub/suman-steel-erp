@@ -447,20 +447,57 @@ describe('C16 — Money in an imported file is exact', () => {
       ['DEMO Exact Three', 0.01, '0.01'],
       ['DEMO Exact Four', '99999999.99', '99999999.99'],
       ['DEMO Exact Five', 300000.105, null],
-      // An Excel number cell with more decimals than shown is never trimmed into a valid amount.
-      ['DEMO Exact Six', JSON.parse('300000.1000000001') as number, null],
     ];
     const rowsIn = limits.map(([name, limit], n) => customerRow(name, gstin('27', `AAACX${3001 + n}X`), { 'Credit limit (₹)': limit }));
     const fileBase64 = await xlsx(CUSTOMER_HEADERS, rowsIn);
     const check = (await post(head, '/imports/customers/check', { fileName: 'exact.xlsx', fileBase64 })).json();
-    expect(check.counts).toEqual({ ready: 4, problem: 2, exists: 0, skipped: 0 });
-    expect(check.rows[4].reasons.join(' ')).toMatch(/at most 2 decimals/);
-    expect(check.rows[5].reasons.join(' ')).toMatch(/at most 2 decimals/);
+    expect(check.counts).toEqual({ ready: 4, problem: 1, exists: 0, skipped: 0 });
+    expect(check.rows[4].reasons).toContain('Credit limit 300000.105 has more than 2 decimals — round it in Excel to 300000.11.');
     expect((await post(head, '/imports/customers/commit', { fileName: 'exact.xlsx', fileBase64 })).statusCode).toBe(201);
     for (const [name, , stored] of limits.filter((l) => l[2])) {
       const { rows } = await t.pool.query(`SELECT s.credit_limit::text AS l FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = $1`, [name]);
       expect(rows[0].l).toBe(stored);
     }
+  });
+
+  it('C09 / C16 — An Excel credit-limit cell is read from its stored value, never rounded: number, number shown as 0.00, formula result and text', async () => {
+    // Each cell as Excel stores it. 300000.1000000001 looks like 300000.10 on screen; 100000.1*3 is 300000.30000000005.
+    const cells: [string, ExcelJS.CellValue, string | null, string | null][] = [
+      ['DEMO Cell Hidden Decimals', JSON.parse('300000.1000000001') as number, null, 'Credit limit 300000.1000000001 has more than 2 decimals — round it in Excel to 300000.10.'],
+      ['DEMO Cell Number', 300000.1, null, null],
+      ['DEMO Cell Shown Two Decimals', 300000.1, '0.00', null],
+      ['DEMO Cell Formula Exact', { formula: '150000.05*2', result: 300000.1 } as ExcelJS.CellFormulaValue, '0.00', null],
+      ['DEMO Cell Formula Noise', { formula: '100000.1*3', result: 100000.1 * 3 } as ExcelJS.CellFormulaValue, '0.00', 'Credit limit 300000.30000000005 has more than 2 decimals — round it in Excel to 300000.30.'],
+      ['DEMO Cell Text', '300000.10', '@', null],
+    ];
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Customers');
+    ws.addRow(CUSTOMER_HEADERS);
+    const limitCol = CUSTOMER_HEADERS.indexOf('Credit limit (₹)') + 1;
+    cells.forEach(([name, value, numFmt], n) => {
+      const row = customerRow(name, gstin('27', `AAACY${4001 + n}Y`), { 'Credit limit (₹)': undefined });
+      const added = ws.addRow(CUSTOMER_HEADERS.map((h) => (row as Record<string, unknown>)[h] ?? null));
+      const cell = added.getCell(limitCol);
+      cell.value = value;
+      if (numFmt) cell.numFmt = numFmt;
+    });
+    const fileBase64 = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+    const check = (await post(head, '/imports/customers/check', { fileName: 'cells.xlsx', fileBase64 })).json();
+    expect(check.counts).toEqual({ ready: 4, problem: 2, exists: 0, skipped: 0 });
+    cells.forEach(([, , , reason], n) => {
+      if (reason) expect(check.rows[n].reasons).toEqual([reason]);
+      else expect(check.rows[n].status).toBe('ready');
+    });
+    const commit = await post(head, '/imports/customers/commit', { fileName: 'cells.xlsx', fileBase64 });
+    expect(commit.statusCode).toBe(201);
+    expect(commit.json()).toMatchObject({ imported: 4, problems: 2 });
+    const { rows } = await t.pool.query(`SELECT c.legal_name, s.credit_limit::text AS l FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name LIKE 'DEMO Cell %' ORDER BY c.legal_name`);
+    expect(rows).toEqual([
+      { legal_name: 'DEMO Cell Formula Exact', l: '300000.10' },
+      { legal_name: 'DEMO Cell Number', l: '300000.10' },
+      { legal_name: 'DEMO Cell Shown Two Decimals', l: '300000.10' },
+      { legal_name: 'DEMO Cell Text', l: '300000.10' },
+    ]);
   });
 });
 
