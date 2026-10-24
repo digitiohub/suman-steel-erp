@@ -5,6 +5,7 @@
 // memory, and is never written to disk. The browser keeps it between the
 // steps, so nothing of it stays on the server.
 
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
@@ -23,6 +24,7 @@ const fileBody = {
     fileName: { type: 'string', minLength: 1, maxLength: 255 },
     fileBase64: { type: 'string', maxLength: BODY_LIMIT },
     mapping: { type: 'object', maxProperties: 40 },
+    checkToken: { type: 'string', maxLength: 128 },
   },
 };
 
@@ -30,7 +32,20 @@ interface FileBody {
   fileName: string;
   fileBase64: string;
   mapping?: unknown;
+  checkToken?: string;
 }
+
+/**
+ * Import saves exactly what was checked: Check returns this token, made from the kind, the file name, the
+ * file itself and the cleaned column choices (shared values included), and Import is refused unless the
+ * token it brings is the one its own inputs give.
+ */
+function checkToken(kind: Kind, fileName: string, fileBase64: string, mapping: unknown): string {
+  const file = createHash('sha256').update(fileBase64).digest('hex');
+  return createHash('sha256').update(JSON.stringify([kind, fileName, file, mapping])).digest('hex');
+}
+
+export const CHANGED_AFTER_CHECK = 'The file or the choices changed after Check — press Check the file again.';
 
 function kindOf(p: { kind: 'customers' | 'vendors' }): Kind {
   return p.kind === 'customers' ? 'customer' : 'vendor';
@@ -79,6 +94,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
       const user = request.user!;
       const outcome = await checkSheet(app.db, kind, sheet, mapping, { userId: user.id, isOwner: user.isOwner });
       return {
+        checkToken: checkToken(kind, clean(request.body.fileName), request.body.fileBase64, mapping),
         source: sheet.source,
         counts: outcome.counts,
         rows: outcome.results.map((r) => ({ rowNumber: r.rowNumber, status: r.status, label: r.label, gstin: r.gstin, reasons: r.reasons, note: r.note })),
@@ -109,6 +125,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
       const kind = kindOf(request.params);
       const { sheet, fileName } = await sheetOf(request, kind);
       const mapping = cleanMapping(kind, sheet, request.body.mapping ?? proposeMapping(kind, sheet));
+      if (request.body.checkToken !== checkToken(kind, clean(request.body.fileName), request.body.fileBase64, mapping)) throw new FlowError(409, CHANGED_AFTER_CHECK);
       const user = request.user!;
       const result = await withActor(app.db, actorOf(request), (db) => commitImport(db, kind, sheet, mapping, { userId: user.id, isOwner: user.isOwner }, fileName)).catch(rethrowDb);
       return reply.code(201).send(result);

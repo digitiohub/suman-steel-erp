@@ -9,6 +9,7 @@ import { FieldsError, linkTallyLedger, loadStates, rethrowDb, stateCodes, tallyL
 import { createCustomer, customerHistory, replacedMatches, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
 import { checkAddress, checkContact, checkCredit, checkCustomer, checkPlant, clean, gstinProblem, isPartyId, MAX_PLANTS, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
 import { sendWorkbook } from '../parties/excel.js';
+import { twinMessage, unregisteredTwinAfterChange } from '../parties/identity.js';
 
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const reasonBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } } };
@@ -144,6 +145,8 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
       await withActor(app.db, actorOf(request), async (db) => {
         const r = await db.query('UPDATE erp.customer SET legal_name = $2, preferred_transporter_id = $3 WHERE id = $1', [request.params.id, legalName, transporter]);
         if (r.rowCount === 0) throw new FlowError(404, 'No such customer.');
+        const twin = await unregisteredTwinAfterChange(db, 'customer', request.params.id);
+        if (twin) throw new FieldsError({ legalName: twinMessage('customer', twin) });
         const current = await db.query<{ id: number; name: string }>(
           `SELECT cl.id, t.name FROM erp.customer_ledger cl JOIN erp.tally_ledger t ON t.id = cl.ledger_id WHERE cl.customer_id = $1 AND cl.customer_site_id IS NULL`,
           [request.params.id],
@@ -265,7 +268,12 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
         }
       }
       if (!plant || Object.keys(errors).length) throw new FieldsError(errors);
-      const siteId = await withActor(app.db, actorOf(request), async (db) => insertPlant(db, request.params.id, await nextSiteNo(db, request.params.id), plant, { userId: user.id, isOwner: user.isOwner })).catch(rethrowDb);
+      const siteId = await withActor(app.db, actorOf(request), async (db) => {
+        const newId = await insertPlant(db, request.params.id, await nextSiteNo(db, request.params.id), plant, { userId: user.id, isOwner: user.isOwner });
+        const twin = await unregisteredTwinAfterChange(db, 'customer', request.params.id);
+        if (twin) throw new FieldsError({ 'plant.billing.city': twinMessage('customer', twin) });
+        return newId;
+      }).catch(rethrowDb);
       return reply.code(201).send({ id: siteId });
     },
   );
@@ -342,7 +350,10 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         if (request.body.isDefault) await db.query('UPDATE erp.address SET is_default = false WHERE customer_site_id = $1 AND kind = $2 AND is_default', [site.id, request.body.kind]);
         const hasDefault = await db.query('SELECT 1 FROM erp.address WHERE customer_site_id = $1 AND kind = $2 AND is_default AND is_active', [site.id, request.body.kind]);
-        return insertAddress(db, { siteId: site.id }, request.body.kind, a, Boolean(request.body.isDefault) || hasDefault.rows.length === 0);
+        const addressId = await insertAddress(db, { siteId: site.id }, request.body.kind, a, Boolean(request.body.isDefault) || hasDefault.rows.length === 0);
+        const twin = await unregisteredTwinAfterChange(db, 'customer', request.params.id);
+        if (twin) throw new FieldsError({ 'address.city': twinMessage('customer', twin) });
+        return addressId;
       }).catch(rethrowDb);
       return reply.code(201).send({ id: newId });
     },

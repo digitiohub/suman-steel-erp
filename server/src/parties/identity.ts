@@ -54,30 +54,59 @@ export async function sameUnregistered(
   name: string,
   stateCode: string,
   places: { city: string | null; pincode: string | null }[],
+  exceptId: number | null = null,
 ): Promise<PartyRef | null> {
-  const cities = places.map((p) => (p.city ?? '').trim().toLowerCase()).filter(Boolean);
+  // Cities are lower-cased by the database (lower(btrim())), never in JavaScript, so this matches 009's guard.
+  const cities = places.map((p) => (p.city ?? '').trim()).filter(Boolean);
   const pins = places.map((p) => (p.pincode ?? '').trim()).filter(Boolean);
   if (kind === 'customer') {
     const { rows } = await db.query<PartyRef>(
       `SELECT c.id, c.code, c.legal_name AS "legalName" FROM erp.customer c
         WHERE c.gstin IS NULL AND erp.name_key(c.legal_name) = erp.name_key($1) AND c.state_code = $2
+          AND c.id IS DISTINCT FROM $5::bigint
           AND EXISTS (SELECT 1 FROM erp.customer_site s JOIN erp.address a ON a.customer_site_id = s.id
-                       WHERE s.customer_id = c.id AND (lower(btrim(a.city)) = ANY ($3) OR a.pincode = ANY ($4)))
+                       WHERE s.customer_id = c.id AND (lower(btrim(a.city)) IN (SELECT lower(btrim(x)) FROM unnest($3::text[]) AS x) OR a.pincode = ANY ($4)))
         ORDER BY c.id LIMIT 1`,
-      [name, stateCode, cities, pins],
+      [name, stateCode, cities, pins, exceptId],
     );
     return rows[0] ?? null;
   }
   const { rows } = await db.query<PartyRef>(
     `SELECT v.id, v.code, v.legal_name AS "legalName" FROM erp.vendor v
       WHERE v.gstin IS NULL AND erp.name_key(v.legal_name) = erp.name_key($1) AND v.state_code = $2
+        AND v.id IS DISTINCT FROM $5::bigint
         AND CASE WHEN cardinality($3::text[]) + cardinality($4::text[]) = 0
                  THEN NOT EXISTS (SELECT 1 FROM erp.address a WHERE a.vendor_id = v.id)
-                 ELSE EXISTS (SELECT 1 FROM erp.address a WHERE a.vendor_id = v.id AND (lower(btrim(a.city)) = ANY ($3) OR a.pincode = ANY ($4))) END
+                 ELSE EXISTS (SELECT 1 FROM erp.address a WHERE a.vendor_id = v.id AND (lower(btrim(a.city)) IN (SELECT lower(btrim(x)) FROM unnest($3::text[]) AS x) OR a.pincode = ANY ($4))) END
       ORDER BY v.id LIMIT 1`,
-    [name, stateCode, cities, pins],
+    [name, stateCode, cities, pins, exceptId],
   );
   return rows[0] ?? null;
+}
+
+/**
+ * After any change to an unregistered party's name or addresses (a rename, a new plant, a new address),
+ * run inside the same transaction: the party must not now be "the same party" as another one by the rule
+ * above. The change is then refused and rolled back, so editing can never make two masters of one party.
+ */
+export async function unregisteredTwinAfterChange(db: Db, kind: 'customer' | 'vendor', id: number): Promise<PartyRef | null> {
+  const self = await db.query<{ legal_name: string; state_code: string; gstin: string | null }>(
+    `SELECT legal_name, state_code, gstin FROM erp.${kind} WHERE id = $1`,
+    [id],
+  );
+  const me = self.rows[0];
+  if (!me || me.gstin) return null;
+  const places = await db.query<{ city: string | null; pincode: string | null }>(
+    kind === 'customer'
+      ? 'SELECT a.city, a.pincode FROM erp.address a JOIN erp.customer_site s ON s.id = a.customer_site_id WHERE s.customer_id = $1'
+      : 'SELECT city, pincode FROM erp.address WHERE vendor_id = $1',
+    [id],
+  );
+  return sameUnregistered(db, kind, me.legal_name, me.state_code, places.rows, id);
+}
+
+export function twinMessage(kind: 'customer' | 'vendor', twin: PartyRef): string {
+  return `This would make it the same party as ${twin.code} ${twin.legalName}: an unregistered ${kind} with the same name and state in the same city or PIN. If they are one party, mark one “Replaced by” the other; otherwise check the name or the address.`;
 }
 
 export function similarNote(similar: SimilarParty[], kind: 'customer' | 'vendor'): string | null {

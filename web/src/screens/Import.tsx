@@ -10,6 +10,11 @@ import { Card, Notice, Problem } from '../ui';
 
 type Kind = 'customers' | 'vendors';
 type MappingEntry = { column: string } | { value: string } | null;
+interface ImportBody {
+  fileName: string;
+  fileBase64: string;
+  mapping: Record<string, MappingEntry>;
+}
 
 interface FieldInfo {
   key: string;
@@ -35,6 +40,7 @@ interface RowResult {
   note: string | null;
 }
 interface CheckResult {
+  checkToken: string;
   counts: Record<RowResult['status'], number>;
   rows: RowResult[];
 }
@@ -78,7 +84,9 @@ export function ImportScreen({ kind }: { kind: Kind }) {
   const [file, setFile] = useState<{ name: string; base64: string } | null>(null);
   const [read, setRead] = useState<ReadResult | null>(null);
   const [mapping, setMapping] = useState<Record<string, MappingEntry>>({});
-  const [check, setCheck] = useState<CheckResult | null>(null);
+  // A check result belongs to the exact file and mapping it was made for. When either changes (even while a
+  // check is still running) the result is no longer shown, and Import always sends the inputs that were checked.
+  const [checked, setChecked] = useState<{ key: string; body: ImportBody; result: CheckResult } | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -98,7 +106,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
   useEffect(() => {
     setFile(null);
     setRead(null);
-    setCheck(null);
+    setChecked(null);
     setNotice(null);
     setProblem(null);
   }, [kind]);
@@ -107,7 +115,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
     setProblem(null);
     setNotice(null);
     setRead(null);
-    setCheck(null);
+    setChecked(null);
     if (!f) return;
     if (!/\.(xlsx|xml)$/i.test(f.name)) return setProblem('Only Excel (.xlsx) files and Tally XML (.xml) files can be imported.');
     if (f.size > MAX_BYTES) return setProblem('The file is larger than 5 MB. Split it into smaller files.');
@@ -125,14 +133,18 @@ export function ImportScreen({ kind }: { kind: Kind }) {
     }
   }
 
-  const body = () => ({ fileName: file!.name, fileBase64: file!.base64, mapping });
+  const body = (): ImportBody => ({ fileName: file!.name, fileBase64: file!.base64, mapping });
+  const inputKey = file ? JSON.stringify([kind, file.name, file.base64.length, mapping]) : '';
+  const check = checked && checked.key === inputKey ? checked.result : null;
 
   async function runCheck() {
     setBusy(true);
     setProblem(null);
     setNotice(null);
+    const key = inputKey;
+    const sent = body();
     try {
-      setCheck(await api<CheckResult>('POST', `/imports/${kind}/check`, body()));
+      setChecked({ key, body: sent, result: await api<CheckResult>('POST', `/imports/${kind}/check`, sent) });
     } catch (err) {
       setProblem(message(err));
     } finally {
@@ -144,9 +156,11 @@ export function ImportScreen({ kind }: { kind: Kind }) {
     setBusy(true);
     setProblem(null);
     try {
-      const r = await api<{ batchId: number; imported: number; exists: number; problems: number }>('POST', `/imports/${kind}/commit`, body());
+      // The very file and mapping whose check result is on the screen, never inputs changed since.
+      const reviewed = checked!;
+      const r = await api<{ batchId: number; imported: number; exists: number; problems: number }>('POST', `/imports/${kind}/commit`, { ...reviewed.body, checkToken: reviewed.result.checkToken });
       setNotice(`Imported ${r.imported} ${r.imported === 1 ? 'row' : 'rows'} as import #${r.batchId}.${r.problems ? ` ${r.problems} problem rows were not imported: download them, fix them and upload them again.` : ''}`);
-      setCheck(await api<CheckResult>('POST', `/imports/${kind}/check`, body()));
+      setChecked({ ...reviewed, result: await api<CheckResult>('POST', `/imports/${kind}/check`, reviewed.body) });
       await loadBatches();
     } catch (err) {
       setProblem(message(err));
@@ -156,7 +170,6 @@ export function ImportScreen({ kind }: { kind: Kind }) {
   }
 
   function setEntry(key: string, choice: string) {
-    setCheck(null);
     setMapping({ ...mapping, [key]: choice === '' ? null : choice === '__value' ? { value: '' } : { column: choice } });
   }
 
@@ -178,7 +191,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
         </ol>
         <label className="file-pick">
           <span className="field-label">File (.xlsx or .xml, at most 5 MB)</span>
-          <input type="file" accept=".xlsx,.xml" aria-label="File to import" onChange={(e) => void choose(e.target.files?.[0])} />
+          <input type="file" accept=".xlsx,.xml" aria-label="File to import" disabled={busy} onChange={(e) => void choose(e.target.files?.[0])} />
         </label>
         {busy ? <p className="muted">Working…</p> : null}
         <Problem message={problem} />
@@ -210,7 +223,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
                       <div className="small muted">{f.help}</div>
                     </td>
                     <td>
-                      <select aria-label={`Column for ${f.label}`} value={choice} onChange={(e) => setEntry(f.key, e.target.value)}>
+                      <select aria-label={`Column for ${f.label}`} value={choice} disabled={busy} onChange={(e) => setEntry(f.key, e.target.value)}>
                         <option value="">— not in the file —</option>
                         {read.headers.map((h) => (
                           <option key={h} value={h}>
@@ -225,7 +238,8 @@ export function ImportScreen({ kind }: { kind: Kind }) {
                           aria-label={`Value for ${f.label}`}
                           placeholder="value for every row"
                           value={m.value}
-                          onChange={(e) => (setCheck(null), setMapping({ ...mapping, [f.key]: { value: e.target.value } }))}
+                          disabled={busy}
+                          onChange={(e) => setMapping({ ...mapping, [f.key]: { value: e.target.value } })}
                         />
                       ) : null}
                     </td>
@@ -257,7 +271,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
               Import {check.counts.ready} good {check.counts.ready === 1 ? 'row' : 'rows'}
             </button>
             {check.counts.problem ? (
-              <ActButton label="Download problem rows" run={() => downloadPost(`/imports/${kind}/problems.xlsx`, body(), 'problem-rows.xlsx')} />
+              <ActButton label="Download problem rows" run={() => downloadPost(`/imports/${kind}/problems.xlsx`, checked!.body, 'problem-rows.xlsx')} />
             ) : null}
             <label className="small">
               <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} /> Show only the rows with a problem

@@ -244,10 +244,53 @@ test('Buttons — Import: an Owner undoes an import none of whose records is use
   ws.addRow(headers);
   ws.addRow(['DEMO Undo Dies', gstin('27AAACZ8804Z1Z'), 'Plot 4, MIDC', 'Pune', '411026', 30, '100000']);
   const fileBase64 = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
-  const { batchId } = (await post(page, '/imports/customers/commit', { fileName: 'demo-undo.xlsx', fileBase64 })) as unknown as { batchId: number };
+  const { checkToken } = (await post(page, '/imports/customers/check', { fileName: 'demo-undo.xlsx', fileBase64 })) as unknown as { checkToken: string };
+  const { batchId } = (await post(page, '/imports/customers/commit', { fileName: 'demo-undo.xlsx', fileBase64, checkToken })) as unknown as { batchId: number };
   await page.reload();
   const row = page.getByRole('row', { name: /demo-undo\.xlsx/ });
   await withReason(page, row, 'Undo this import', 'DEMO: wrong file');
   await expect(page.getByText(`Import #${batchId} undone: its records were removed and the undo is in the activity log.`)).toBeVisible();
   await expect(row).toContainText('Undone');
+});
+
+test('Buttons — Import: the choices are locked while Check runs; a change after Check drops the result, and Import sends what was checked', async ({ page }) => {
+  await actAs(page, 'head', '/import/customers');
+  const headers = ['Customer name', 'GSTIN', 'Address line 1', 'City', 'PIN code', 'Contact person', 'Mobile', 'Credit days (or Advance)', 'Credit limit (₹)'];
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Customers');
+  ws.addRow(headers);
+  ws.addRow(['DEMO Stale Check Dies', gstin('27AAACZ8805Z1Z'), 'Plot 5, MIDC', 'Pune', '411026', 'DEMO Buyer', '9000000001', 30, '100000']);
+  const file = { name: 'demo-stale.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from(await wb.xlsx.writeBuffer()) };
+  await page.getByLabel('File to import').setInputFiles(file);
+  await expect(page.getByText(/our Excel template, 1 rows?/)).toBeVisible();
+
+  // While Check runs, the file and the choices cannot be changed.
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route('**/imports/customers/check', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  const first = page.waitForResponse('**/imports/customers/check');
+  await page.getByRole('button', { name: 'Check the file' }).click();
+  await expect(page.getByLabel('Column for City')).toBeDisabled();
+  await expect(page.getByLabel('File to import')).toBeDisabled();
+  release();
+  await first;
+  await page.unroute('**/imports/customers/check');
+  await expect(page.getByText('1 ready')).toBeVisible();
+  // A change after Check drops the result: Import is gone until the file is checked again.
+  await page.getByLabel('Column for City').selectOption('__value');
+  await page.getByLabel('Value for City').fill('Nashik');
+  await expect(page.getByRole('heading', { name: 'Check result' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Import \d+ good/ })).toHaveCount(0);
+
+  // Checked again with the new mapping: Import saves exactly that, the city typed for every row.
+  await page.getByRole('button', { name: 'Check the file' }).click();
+  await expect(page.getByText('1 ready')).toBeVisible();
+  await page.getByRole('button', { name: 'Import 1 good row' }).click();
+  await expect(page.getByText(/^Imported 1 row as import #\d+\./)).toBeVisible();
+  const found = await (await page.request.get('/customers?q=DEMO%20Stale%20Check')).json();
+  const full = await (await page.request.get(`/customers/${found.customers[0].id}`)).json();
+  expect(full.customer.plants[0].addresses[0].city).toBe('Nashik');
 });

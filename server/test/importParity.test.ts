@@ -46,7 +46,16 @@ const vendor = (name: string, extra: Row = {}): Row => ({ 'Vendor name': name, T
 const unregVendor = (name: string, pan: string, city: string, pin: string, extra: Row = {}): Row =>
   vendor(name, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'PAN (unregistered only)': pan, City: city, 'PIN code': pin, ...extra });
 
-const post = (url: string, payload: unknown) => t.request({ method: 'POST', url, cookie, payload: payload as Record<string, unknown> });
+const send = (url: string, payload: unknown) => t.request({ method: 'POST', url, cookie, payload: payload as Record<string, unknown> });
+/** As the screen does: Import brings the token of a Check of the very same file and choices. */
+async function post(url: string, payload: unknown) {
+  const body = payload as Record<string, unknown>;
+  if (url.endsWith('/commit') && body.checkToken === undefined) {
+    const check = await send(url.replace(/\/commit$/, '/check'), body);
+    if (check.statusCode === 200) return send(url, { ...body, checkToken: check.json().checkToken });
+  }
+  return send(url, payload);
+}
 
 /** Check, then Import: the row at `badRow` (1-based in the sheet, with the header as row 1) is never ready; Import saves exactly the green rows. */
 async function checkThenImport(kind: Kind, rows: Row[], badRow: number, reason: RegExp, fileName: string): Promise<void> {

@@ -21,7 +21,16 @@ beforeAll(async () => {
 afterAll(() => t.close());
 
 const as = (u: DemoUser) => cookies[u.login]!;
-const post = (u: DemoUser, url: string, payload: unknown) => t.request({ method: 'POST', url, cookie: as(u), payload: payload as Record<string, unknown> });
+const send = (u: DemoUser, url: string, payload: unknown) => t.request({ method: 'POST', url, cookie: as(u), payload: payload as Record<string, unknown> });
+/** As the screen does: Import goes after a Check of the very same file and choices, and brings its token. */
+async function post(u: DemoUser, url: string, payload: unknown) {
+  const body = payload as Record<string, unknown>;
+  if (url.endsWith('/commit') && body.checkToken === undefined) {
+    const check = await send(u, url.replace(/\/commit$/, '/check'), body);
+    if (check.statusCode === 200) return send(u, url, { ...body, checkToken: check.json().checkToken });
+  }
+  return send(u, url, payload);
+}
 
 const CUSTOMER_HEADERS = ['Customer name', 'Unregistered (Yes/No)', 'GSTIN', 'State (for unregistered)', 'Plant name', 'Address line 1', 'Address line 2', 'City', 'PIN code',
   'Delivery address line 1', 'Delivery address line 2', 'Delivery city', 'Delivery PIN code', 'Contact person', 'Mobile', 'Email', 'Credit days (or Advance)', 'Credit limit (₹)', 'Tally ledger name'];
@@ -606,4 +615,39 @@ describe('C16 / V12 — Safe files', () => {
     expect(res.json().counts.ready).toBe(2000);
     expect(ms).toBeLessThan(10_000);
   }, 60_000);
+});
+
+describe('C16 / V12 — Import saves exactly what was checked', () => {
+  const headers = ['Vendor name', 'GSTIN', 'Types', 'Address line 1', 'City', 'PIN code'];
+  const file = () => xlsx(headers, [{ 'Vendor name': 'DEMO Token Works', GSTIN: gstin('27', 'AAACT7001T'), 'Address line 1': 'Shed 7', City: 'Pune', 'PIN code': '411026' }], [], 'Vendors');
+  const withType = async (fileBase64: string, type: string) => {
+    const mapping = (await send(head, '/imports/vendors/read', { fileName: 'token.xlsx', fileBase64 })).json().mapping;
+    return { ...mapping, types: { value: type } };
+  };
+
+  it('V12 — The vendor type changed after Check: Import is refused ("press Check the file again") and nothing is saved', async () => {
+    const fileBase64 = await file();
+    const checked = (await send(head, '/imports/vendors/check', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'supplier') })).json();
+    expect(checked.counts.ready).toBe(1);
+    expect(checked.checkToken).toMatch(/^[0-9a-f]{64}$/);
+    const changed = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'grinding'), checkToken: checked.checkToken });
+    expect(changed.statusCode).toBe(409);
+    expect(changed.json().error).toBe('The file or the choices changed after Check — press Check the file again.');
+    const noToken = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'supplier') });
+    expect(noToken.statusCode).toBe(409);
+    const otherFile = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64: await xlsx(headers, [{ 'Vendor name': 'DEMO Token Other Works', GSTIN: gstin('27', 'AAACT7002T'), 'Address line 1': 'Shed 8', City: 'Pune', 'PIN code': '411026' }], [], 'Vendors'), mapping: await withType(fileBase64, 'supplier'), checkToken: checked.checkToken });
+    expect(otherFile.statusCode).toBe(409);
+    const { rows } = await t.pool.query(`SELECT count(*)::int AS n FROM erp.vendor WHERE legal_name LIKE 'DEMO Token%'`);
+    expect(rows[0].n).toBe(0);
+  });
+
+  it('V12 — A normal Check then Import with the same choices saves the checked rows, with the type that was checked', async () => {
+    const fileBase64 = await file();
+    const mapping = await withType(fileBase64, 'grinding');
+    const checked = (await send(head, '/imports/vendors/check', { fileName: 'token.xlsx', fileBase64, mapping })).json();
+    const commit = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64, mapping, checkToken: checked.checkToken });
+    expect(commit.statusCode).toBe(201);
+    const { rows } = await t.pool.query(`SELECT roles FROM erp.vendor WHERE legal_name = 'DEMO Token Works'`);
+    expect(rows[0].roles).toEqual(['grinding']);
+  });
 });

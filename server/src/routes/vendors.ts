@@ -8,6 +8,7 @@ import { MakerCheckerError } from '../auth/makerChecker.js';
 import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, stateCodes, tallyLedgerOwner } from '../parties/common.js';
 import { insertAddress, insertContact } from '../parties/customers.js';
 import { sendWorkbook } from '../parties/excel.js';
+import { twinMessage, unregisteredTwinAfterChange } from '../parties/identity.js';
 import { checkAddress, checkBankAccount, checkContact, checkFreight, checkVendor, clean, gstinProblem, normaliseGstin, VENDOR_TYPES, type FieldErrors, type VendorInput } from '../parties/rules.js';
 import { createVendor, exportVendors, getVendor, listVendors, samePanVendors, vendorByGstin, vendorHistory, type VendorListFilter } from '../parties/vendors.js';
 import { may } from './customers.js';
@@ -143,6 +144,8 @@ export function registerVendorRoutes(app: FastifyInstance): void {
           WHERE id = $1`,
         [request.params.id, value.legalName, value.types, value.pan, value.creditDays, value.msmeUdyam, value.msmeSize, value.msmeActivity, value.msmeAgreedDays, value.insuranceValidTo, value.permitValidTo],
       );
+      const twin = await unregisteredTwinAfterChange(db, 'vendor', request.params.id);
+      if (twin) throw new FieldsError({ legalName: twinMessage('vendor', twin) });
       const now = await db.query<{ name: string }>('SELECT t.name FROM erp.vendor_ledger vl JOIN erp.tally_ledger t ON t.id = vl.ledger_id WHERE vl.vendor_id = $1', [request.params.id]);
       const linked = now.rows[0];
       if (linked && (!value.tallyLedger || linked.name.toLowerCase() !== value.tallyLedger.toLowerCase())) {
@@ -226,7 +229,10 @@ export function registerVendorRoutes(app: FastifyInstance): void {
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const has = await db.query(`SELECT 1 FROM erp.address WHERE vendor_id = $1 AND kind = 'billing' AND is_default AND is_active`, [request.params.id]);
         if (request.body.isDefault) await db.query(`UPDATE erp.address SET is_default = false WHERE vendor_id = $1 AND kind = 'billing' AND is_default`, [request.params.id]);
-        return insertAddress(db, { vendorId: request.params.id }, 'billing', a, Boolean(request.body.isDefault) || has.rows.length === 0);
+        const addressId = await insertAddress(db, { vendorId: request.params.id }, 'billing', a, Boolean(request.body.isDefault) || has.rows.length === 0);
+        const twin = await unregisteredTwinAfterChange(db, 'vendor', request.params.id);
+        if (twin) throw new FieldsError({ 'address.city': twinMessage('vendor', twin) });
+        return addressId;
       }).catch(rethrowDb);
       return reply.code(201).send({ id: newId });
     },
