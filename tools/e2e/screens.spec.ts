@@ -49,7 +49,9 @@ test('Screens — customers: list, empty form, view tabs, edit', async ({ page }
 
 test('Screens — vendors and transporters: list, form, view tabs', async ({ page }) => {
   await actAs(page, 'owner', '/vendors');
-  await expect(page.getByText('MSME 15/45 days')).toBeVisible();
+  // MSME is information only (owner, 25 Oct 2026): a plain "MSME" badge, no payment days.
+  await expect(page.getByRole('row', { name: /DEMO Heat Treat Industries/ }).locator('.tag', { hasText: /^MSME$/ })).toBeVisible();
+  await expect(page.getByText(/15\/45/)).toHaveCount(0);
   await shot(page, '10-vendors-list');
   await page.getByRole('button', { name: 'Add a vendor' }).click();
   await page.locator('[name="legalName"]').fill('DEMO Heat Treat Industry');
@@ -65,7 +67,9 @@ test('Screens — vendors and transporters: list, form, view tabs', async ({ pag
   await shot(page, '20-vendor-history');
 
   await page.goto('/transporters');
-  await expect(page.getByText(/Permit expired on/)).toBeVisible();
+  // Insurance and permit dates are removed (T03, owner 25 Oct 2026); the list counts the vehicles.
+  await expect(page.getByRole('columnheader', { name: 'Vehicles' })).toBeVisible();
+  await expect(page.getByText(/Permit|Insurance/)).toHaveCount(0);
   await shot(page, '14-transporters-list');
   await openFromList(page, '/transporters', 'Roadways', /DEMO Roadways/);
   // B3: a transporter opened from Transporters keeps "Transporters" highlighted.
@@ -86,7 +90,11 @@ test('Screens — approvals: the Accounts head sees customers and vendors, an Ow
   const r1 = await page.request.post(`/customers/${pune.customer.id}/plants/${chakan.id}/credit-terms`, { headers: { origin: ORIGIN }, data: { creditBasis: 'credit', creditDays: 60, creditLimit: '600000', reason: 'DEMO: bigger monthly orders from November' } });
   expect(r1.status()).toBe(202);
   const mills = await (await page.request.get('/vendors?q=Gujarat')).json();
-  const r2 = await page.request.post(`/vendors/${mills.vendors[0].id}/bank-accounts`, { headers: { origin: ORIGIN }, data: { accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000555666777', ifsc: 'SBIN0001234' } });
+  const r2 = await page.request.post(`/vendors/${mills.vendors[0].id}/bank-accounts`, { headers: { origin: ORIGIN }, data: {
+      bankName: 'State Bank of India', branch: 'DEMO Ahmedabad main branch', accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000555666777', ifsc: 'SBIN0001234',
+      // A demo "cancelled cheque" (a tiny PDF made here): optional, shown to the approving Owner.
+      document: { fileName: 'DEMO-cancelled-cheque.pdf', fileBase64: Buffer.from('%PDF-1.4\n% DEMO cancelled cheque\n%%EOF\n').toString('base64') },
+    } });
   expect(r2.status()).toBe(201);
   await actAs(page, 'head', '/approvals');
   await expect(page.getByText('60 days · limit ₹6,00,000')).toBeVisible();

@@ -14,6 +14,7 @@ import { CustomerEditScreen, CustomerNewScreen, CustomersScreen, CustomerViewScr
 import { VendorFormScreen, VendorsScreen, VendorViewScreen } from './screens/Vendors';
 import { ApprovalsScreen } from './screens/Approvals';
 import { ImportScreen } from './screens/Import';
+import { ListsScreen } from './screens/Lists';
 import { Card, Centred, Problem } from './ui';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
@@ -108,6 +109,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     { path: '/roles', label: 'What each role may do', show: can('role.manage'), group: 'Administration' },
     { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Administration' },
     { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Administration' },
+    { path: '/lists', label: 'Lists', show: can('master.list.manage'), group: 'Administration' },
     { path: '/numbering', label: 'Numbering', show: me.user.isOwner, group: 'Administration' },
     { path: '/session-limits', label: 'Session limits', show: me.user.isOwner, group: 'Administration' },
     { path: '/password', label: 'Change my password', show: true, group: 'Me' },
@@ -125,7 +127,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/transporters' && can('vendor.view')) return { page: <VendorsScreen canCreate={can('vendor.create')} transporters /> };
     if (path === '/vendors/new' && can('vendor.create')) return { page: <VendorFormScreen key="vendor-new" />, title: 'Add a vendor' };
     // A transporter opened from Transporters keeps "Transporters" highlighted (owner, 24 Oct 2026).
-    if (path === '/transporters/new' && can('vendor.create')) return { page: <VendorFormScreen key="transporter-new" home="/transporters" startType="transporter" />, title: 'Add a transporter' };
+    if (path === '/transporters/new' && can('vendor.create')) return { page: <VendorFormScreen key="transporter-new" home="/transporters" startTransporter />, title: 'Add a transporter' };
     if ((m = match('/transporters/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`te${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Edit transporter' };
     if ((m = match('/transporters/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={`t${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Transporter' };
     if ((m = match('/vendors/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`e${m.id}`} id={Number(m.id)} />, title: 'Edit vendor' };
@@ -137,6 +139,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/roles' && can('role.manage')) return { page: <RolePermissionsScreen /> };
     if (path === '/alerts' && can('alerts.view')) return { page: <AlertsScreen /> };
     if (path === '/activity-log' && can('activity.log.view')) return { page: <ActivityLogScreen /> };
+    if (path === '/lists' && can('master.list.manage')) return { page: <ListsScreen /> };
     if (path === '/numbering' && me.user.isOwner) return { page: <NumberingScreen /> };
     if (path === '/session-limits' && me.user.isOwner) return { page: <SessionLimitsScreen /> };
     if (path === '/password') return { page: <ChangePasswordScreen /> };
