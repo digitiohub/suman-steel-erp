@@ -447,12 +447,15 @@ describe('C16 — Money in an imported file is exact', () => {
       ['DEMO Exact Three', 0.01, '0.01'],
       ['DEMO Exact Four', '99999999.99', '99999999.99'],
       ['DEMO Exact Five', 300000.105, null],
+      // An Excel number cell with more decimals than shown is never trimmed into a valid amount.
+      ['DEMO Exact Six', JSON.parse('300000.1000000001') as number, null],
     ];
     const rowsIn = limits.map(([name, limit], n) => customerRow(name, gstin('27', `AAACX${3001 + n}X`), { 'Credit limit (₹)': limit }));
     const fileBase64 = await xlsx(CUSTOMER_HEADERS, rowsIn);
     const check = (await post(head, '/imports/customers/check', { fileName: 'exact.xlsx', fileBase64 })).json();
-    expect(check.counts).toEqual({ ready: 4, problem: 1, exists: 0, skipped: 0 });
+    expect(check.counts).toEqual({ ready: 4, problem: 2, exists: 0, skipped: 0 });
     expect(check.rows[4].reasons.join(' ')).toMatch(/at most 2 decimals/);
+    expect(check.rows[5].reasons.join(' ')).toMatch(/at most 2 decimals/);
     expect((await post(head, '/imports/customers/commit', { fileName: 'exact.xlsx', fileBase64 })).statusCode).toBe(201);
     for (const [name, , stored] of limits.filter((l) => l[2])) {
       const { rows } = await t.pool.query(`SELECT s.credit_limit::text AS l FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = $1`, [name]);

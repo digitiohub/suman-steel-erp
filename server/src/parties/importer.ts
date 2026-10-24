@@ -130,9 +130,9 @@ function cellText(v: ExcelJS.CellValue): string {
     if ('error' in v) return '';
     return '';
   }
-  // A number cell is a double inside the file: read it as the 15 significant digits Excel shows, then the
-  // rules count its decimals on that text. Never rounded to 2 here: ₹300000.105 must be refused, not cut.
-  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(15)));
+  // A number cell is read by its shortest exact form (300000.1000000001 stays 300000.1000000001), and the
+  // rules count its decimals on that text. Never rounded here: ₹300000.105 must be refused, not cut.
+  if (typeof v === 'number') return String(v);
   return String(v).trim();
 }
 

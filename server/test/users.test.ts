@@ -363,3 +363,15 @@ describe('First Owner (npm run setup:owner)', () => {
     }
   });
 });
+
+describe('Screens — every server address is passed on by the development server', () => {
+  it('Routes — every route prefix of the server is in the Vite proxy list (web/vite.config.ts), so no screen action is lost in development', async () => {
+    const { readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const config = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/vite.config.ts'), 'utf8');
+    const listed = new Set([...config.match(/const apiPaths = \[([^\]]*)\]/)![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!));
+    const prefixes = new Set(t.app.routeDeclarations.map((r) => `/${r.url.split('/')[1]}`).filter((p) => p !== '/'));
+    expect([...prefixes].filter((p) => !listed.has(p)).sort()).toEqual([]);
+  });
+});
