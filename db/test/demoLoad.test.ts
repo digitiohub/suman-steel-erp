@@ -1,0 +1,81 @@
+// Demo data rules (owner, 13 Oct 2026): demo data is loaded only by
+// `npm run demo:load`, only with ERP_ENV=demo, only into a database whose
+// name ends in _demo. Every name starts with "DEMO ".
+
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DemoRefused, loadDemo } from '../src/demoLoad.js';
+
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) throw new Error('DATABASE_URL is not set. Copy .env.example to .env and fill it in.');
+
+const names = { demo: `erp_demoload_${process.pid}_demo`, plain: `erp_demoload_${process.pid}_plain` };
+const clients: Record<string, pg.Client> = {};
+let admin: pg.Client;
+
+function urlFor(db: string): string {
+  const u = URL.parse(databaseUrl!)!;
+  u.pathname = `/${db}`;
+  return u.href;
+}
+
+beforeAll(async () => {
+  admin = new pg.Client({ connectionString: databaseUrl });
+  await admin.connect();
+  for (const [key, db] of Object.entries(names)) {
+    await admin.query(`CREATE DATABASE ${pg.escapeIdentifier(db)}`);
+    clients[key] = new pg.Client({ connectionString: urlFor(db) });
+    await clients[key]!.connect();
+  }
+});
+
+afterAll(async () => {
+  for (const [key, db] of Object.entries(names)) {
+    await clients[key]!.end();
+    await admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(db)}`);
+  }
+  await admin.end();
+});
+
+describe('Demo data — loaded only where it belongs', () => {
+  it.each([undefined, 'test', 'live', 'dev'])('Demo data — demo:load refuses when ERP_ENV is %s', async (erpEnv) => {
+    await expect(loadDemo(clients.demo!, { ERP_ENV: erpEnv })).rejects.toThrow(DemoRefused);
+  });
+
+  it('Demo data — demo:load refuses a database whose name does not end in _demo, even with ERP_ENV=demo', async () => {
+    await expect(loadDemo(clients.plain!, { ERP_ENV: 'demo' })).rejects.toThrow(/does not end in _demo/);
+    const { rows } = await clients.plain!.query(`SELECT to_regclass('erp.customer') AS t`);
+    expect(rows[0].t).toBeNull(); // nothing was touched
+  });
+
+  it('Demo data — demo:load fills a _demo database with the small, tidy demo set', async () => {
+    const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
+    expect(r).toMatchObject({ customers: 5, plants: 6, vendors: 5, freightContracts: 2 });
+    const c = clients.demo!;
+    const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
+    expect(twoPlants.rows[0].n).toBe(2);
+    const kinds = await c.query(`SELECT
+        (SELECT count(*)::int FROM erp.customer WHERE is_unregistered) AS unregistered,
+        (SELECT count(*)::int FROM erp.customer WHERE status = 'blocked') AS blocked,
+        (SELECT count(*)::int FROM erp.vendor WHERE msme_size = 'micro' AND msme_activity = 'manufacturing') AS msme_micro,
+        (SELECT array_agg(DISTINCT r ORDER BY r) FROM erp.vendor, unnest(roles) r) AS roles`);
+    expect(kinds.rows[0]).toMatchObject({ unregistered: 1, blocked: 1, msme_micro: 1 });
+    expect(kinds.rows[0].roles).toEqual(expect.arrayContaining(['supplier', 'machining', 'transporter', 'broker']));
+  });
+
+  it('Demo data — every demo name starts with "DEMO " and every phone is 90000 0000x', async () => {
+    const c = clients.demo!;
+    const bad = await c.query(`
+      SELECT legal_name AS n FROM erp.customer WHERE legal_name NOT LIKE 'DEMO %'
+      UNION ALL SELECT plant_name FROM erp.customer_site WHERE plant_name NOT LIKE 'DEMO %'
+      UNION ALL SELECT legal_name FROM erp.vendor WHERE legal_name NOT LIKE 'DEMO %'
+      UNION ALL SELECT name FROM erp.contact WHERE name NOT LIKE 'DEMO %'
+      UNION ALL SELECT mobile FROM erp.contact WHERE mobile !~ '^900000000[0-9]$'
+      UNION ALL SELECT email::text FROM erp.contact WHERE email IS NOT NULL AND email::text NOT LIKE '%@example.test'`);
+    expect(bad.rows).toEqual([]);
+  });
+
+  it('Demo data — demo:load refuses to load twice into the same database', async () => {
+    await expect(loadDemo(clients.demo!, { ERP_ENV: 'demo' })).rejects.toThrow(/already holds demo data/);
+  });
+});

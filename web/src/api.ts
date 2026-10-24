@@ -6,6 +6,8 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
     readonly code?: string,
+    /** One plain message per form field, when the server refused a form. */
+    readonly fields: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -23,9 +25,36 @@ export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT', path: str
   } catch {
     throw new ApiError(0, 'The server is not answering. Check the connection and try again.');
   }
-  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-  if (!res.ok) throw new ApiError(res.status, data.error ?? 'Something went wrong.', data.code);
+  const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string; fields?: Record<string, string> };
+  if (!res.ok) throw new ApiError(res.status, data.error ?? 'Something went wrong.', data.code, data.fields ?? {});
   return data as T;
+}
+
+/** POSTs and saves the reply as a file (for Excel downloads made from an upload). */
+export async function downloadPost(path: string, body: unknown, fallbackName: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' });
+  } catch {
+    throw new ApiError(0, 'The server is not answering. Check the connection and try again.');
+  }
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new ApiError(res.status, data.error ?? 'Something went wrong.');
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function message(err: unknown): string {
+  return err instanceof ApiError ? err.message : 'Something went wrong.';
 }
 
 export interface Me {

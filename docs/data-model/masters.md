@@ -83,7 +83,7 @@ All nine (C06, C07, T04, P01, P07, P09, P10, G11, V11) were re-confirmed by 6 Oc
 ## Left for later phases, on purpose
 
 - **Phase 1:** logins, two-step verification and roles (`app_user` is only a placeholder); the tamper-proof audit trail; financial years and document numbering; sending the Owner's alerts by WhatsApp or email; encryption and backups.
-- **Phase 2:** the import screen (C16, V12) uses these same checks. The owner runs the import of real data.
+- ~~**Phase 2:** the import screen (C16, V12) uses these same checks.~~ **Done in step 2a** with the customer, vendor and transporter screens: see [`parties.md`](parties.md). The owner runs the import of real data.
 - **Phase 3:** bar numbers (P-00123/0007), heats, remnants. Bar numbers follow the owner’s format (P01).
 
 ## How to run the tests

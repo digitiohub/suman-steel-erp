@@ -12,7 +12,7 @@
     "web"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck --workspaces",
+    "typecheck": "npm run typecheck --workspaces && tsc -p tools/e2e/tsconfig.json",
     "lint": "eslint .",
     "test": "npm run test --workspaces",
     "db:test": "db/tests/run.sh",
@@ -20,10 +20,14 @@
     "dev:server": "npm run dev --workspace server",
     "dev:web": "npm run dev --workspace web",
     "setup:owner": "npm run setup:owner --workspace server --",
-    "screenshots": "node --env-file-if-exists=.env --import=tsx tools/screenshots/take.ts"
+    "screenshots": "node --env-file-if-exists=.env --import=tsx tools/screenshots/take.ts",
+    "demo:load": "npm run demo:load --workspace db",
+    "e2e": "playwright test -c tools/e2e/playwright.config.ts",
+    "e2e:record": "RECORD=1 playwright test -c tools/e2e/playwright.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.64.0",
     "@types/node": "^26.6.5",
     "eslint": "^10.12.0",
     "playwright": "^1.64.0",

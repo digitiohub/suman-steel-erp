@@ -415,3 +415,413 @@ th {
     padding: 1rem;
   }
 }
+
+/* ---------- menu groups ---------- */
+.menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: 0.6rem;
+}
+.menu-heading {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.5);
+  padding: 0 0.75rem 0.2rem;
+}
+
+/* ---------- master lists ---------- */
+.card-wide {
+  max-width: 1320px;
+}
+.list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+  margin-bottom: 0.5rem;
+}
+input[type='search'],
+input[type='number'],
+input[type='file'] {
+  font: inherit;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+  background: var(--white);
+}
+.search {
+  min-width: 380px;
+}
+.filter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.grow {
+  flex: 1;
+}
+.count {
+  margin: 0.25rem 0 0.5rem;
+}
+table.list tbody tr {
+  cursor: pointer;
+}
+table.list tbody tr:hover td {
+  background: #f0f4fb;
+}
+tr.greyed td,
+li.greyed,
+section.greyed {
+  color: #8a94a3;
+  background: #f7f8fa;
+}
+tr.greyed td strong {
+  color: #6b7686;
+}
+button.sort {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+.pager {
+  margin-top: 0.75rem;
+}
+.tag.ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: transparent;
+}
+.tag.info {
+  background: #e8f0fe;
+  color: var(--navy-light);
+  border-color: transparent;
+}
+.tag.warn {
+  color: #8a5a00;
+}
+a.button-link {
+  display: inline-block;
+  font-weight: 600;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 0.45rem;
+  background: var(--white);
+  color: var(--navy);
+  text-decoration: none;
+}
+a.button-link:hover {
+  border-color: var(--navy-light);
+}
+
+/* ---------- master forms ---------- */
+.master-form {
+  max-width: 1100px;
+}
+fieldset.section {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 0 0 1.25rem;
+  padding: 1rem 0 0;
+}
+fieldset.section:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+fieldset.section legend {
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--navy);
+  padding: 0 0.5rem 0 0;
+}
+.section-aside {
+  font-weight: 400;
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-left: 0.75rem;
+}
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  align-items: flex-start;
+}
+.fields > .field {
+  min-width: 180px;
+}
+.field.wide {
+  flex: 1 1 420px;
+}
+.field.wide input {
+  width: 100%;
+}
+.field.check {
+  justify-content: flex-end;
+  padding-top: 1.6rem;
+}
+.field.check > label {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+.required {
+  color: var(--danger);
+  font-weight: 700;
+}
+.field-error {
+  font-size: 0.82rem;
+  color: var(--danger);
+  display: block;
+}
+.has-error input,
+.has-error select,
+input[aria-invalid='true'] {
+  border-color: var(--danger);
+  background: #fffafa;
+}
+.filled {
+  margin: -0.5rem 0 1rem;
+  color: var(--ok);
+}
+.filled .linked {
+  color: var(--navy-light);
+}
+.warn-line {
+  background: var(--warn-bg);
+  color: #8a5a00;
+  padding: 0.45rem 0.7rem;
+  border-radius: 0.45rem;
+  margin: -0.5rem 0 1rem;
+}
+h4 {
+  margin: 1rem 0 0.4rem;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.plant-box,
+.add-box {
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 1rem 1.25rem 0.5rem;
+  margin-bottom: 1rem;
+  background: #fbfcfe;
+}
+.plant-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+.form-actions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0.75rem 0;
+}
+
+/* ---------- view pages ---------- */
+.view-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.view-head h2 {
+  font-size: 1.35rem;
+  margin: 0.2rem 0 0.4rem;
+}
+.view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-start;
+  justify-content: flex-end;
+  max-width: 640px;
+}
+.tab-bar {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--line);
+  margin: -0.5rem 0 1rem;
+}
+.tab-bar button {
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding: 0.6rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tab-bar button.active {
+  color: var(--navy);
+  border-bottom-color: var(--navy);
+}
+dl.facts {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0 0 1rem;
+}
+dl.facts dt {
+  color: var(--muted);
+}
+dl.facts dd {
+  margin: 0;
+}
+.details h3 {
+  margin-top: 1.25rem;
+  font-size: 1rem;
+}
+ul.plain {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.75rem;
+}
+ul.plain li {
+  padding: 0.35rem 0;
+  border-bottom: 1px dashed var(--line);
+}
+.plant-card {
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.plant-card h3 {
+  margin: 0;
+}
+.plant-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr 1fr;
+  gap: 1.5rem;
+}
+.reason-box {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.reason-box input {
+  min-width: 220px;
+}
+.inline-actions {
+  display: inline-flex;
+  gap: 0.5rem;
+  margin-left: 0.5rem;
+  align-items: center;
+}
+.inline-actions button.secondary,
+.inline-actions button.danger {
+  padding: 0.2rem 0.6rem;
+  font-size: 0.8rem;
+}
+.act {
+  display: inline-flex;
+  flex-direction: column;
+}
+
+/* ---------- import ---------- */
+ol.steps {
+  padding-left: 1.25rem;
+}
+ol.steps li {
+  margin-bottom: 0.6rem;
+}
+.file-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin: 1rem 0;
+}
+table.mapping select {
+  min-width: 240px;
+}
+table.mapping td input {
+  margin-top: 0.3rem;
+  display: block;
+}
+.counts .tag {
+  font-size: 0.95rem;
+  padding: 0.25rem 0.7rem;
+}
+tr.result-problem td {
+  background: var(--danger-bg);
+}
+tr.result-ready td {
+  background: #f3fbf6;
+}
+tr.result-exists td,
+tr.result-skipped td {
+  color: var(--muted);
+}
+/* "Credit limit missing" (owner, 24 Oct 2026): red-amber, apart from the plain warnings. */
+.tag.missing {
+  background: #fde3d3;
+  color: #a2390b;
+  border-color: #f4b08a;
+}
+/* A party picker: only active parties; a replaced one shows as one greyed line. */
+.picker {
+  position: relative;
+}
+.picker-list {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: #fff;
+  max-width: 40rem;
+}
+.picker-list li {
+  padding: 0.2rem 0.35rem;
+}
+.picker-list li > button[role='option'] {
+  background: none;
+  border: 0;
+  padding: 0.25rem 0.35rem;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: 0.35rem;
+}
+.picker-list li > button[role='option']:hover {
+  background: #f0f4fb;
+}
+.picker-list li.replaced-hint {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  border-radius: 0.35rem;
+}
+.picked {
+  padding: 0.4rem 0;
+}
+.replace-links {
+  margin: 0.5rem 0 0;
+}
+.replace-links p {
+  margin: 0.15rem 0;
+}
+.picker-list li.replaced-hint button {
+  white-space: nowrap;
+}
+.status-reason {
+  margin: 0 0.6rem 0 0.15rem;
+}

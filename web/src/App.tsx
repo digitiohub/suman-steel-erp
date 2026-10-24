@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, whoAmI, type Me } from './api';
-import { navigate, usePath } from './router';
+import { match, navigate, usePath } from './router';
 import { LoginScreen } from './screens/Login';
 import { ChangePasswordScreen, SetPasswordScreen } from './screens/Password';
 import { EnterCodeScreen, TotpSetupScreen } from './screens/TwoStep';
@@ -10,6 +10,10 @@ import { AlertsScreen } from './screens/Alerts';
 import { ActivityLogScreen } from './screens/ActivityLog';
 import { NumberingScreen } from './screens/Numbering';
 import { SessionLimitsScreen } from './screens/SessionLimits';
+import { CustomerEditScreen, CustomerNewScreen, CustomersScreen, CustomerViewScreen } from './screens/Customers';
+import { VendorFormScreen, VendorsScreen, VendorViewScreen } from './screens/Vendors';
+import { ApprovalsScreen } from './screens/Approvals';
+import { ImportScreen } from './screens/Import';
 import { Card, Centred, Problem } from './ui';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
@@ -87,32 +91,63 @@ interface MenuItem {
   path: string;
   label: string;
   show: boolean;
+  group?: string;
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
   const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
   const items: MenuItem[] = [
     { path: '/', label: 'Home', show: true },
-    { path: '/users', label: 'Users & roles', show: can('user.view') },
-    { path: '/roles', label: 'What each role may do', show: can('role.manage') },
-    { path: '/alerts', label: 'Alerts', show: can('alerts.view') },
-    { path: '/activity-log', label: 'Activity log', show: can('activity.log.view') },
-    { path: '/numbering', label: 'Numbering', show: me.user.isOwner },
-    { path: '/session-limits', label: 'Session limits', show: me.user.isOwner },
-    { path: '/password', label: 'Change my password', show: true },
+    { path: '/customers', label: 'Customers', show: can('customer.view'), group: 'Masters' },
+    { path: '/vendors', label: 'Vendors', show: can('vendor.view'), group: 'Masters' },
+    { path: '/transporters', label: 'Transporters', show: can('vendor.view'), group: 'Masters' },
+    { path: '/approvals', label: 'Approvals', show: can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'), group: 'Masters' },
+    { path: '/import/customers', label: 'Import customers', show: can('master.import'), group: 'Masters' },
+    { path: '/import/vendors', label: 'Import vendors', show: can('master.import'), group: 'Masters' },
+    { path: '/users', label: 'Users & roles', show: can('user.view'), group: 'Administration' },
+    { path: '/roles', label: 'What each role may do', show: can('role.manage'), group: 'Administration' },
+    { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Administration' },
+    { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Administration' },
+    { path: '/numbering', label: 'Numbering', show: me.user.isOwner, group: 'Administration' },
+    { path: '/session-limits', label: 'Session limits', show: me.user.isOwner, group: 'Administration' },
+    { path: '/password', label: 'Change my password', show: true, group: 'Me' },
   ];
 
-  let page;
-  if (path === '/users' && can('user.view')) page = <UsersRolesScreen myId={me.user.id} />;
-  else if (path === '/roles' && can('role.manage')) page = <RolePermissionsScreen />;
-  else if (path === '/alerts' && can('alerts.view')) page = <AlertsScreen />;
-  else if (path === '/activity-log' && can('activity.log.view')) page = <ActivityLogScreen />;
-  else if (path === '/numbering' && me.user.isOwner) page = <NumberingScreen />;
-  else if (path === '/session-limits' && me.user.isOwner) page = <SessionLimitsScreen />;
-  else if (path === '/password') page = <ChangePasswordScreen />;
-  else page = <HomeScreen me={me} />;
-
-  const title = items.find((i) => i.path === path && i.show)?.label ?? 'Home';
+  function route(): { page: ReactNode; title?: string } {
+    let m: Record<string, string> | null;
+    // Every screen of one record is keyed by that record (and each "new" or import screen by its own key), so
+    // opening another record never reuses the form state of the one before: a form starts from its own record.
+    if (path === '/customers' && can('customer.view')) return { page: <CustomersScreen canCreate={can('customer.create')} /> };
+    if (path === '/customers/new' && can('customer.create')) return { page: <CustomerNewScreen key="customer-new" isOwner={me.user.isOwner} />, title: 'Add a customer' };
+    if ((m = match('/customers/:id/edit', path)) && can('customer.edit')) return { page: <CustomerEditScreen key={`ce${m.id}`} id={Number(m.id)} />, title: 'Edit customer' };
+    if ((m = match('/customers/:id', path)) && can('customer.view')) return { page: <CustomerViewScreen key={m.id} id={Number(m.id)} />, title: 'Customer' };
+    if (path === '/vendors' && can('vendor.view')) return { page: <VendorsScreen canCreate={can('vendor.create')} /> };
+    if (path === '/transporters' && can('vendor.view')) return { page: <VendorsScreen canCreate={can('vendor.create')} transporters /> };
+    if (path === '/vendors/new' && can('vendor.create')) return { page: <VendorFormScreen key="vendor-new" />, title: 'Add a vendor' };
+    // A transporter opened from Transporters keeps "Transporters" highlighted (owner, 24 Oct 2026).
+    if (path === '/transporters/new' && can('vendor.create')) return { page: <VendorFormScreen key="transporter-new" home="/transporters" startType="transporter" />, title: 'Add a transporter' };
+    if ((m = match('/transporters/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`te${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Edit transporter' };
+    if ((m = match('/transporters/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={`t${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Transporter' };
+    if ((m = match('/vendors/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`e${m.id}`} id={Number(m.id)} />, title: 'Edit vendor' };
+    if ((m = match('/vendors/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor' };
+    if (path === '/approvals' && (can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'))) return { page: <ApprovalsScreen /> };
+    if (path === '/import/customers' && can('master.import')) return { page: <ImportScreen key="customers" kind="customers" /> };
+    if (path === '/import/vendors' && can('master.import')) return { page: <ImportScreen key="vendors" kind="vendors" /> };
+    if (path === '/users' && can('user.view')) return { page: <UsersRolesScreen myId={me.user.id} /> };
+    if (path === '/roles' && can('role.manage')) return { page: <RolePermissionsScreen /> };
+    if (path === '/alerts' && can('alerts.view')) return { page: <AlertsScreen /> };
+    if (path === '/activity-log' && can('activity.log.view')) return { page: <ActivityLogScreen /> };
+    if (path === '/numbering' && me.user.isOwner) return { page: <NumberingScreen /> };
+    if (path === '/session-limits' && me.user.isOwner) return { page: <SessionLimitsScreen /> };
+    if (path === '/password') return { page: <ChangePasswordScreen /> };
+    return { page: <HomeScreen me={me} items={items} />, title: 'Home' };
+  }
+  const routed = route();
+  const page = routed.page;
+  let title = routed.title;
+  title ??= items.find((i) => i.path === path && i.show)?.label ?? 'Home';
+  const section = items.filter((i) => i.show && i.path !== '/').find((i) => path === i.path || path.startsWith(`${i.path}/`))?.path;
+  const groups = [...new Set(items.filter((i) => i.show && i.group).map((i) => i.group!))];
 
   return (
     <div className="shell">
@@ -122,13 +157,21 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
           <span>SUMAN STEELS ERP</span>
         </div>
         <nav className="menu">
-          {items
-            .filter((i) => i.show)
-            .map((i) => (
-              <button key={i.path} type="button" className={i.path === path ? 'active' : ''} onClick={() => navigate(i.path)}>
-                {i.label}
-              </button>
-            ))}
+          <button type="button" className={path === '/' ? 'active' : ''} onClick={() => navigate('/')}>
+            Home
+          </button>
+          {groups.map((g) => (
+            <div key={g} className="menu-group">
+              <span className="menu-heading">{g}</span>
+              {items
+                .filter((i) => i.show && i.group === g)
+                .map((i) => (
+                  <button key={i.path} type="button" className={i.path === section ? 'active' : ''} onClick={() => navigate(i.path)}>
+                    {i.label}
+                  </button>
+                ))}
+            </div>
+          ))}
           <button type="button" onClick={onLogout}>
             Log out
           </button>
@@ -146,7 +189,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
   );
 }
 
-function HomeScreen({ me }: { me: Me }) {
+function HomeScreen({ me, items }: { me: Me; items: MenuItem[] }) {
   const [health, setHealth] = useState<string>('Checking…');
   useEffect(() => {
     fetch('/health')
@@ -154,13 +197,22 @@ function HomeScreen({ me }: { me: Me }) {
       .then((h: { database: string }) => setHealth(h.database === 'reachable' ? 'Server and database are working' : 'Database not reachable'))
       .catch(() => setHealth('Server not reachable'));
   }, []);
+  const masters = items.filter((i) => i.show && i.group === 'Masters');
   return (
     <Card title={`Welcome, ${me.user.fullName}`}>
       <ul className="status-list">
         <li>{health}</li>
         <li>You are logged in with 2-step verification.</li>
-        <li>Phase 1, step 1.2. The business screens come in the next phases.</li>
       </ul>
+      {masters.length ? (
+        <div className="row">
+          {masters.map((i) => (
+            <button key={i.path} type="button" className="secondary" onClick={() => navigate(i.path)}>
+              {i.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </Card>
   );
 }

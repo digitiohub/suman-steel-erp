@@ -1,0 +1,105 @@
+# Customers, vendors, transporters and import — design notes
+
+**Status:** Phase 2, step 2a · 23 October 2026, changed for the owner's answers of 24 October 2026 · written by Claude, to be checked by the independent reviewer
+**Files:** [`db/schema/005_parties.sql`](../../db/schema/005_parties.sql) [`006_parties_owner_changes.sql`](../../db/schema/006_parties_owner_changes.sql) and [`007_replaced_by_approver.sql`](../../db/schema/007_replaced_by_approver.sql) (the tables are in `001_masters.sql`) · tests in [`db/tests/005_parties_test.sql`](../../db/tests/005_parties_test.sql), [`006_parties_owner_changes_test.sql`](../../db/tests/006_parties_owner_changes_test.sql), `server/test/{customers,vendors,replace,imports,demoLock}.test.ts`, `db/test/demoLoad.test.ts`, `tools/e2e/*.spec.ts` · server code in `server/src/parties/` and `server/src/routes/{customers,vendors,imports}.ts` · screens in `web/src/screens/{Customers,Vendors,Approvals,Import}.tsx` and `web/src/masters/`
+**Rules:** C01–C17, V01–V12, T01–T06 ([`docs/blueprint/Masters.md`](../blueprint/Masters.md))
+
+## One set of rules for forms and import
+
+`server/src/parties/rules.ts` holds every check a customer or vendor goes through (GSTIN format and check digit, state and PAN from the GSTIN, required fields, PIN, mobile, email, credit terms, MSME, bank account, freight contract). The forms call it, and the import calls exactly the same functions for every row — so the import cannot accept what the form refuses (C16, V12). The checks that need the database (same GSTIN, same plant name, a Tally ledger already linked, "No limit" by an Owner) are in `customers.ts` and `vendors.ts`, again shared by both.
+
+## What the database repeats (second line of defence)
+
+The server sets `erp.user_id` for every write (`withActor`). When it is set, the database checks again:
+
+| The database refuses, when a person is acting… | Rule | Test |
+|---|---|---|
+| Making a Blocked/Inactive customer active, unless the person holds `customer.credit.override` | C07 | C07 — Sales cannot make a blocked customer active again |
+| Releasing a credit hold without `customer.credit.override` (Owners, Accounts head; 24 Oct 2026) | C08 | C08 — Sales cannot release a credit hold; the Accounts head can |
+| "No limit" set by anyone but an Owner, or recorded as approved by a non-Owner | C09 | C09 — The Accounts head cannot set "No limit" |
+| Changing a plant's credit terms without `customer.credit.override` | C11 | C11 — Sales cannot change credit days directly |
+| Deciding a change request as someone other than the recorded decider; deciding twice | C07, C11 | C11 — … |
+| Changing a GSTIN, except a typing-mistake correction by a holder of `master.approve` while the party is not used on any document | C06, 2A-REPL | 2A-REPL — … |
+| Making a vendor active again without `master.approve` | V06 | V06 — Sales cannot make a vendor active directly |
+| Making a replaced party active again; a "Replaced by" link set without `master.approve`, changed, points to an inactive or replaced party, or sits on an active party | 2A-REPL | 2A-REPL — … |
+| A bank account entered as already approved; editing an account's number; approving without `vendor.bank.approve` (Owners only since 24 Oct 2026); the same account pending or approved twice (a rejected or retired account may be entered again as a new pending record, `008`); an Owner approving the account they entered; reusing a rejected or retired account | V08 | V08 — … |
+| Finalizing or reopening a freight contract by anyone but an Owner | T06 | T06 — Only an Owner finalizes / reopens |
+
+`005` first refused a second unregistered party with the same name in the same state (marked `[PENDING Q-2a-1]` in its comments). The owner's answer of 24 Oct 2026 replaced that rule, so `006` drops those two indexes and the server applies the new one (below). A migration that has already run is never edited, so the old comments stay in `005`.
+
+All the checks of `001_masters.sql` still apply (codes never change, never deleted, GSTIN check digit, same GSTIN refused, overlapping freight dates refused…). `005` also gives every one of our functions its own `search_path`, because several functions in `001` named tables without `erp.` and failed when called by the server.
+
+## Which records are the same party (owner, 24 Oct 2026)
+
+- **Registered:** the GSTIN decides (C06, V04).
+- **Unregistered, on the form:** the same party only when name + state + city (or PIN) match. The same name and state in another city is another party, saved with a "similar name" warning. Checked by `server/src/parties/identity.ts` (`sameUnregistered()`), when the party is added and again after every rename, new plant or new address (`unregisteredTwinAfterChange()`, in the same transaction): editing can never make two masters of one party. The database repeats it at the end of every transaction (`009_unregistered_twin_guard.sql`: deferred constraint triggers on customer, vendor and address).
+- **Unregistered, in an import (owner, 24 Oct 2026):** the import never joins an unregistered row to an existing party or to another row of the file. A row whose name + state (`erp.name_key()` + state) matches any unregistered party in the ERP, or any other unregistered row of the same file, is a problem row: "A similar unregistered customer already exists (C-00012 …) and is in row 3 — add this plant or customer on the screen instead." There, the form's full rule decides. Unregistered rows with no such match import as new parties; registered rows (GSTIN) are unchanged (`unregisteredClashes()` in `importer.ts`).
+- **Values in an import file** go to the form's rules as written. Only a Tally file (XML, or Tally's ledger list in Excel) has Tally's own ways turned round first: a debit limit "-500000.00 Dr" is ₹500000.00, "30 Days" is 30, GST registration words (Regular, Composition…) mean registered or not, and the ledger's name is the contact person when only a mobile is given. In our template, -1000 is refused ("Credit limit cannot be negative"), as on the form. Plant names and Tally ledgers are compared with the database's own `lower()`, the function of its unique indexes.
+- **Similar names** are a warning, never a refusal, for customers and vendors. Names are compared without case, spaces, punctuation and the words Pvt, Private, Ltd, Limited, LLP and M/s (`erp.name_key()`, mirrored by `nameKey()` on the server).
+
+## A changed GSTIN or name: "Replaced by" (2A-REPL)
+
+- **A typing mistake** in a GSTIN is corrected by an Owner or the Accounts head (`master.approve`), with a reason, logged, and only while the party is not used on any document. "Used" is found the same way as for import undo: any foreign key from a table that is not itself a master (`erp.party_in_use`).
+- **A real change** (new GSTIN, new firm, or an unregistered party that registers): the user adds the new party. Then an Owner or the Accounts head (`master.approve`) marks the old one "Replaced by → new code" with a reason; others see the button disabled with "Ask an Owner or the Accounts head". The old one becomes Inactive at once. The database repeats the permission check (`007_replaced_by_approver.sql`).
+- **Correct GSTIN** is only for a typing mistake on a registered party; an unregistered party that registers is always handled with "Replaced by". The link is set once and never changed; a replaced party is never made active again. Both records show the link ("Replaced by C-00078" / "Replaces C-00012").
+- **Pickers** for new documents offer only active parties. Typing the name or code of a replaced party shows one greyed line: "C-00012 Old Name — inactive, replaced by C-00078 New Name", with a button to pick the new one.
+- **What still works on an old party:** receipts and payments against its old documents, credit and debit notes against them, statements and reports. Nothing new can be started on it: no quotation, order, challan, invoice, PO or job work. The database function `erp.party_usable_for_new_document(kind, id)` answers "may a new document use it?" (active, not replaced). The document tables of Phases 3–4 will call it in their own checks, and their tests will cover both lists. Until then, the rule is recorded here and tested on the function and the pickers.
+
+## Tally ledgers on imported plants (C14)
+
+A ledger named on every plant of a new customer is linked once, to the customer. Otherwise each plant needs its own ledger: a ledger repeated on some plants only is a problem row at *Check the file*, never a refused import. Check and Import use the same linking plan (`customerLevelLedger()` in `importer.ts`), and Import re-runs the check on the same file, so a file that checks green imports exactly its green rows.
+
+## A green Check never fails at Import (C16, V12)
+
+`IMPORT_UNIQUE_RULES` in `server/src/parties/importer.ts` lists every unique index on the tables the import writes, and how Check covers it, against the ERP and within the file:
+
+| Unique rule | Against the ERP | Within the file |
+|---|---|---|
+| `customer_gstin_uq` | joins the customer as a plant; another name → problem row | rows join one customer; another name → "Same GSTIN as row N" |
+| `customer_site_name_uq` | "already in the ERP" | "Same GSTIN and plant name as row N" |
+| `customer_ledger_one_party`, `vendor_ledger_ledger_id_key` | "already linked to …" (customer or vendor) | "Same Tally ledger as row N"; "named on two plants" |
+| `vendor_gstin_uq` | "already in the ERP" | "Same GSTIN as row N" |
+| `vendor_pan_unregistered_uq` | "already in the ERP" | "Same PAN as row N" |
+| `customer_ledger_uq`, `tally_ledger_name_uq`, codes, plant numbers, default address, main contact | by construction (one link per customer; an existing ledger is reused; generated; one of each per new record) | by construction |
+
+Rows of the file that resolve to the same customer in the ERP (an unregistered customer with plants in two cities) are keyed by that customer, so the plant-name and ledger checks see them together. Plant numbers run from 01 to 99: Check counts the plants already in the ERP and those the file adds, and refuses the rows beyond 99.
+
+`IMPORT_CHECK_RULES` lists every CHECK constraint on the same tables and the shared rule in `rules.ts` that covers it (the form uses the same rules).
+
+`server/test/importParity.test.ts` compares both lists with the database, and breaks each rule a file can break once within a file and once against the ERP. Import re-runs the same check on the same file and saves only its green rows.
+
+## Money is exact
+
+Credit limits, freight rates and minimum charges must reach the server as text (a JSON number is refused: it was rounded before the server saw it), are read as decimal text (at most 2 decimals, counted on the text), checked against their column's size, stored in `numeric` and returned as text ("300000.10"). Nothing is converted to a floating-point number (`server/src/decimal.ts`, `web/src/masters/decimal.ts`).
+
+In an imported file, an Excel number cell (typed, or a formula's result) is read from its stored value by its shortest exact form (`String(v)`), never rounded (`toPrecision`, number formats) before the decimals are counted. Too many decimals is a problem row that says what to type instead, worked out on the digits: "Credit limit 300000.1000000001 has more than 2 decimals — round it in Excel to 300000.10." A kilogram column, when one is imported, follows the same path with 3 decimals (`parseKg`, `tooManyDecimals`).
+
+## Import batches and undo
+
+Every import is a row in `import_batch` (who, when, file name, source, counts) and every imported customer, plant, vendor and Tally ledger carries its batch number. All imported rows are written in one transaction: all or none.
+
+"Undo this import" (`erp.undo_import_batch`, Owners only, with a reason) is the **only** removal the system allows. It is refused while any record of the batch is used: the function looks up, in the database catalogue, every foreign key from any other table to a customer, plant, vendor, address, contact or ledger, so every future document table (quotation, order, challan, invoice…) is covered without changing it. A plant, address or contact added by hand afterwards to an imported record, a change request, a bank account or a freight contract also count as "used" (imported addresses and contacts carry the batch number, so nothing entered by hand is ever removed). The rows are removed with the database's own delete guard switched off for exactly that batch's rows; every removal and the undo itself are in the activity log. The application's database role has no DELETE privilege on these tables; the function runs with its owner's rights.
+
+Check returns a token made from the file, its name and the cleaned column choices (shared values included); Import is refused unless it brings the token of exactly those inputs ("The file or the choices changed after Check — press Check the file again"). The screen locks the file and the choices while Check or Import runs, and drops a check result as soon as either changes.
+
+Files are read in memory (base64 in the request body, 5 MB at most, `.xlsx` or `.xml` only), never written to disk; the browser keeps the file between "Check" and "Import". XML files that declare their own entities are refused. A row whose GSTIN is already in the ERP under another name is refused, never attached to that customer. Formulas are read as their values. Our template is generated by the server (`/imports/:kind/template.xlsx`); no `.xlsx` is committed.
+
+## Demo data
+
+See [`docs/ops/demo_data.md`](../ops/demo_data.md). `erp.demo_rows()` lists every row whose name starts with "DEMO "; `server/src/demoLock.ts` refuses to start with `ERP_ENV=test` or `live` while it returns anything.
+
+## Permissions used (owner's table of 12 Oct 2026, changed 24 Oct 2026)
+
+| Action | Permission |
+|---|---|
+| See / add / change customers, plants, addresses, contacts; put a credit hold; ask for reactivation or new credit terms | `customer.view` / `customer.create` / `customer.edit` |
+| Approve reactivation and credit-terms requests | `customer.credit.override` (Owners, Accounts head) |
+| Release a credit hold | `customer.credit.override` (Owners, Accounts head), with a reason (C08) |
+| "No limit" | Owner only |
+| See / add / change vendors and transporters, holds, addresses, contacts, bank accounts (entering), freight contracts (draft) | `vendor.view` / `vendor.create` / `vendor.edit` |
+| Approve or reject a bank account | `vendor.bank.approve` — **Owners only**; an account an Owner entered is approved by another Owner. Bank accounts are never imported, and appear on Approvals only for Owners (V08) |
+| Approve or reject a request to make a vendor active again; correct a GSTIN typing mistake | `master.approve` (Owners, Accounts head), never the person who asked; an Owner's own reactivation applies at once (V06) |
+| Mark a party "Replaced by" | `master.approve` (Owners, Accounts head), with a reason, logged |
+| Finalize or reopen a freight contract; undo an import | Owner only |
+| Import customers or vendors | `master.import` |
+| A record's History tab | `activity.log.view` — in plain words: people by name, parties and plants by code and name, India time, no internal ids |

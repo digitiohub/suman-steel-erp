@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
+import { Changes, when } from '../masters/kit';
 import { Card, Field, Problem } from '../ui';
 
 interface Entry {
@@ -14,8 +15,10 @@ interface Entry {
   table_name: string;
   record_id: string;
   action: string;
-  changes: Record<string, { old?: unknown; new?: unknown }>;
+  changes: Record<string, { old?: string; new?: string }>;
   reason: string | null;
+  recordLabel: string;
+  tableLabel: string;
 }
 
 interface UserOption {
@@ -23,14 +26,7 @@ interface UserOption {
   fullName: string;
 }
 
-function when(iso: string): string {
-  return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date(iso));
-}
-
-function show(v: unknown): string {
-  if (v === undefined || v === null) return '—';
-  return typeof v === 'string' ? v : JSON.stringify(v);
-}
+const ACTION_WORDS: Record<string, string> = { insert: 'added', update: 'changed', delete: 'removed' };
 
 export function ActivityLogScreen() {
   const [filter, setFilter] = useState({ from: '', to: '', userId: '', table: '', record: '', q: '' });
@@ -147,15 +143,13 @@ export function ActivityLogScreen() {
                 {e.user_agent ? e.user_agent.slice(0, 40) : ''}
               </td>
               <td>
-                {e.table_name} <span className="muted">{e.record_id}</span>
-                <div className="small muted">{e.action}</div>
+                {e.recordLabel}
+                <div className="small muted">
+                  {e.tableLabel} {ACTION_WORDS[e.action] ?? e.action}
+                </div>
               </td>
               <td className="small">
-                {Object.entries(e.changes).map(([field, v]) => (
-                  <div key={field}>
-                    <strong>{field}</strong>: {show(v.old)} → {show(v.new)}
-                  </div>
-                ))}
+                <Changes action={e.action} changes={e.changes} />
               </td>
               <td className="small">{e.reason ?? ''}</td>
             </tr>

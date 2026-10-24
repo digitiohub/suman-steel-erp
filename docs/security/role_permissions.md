@@ -1,4 +1,4 @@
-# What each role may do — owner-approved (12 Oct 2026)
+# What each role may do — owner-approved (12 Oct 2026, changed 24 Oct 2026)
 
 Agreed by the owner on the *Role Permissions Review* page. Owners (three) always have every permission; one Owner may approve their own action. Everything not ticked is denied. Approvals are always by a different person from the maker, except Owners.
 
@@ -20,12 +20,13 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `vendor.view` | See vendors and transporters | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | ✓ |
 | `vendor.create` | Add a vendor or transporter | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `vendor.edit` | Change a vendor or transporter | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
-| `vendor.bank.approve` | Approve a new or changed vendor bank account before any payment | ✓ | ✓ |  |  |  |  |  |  |
+| `vendor.bank.approve` | Approve a new or changed vendor bank account before any payment | ✓ |  |  |  |  |  |  |  |
 | `product.view` | See products, grades and sizes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `product.create` | Add a product or size (Owner gets an alert) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `product.edit` | Change a product (density, HSN, reorder level, Tally link) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `tax.edit` | Change HSN codes, GST rates with a date, and charges | ✓ | ✓ |  |  |  |  |  |  |
 | `master.import` | Import masters from Excel or Tally | ✓ | ✓ |  |  |  |  |  |  |
+| `master.approve` | Approve making a blocked or inactive vendor active again; correct a GSTIN typed wrongly before the party is used; mark a customer or vendor "Replaced by" another | ✓ | ✓ |  |  |  |  |  |  |
 | **Purchase** | | |  |  |  |  |  |  |  |
 | `purchase.requisition.create` | Raise a purchase requisition (no approval needed for now) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
 | `purchase.order.create` | Make and confirm a purchase order | ✓ |  |  |  | ✓ |  |  |  |
@@ -64,7 +65,9 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - `alerts.view` — New in step 1.3. With three Owners, every Owner sees the alerts.
 - `activity.log.view` — New in step 1.3. Suggested: Owners and Accounts head.
 - `customer.credit.override` — Decided: Accounts head and Owners.
-- `vendor.bank.approve` — Added as you decided: Accounts head or Owner.
+- `vendor.bank.approve` — Added as you decided: Accounts head or Owner. **Changed 24 Oct 2026: Owners only.** An account entered by an Owner is approved by a different Owner.
+- `master.approve` — New, 24 Oct 2026: a blocked or inactive vendor is made active again only with the approval of an Owner or the Accounts head (like customers, V06), and a GSTIN typed wrongly is corrected by them, with a reason, before the party is used on any document.
+- `customer.credit.override` — 24 Oct 2026: the Accounts head may also release a credit hold, with a reason (C08).
 - `product.edit` — Decided: Accounts head, Accounts, Sales and Purchase; every change alerts the Owners.
   - Owner's note: Owner gets alerts
 - `tax.edit` — New. GST rate changes are entered here with an effective date.
@@ -94,3 +97,11 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - Stores & dispatch weigh and dispatch; Accounts, Sales and Purchase make delivery challans.
 - Invoice from challan: when a challan is posted and its sales order has rates, a draft invoice with the same number is made automatically; Accounts checks and posts it.
 - Blank or reserved challan numbers: not built now (numbers are taken when a challan is posted). Revisit with the CA if needed.
+
+## Changes of 24 Oct 2026
+
+- Vendor bank accounts: approved only by an Owner, and never by the person who entered the account — not even an Owner (another of the three Owners approves).
+- Vendors made active again: approved by an Owner or the Accounts head (`master.approve`), never by the person who asked; an Owner's own change applies at once — the same as customers (C07).
+- Credit hold: the Accounts head may also release it, with a reason (C08).
+- GSTIN typed wrongly: corrected by an Owner or the Accounts head (`master.approve`), with a reason, only before the party is used on any document. Only for a registered party.
+- "Replaced by" (second answer of 24 Oct 2026): marked only by an Owner or the Accounts head (`master.approve`), with a reason, logged. Others see the button disabled with "Ask an Owner or the Accounts head". An unregistered customer who later registers is handled the same way: add the registered customer, mark the old one "Replaced by".

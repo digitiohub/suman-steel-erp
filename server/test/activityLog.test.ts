@@ -56,7 +56,9 @@ describe('RP11 — Activity log', () => {
       await db.query(`INSERT INTO erp.material (code, name, default_density) VALUES ('DEMO', 'Demo alloy', 7.85)`);
       await db.query(`UPDATE erp.material SET default_density = 7.80 WHERE code = 'DEMO'`);
     });
-    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(t.clock.now());
+    // The day the database stamped on the entries (India time), not the test clock's: the two can fall either side of midnight.
+    const stamped = await t.pool.query<{ at: Date }>(`SELECT max(at) AS at FROM erp.activity_log WHERE table_name = 'material' AND record_id = 'DEMO'`);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(stamped.rows[0]!.at);
 
     const all = await t.request({ method: 'GET', url: '/activity-log?pageSize=10', cookie: ownerCookie });
     expect(all.statusCode).toBe(200);
@@ -70,7 +72,7 @@ describe('RP11 — Activity log', () => {
 
     const byRecord = await t.request({ method: 'GET', url: '/activity-log?table=material&record=DEMO', cookie: ownerCookie });
     expect(byRecord.json().total).toBe(2);
-    expect(byRecord.json().entries[0].changes).toEqual({ default_density: { old: 7.85, new: 7.8 } });
+    expect(byRecord.json().entries[0].changes).toEqual({ 'default density': { old: '7.850', new: '7.800' } }); // exact, as stored in numeric(6,3)
 
     const byText = await t.request({ method: 'GET', url: '/activity-log?q=alloy', cookie: ownerCookie });
     expect(byText.json().total).toBe(1);

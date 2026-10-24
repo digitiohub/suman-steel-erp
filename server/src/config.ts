@@ -2,8 +2,13 @@
 
 import { parseEncryptionKey } from './auth/crypto.js';
 
+/** Which kind of server this is: dev (a developer's computer), demo (demo data only), test (the office test server), live. */
+export type ErpEnv = 'dev' | 'demo' | 'test' | 'live';
+export const ERP_ENVS: ErpEnv[] = ['dev', 'demo', 'test', 'live'];
+
 export interface Config {
   databaseUrl: string;
+  erpEnv: ErpEnv;
   host: string;
   port: number;
   auth: AuthConfig;
@@ -43,8 +48,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const appUrl = (env.APP_URL ?? DEFAULT_APP_URL).replace(/\/$/, '');
   const origins = (env.APP_ORIGINS ?? appUrl).split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
 
+  const erpEnv = (env.ERP_ENV ?? 'dev') as ErpEnv;
+  if (!ERP_ENVS.includes(erpEnv)) {
+    throw new Error(`ERP_ENV must be dev, demo, test or live, not "${env.ERP_ENV}".`);
+  }
+
   return {
     databaseUrl,
+    erpEnv,
     host: env.HOST ?? '127.0.0.1',
     port,
     auth: {

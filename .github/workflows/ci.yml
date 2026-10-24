@@ -72,6 +72,32 @@ jobs:
       - name: Known weaknesses in third-party libraries
         run: npm audit --audit-level=high
 
+  browser:
+    name: Browser flows (Playwright, demo data)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Install the Chromium that matches Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Every Phase 2a flow end to end on a throwaway _demo database
+        run: npm run e2e
+
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-24.04
