@@ -95,7 +95,7 @@ export function registerRoleRoutes(app: FastifyInstance): void {
 
   app.put<{ Params: { id: number } }>(
     '/alerts/:id/seen',
-    { config: { permission: 'alerts.view' }, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1 } } } } },
+    { config: { permission: 'alerts.view' }, schema: { params: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER } } } } },
     async (request) => {
       const { rowCount } = await app.db.query('UPDATE erp.owner_alert SET seen_at = $2 WHERE id = $1 AND seen_at IS NULL', [request.params.id, app.clock.now()]);
       if (rowCount === 0) throw new FlowError(404, 'No such open alert.');

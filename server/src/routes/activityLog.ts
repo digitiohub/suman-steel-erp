@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs';
 import type { FastifyInstance } from 'fastify';
 import PDFDocument from 'pdfkit';
 import type { Db } from '../db.js';
-import { readable, tableWord } from '../humanize.js';
+import { exactChanges, readable, tableWord } from '../humanize.js';
 
 export interface LogFilter {
   from?: string;
@@ -33,7 +33,7 @@ interface Entry {
 
 /** Masked, then in words (people by name, parties by code and name, India time, no internal ids). */
 async function inWords(db: Db, rows: Entry[]): Promise<Entry[]> {
-  const masked = rows.map(redact);
+  const masked = rows.map((r) => redact(exactChanges(r)));
   const words = await readable(db, masked.map((e) => ({ table: e.table_name, record: e.record_id, changes: e.changes })));
   return masked.map((e, i) => ({ ...e, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel, tableLabel: tableWord(e.table_name) }));
 }
@@ -62,7 +62,7 @@ export function redact(e: Entry): Entry {
   return { ...e, changes: { ...e.changes, account_number: { ...(a.old !== undefined ? { old: mask(a.old) } : {}), ...(a.new !== undefined ? { new: mask(a.new) } : {}) } } };
 }
 
-const SELECT = `SELECT l.id, l.at, u.full_name AS user_name, host(l.ip) AS ip, l.user_agent, l.table_name, l.record_id, l.action, l.changes, l.reason
+const SELECT = `SELECT l.id, l.at, u.full_name AS user_name, host(l.ip) AS ip, l.user_agent, l.table_name, l.record_id, l.action, l.changes::text AS changes, l.reason
                 FROM erp.activity_log l LEFT JOIN erp.app_user u ON u.id = l.user_id`;
 
 export async function queryLog(db: Db, f: LogFilter, page: number, pageSize: number): Promise<{ entries: Entry[]; total: number }> {
@@ -105,11 +105,11 @@ export function registerActivityLogRoutes(app: FastifyInstance): void {
     properties: {
       from: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
       to: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
-      userId: { type: 'integer', minimum: 1 },
+      userId: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
       table: { type: 'string', maxLength: 64 },
       record: { type: 'string', maxLength: 200 },
       q: { type: 'string', maxLength: 200 },
-      page: { type: 'integer', minimum: 1 },
+      page: { type: 'integer', minimum: 1, maximum: 100000 },
       pageSize: { type: 'integer', minimum: 10, maximum: 500 },
     },
   };

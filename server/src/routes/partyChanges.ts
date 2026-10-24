@@ -12,7 +12,7 @@ import { FieldsError, loadStates, rethrowDb } from '../parties/common.js';
 import { similarParties } from '../parties/identity.js';
 import { clean, gstinProblem, normaliseGstin } from '../parties/rules.js';
 
-const id = { type: 'integer', minimum: 1 };
+const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 type Kind = 'customer' | 'vendor';
 const TABLE: Record<Kind, string> = { customer: 'erp.customer', vendor: 'erp.vendor' };
 const NOUN: Record<Kind, string> = { customer: 'customer', vendor: 'vendor' };

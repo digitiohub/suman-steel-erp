@@ -14,6 +14,17 @@ export interface LogItem {
   record: string;
   changes: Record<string, RawChange>;
 }
+/**
+ * The log's changes as the database wrote them: read as text (`changes::text`) and parsed so that every
+ * number keeps its exact digits as text ("300000.10", "2.50"). The driver's own JSON parsing would turn
+ * them into floating-point numbers and show ₹300000.10 as "300000.1" (money is exact; CLAUDE.md).
+ */
+export function exactChanges<T extends { changes: unknown }>(row: T): T & { changes: Record<string, RawChange> } {
+  const text = typeof row.changes === 'string' ? row.changes : JSON.stringify(row.changes ?? {});
+  const keepDigits = (_k: string, v: unknown, ctx?: { source?: string }) => (typeof v === 'number' && ctx?.source !== undefined ? ctx.source : v);
+  return { ...row, changes: JSON.parse(text, keepDigits as (k: string, v: unknown) => unknown) as Record<string, RawChange> };
+}
+
 export interface Readable {
   recordLabel: string;
   changes: Record<string, { old?: string; new?: string }>;

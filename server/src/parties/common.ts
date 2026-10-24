@@ -36,20 +36,23 @@ export async function companyId(db: Db): Promise<number> {
   return rows[0].id;
 }
 
-/** Friendly words for the database's own refusals (the server normally checks first). */
-const CONSTRAINT_MESSAGES: Record<string, string> = {
+/** Friendly words for the database's own refusals (the server normally checks first), by constraint or index name. Every name here exists in the schema (tested). */
+export const CONSTRAINT_MESSAGES: Record<string, string> = {
+  customer_code_key: 'Two customers were given the same code at the same moment. Please save again.',
+  vendor_code_key: 'Two vendors were given the same code at the same moment. Please save again.',
+  customer_site_customer_id_site_no_key: 'Another plant was added to this customer at the same moment. Please save again.',
+  customer_ledger_uq: 'This customer is already linked to a Tally ledger.',
+  vendor_ledger_ledger_id_key: 'This Tally ledger is already linked to another vendor.',
   customer_gstin_uq: 'This GSTIN already belongs to another customer.',
   customer_site_name_uq: 'This customer already has a plant with that name.',
-  customer_unregistered_name_uq: 'An unregistered customer with this name already exists in this state.',
   vendor_gstin_uq: 'This GSTIN already belongs to another vendor.',
   vendor_pan_unregistered_uq: 'An unregistered vendor with this PAN already exists.',
-  vendor_unregistered_name_uq: 'An unregistered vendor with this name already exists in this state.',
   tally_ledger_name_uq: 'A Tally ledger with this name already exists.',
   customer_ledger_one_party: 'This Tally ledger is already linked to another customer.',
-  vendor_bank_account_vendor_id_account_number_ifsc_key: 'This bank account is already recorded for this vendor.',
+  vendor_bank_account_live_uq: 'This bank account is already waiting for approval or approved for this vendor.',
   address_default_site_uq: 'This plant already has a default address of that kind.',
   contact_primary_site_uq: 'This plant already has a main contact.',
-  freight_contract_transporter_id_lower_lower1_lower2_effective_excl: 'Another contract for this route and vehicle covers some of the same dates.',
+  freight_contract_transporter_id_lower_lower1_lower2_effect_excl: 'Another contract for this route and vehicle covers some of the same dates.',
 };
 
 export function dbRefusalMessage(err: unknown): string | null {

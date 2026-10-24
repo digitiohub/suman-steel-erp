@@ -14,7 +14,7 @@ import { isDbRefusal } from '../db.js';
 
 const text = { type: 'string', minLength: 1, maxLength: 200 };
 const roleList = { type: 'array', items: { type: 'string', maxLength: 40 }, maxItems: 20 };
-const idParam = { params: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1 } } } };
+const idParam = { params: { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER } } } };
 
 export function registerUserRoutes(app: FastifyInstance): void {
   app.get('/users', { config: { permission: 'user.view' } }, async () => {

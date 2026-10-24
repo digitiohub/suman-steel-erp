@@ -7,10 +7,10 @@ import { FlowError } from '../auth/flows.js';
 import { assertDifferentPerson } from '../auth/makerChecker.js';
 import { FieldsError, linkTallyLedger, loadStates, rethrowDb, stateCodes, tallyLedgerOwner } from '../parties/common.js';
 import { createCustomer, customerHistory, replacedMatches, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
-import { checkAddress, checkContact, checkCredit, checkCustomer, checkPlant, clean, gstinProblem, MAX_PLANTS, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
+import { checkAddress, checkContact, checkCredit, checkCustomer, checkPlant, clean, gstinProblem, isPartyId, MAX_PLANTS, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
 import { sendWorkbook } from '../parties/excel.js';
 
-const id = { type: 'integer', minimum: 1 };
+const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const reasonBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } } };
 const listQuery = {
   type: 'object',
@@ -20,7 +20,7 @@ const listQuery = {
     type: { type: 'string', enum: ['registered', 'unregistered', 'all'] },
     sort: { type: 'string', enum: ['name', 'code', 'state', 'created'] },
     dir: { type: 'string', enum: ['asc', 'desc'] },
-    page: { type: 'integer', minimum: 1 },
+    page: { type: 'integer', minimum: 1, maximum: 100000 },
     pageSize: { type: 'integer', minimum: 5, maximum: 200 },
     forPicker: { type: 'boolean' },
   },
@@ -134,7 +134,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
       const legalName = clean(request.body.legalName);
       if (!legalName) errors.legalName = 'Enter the customer’s name.';
       const transporter = request.body.preferredTransporterId ?? null;
-      if (transporter !== null && !(await isActiveTransporter(app.db, transporter))) errors.preferredTransporterId = 'Choose an active transporter.';
+      if (!isPartyId(transporter) || (transporter !== null && !(await isActiveTransporter(app.db, transporter)))) errors.preferredTransporterId = 'Choose an active transporter.';
       const ledger = clean(request.body.tallyLedger) || null;
       if (ledger) {
         const owner = await tallyLedgerOwner(app.db, ledger);

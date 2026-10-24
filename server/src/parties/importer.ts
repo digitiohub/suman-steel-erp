@@ -12,7 +12,7 @@ import ExcelJS from 'exceljs';
 import { XMLParser } from 'fast-xml-parser';
 import { FlowError } from '../auth/flows.js';
 import type { Db } from '../db.js';
-import { loadStates, tallyLedgerOwner, type State } from './common.js';
+import { dbRefusalMessage, loadStates, tallyLedgerOwner, type State } from './common.js';
 import { insertCustomer, insertPlant, nextSiteNo, type Ctx } from './customers.js';
 import { addSheet, workbookBuffer } from './excel.js';
 import { checkCustomer, checkVendor, clean, MAX_PLANTS, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type Vendor, type VendorInput } from './rules.js';
@@ -526,12 +526,35 @@ interface CustomerPlanItem {
  * a new customer whose every plant names the same ledger is linked once, at customer level; otherwise
  * each plant is linked to its own ledger.
  */
-function customerLevelLedger(item: CustomerPlanItem): string | null {
-  const named = new Set(item.plants.map((p) => p.plant.tallyLedger?.toLowerCase() ?? ''));
+function customerLevelLedger(item: CustomerPlanItem, low: Lower): string | null {
+  const named = new Set(item.plants.map((p) => (p.plant.tallyLedger ? low(p.plant.tallyLedger) : '')));
   return item.existingId === null && named.size === 1 && item.plants[0]!.plant.tallyLedger ? item.plants[0]!.plant.tallyLedger : null;
 }
 
+/** Lower case exactly as the database's unique indexes see it (`lower()`), never JavaScript's own rules. */
+export type Lower = (s: string) => string;
+
+/**
+ * The database's `lower()` of every name the import compares (plant names, Tally ledgers). JavaScript
+ * lower-cases some letters differently (“İ” becomes “i̇”, the database gives “i”), so a key made in
+ * JavaScript could call two names different that a unique index then calls the same.
+ */
+async function dbLower(db: Db, names: string[]): Promise<Lower> {
+  const list = [...new Set(names)];
+  const map = new Map<string, string>();
+  if (list.length) {
+    const { rows } = await db.query<{ a: string; l: string }>('SELECT a, lower(a) AS l FROM unnest($1::text[]) AS a', [list]);
+    for (const r of rows) map.set(r.a, r.l);
+  }
+  return (s) => {
+    const l = map.get(s);
+    if (l === undefined) throw new Error(`dbLower: “${s}” was not looked up`);
+    return l;
+  };
+}
+
 export interface CheckOutcome {
+  low: Lower;
   results: RowResult[];
   counts: Record<RowStatus, number>;
   customerPlan: CustomerPlanItem[];
@@ -560,9 +583,9 @@ export async function checkSheet(db: Db, kind: Kind, sheet: Sheet, mapping: Mapp
   return kind === 'customer' ? checkCustomers(db, sheet, mapping, ctx, states, codes) : checkVendors(db, sheet, mapping, states, codes);
 }
 
-async function ledgerOwners(db: Db, names: string[]): Promise<Map<string, string>> {
+async function ledgerOwners(db: Db, names: string[], low: Lower): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  for (const n of [...new Set(names.map((x) => x.toLowerCase()))]) {
+  for (const n of [...new Set(names.map(low))]) {
     const owner = await tallyLedgerOwner(db, n);
     if (owner) out.set(n, owner.label);
   }
@@ -620,7 +643,8 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     const { rows } = await db.query<{ customer_id: number; n: string }>('SELECT customer_id, lower(btrim(plant_name)) AS n FROM erp.customer_site WHERE customer_id = ANY ($1)', [existingIds]);
     for (const r of rows) (plantsOf.get(r.customer_id) ?? plantsOf.set(r.customer_id, new Set()).get(r.customer_id)!).add(r.n);
   }
-  const owners = await ledgerOwners(db, checked.map((c) => c.customer.plants[0]!.tallyLedger).filter((x): x is string => Boolean(x)));
+  const low = await dbLower(db, checked.flatMap((c) => [c.customer.plants[0]!.plantName, c.customer.plants[0]!.tallyLedger ?? '']));
+  const owners = await ledgerOwners(db, checked.map((c) => c.customer.plants[0]!.tallyLedger).filter((x): x is string => Boolean(x)), low);
 
   const plan = new Map<string, CustomerPlanItem>();
   const firstRowOf = new Map<string, { row: number; name: string }>();
@@ -634,7 +658,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     // customer with plants in two cities): from here on they are keyed by that customer, so the plant-name
     // and ledger checks and the plan see them as one.
     const key = existing ? `customer:${existing.id}` : fileKey;
-    const plantKey = `${key}|${plant.plantName.toLowerCase()}`;
+    const plantKey = `${key}|${low(plant.plantName)}`;
     const same = customer.gstin ? 'Same GSTIN' : 'Same unregistered customer';
 
     if (existing && customer.gstin && existing.legal_name.trim().toLowerCase() !== customer.legalName.toLowerCase()) {
@@ -642,7 +666,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
       result.reasons = [`This GSTIN belongs to ${existing.legal_name} (${existing.code}) in the ERP, but the file says “${customer.legalName}”. Check the GSTIN, or write the name as it is in the ERP.`];
       continue;
     }
-    if (existing && plantsOf.get(existing.id)?.has(plant.plantName.toLowerCase())) {
+    if (existing && plantsOf.get(existing.id)?.has(low(plant.plantName))) {
       result.status = 'exists';
       result.reasons = [`Already in the ERP: ${existing.legal_name} (${existing.code}) — ${plant.plantName}.`];
       continue;
@@ -665,7 +689,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
       continue;
     }
     if (plant.tallyLedger) {
-      const lk = plant.tallyLedger.toLowerCase();
+      const lk = low(plant.tallyLedger);
       const owner = owners.get(lk);
       const earlier = ledgerRow.get(lk);
       if (owner) {
@@ -711,10 +735,10 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
   // every plant names it (C14). Otherwise each plant needs its own ledger: the repeats are problem rows,
   // found here rather than refused by the database at import time.
   for (const item of plan.values()) {
-    if (customerLevelLedger(item)) continue;
+    if (customerLevelLedger(item, low)) continue;
     const firstRow = new Map<string, number>();
     item.plants = item.plants.filter(({ row, plant }) => {
-      const lk = plant.tallyLedger?.toLowerCase();
+      const lk = plant.tallyLedger ? low(plant.tallyLedger) : null;
       if (!lk) return true;
       const earlier = firstRow.get(lk);
       if (earlier === undefined) {
@@ -736,7 +760,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
       r.note = r.note ? `${r.note} ${note}` : note;
     }
   }
-  return { results, counts: counts(results), customerPlan: [...plan.values()], vendorPlan: [] };
+  return { low, results, counts: counts(results), customerPlan: [...plan.values()], vendorPlan: [] };
 }
 
 /**
@@ -821,7 +845,8 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
       if (rows[0]) byPan.set(c.vendor.pan, rows[0]);
     }
   }
-  const owners = await ledgerOwners(db, checked.map((c) => c.vendor.tallyLedger).filter((x): x is string => Boolean(x)));
+  const low = await dbLower(db, checked.map((c) => c.vendor.tallyLedger ?? ''));
+  const owners = await ledgerOwners(db, checked.map((c) => c.vendor.tallyLedger).filter((x): x is string => Boolean(x)), low);
   const seen = new Map<string, number>();
   const ledgerSeen = new Map<string, number>();
   const panSeen = new Map<string, number>();
@@ -846,7 +871,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
       continue;
     }
     if (vendor.tallyLedger) {
-      const lk = vendor.tallyLedger.toLowerCase();
+      const lk = low(vendor.tallyLedger);
       if (owners.has(lk) || ledgerSeen.has(lk)) {
         result.status = 'problem';
         result.reasons = [owners.has(lk) ? `The Tally ledger “${vendor.tallyLedger}” is already linked to ${owners.get(lk)}.` : `Same Tally ledger as row ${ledgerSeen.get(lk)} (“${vendor.tallyLedger}”): a ledger belongs to one party.`];
@@ -863,7 +888,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
     const note = similarNote(await similarParties(db, 'vendor', item.vendor.legalName), 'vendor');
     if (note) results.find((x) => x.rowNumber === item.row)!.note = note;
   }
-  return { results, counts: counts(results), customerPlan: [], vendorPlan: plan };
+  return { low, results, counts: counts(results), customerPlan: [], vendorPlan: plan };
 }
 
 // ---------- saving ----------
@@ -893,7 +918,7 @@ export async function commitImport(
       for (const item of outcome.customerPlan) {
         current = item.plants[0]!.row;
         // The same linking plan as the check: one ledger for the whole customer, or plant-wise ledgers.
-        const customerLedger = customerLevelLedger(item);
+        const customerLedger = customerLevelLedger(item, outcome.low);
         const plants = item.plants.map((p) => ({ ...p, plant: { ...p.plant, tallyLedger: customerLedger ? null : p.plant.tallyLedger } }));
         if (item.existingId === null) {
           await insertCustomer(db, { ...item.customer, tallyLedger: customerLedger, plants: plants.map((p) => p.plant) }, batchCtx);
@@ -911,8 +936,8 @@ export async function commitImport(
       }
     }
   } catch (err) {
-    const why = err instanceof Error ? err.message : String(err);
-    throw new FlowError(409, `Nothing was imported: row ${current} was refused by the database (${why}). Check the file again.`);
+    const why = dbRefusalMessage(err) ?? 'the database refused it';
+    throw new FlowError(409, `Nothing was imported: row ${current} was refused (${why.replace(/\.$/, '')}). Check the file again.`);
   }
   return { batchId, imported: ready, exists: outcome.counts.exists, problems: outcome.counts.problem, skipped: outcome.counts.skipped };
 }

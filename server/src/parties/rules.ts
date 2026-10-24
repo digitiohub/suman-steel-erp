@@ -52,7 +52,7 @@ export function gstinProblem(gstin: string, states: ReadonlySet<string>): string
 
 export function clean(v: unknown): string {
   if (v === null || v === undefined) return '';
-  return String(v).replace(/\s+/g, ' ').trim();
+  return String(v).replaceAll('\u0000', '').replace(/\s+/g, ' ').trim(); // NUL can never be stored (a file may carry one)
 }
 
 /** 10-digit Indian mobile, without +91, spaces or a leading 0. */
@@ -324,10 +324,11 @@ export function checkCustomer(input: CustomerInput, states: ReadonlySet<string>)
   const legalName = clean(input.legalName);
   if (!legalName) errors.legalName = 'Enter the customer’s name.';
   else if (legalName.length > 200) errors.legalName = 'The name is too long (200 characters at most).';
+  if (!isPartyId(input.preferredTransporterId)) errors.preferredTransporterId = 'Choose an active transporter.';
   const reg = checkRegistration(input, errors, states, false);
   const tallyLedger = clean(input.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors.tallyLedger = 'The Tally ledger name is too long (200 characters at most).';
-  const plantsIn = input.plants ?? [];
+  const plantsIn = Array.isArray(input.plants) ? input.plants : [];
   if (plantsIn.length === 0) errors.plants = 'Add at least one plant with its billing address.';
   if (plantsIn.length > MAX_PLANTS) errors.plants = `A customer has at most ${MAX_PLANTS} plants.`;
   const plants: Plant[] = [];
@@ -383,8 +384,13 @@ export interface Vendor extends Registration {
   tallyLedger: string | null;
 }
 
+/** A record id as the screens send it: empty, or a whole number above 0 that the database can hold. */
+export function isPartyId(v: unknown): v is number | null | undefined {
+  return v === null || v === undefined || (typeof v === 'number' && Number.isSafeInteger(v) && v > 0);
+}
+
 function validDate(s: string): boolean {
-  if (!DATE.test(s)) return false;
+  if (!DATE.test(s) || s < '1900-01-01') return false; // the database has no year 0000; nothing here is older than 1900
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
@@ -400,7 +406,7 @@ export function checkVendor(input: VendorInput, states: ReadonlySet<string>): { 
   if (!legalName) errors.legalName = 'Enter the vendor’s name.';
   else if (legalName.length > 200) errors.legalName = 'The name is too long (200 characters at most).';
 
-  const types = [...new Set((input.types ?? []).map((t) => clean(t).toLowerCase().replace(/[\s-]+/g, '_')))];
+  const types = [...new Set((Array.isArray(input.types) ? input.types : []).map((t) => clean(t).toLowerCase().replace(/[\s-]+/g, '_')))];
   const unknown = types.filter((t) => !(VENDOR_TYPES as readonly string[]).includes(t));
   if (types.length === 0) errors.types = 'Tick at least one type: supplier, machining, grinding, heat treatment, transporter or broker.';
   else if (unknown.length > 0) errors.types = `Unknown vendor type “${unknown.join(', ')}”. Use supplier, machining, grinding, heat treatment, transporter or broker.`;

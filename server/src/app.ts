@@ -6,6 +6,7 @@ import { FlowError } from './auth/flows.js';
 import { registerGuard } from './auth/guard.js';
 import { MakerCheckerError } from './auth/makerChecker.js';
 import type { AuthConfig } from './config.js';
+import pg from 'pg';
 import { isDatabaseReachable, type Pool } from './db.js';
 import { registerActivityLogRoutes } from './routes/activityLog.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -76,6 +77,13 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
 
   registerGuard(app);
 
+  // A NUL character can never be stored (PostgreSQL text refuses it): refused in plain words, never a 500.
+  app.addHook('preValidation', async (request, reply) => {
+    if (hasNul(request.body) || hasNul(request.query) || hasNul(request.params)) {
+      return reply.code(400).send({ error: 'A hidden control character (NUL) was found in the text. Retype the text and try again.' });
+    }
+  });
+
   app.setErrorHandler((err: unknown, request, reply) => {
     if (err instanceof FieldsError) {
       return reply.code(400).send({ error: err.message, fields: err.fields });
@@ -95,6 +103,12 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
     }
     if (known.statusCode === 429) {
       return reply.code(429).send({ error: 'Too many attempts. Wait a minute and try again.' });
+    }
+    // A value the database cannot hold (a number or date out of range, text it cannot read): the checks
+    // before it should have caught it; it is still the request's fault, said in plain words.
+    if (err instanceof pg.DatabaseError && err.code?.startsWith('22')) {
+      request.log.warn(err);
+      return reply.code(400).send({ error: 'Some of the details entered are not valid.' });
     }
     request.log.error(err);
     return reply.code(known.statusCode ?? 500).send({ error: 'Something went wrong on the server. Please try again.' });
@@ -129,4 +143,10 @@ function originOf(referer: string | undefined): string | undefined {
   if (!referer) return undefined;
   const url = URL.parse(referer);
   return url ? url.origin : undefined;
+}
+
+function hasNul(v: unknown, depth = 0): boolean {
+  if (typeof v === 'string') return v.includes('\u0000');
+  if (depth > 20 || v === null || typeof v !== 'object') return false;
+  return Object.entries(v).some(([k, x]) => k.includes('\u0000') || hasNul(x, depth + 1));
 }

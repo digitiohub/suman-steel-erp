@@ -131,7 +131,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
     '/import-batches/:id/undo',
     {
       config: { permission: 'owner' },
-      schema: { params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } }, body: { type: 'object', required: ['reason'], properties: { reason: { type: 'string', maxLength: 500 } } } },
+      schema: { params: { type: 'object', properties: { id: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER } } }, body: { type: 'object', required: ['reason'], properties: { reason: { type: 'string', maxLength: 500 } } } },
     },
     async (request) => {
       const reason = clean(request.body.reason);

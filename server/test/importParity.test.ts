@@ -7,6 +7,7 @@
 
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CONSTRAINT_MESSAGES } from '../src/parties/common.js';
 import { IMPORT_CHECK_RULES, IMPORT_TABLES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 import { address, customerBody, gstin, plant as plantBody } from './partyFixtures.js';
@@ -190,5 +191,43 @@ describe('C16 / V12 — A green Check never fails at Import', () => {
       /already linked to DEMO File Ledger Mills/,
       'ev-ledger.xlsx',
     );
+  });
+  it('C16 — Plant names and Tally ledgers are compared as the database compares them: “İ” and “I” are the same name to Check as to the unique indexes', async () => {
+    // JavaScript lower-cases “İ” to “i̇”; the database's lower() gives “i”, as do customer_site_name_uq and tally_ledger_name_uq.
+    const g1 = gstin('27', 'AAACF2101A');
+    await checkThenImport('customers', [
+      customer('DEMO Dotted Dies', g1, { 'Plant name': 'DEMO PLANT İ' }),
+      customer('DEMO Dotted Dies', g1, { 'Plant name': 'DEMO PLANT I' }),
+    ], 3, /Same GSTIN and plant name as row 2/, 'dotted-plants.xlsx');
+    // The same file again: the plant is already in the ERP, not a new one.
+    const again = (await post('/imports/customers/check', { fileName: 'dotted-again.xlsx', fileBase64: await file('customers', [customer('DEMO Dotted Dies', g1, { 'Plant name': 'DEMO PLANT I' })]) })).json();
+    expect(again.rows[0]).toMatchObject({ status: 'exists' });
+    await checkThenImport('customers', [
+      customer('DEMO Dotted Ledger One', gstin('27', 'AAACF2102A'), { 'Tally ledger name': 'DEMO LEDGER İ' }),
+      customer('DEMO Dotted Ledger Two', gstin('27', 'AAACF2103A'), { 'Tally ledger name': 'DEMO LEDGER I' }),
+    ], 3, /Same Tally ledger as row 2/, 'dotted-ledgers.xlsx');
+    await checkThenImport('vendors', [
+      vendor('DEMO Dotted Mills', { GSTIN: gstin('27', 'AAACF2104A'), 'Tally ledger name': 'DEMO VENDOR LEDGER İ' }),
+      vendor('DEMO Dotted Works', { GSTIN: gstin('27', 'AAACF2105A'), 'Tally ledger name': 'DEMO VENDOR LEDGER I' }),
+    ], 3, /Same Tally ledger as row 2/, 'dotted-vendor-ledgers.xlsx');
+  });
+});
+
+describe('Database refusals in plain words', () => {
+  it('Messages — every constraint or index named in CONSTRAINT_MESSAGES exists in the database, so none is a dead message', async () => {
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT conname AS name FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname = 'erp'
+       UNION SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_namespace n ON n.oid = i.relnamespace WHERE n.nspname = 'erp'`,
+    );
+    const names = new Set(rows.map((r) => r.name));
+    expect(Object.keys(CONSTRAINT_MESSAGES).filter((k) => !names.has(k))).toEqual([]);
+  });
+
+  it('Messages — every unique index on the party tables has a plain message, so a duplicate saved by two people at once is explained', async () => {
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class c ON c.oid = x.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'erp' AND x.indisunique AND NOT x.indisprimary AND c.relname IN ('customer', 'customer_site', 'vendor', 'vendor_bank_account', 'tally_ledger', 'customer_ledger', 'vendor_ledger')`,
+    );
+    expect(rows.map((r) => r.name).filter((n) => !CONSTRAINT_MESSAGES[n]).sort()).toEqual([]);
   });
 });

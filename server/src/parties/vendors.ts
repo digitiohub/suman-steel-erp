@@ -2,7 +2,7 @@
 // database-dependent checks, and saving. Used by the screens and the import.
 
 import type { Db } from '../db.js';
-import { readable } from '../humanize.js';
+import { exactChanges, readable } from '../humanize.js';
 import { FieldsError, likePattern, linkTallyLedger, maskAccount, paging, tallyLedgerOwner } from './common.js';
 import { insertAddress, insertContact, type Ctx } from './customers.js';
 import { sameUnregistered } from './identity.js';
@@ -246,14 +246,14 @@ export async function vendorHistory(db: Db, id: number): Promise<Record<string, 
         UNION ALL SELECT 'vendor_bank_account', id::text FROM erp.vendor_bank_account WHERE vendor_id = $1::bigint
         UNION ALL SELECT 'freight_contract', id::text FROM erp.freight_contract WHERE transporter_id = $1::bigint
         UNION ALL SELECT 'change_request', id::text FROM erp.change_request WHERE entity = 'vendor' AND entity_id = $1::bigint)
-     SELECT l.id, l.at, u.full_name AS "userName", host(l.ip) AS ip, l.table_name AS "tableName", l.record_id AS "recordId", l.action, l.changes, l.reason
+     SELECT l.id, l.at, u.full_name AS "userName", host(l.ip) AS ip, l.table_name AS "tableName", l.record_id AS "recordId", l.action, l.changes::text AS changes, l.reason
        FROM erp.activity_log l JOIN keys k ON k.t = l.table_name AND k.r = l.record_id
        LEFT JOIN erp.app_user u ON u.id = l.user_id
       ORDER BY l.id DESC LIMIT 500`,
     [id],
   );
   // Never show a full bank account number in the history either; then in words.
-  const masked = rows.map((r) => {
+  const masked = rows.map(exactChanges).map((r) => {
     if (r.tableName !== 'vendor_bank_account' || !r.changes?.account_number) return r;
     const c = { ...r.changes, account_number: { ...r.changes.account_number } };
     for (const k of ['old', 'new'] as const) if (c.account_number[k]) c.account_number[k] = maskAccount(String(c.account_number[k]));

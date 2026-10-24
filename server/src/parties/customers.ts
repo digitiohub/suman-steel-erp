@@ -2,7 +2,7 @@
 // checks, and saving. Used by the customer screens and by the import.
 
 import type { Db } from '../db.js';
-import { readable } from '../humanize.js';
+import { exactChanges, readable } from '../humanize.js';
 import { FieldsError, likePattern, linkTallyLedger, paging, tallyLedgerOwner } from './common.js';
 import { sameUnregistered } from './identity.js';
 import type { Address, Contact, Customer, FieldErrors, Plant } from './rules.js';
@@ -210,7 +210,7 @@ export async function exportCustomers(db: Db, f: CustomerListFilter): Promise<Re
   const order = `${CUSTOMER_SORT[f.sort ?? 'name'] ?? CUSTOMER_SORT.name} ${f.dir === 'desc' ? 'DESC' : 'ASC'}, c.id, cs.site_no`;
   const { rows } = await db.query(
     `SELECT c.code, c.legal_name, c.gstin, c.pan, st.name AS state, c.status, c.status_reason, c.credit_hold, c.credit_hold_reason,
-            cs.site_no, cs.plant_name, cs.is_active AS plant_active, cs.credit_basis, cs.credit_days, cs.credit_limit, cs.no_limit,
+            cs.site_no, cs.plant_name, cs.is_active AS plant_active, cs.credit_basis, cs.credit_days, cs.credit_limit::text AS credit_limit, cs.no_limit,
             a.line1, a.line2, a.city, a.pincode, ct.name AS contact, ct.mobile, ct.email
        FROM erp.customer c JOIN erp.gst_state st ON st.code = c.state_code
        JOIN erp.customer_site cs ON cs.customer_id = c.id
@@ -324,12 +324,13 @@ export async function customerHistory(db: Db, id: number): Promise<Record<string
             UNION ALL SELECT 'contact', id::text FROM erp.contact WHERE customer_site_id IN (SELECT id FROM sites)
             UNION ALL SELECT 'change_request', id::text FROM erp.change_request
                        WHERE (entity = 'customer' AND entity_id = $1) OR (entity = 'customer_site' AND entity_id IN (SELECT id FROM sites)))
-     SELECT l.id, l.at, u.full_name AS "userName", host(l.ip) AS ip, l.table_name AS "tableName", l.record_id AS "recordId", l.action, l.changes, l.reason
+     SELECT l.id, l.at, u.full_name AS "userName", host(l.ip) AS ip, l.table_name AS "tableName", l.record_id AS "recordId", l.action, l.changes::text AS changes, l.reason
        FROM erp.activity_log l JOIN keys k ON k.t = l.table_name AND k.r = l.record_id
        LEFT JOIN erp.app_user u ON u.id = l.user_id
       ORDER BY l.id DESC LIMIT 500`,
     [id],
   );
-  const words = await readable(db, rows.map((r) => ({ table: r.tableName, record: r.recordId, changes: r.changes })));
-  return rows.map((r, i) => ({ ...r, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel }));
+  const exact = rows.map(exactChanges);
+  const words = await readable(db, exact.map((r) => ({ table: r.tableName, record: r.recordId, changes: r.changes })));
+  return exact.map((r, i) => ({ ...r, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel }));
 }

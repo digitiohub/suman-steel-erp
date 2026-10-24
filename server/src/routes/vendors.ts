@@ -14,7 +14,7 @@ import { may } from './customers.js';
 import { replacedMatches } from '../parties/customers.js';
 import { similarParties } from '../parties/identity.js';
 
-const id = { type: 'integer', minimum: 1 };
+const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const reasonBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } } };
 const anyObject = { type: 'object', maxProperties: 40 };
 const listQuery = {
@@ -25,7 +25,7 @@ const listQuery = {
     type: { type: 'string', enum: [...VENDOR_TYPES, 'all'] },
     sort: { type: 'string', enum: ['name', 'code', 'state', 'created'] },
     dir: { type: 'string', enum: ['asc', 'desc'] },
-    page: { type: 'integer', minimum: 1 },
+    page: { type: 'integer', minimum: 1, maximum: 100000 },
     pageSize: { type: 'integer', minimum: 5, maximum: 200 },
     forPicker: { type: 'boolean' },
   },
