@@ -60,11 +60,15 @@ A ledger named on every plant of a new customer is linked once, to the customer.
 | `vendor_pan_unregistered_uq` | "already in the ERP" | "Same PAN as row N" |
 | `customer_ledger_uq`, `tally_ledger_name_uq`, codes, plant numbers, default address, main contact | by construction (one link per customer; an existing ledger is reused; generated; one of each per new record) | by construction |
 
-`server/test/importParity.test.ts` compares the list with the database and breaks each rule once within a file and once against the ERP. Import re-runs the same check on the same file and saves only its green rows.
+Rows of the file that resolve to the same customer in the ERP (an unregistered customer with plants in two cities) are keyed by that customer, so the plant-name and ledger checks see them together. Plant numbers run from 01 to 99: Check counts the plants already in the ERP and those the file adds, and refuses the rows beyond 99.
+
+`IMPORT_CHECK_RULES` lists every CHECK constraint on the same tables and the shared rule in `rules.ts` that covers it (the form uses the same rules).
+
+`server/test/importParity.test.ts` compares both lists with the database, and breaks each rule a file can break once within a file and once against the ERP. Import re-runs the same check on the same file and saves only its green rows.
 
 ## Money is exact
 
-Credit limits, freight rates and minimum charges are read as decimal text (at most 2 decimals, counted on the text), checked against their column's size, stored in `numeric` and returned as text ("300000.10"). Nothing is converted to a floating-point number (`server/src/decimal.ts`, `web/src/masters/decimal.ts`).
+Credit limits, freight rates and minimum charges must reach the server as text (a JSON number is refused: it was rounded before the server saw it), are read as decimal text (at most 2 decimals, counted on the text), checked against their column's size, stored in `numeric` and returned as text ("300000.10"). Nothing is converted to a floating-point number (`server/src/decimal.ts`, `web/src/masters/decimal.ts`).
 
 ## Import batches and undo
 

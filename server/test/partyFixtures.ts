@@ -23,7 +23,7 @@ export function plant(name: string, extra: Record<string, unknown> = {}) {
     plantName: name,
     creditBasis: 'credit',
     creditDays: 30,
-    creditLimit: 300000,
+    creditLimit: '300000',
     billing: address(),
     deliverySameAsBilling: true,
     contact: { name: 'DEMO Anil', mobile: '9000000001', email: 'anil@example.test' },

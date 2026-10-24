@@ -5,25 +5,22 @@
 // ("300000.10", "15.413") into a PostgreSQL numeric column. Comparisons use
 // whole paise or grams as BigInt. Nothing here multiplies a JavaScript number.
 //
-// A JSON number is accepted for convenience from API callers and read by its
-// shortest decimal form (300000.1 → "300000.1"), which is exactly what was
-// written; the screens always send text.
+// Amounts must arrive as text. A JSON number has already been rounded to the
+// nearest floating-point value before the server sees it (999999999999.99001
+// arrives as 999999999999.99), so its decimals cannot be counted: it is refused.
+// The screens always send text; the import reads Excel cells as text first.
 
 export const RUPEE_PLACES = 2;
 export const KG_PLACES = 3;
 
-export type Decimal = { ok: true; value: string; units: bigint } | { ok: false; reason: 'format' | 'places' };
+export type Decimal = { ok: true; value: string; units: bigint } | { ok: false; reason: 'format' | 'places' | 'not-text' };
 
 /** Parse a positive or zero decimal with at most `places` decimals. null when empty. */
 export function parseDecimal(input: unknown, places: number): Decimal | null {
   if (input === null || input === undefined) return null;
-  let t: string;
-  if (typeof input === 'number') {
-    if (!Number.isFinite(input)) return { ok: false, reason: 'format' };
-    t = String(input);
-  } else if (typeof input === 'string') t = input;
-  else return { ok: false, reason: 'format' };
-  t = t.replace(/[,\s₹]/g, '').replace(/^rs\.?/i, '');
+  if (typeof input === 'number') return { ok: false, reason: 'not-text' };
+  if (typeof input !== 'string') return { ok: false, reason: 'format' };
+  const t = input.replace(/[,\s₹]/g, '').replace(/^rs\.?/i, '');
   if (t === '') return null;
   const m = /^(\d+)(?:\.(\d*))?$/.exec(t);
   if (!m) return { ok: false, reason: 'format' };

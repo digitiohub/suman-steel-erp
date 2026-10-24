@@ -15,8 +15,8 @@
 - A rule changed without a test named after the rule (for example `C06 — Same plant name again is refused`).
 - Weights not kept to 3 decimals (P08).
 - Stock that can go below zero (RP04).
-- Money or weights validated, stored or calculated with floating-point numbers: a JavaScript `number` used for rupees or kilograms, `parseFloat`, `toFixed`, `× 100` / `× 1000` to check decimals, a `::float` cast, or a `real` / `double precision` column. Money and weights are exact decimals: decimal text with its decimals counted on the text (2 for rupees, 3 for kg), PostgreSQL `numeric`, whole paise or grams. This is permanent (owner, 24 Oct 2026).
-- An import Check that can show a row ready which Import then refuses: every unique rule of the tables the import writes must be checked against the ERP and against earlier rows of the same file, listed in `IMPORT_UNIQUE_RULES`, and tested.
+- Money or weights validated, stored or calculated with floating-point numbers: a JavaScript `number` used for rupees or kilograms, `parseFloat`, `toFixed`, `× 100` / `× 1000` to check decimals, a `::float` cast, a `real` / `double precision` column, or an API that accepts money or weight as a JSON number (it must be text). Money and weights are exact decimals: decimal text with its decimals counted on the text (2 for rupees, 3 for kg), PostgreSQL `numeric`, whole paise or grams. This is permanent (owner, 24 Oct 2026).
+- An import Check that can show a row ready which Import then refuses: every unique rule and CHECK constraint of the tables the import writes must be checked against the ERP and against earlier rows of the same file, listed in `IMPORT_UNIQUE_RULES` / `IMPORT_CHECK_RULES`, and tested.
 
 ### P2 — must be fixed, but does not block on its own
 

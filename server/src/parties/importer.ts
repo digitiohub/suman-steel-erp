@@ -15,7 +15,7 @@ import type { Db } from '../db.js';
 import { loadStates, tallyLedgerOwner, type State } from './common.js';
 import { insertCustomer, insertPlant, nextSiteNo, type Ctx } from './customers.js';
 import { addSheet, workbookBuffer } from './excel.js';
-import { checkCustomer, checkVendor, clean, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type Vendor, type VendorInput } from './rules.js';
+import { checkCustomer, checkVendor, clean, MAX_PLANTS, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type Vendor, type VendorInput } from './rules.js';
 import { nameKey, sameUnregistered, similarNote, similarParties } from './identity.js';
 import { insertVendor } from './vendors.js';
 
@@ -457,6 +457,62 @@ export const IMPORT_UNIQUE_RULES: Record<string, { checkedAgainstErp: string; ch
 };
 export const IMPORT_TABLES = ['customer', 'customer_site', 'vendor', 'address', 'contact', 'tally_ledger', 'customer_ledger', 'vendor_ledger'];
 
+/**
+ * Every CHECK constraint on the same tables, and the shared rule in rules.ts (the same for the form and the
+ * import) or the import step that keeps a green row from breaking it. Compared with the database by the
+ * same test: a new CHECK fails the tests until it is listed here and checked.
+ */
+export const IMPORT_CHECK_RULES: Record<string, string> = {
+  address_kind_check: 'by construction: billing or delivery',
+  address_line1_check: 'checkAddress: line 1 required',
+  address_one_owner: 'by construction: an address belongs to the new plant or vendor',
+  address_pincode_check: 'checkAddress: 6-digit PIN not starting with 0',
+  contact_email_check: 'checkContact: email format',
+  contact_mobile_check: 'checkContact: 10-digit mobile starting 6–9 (+91 removed)',
+  contact_name_check: 'checkContact: a contact needs a name',
+  contact_one_owner: 'by construction: a contact belongs to the new plant or vendor',
+  contact_reachable: 'checkContact: a mobile, WhatsApp or email',
+  contact_whatsapp_check: 'checkContact: WhatsApp number format',
+  customer_gstin_or_unregistered: 'checkRegistration: a GSTIN, or Unregistered',
+  customer_gstin_valid: 'checkRegistration: GSTIN format and check digit',
+  customer_hold_reason: 'by construction: the import never puts a customer on hold',
+  customer_legal_name_check: 'checkCustomer: name required',
+  customer_pan_from_gstin: 'checkRegistration: PAN taken from the GSTIN',
+  customer_pan_valid: 'checkRegistration: PAN format',
+  customer_replaced_inactive: 'by construction: the import never sets "Replaced by"',
+  customer_state_from_gstin: 'checkRegistration: state taken from the GSTIN',
+  customer_status_check: 'by construction: imported customers are active',
+  customer_status_reason: 'by construction: imported customers are active',
+  customer_site_credit_basis_check: 'checkCredit: Credit or Advance',
+  customer_site_credit_days_check: 'checkCredit: 1 to 365 days',
+  customer_site_credit_limit_check: 'checkCredit: an exact amount above 0 that fits numeric(14,2)',
+  customer_site_plant_name_check: 'checkPlant: plant name required',
+  customer_site_site_no_check: 'checkCustomers: at most 99 plants per customer, counting those in the ERP (MAX_PLANTS)',
+  site_credit_days: 'checkCredit: days for Credit, none for Advance',
+  site_no_limit: 'checkCredit: a limit or "No limit", not both',
+  site_no_limit_by: 'checkCustomers: "No limit" only when an Owner imports (recorded as approved by them)',
+  tally_ledger_name_check: 'clean(): a blank ledger name is no ledger',
+  vendor_credit_days_check: 'checkVendor: 0 to 365 days',
+  vendor_gstin_or_unregistered: 'checkRegistration: a GSTIN, or Unregistered',
+  vendor_gstin_valid: 'checkRegistration: GSTIN format and check digit',
+  vendor_legal_name_check: 'checkVendor: name required',
+  vendor_msme_activity_check: 'checkVendor: manufacturing, services or trading',
+  vendor_msme_agreed_days_check: 'checkVendor: 1 to 45 agreed days',
+  vendor_msme_complete: 'checkVendor: Udyam number, size and activity together',
+  vendor_msme_days: 'checkVendor: agreed days only for an MSME vendor',
+  vendor_msme_size_check: 'checkVendor: micro, small or medium',
+  vendor_msme_udyam_check: 'checkVendor: UDYAM-XX-00-0000000',
+  vendor_pan_from_gstin: 'checkRegistration: PAN taken from the GSTIN',
+  vendor_pan_valid: 'checkRegistration / checkVendor: PAN format',
+  vendor_payment_hold_reason: 'by construction: the import never puts a vendor on hold',
+  vendor_purchase_hold_reason: 'by construction: the import never puts a vendor on hold',
+  vendor_replaced_inactive: 'by construction: the import never sets "Replaced by"',
+  vendor_roles_valid: 'checkVendor: at least one known type',
+  vendor_state_from_gstin: 'checkRegistration: state taken from the GSTIN',
+  vendor_status_check: 'by construction: imported vendors are active',
+  vendor_status_reason: 'by construction: imported vendors are active',
+};
+
 interface CustomerPlanItem {
   key: string;
   existingId: number | null;
@@ -571,8 +627,12 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
   const ledgerRow = new Map<string, { row: number; key: string }>();
   for (const { result, customer } of checked) {
     const plant = customer.plants[0]!;
-    const key = customer.gstin ?? placeKey(customer);
-    const existing = customer.gstin ? byGstin.get(customer.gstin) : byUnreg.get(key);
+    const fileKey = customer.gstin ?? placeKey(customer);
+    const existing = customer.gstin ? byGstin.get(customer.gstin) : byUnreg.get(fileKey);
+    // Rows of different groups in the file can resolve to the same customer in the ERP (an unregistered
+    // customer with plants in two cities): from here on they are keyed by that customer, so the plant-name
+    // and ledger checks and the plan see them as one.
+    const key = existing ? `customer:${existing.id}` : fileKey;
     const plantKey = `${key}|${plant.plantName.toLowerCase()}`;
     const same = customer.gstin ? 'Same GSTIN' : 'Same unregistered customer';
 
@@ -594,7 +654,13 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     }
     if (plantRow.has(plantKey)) {
       result.status = 'problem';
-      result.reasons = [customer.gstin ? `${same} and plant name as row ${plantRow.get(plantKey)}.` : `Same party as row ${plantRow.get(plantKey)} — ${group.why(customer)} — and the same plant name.`];
+      result.reasons = [
+        customer.gstin
+          ? `${same} and plant name as row ${plantRow.get(plantKey)}.`
+          : existing
+            ? `Same plant name as row ${plantRow.get(plantKey)} for the same customer in the ERP (${existing.legal_name}, ${existing.code}).`
+            : `Same party as row ${plantRow.get(plantKey)} — ${group.why(customer)} — and the same plant name.`,
+      ];
       continue;
     }
     if (plant.tallyLedger) {
@@ -621,6 +687,25 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     item.plants.push({ row: result.rowNumber, plant });
     plan.set(key, item);
   }
+  // Plant numbers run from 01 to 99 (customer_site.site_no): count the plants the import would add to each
+  // customer, after those already in the ERP, and refuse the rows beyond the last number.
+  const usedSites = new Map<number, number>();
+  if (existingIds.length) {
+    const { rows } = await db.query<{ customer_id: number; n: number }>('SELECT customer_id, coalesce(max(site_no), 0)::int AS n FROM erp.customer_site WHERE customer_id = ANY ($1) GROUP BY customer_id', [existingIds]);
+    for (const r of rows) usedSites.set(r.customer_id, r.n);
+  }
+  for (const item of plan.values()) {
+    const used = item.existingId === null ? 0 : (usedSites.get(item.existingId) ?? 0);
+    item.plants = item.plants.filter(({ row }, i) => {
+      if (used + i + 1 <= MAX_PLANTS) return true;
+      const r = results.find((x) => x.rowNumber === row)!;
+      r.status = 'problem';
+      r.note = null;
+      r.reasons = [`A customer has at most ${MAX_PLANTS} plants: this would be plant ${used + i + 1} of ${item.customer.legalName}.`];
+      return false;
+    });
+  }
+  for (const [key, item] of plan) if (item.plants.length === 0) plan.delete(key);
   // A ledger named on several plants of one customer is linked once for the whole customer, and only when
   // every plant names it (C14). Otherwise each plant needs its own ledger: the repeats are problem rows,
   // found here rather than refused by the database at import time.

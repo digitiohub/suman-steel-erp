@@ -7,9 +7,9 @@
 
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { IMPORT_TABLES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
+import { IMPORT_CHECK_RULES, IMPORT_TABLES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
-import { gstin } from './partyFixtures.js';
+import { address, customerBody, gstin, plant as plantBody } from './partyFixtures.js';
 
 let t: TestApp;
 let head: DemoUser;
@@ -72,6 +72,15 @@ describe('C16 / V12 — A green Check never fails at Import', () => {
     expect(rows.map((r) => r.name)).toEqual(Object.keys(IMPORT_UNIQUE_RULES).sort());
   });
 
+  it('C16 / V12 — Every CHECK constraint on the tables the import writes is covered by a shared rule (the list matches the database)', async () => {
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT o.conname AS name FROM pg_constraint o JOIN pg_class c ON c.oid = o.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'erp' AND o.contype = 'c' AND c.relname = ANY ($1) ORDER BY 1`,
+      [IMPORT_TABLES],
+    );
+    expect(rows.map((r) => r.name)).toEqual(Object.keys(IMPORT_CHECK_RULES).sort());
+  });
+
   // ---------- broken only within the file ----------
 
   it('C16 — customer_gstin_uq within the file: the same GSTIN under another name is a problem row naming the earlier row', async () => {
@@ -117,6 +126,32 @@ describe('C16 / V12 — A green Check never fails at Import', () => {
       /Same Tally ledger as row 2/,
       'v-ledger.xlsx',
     );
+  });
+
+  it('C06 / C16 — customer_site_site_no_check: a customer has at most 99 plants — the 100th row of a file is a problem row, and so is one more plant for a customer already at 99', async () => {
+    const g = gstin('27', 'AAACF2022A');
+    const rows = Array.from({ length: 100 }, (_, i) => customer('DEMO Many Plants Dies', g, { 'Plant name': `DEMO Many Plants — Plant ${i + 1}` }));
+    await checkThenImport('customers', rows, 101, /at most 99 plants: this would be plant 100/, 'f-100-plants.xlsx');
+    await checkThenImport('customers', [customer('DEMO Many Plants Dies', g, { 'Plant name': 'DEMO Many Plants — One more' }), customer('DEMO Erp Good Five', gstin('27', 'AAACF2023A'))], 2, /at most 99 plants: this would be plant 100/, 'e-plant-100.xlsx');
+  });
+
+  it('C16 — customer_site_name_uq: two rows for the same unregistered customer in the ERP (plants in Pune and Mumbai) with one new plant name — the second is a problem row', async () => {
+    const res = await post('/customers', customerBody('DEMO Two City Traders', null, [
+      plantBody('DEMO Two City Traders — Pune', { billing: address('Pune', '411026') }),
+      plantBody('DEMO Two City Traders — Mumbai', { billing: address('Mumbai', '400002') }),
+    ]));
+    expect(res.statusCode).toBe(201);
+    const unreg = (city: string, pin: string, name: string) =>
+      customer('DEMO Two City Traders', '', { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', City: city, 'PIN code': pin, 'Plant name': name });
+    await checkThenImport(
+      'customers',
+      [unreg('Pune', '411026', 'DEMO Two City Traders — Thane'), unreg('Mumbai', '400002', 'DEMO Two City Traders — Thane'), unreg('Mumbai', '400002', 'DEMO Two City Traders — Vashi')],
+      3,
+      /Same plant name as row 2 for the same customer in the ERP \(DEMO Two City Traders, C-\d{5}\)/,
+      'e-two-city.xlsx',
+    );
+    const { rows } = await t.pool.query(`SELECT count(*)::int AS n FROM erp.customer WHERE legal_name = 'DEMO Two City Traders'`);
+    expect(rows[0].n).toBe(1);
   });
 
   // ---------- broken only against the ERP ----------

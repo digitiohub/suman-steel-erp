@@ -7,7 +7,7 @@ import { FlowError } from '../auth/flows.js';
 import { assertDifferentPerson } from '../auth/makerChecker.js';
 import { FieldsError, linkTallyLedger, loadStates, rethrowDb, stateCodes, tallyLedgerOwner } from '../parties/common.js';
 import { createCustomer, customerHistory, replacedMatches, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
-import { checkAddress, checkContact, checkCredit, checkCustomer, checkPlant, clean, gstinProblem, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
+import { checkAddress, checkContact, checkCredit, checkCustomer, checkPlant, clean, gstinProblem, MAX_PLANTS, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
 import { sendWorkbook } from '../parties/excel.js';
 
 const id = { type: 'integer', minimum: 1 };
@@ -258,6 +258,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
         );
         if (same.rows[0]) errors['plant.plantName'] = `This customer already has a plant called “${same.rows[0].plant_name}”. Give the new plant its own name.`;
         if (plant.noLimit && !user.isOwner) errors['plant.noLimit'] = 'Only an Owner can set “No limit”.';
+        if ((await nextSiteNo(app.db, request.params.id)) > MAX_PLANTS) errors['plant.plantName'] = `This customer already has ${MAX_PLANTS} plants, the most it can have.`;
         if (plant.tallyLedger) {
           const owner = await tallyLedgerOwner(app.db, plant.tallyLedger);
           if (owner) errors['plant.tallyLedger'] = `The Tally ledger “${plant.tallyLedger}” is already linked to ${owner.label}.`;

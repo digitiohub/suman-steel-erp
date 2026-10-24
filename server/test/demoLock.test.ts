@@ -3,6 +3,7 @@
 // name starts with "DEMO ".
 
 import { randomBytes } from 'node:crypto';
+import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { DemoDataOnRealServer } from '../src/demoLock.js';
@@ -16,8 +17,21 @@ beforeAll(async () => {
 });
 afterAll(() => t.close());
 
+// A free port from the system: a random number could be a port already in use by another connection.
+let freePort = 0;
+beforeAll(async () => {
+  freePort = await new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const port = (probe.address() as AddressInfo).port;
+      probe.close(() => resolve(port));
+    });
+  });
+});
+
 function env(erpEnv: string | undefined): NodeJS.ProcessEnv {
-  return { DATABASE_URL: t.databaseUrl, APP_ENCRYPTION_KEY: randomBytes(32).toString('base64'), PORT: String(41000 + Math.floor(Math.random() * 9000)), ERP_ENV: erpEnv };
+  return { DATABASE_URL: t.databaseUrl, APP_ENCRYPTION_KEY: randomBytes(32).toString('base64'), PORT: String(freePort), HOST: '127.0.0.1', ERP_ENV: erpEnv };
 }
 
 async function alerts(): Promise<string[]> {

@@ -269,11 +269,11 @@ describe('Transporters and freight contracts (T01–T06)', () => {
 
   let contractId: number;
   it('T05 — A freight rate contract has a route, a rate basis and dates; only for transporters', async () => {
-    const notTransporter = await post(purchase, `/vendors/${millsId}/freight-contracts`, { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: 2.5, effectiveFrom: '2026-04-01' });
+    const notTransporter = await post(purchase, `/vendors/${millsId}/freight-contracts`, { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: '2.5', effectiveFrom: '2026-04-01' });
     expect(notTransporter.statusCode).toBe(409);
-    const bad = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: '', toCity: 'Pune', rateBasis: 'per_box', rate: 0, effectiveFrom: '2026-04-01', effectiveTo: '2026-03-01' });
+    const bad = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: '', toCity: 'Pune', rateBasis: 'per_box', rate: '0', effectiveFrom: '2026-04-01', effectiveTo: '2026-03-01' });
     expect(Object.keys(bad.json().fields).sort()).toEqual(['effectiveTo', 'fromCity', 'rate', 'rateBasis']);
-    const ok = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: 2.5, minimumCharge: 1500, effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31' });
+    const ok = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: '2.5', minimumCharge: '1500', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31' });
     expect(ok.statusCode).toBe(201);
     contractId = ok.json().id;
     // T05: rupees are exact decimals — 3 decimals or a rate above the column's size is refused at the form, never by the database.
@@ -285,17 +285,17 @@ describe('Transporters and freight contracts (T01–T06)', () => {
   });
 
   it('T06 — Overlapping dates for the same route are refused; the next period may start the day after', async () => {
-    const overlap = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'mumbai', toCity: 'PUNE', rateBasis: 'per_kg', rate: 2.8, effectiveFrom: '2027-03-01' });
+    const overlap = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'mumbai', toCity: 'PUNE', rateBasis: 'per_kg', rate: '2.8', effectiveFrom: '2027-03-01' });
     expect(overlap.statusCode).toBe(409);
     expect(overlap.json().error).toMatch(/covers some of the same dates/);
-    const next = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: 2.8, effectiveFrom: '2027-04-01' });
+    const next = await post(purchase, `/vendors/${roadwaysId}/freight-contracts`, { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: '2.8', effectiveFrom: '2027-04-01' });
     expect(next.statusCode).toBe(201);
   });
 
   it('T06 — Only an Owner finalizes; a finalized contract can be changed only after an Owner reopens it', async () => {
     expect((await post(head, `/freight-contracts/${contractId}/finalize`)).statusCode).toBe(403);
     expect((await post(owner, `/freight-contracts/${contractId}/finalize`)).statusCode).toBe(200);
-    const change = { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: 2.6, effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31' };
+    const change = { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: '2.6', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31' };
     const refused = await put(purchase, `/freight-contracts/${contractId}`, change);
     expect(refused.statusCode).toBe(409);
     expect(refused.json().error).toMatch(/finalized/);

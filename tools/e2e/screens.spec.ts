@@ -83,7 +83,7 @@ test('Screens — approvals: the Accounts head sees customers and vendors, an Ow
   const list = await (await page.request.get('/customers?q=Chakan')).json();
   const pune = await (await page.request.get(`/customers/${list.customers[0].id}`)).json();
   const chakan = pune.customer.plants.find((p: { plantName: string }) => p.plantName.includes('Chakan'));
-  const r1 = await page.request.post(`/customers/${pune.customer.id}/plants/${chakan.id}/credit-terms`, { headers: { origin: ORIGIN }, data: { creditBasis: 'credit', creditDays: 60, creditLimit: 600000, reason: 'DEMO: bigger monthly orders from November' } });
+  const r1 = await page.request.post(`/customers/${pune.customer.id}/plants/${chakan.id}/credit-terms`, { headers: { origin: ORIGIN }, data: { creditBasis: 'credit', creditDays: 60, creditLimit: '600000', reason: 'DEMO: bigger monthly orders from November' } });
   expect(r1.status()).toBe(202);
   const mills = await (await page.request.get('/vendors?q=Gujarat')).json();
   const r2 = await page.request.post(`/vendors/${mills.vendors[0].id}/bank-accounts`, { headers: { origin: ORIGIN }, data: { accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000555666777', ifsc: 'SBIN0001234' } });
