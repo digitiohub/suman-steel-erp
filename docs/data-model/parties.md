@@ -1,8 +1,34 @@
 # Customers, vendors, transporters and import — design notes
 
-**Status:** Phase 2, step 2a · 23 October 2026, changed for the owner's answers of 24 October 2026 · written by Claude, to be checked by the independent reviewer
-**Files:** [`db/schema/005_parties.sql`](../../db/schema/005_parties.sql) [`006_parties_owner_changes.sql`](../../db/schema/006_parties_owner_changes.sql) and [`007_replaced_by_approver.sql`](../../db/schema/007_replaced_by_approver.sql) (the tables are in `001_masters.sql`) · tests in [`db/tests/005_parties_test.sql`](../../db/tests/005_parties_test.sql), [`006_parties_owner_changes_test.sql`](../../db/tests/006_parties_owner_changes_test.sql), `server/test/{customers,vendors,replace,imports,demoLock}.test.ts`, `db/test/demoLoad.test.ts`, `tools/e2e/*.spec.ts` · server code in `server/src/parties/` and `server/src/routes/{customers,vendors,imports}.ts` · screens in `web/src/screens/{Customers,Vendors,Approvals,Import}.tsx` and `web/src/masters/`
+**Status:** Phase 2, step 2a · 23 October 2026, changed for the owner's answers of 24 October 2026 and the owner's field review of 25 October 2026 (step 2a2) · written by Claude, to be checked by the independent reviewer
+**Files:** [`db/schema/010_owner_field_review.sql`](../../db/schema/010_owner_field_review.sql) (step 2a2), [`db/schema/005_parties.sql`](../../db/schema/005_parties.sql) [`006_parties_owner_changes.sql`](../../db/schema/006_parties_owner_changes.sql) and [`007_replaced_by_approver.sql`](../../db/schema/007_replaced_by_approver.sql) (the tables are in `001_masters.sql`) · tests in [`db/tests/005_parties_test.sql`](../../db/tests/005_parties_test.sql), [`006_parties_owner_changes_test.sql`](../../db/tests/006_parties_owner_changes_test.sql), `server/test/{customers,vendors,replace,imports,demoLock}.test.ts`, `db/test/demoLoad.test.ts`, `tools/e2e/*.spec.ts` · server code in `server/src/parties/` and `server/src/routes/{customers,vendors,imports}.ts` · screens in `web/src/screens/{Customers,Vendors,Approvals,Import}.tsx` and `web/src/masters/`
 **Rules:** C01–C17, V01–V12, T01–T06 ([`docs/blueprint/Masters.md`](../blueprint/Masters.md))
+
+## The owner's field review of 25 Oct 2026 (step 2a2)
+
+| Owner's decision | What the system does | Where |
+|---|---|---|
+| Editable lists | One table `list_entry` holds customer categories, contact designations and vendor types. The *Lists* screen (Administration) lets holders of `master.list.manage` (Owners, Accounts head — the one new permission) add, rename, deactivate or reactivate an entry. Never deleted (database trigger). The same name twice in a list is refused (`list_entry_name_uq`, any case). A deactivated entry is never offered for a new choice; records that carry it keep it (trigger `list_entry_choice`). Every change is in the activity log. | `010`, `server/src/routes/lists.ts`, `web/src/screens/Lists.tsx` |
+| Vendor types say where they are used | `uses`: material purchase, job work, freight, broker, expense bills — at least one. The Transporter type has `system_key = 'transporter'`: the Transporters list, freight contracts and vehicles work off it; it can be renamed, never deactivated, and stays used for freight. A vendor's types are `vendor.type_ids` (one or more, each once, from the list — `vendor_types_guard`). The old fixed types were mapped by the migration as the owner decided (heat treatment → Machining & Grinding). | `010` |
+| Customer category, sales person | Both optional. The category from its list; the sales person an active ERP user (`/lists/sales-people`). One chosen earlier stays after it is deactivated or the person leaves. | `customer.category_id`, `customer.sales_person_id` |
+| Overseas (export) customers | Exactly one of: GSTIN, Unregistered, Overseas (`customer_registration`). Overseas: no GSTIN, no PAN, a country other than India, GST state code 96 (`customer_overseas`); its addresses are abroad with a country and a free postal code (`address_india_or_abroad`, `address_country_guard`); its country never changes (like a GSTIN). The same overseas party is found as an unregistered one: name + state 96 + city. Never "same PAN" linked (no PAN). | `010`, `rules.ts` `checkRegistration`, `checkAddress` |
+| Contacts | Designation from the list (optional); WhatsApp number with "Same as mobile", ticked by default (`whatsappSameAsMobile`; in the import, an empty WhatsApp column means the same). | `rules.ts` `checkContact` |
+| MSME information only | `msme_agreed_days` and `msme_protected` are gone; Udyam number, size and activity stay. A plain "MSME" badge. | `010` |
+| Transporter papers removed (T03) | `insurance_valid_to` and `permit_valid_to` are gone. Vehicles: `vendor_vehicle` (number in Indian format, type), deactivated with a reason, never edited or deleted; one active record per vehicle number. | `010` |
+| Bank name and branch; cheque copy | Bank name and branch required (`bank_name_given`, `bank_branch_given`), never edited. The copy (`vendor_bank_document`): optional, PDF/JPG/PNG read from the first bytes on the server and again by the database (`bank_document_content`), at most 5 MB (`bank_document_size`), in the database, never changed or deleted, never in the activity log's values (`enable_audit(…, ARRAY['content'])`). Opened at `/bank-documents/:id/:name` only by holders of `vendor.bank.approve` and the uploader; each opening is an activity-log entry with action `view` ("opened"). | `010`, `server/src/routes/vendors.ts` |
+
+`party_in_use` treats vehicles and cheque copies as parts of the vendor, never as documents, so they never block a GSTIN correction.
+
+### Open questions for the owner (and the CA)
+
+- **Q-2a2-1 (Phase 4, owner and CA) — How are exports taxed?** Zero-rated supply under a Letter of Undertaking (LUT, no IGST charged), or IGST charged and refunded later? Where is the LUT number and its year kept? Not built now.
+- **Q-2a2-2 (Phase 4, owner and CA) — In which currency are export invoices made?** Rupees only, or US dollars / dirhams with an exchange rate (from which source and date)? Not built now.
+- **Q-2a2-3 — Heat treatment merged into Machining & Grinding.** Done as you asked. If you later want heat treatment reported separately, add a "Heat treatment" type on the *Lists* screen (no programming) and tick it on those vendors.
+- **Q-2a2-4 — Phone numbers abroad.** A contact's mobile and WhatsApp are Indian 10-digit numbers; an overseas contact is reached by email for now. Should international numbers (+971 …) be allowed?
+- **Q-2a2-5 — Delivery to India for an overseas customer.** All addresses of an overseas customer are abroad. Do you ever deliver an export order to an Indian address (an agent or forwarder in Mumbai)? That has a tax side for the CA.
+- **Q-2a2-6 — Overseas vendors.** Only customers can be overseas; vendors stay in India. Do you import steel directly from abroad?
+- **Q-2a2-7 — Unused list entries.** No entry is ever deleted, even one never used (a typing mistake is renamed instead). Is that what you want?
+- **Q-2a2-8 — Vehicle type.** Typed freely, with suggestions (407 tempo, pickup, truck, trailer, container). Should it be a fixed list instead?
 
 ## One set of rules for forms and import
 
@@ -64,7 +90,9 @@ A ledger named on every plant of a new customer is linked once, to the customer.
 
 Rows of the file that resolve to the same customer in the ERP (an unregistered customer with plants in two cities) are keyed by that customer, so the plant-name and ledger checks see them together. Plant numbers run from 01 to 99: Check counts the plants already in the ERP and those the file adds, and refuses the rows beyond 99.
 
-`IMPORT_CHECK_RULES` lists every CHECK constraint on the same tables and the shared rule in `rules.ts` that covers it (the form uses the same rules).
+`IMPORT_CHECK_RULES` lists every CHECK constraint on the same tables and the shared rule in `rules.ts` that covers it (the form uses the same rules). Since step 2a2, `IMPORT_TRIGGER_RULES` does the same for every trigger that can refuse a row (the list-entry checks, the overseas address check, the twin guards…): an inactive category, designation or vendor type, or a disabled sales person, is a problem row at Check, exactly as on the form.
+
+The import reads the list columns by name (any case): *Customer category*, *Sales person* (the user's full name), *Contact designation*, *Types* (several, separated by commas; the old words machining, grinding and heat treatment still read as Machining & Grinding), and *Overseas / export (Yes/No)* with *Country*; for an overseas row the *PIN code* column holds the free postal code. A name not in a list is a problem row naming the entries to use. The template's *Lists* sheet shows today's names.
 
 `server/test/importParity.test.ts` compares both lists with the database, and breaks each rule a file can break once within a file and once against the ERP. Import re-runs the same check on the same file and saves only its green rows.
 
@@ -102,4 +130,8 @@ See [`docs/ops/demo_data.md`](../ops/demo_data.md). `erp.demo_rows()` lists ever
 | Mark a party "Replaced by" | `master.approve` (Owners, Accounts head), with a reason, logged |
 | Finalize or reopen a freight contract; undo an import | Owner only |
 | Import customers or vendors | `master.import` |
+| Add, rename, deactivate entries of the editable lists (step 2a2) | `master.list.manage` (Owners, Accounts head) — new |
+| Read the lists (for the pickers) | anyone signed in; sales people: `customer.view` |
+| Add a vehicle, deactivate it; attach a cheque copy | `vendor.edit` |
+| Open a cheque copy | `vendor.bank.approve` (Owners), or the person who attached it; logged |
 | A record's History tab | `activity.log.view` — in plain words: people by name, parties and plants by code and name, India time, no internal ids |

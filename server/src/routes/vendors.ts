@@ -376,7 +376,8 @@ export function registerVendorRoutes(app: FastifyInstance): void {
       .header('content-type', d.content_type)
       .header('content-disposition', `inline; filename="${safeName}"`)
       .header('cache-control', 'no-store')
-      .header('content-security-policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox")
+      // Only the file itself: no scripts, no other content. (No "sandbox": it stops the browser's own PDF viewer.)
+      .header('content-security-policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
       .send(d.content);
     },
   );
