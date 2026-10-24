@@ -11,6 +11,8 @@ import { ROOT, STATE_DIR, type Who } from './globalSetup.js';
 
 export const RECORD = Boolean(process.env.RECORD);
 export const OUT = path.join(ROOT, 'docs/screens/phase2a');
+/** The owner's field review of 25 Oct 2026 (Phase 2a2) has its own folder. */
+export const OUT_2A2 = path.join(ROOT, 'docs/screens/phase2a2');
 
 export async function actAs(page: Page, who: Who, start = '/'): Promise<void> {
   const state = JSON.parse(readFileSync(path.join(STATE_DIR, `${who}.json`), 'utf8'));
@@ -29,14 +31,14 @@ export async function beat(page: Page, ms = 700): Promise<void> {
   if (RECORD) await page.waitForTimeout(ms);
 }
 
-export async function shot(page: Page, name: string): Promise<void> {
+export async function shot(page: Page, name: string, out = OUT): Promise<void> {
   if (!RECORD) return;
-  await mkdir(OUT, { recursive: true });
+  await mkdir(out, { recursive: true });
   await page.waitForTimeout(250);
   // A full-page screenshot interrupts the screen stream of a recording: pause it around the shot.
   const rec = recordings.get(page);
   await rec?.stop();
-  await page.screenshot({ path: path.join(OUT, `${name}.png`), fullPage: true });
+  await page.screenshot({ path: path.join(out, `${name}.png`), fullPage: true });
   if (rec) {
     const last = rec.frames.at(-1);
     await rec.start();
@@ -69,8 +71,8 @@ export async function startRecording(page: Page): Promise<void> {
   recordings.set(page, rec);
 }
 
-/** After a recorded flow: the frames become docs/screens/phase2a/<name>.gif, under 3 MB. */
-export async function saveGif(page: Page, testInfo: TestInfo, name: string): Promise<void> {
+/** After a recorded flow: the frames become docs/screens/phase2a/<name>.gif (or another folder), under 3 MB. */
+export async function saveGif(page: Page, testInfo: TestInfo, name: string, out = OUT): Promise<void> {
   const rec = recordings.get(page);
   if (!RECORD || !rec || testInfo.status !== 'passed') return;
   await page.waitForTimeout(400);
@@ -87,8 +89,8 @@ export async function saveGif(page: Page, testInfo: TestInfo, name: string): Pro
   list.push(`file '${path.join(dir, `f${String(rec.frames.length - 1).padStart(5, '0')}.png`)}'`);
   const listFile = path.join(dir, 'frames.txt');
   writeFileSync(listFile, list.join('\n'));
-  await mkdir(OUT, { recursive: true });
-  const target = path.join(OUT, `${name}.gif`);
+  await mkdir(out, { recursive: true });
+  const target = path.join(out, `${name}.gif`);
   for (const [fps, width, colours] of [[5, 1000, 128], [4, 960, 96], [3, 900, 64], [2, 800, 48]] as const) {
     execFileSync('ffmpeg', [
       '-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', listFile,

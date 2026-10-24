@@ -874,7 +874,8 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
                   await onChanged();
                 } catch (err) {
                   if (err instanceof ApiError) f.setServerErrors(err.fields);
-                  setProblem(problemText(err));
+                  // The copy has no box of its own for a message: its problem is said here.
+                  setProblem(err instanceof ApiError && err.fields.document ? err.fields.document : message(err));
                 }
               }}
             >
@@ -971,7 +972,7 @@ function Vehicles({ v, may, onChanged, setNotice }: { v: VendorFull; may: Can; o
                   await onChanged();
                 } catch (err) {
                   if (err instanceof ApiError) f.setServerErrors(err.fields);
-                  setProblem(problemText(err));
+                  setProblem(message(err));
                 }
               }}
             >
