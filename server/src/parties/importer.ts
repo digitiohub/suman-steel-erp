@@ -487,7 +487,11 @@ function reasonsFrom(errors: FieldErrors, kind: Kind, v: Record<string, string>,
     if (path.endsWith('gstin') && !v.gstin && kind) m = 'GSTIN missing: enter the GSTIN, or write Yes under Unregistered.';
     if (path.endsWith('stateCode') && path.startsWith('plants')) continue; // the plant's state follows the customer's
     if (path === 'stateCode' && (v.state ?? '').trim()) m = `State “${v.state}” is not an Indian state name.`;
-    if (path === 'countryCode' && (v.country ?? '').trim() && !/not India/.test(m)) m = `Country “${v.country}” is not in the country list: write its English name, for example United Arab Emirates.`;
+    if (path === 'countryCode' && (v.country ?? '').trim()) {
+      m = countryCodeOf(l, v.country!) === 'IN'
+        ? 'The country is India: an overseas customer is abroad. Write its country, or No under Overseas.'
+        : `Country “${v.country}” is not in the country list: write its English name, for example United Arab Emirates.`;
+    }
     if (path === 'countryCode' && !(v.country ?? '').trim()) m = 'Country missing: an overseas customer needs its country.';
     if (path.endsWith('creditBasis')) m = 'Credit days missing: write the number of days, or Advance.';
     if (path.endsWith('creditLimit')) m = m.replace(' — round it to ', ' — round it in Excel to ');
@@ -602,6 +606,35 @@ export const IMPORT_CHECK_RULES: Record<string, string> = {
   vendor_state_from_gstin: 'checkRegistration: state taken from the GSTIN',
   vendor_status_check: 'by construction: imported vendors are active',
   vendor_status_reason: 'by construction: imported vendors are active',
+};
+
+/**
+ * Every trigger that can refuse a row on the same tables (activity-log triggers aside), and how Check keeps a
+ * green row from tripping it. Compared with the database by the same test as the two lists above (since the
+ * owner's field review of 25 Oct 2026 added triggers that refuse inactive list entries).
+ */
+export const IMPORT_TRIGGER_RULES: Record<string, string> = {
+  address_country_guard: 'checkCustomer: an overseas customer’s addresses abroad, every other address in India (checkAddress)',
+  address_no_delete: 'by construction: the import never deletes',
+  address_unregistered_twin: 'unregisteredClashes(): an unregistered or overseas row whose name and state match another is a problem row',
+  contact_choice_guard: 'checkContact: the designation from the list and active (checkChoice)',
+  contact_no_delete: 'by construction: the import never deletes',
+  customer_choice_guard: 'checkCustomer: category from the list and active; the sales person an active user; the country never changes (new rows only)',
+  customer_code_fixed: 'by construction: the code is generated, never changed',
+  customer_complete: 'checkCustomer: every new customer has a plant with a billing address',
+  customer_guard: 'by construction: the import never reactivates, releases a hold or changes a GSTIN',
+  customer_no_delete: 'by construction: the import never deletes',
+  customer_preferred_transporter: 'by construction: the import never sets a preferred transporter',
+  customer_site_complete: 'checkCustomer: every new plant has a billing address',
+  customer_site_guard: 'checkCustomers: "No limit" only when an Owner imports; the import never changes existing credit terms',
+  customer_site_no_delete: 'by construction: the import never deletes',
+  customer_unregistered_twin: 'unregisteredClashes(): never joins or duplicates an unregistered or overseas party',
+  tally_ledger_no_delete: 'by construction: the import never deletes',
+  vendor_code_fixed: 'by construction: the code is generated, never changed',
+  vendor_guard: 'by construction: the import never reactivates or changes a GSTIN',
+  vendor_no_delete: 'by construction: the import never deletes',
+  vendor_types_guard: 'checkVendorTypes: types from the list, each once, active',
+  vendor_unregistered_twin: 'unregisteredClashes(): never joins or duplicates an unregistered vendor',
 };
 
 interface CustomerPlanItem {

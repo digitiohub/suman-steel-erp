@@ -8,7 +8,7 @@
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSTRAINT_MESSAGES } from '../src/parties/common.js';
-import { IMPORT_CHECK_RULES, IMPORT_TABLES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
+import { IMPORT_CHECK_RULES, IMPORT_TABLES, IMPORT_TRIGGER_RULES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 import { address, customerBody, gstin, plant as plantBody } from './partyFixtures.js';
 
@@ -89,6 +89,15 @@ describe('C16 / V12 — A green Check never fails at Import', () => {
       [IMPORT_TABLES],
     );
     expect(rows.map((r) => r.name)).toEqual(Object.keys(IMPORT_CHECK_RULES).sort());
+  });
+
+  it('2A2-IMPORT — Every trigger that can refuse a row on the tables the import writes is covered by Check (the list matches the database)', async () => {
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT t.tgname AS name FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'erp' AND NOT t.tgisinternal AND c.relname = ANY ($1) AND t.tgname NOT LIKE '%\\_audit' ORDER BY 1`,
+      [IMPORT_TABLES],
+    );
+    expect(rows.map((r) => r.name)).toEqual(Object.keys(IMPORT_TRIGGER_RULES).sort());
   });
 
   // ---------- broken only within the file ----------
