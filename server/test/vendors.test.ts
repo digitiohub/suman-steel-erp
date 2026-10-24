@@ -40,11 +40,11 @@ let roadwaysId: number;
 
 describe('Vendors — saving (V01, V03, V04, V05, V10, V11)', () => {
   it('V03 — Name, type, GSTIN (or Unregistered) and state are required, each refused in plain words', async () => {
-    const res = await post(purchase, '/vendors', { legalName: '', types: [], gstin: '' });
+    const res = await post(purchase, '/vendors', { legalName: '', typeIds: [], gstin: '' });
     expect(res.statusCode).toBe(400);
     const f = res.json().fields;
     expect(f.legalName).toMatch(/Enter the vendor’s name/);
-    expect(f.types).toMatch(/Tick at least one type/);
+    expect(f.types).toMatch(/Tick at least one vendor type/);
     expect(f.gstin).toMatch(/Enter the GSTIN, or tick Unregistered/);
     const unreg = await post(purchase, '/vendors', { ...vendorBody('DEMO Broker', null, ['broker']), stateCode: '' });
     expect(unreg.json().fields.stateCode).toBe('Choose the state.');
@@ -77,23 +77,26 @@ describe('Vendors — saving (V01, V03, V04, V05, V10, V11)', () => {
   it('V05 — A vendor may have more than one type; an unknown type is refused', async () => {
     const res = await post(purchase, '/vendors', vendorBody('DEMO Precision Machining Works', gstin('27', 'AAFFM9102B'), ['machining', 'grinding']));
     expect(res.statusCode).toBe(201);
-    expect((await vendor(res.json().id)).types).toEqual(['machining', 'grinding']);
-    const bad = await post(purchase, '/vendors', vendorBody('DEMO Painter', gstin('27', 'AAFFP9104D'), ['painting']));
-    expect(bad.json().fields.types).toMatch(/Unknown vendor type “painting”/);
+    // Machining and grinding are one type since 25 Oct 2026: "Machining & Grinding".
+    expect((await vendor(res.json().id)).types).toEqual(['Machining & Grinding']);
+    const two = await post(purchase, '/vendors', vendorBody('DEMO Mill And Broker', gstin('27', 'AAFFM9111B'), ['broker', 'supplier']));
+    expect((await vendor(two.json().id)).types).toEqual(['Supplier', 'Broker']);
+    const bad = await post(purchase, '/vendors', { ...vendorBody('DEMO Painter', gstin('27', 'AAFFP9104D')), typeIds: [999999] });
+    expect(bad.json().fields.types).toMatch(/Choose the vendor type from the list/);
   });
 
-  it('V11 — MSME: Udyam, size and activity together; the 15/45-day badge only for Micro or Small in manufacturing or services', async () => {
+  it('2A2-MSME / V11 — MSME is information only (owner, 25 Oct 2026): Udyam, size and activity together; no days agreed in writing, no 15/45-day rule', async () => {
     const partial = await post(purchase, '/vendors', vendorBody('DEMO Heat Treat Industries', HEAT, ['heat_treatment'], { msmeUdyam: 'UDYAM-MH-26-0000001' }));
     expect(partial.json().fields.msmeUdyam).toMatch(/fill all three/);
-    const tooLong = await post(purchase, '/vendors', vendorBody('DEMO Heat Treat Industries', HEAT, ['heat_treatment'], { msmeUdyam: 'UDYAM-MH-26-0000001', msmeSize: 'micro', msmeActivity: 'manufacturing', msmeAgreedDays: 60 }));
-    expect(tooLong.json().fields.msmeAgreedDays).toMatch(/never more/);
-    const micro = await post(purchase, '/vendors', vendorBody('DEMO Heat Treat Industries', HEAT, ['heat_treatment'], { msmeUdyam: 'UDYAM-MH-26-0000001', msmeSize: 'micro', msmeActivity: 'manufacturing' }));
+    // "Days agreed in writing" is gone: a value sent anyway is neither checked nor kept.
+    const micro = await post(purchase, '/vendors', vendorBody('DEMO Heat Treat Industries', HEAT, ['heat_treatment'], { msmeUdyam: 'UDYAM-MH-26-0000001', msmeSize: 'micro', msmeActivity: 'manufacturing', msmeAgreedDays: 60 }));
     expect(micro.statusCode).toBe(201);
-    expect((await vendor(micro.json().id)).msmeProtected).toBe(true);
+    const v = await vendor(micro.json().id);
+    expect(v).toMatchObject({ msmeUdyam: 'UDYAM-MH-26-0000001', msmeSize: 'micro', msmeActivity: 'manufacturing' });
+    expect(v).not.toHaveProperty('msmeProtected');
+    expect(v).not.toHaveProperty('msmeAgreedDays');
     const trader = await post(purchase, '/vendors', vendorBody('DEMO Steel Traders', gstin('27', 'AAFFT9106F'), ['supplier'], { msmeUdyam: 'UDYAM-MH-26-0000002', msmeSize: 'micro', msmeActivity: 'trading' }));
-    expect((await vendor(trader.json().id)).msmeProtected).toBe(false);
-    const medium = await post(purchase, '/vendors', vendorBody('DEMO Big Forge', gstin('27', 'AAFFB9107G'), ['supplier'], { msmeUdyam: 'UDYAM-MH-26-0000003', msmeSize: 'medium', msmeActivity: 'manufacturing' }));
-    expect((await vendor(medium.json().id)).msmeProtected).toBe(false);
+    expect(trader.statusCode).toBe(201);
   });
 
   it('V10 — Vendors have no credit limit', async () => {
@@ -148,13 +151,13 @@ describe('Vendors — status and holds (V06, V09)', () => {
 describe('Vendors — bank accounts (V08)', () => {
   let accountId: number;
   it('V08 — A new account is pending; lists show only the last 4 digits', async () => {
-    const res = await post(purchase, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000123456789', ifsc: 'hdfc0001234' });
+    const res = await post(purchase, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000123456789', ifsc: 'hdfc0001234' });
     expect(res.statusCode).toBe(201);
     accountId = res.json().id;
     const v = await vendor(millsId, purchase);
     expect(v.bankAccounts[0]).toMatchObject({ status: 'pending', accountNumber: '•••• 6789', ifsc: 'HDFC0001234' });
     expect(v.bankPending).toBe(1);
-    const bad = await post(purchase, `/vendors/${millsId}/bank-accounts`, { accountName: 'x', accountNumber: '12', ifsc: 'HDFC1234' });
+    const bad = await post(purchase, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'x', accountNumber: '12', ifsc: 'HDFC1234' });
     expect(bad.json().fields).toMatchObject({ accountNumber: expect.stringMatching(/9 to 18 digits/), ifsc: expect.stringMatching(/11 characters/) });
   });
 
@@ -171,7 +174,7 @@ describe('Vendors — bank accounts (V08)', () => {
   it('V08 — The approving Owner sees the full number to check it; an Owner who entered an account cannot approve it — another Owner does', async () => {
     const approvals = (await get(owner, '/approvals')).json().bankAccounts;
     expect(approvals.find((b: { id: number }) => b.id === accountId).accountNumber).toBe('000123456789');
-    const own = await post(owner, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
+    const own = await post(owner, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
     const refused = await post(owner, `/bank-accounts/${own.json().id}/approve`);
     expect(refused.statusCode).toBe(403);
     expect(refused.json().error).toMatch(/cannot approve your own/);
@@ -180,17 +183,17 @@ describe('Vendors — bank accounts (V08)', () => {
   });
 
   it('V08 — A rejected account is entered again with the holder’s name corrected: a new record, pending a fresh Owner approval; the rejected one stays in the history', async () => {
-    const again = await post(purchase, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
+    const again = await post(purchase, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
     expect(again.statusCode).toBe(201);
     expect(again.json().status).toBe('pending');
-    const twice = await post(purchase, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
+    const twice = await post(purchase, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
     expect(twice.json().fields.accountNumber).toMatch(/already recorded for this vendor \(waiting for approval\)/);
     const same = (await vendor(millsId)).bankAccounts.filter((b: { accountNumber: string }) => b.accountNumber.endsWith('4321'));
     expect(same.map((b: { status: string }) => b.status).sort()).toEqual(['pending', 'rejected']);
     // …approved by an Owner under the usual V08 rules; then it cannot be entered a third time while approved.
     expect((await post(head, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(403);
     expect((await post(owner, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(200);
-    const third = await post(purchase, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
+    const third = await post(purchase, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
     expect(third.json().fields.accountNumber).toMatch(/already recorded for this vendor \(approved\)/);
     const after = (await vendor(millsId)).bankAccounts.filter((b: { accountNumber: string }) => b.accountNumber.endsWith('4321'));
     expect(after.map((b: { status: string; accountName: string }) => `${b.status}:${b.accountName}`).sort()).toEqual(['approved:DEMO Gujarat Steel Mills Pvt Ltd', 'rejected:DEMO Gujarat Steel Mills']);
@@ -205,9 +208,9 @@ describe('Vendors — bank accounts (V08)', () => {
   });
 
   it('V08 — A resubmitted account an Owner entered is approved by another Owner, never by that Owner', async () => {
-    const first = await post(owner2, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujrat Steel Mills', accountNumber: '000444555666', ifsc: 'SBIN0000444' });
+    const first = await post(owner2, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujrat Steel Mills', accountNumber: '000444555666', ifsc: 'SBIN0000444' });
     expect((await post(owner, `/bank-accounts/${first.json().id}/reject`, { note: 'name misspelt' })).statusCode).toBe(200);
-    const again = await post(owner2, `/vendors/${millsId}/bank-accounts`, { accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000444555666', ifsc: 'SBIN0000444' });
+    const again = await post(owner2, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000444555666', ifsc: 'SBIN0000444' });
     expect(again.statusCode).toBe(201);
     expect((await post(owner2, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(403);
     expect((await post(owner, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(200);
@@ -248,7 +251,7 @@ describe('Vendors — bank accounts (V08)', () => {
 
 describe('Transporters and freight contracts (T01–T06)', () => {
   it('T01 — Transporters are vendors with the transporter type, shown as one list', async () => {
-    const res = await post(purchase, '/vendors', vendorBody('DEMO Roadways', ROADWAYS, ['transporter'], { insuranceValidTo: '2020-01-31', permitValidTo: '2099-12-31' }));
+    const res = await post(purchase, '/vendors', vendorBody('DEMO Roadways', ROADWAYS, ['transporter']));
     expect(res.statusCode).toBe(201);
     roadwaysId = res.json().id;
     const list = (await get(purchase, '/vendors?type=transporter')).json().vendors;
@@ -261,9 +264,10 @@ describe('Transporters and freight contracts (T01–T06)', () => {
     expect(dup.json().fields.gstin).toMatch(/already belongs to DEMO Roadways/);
   });
 
-  it('T03 — Expired insurance gives a gentle warning only; the transporter can still be chosen', async () => {
+  it('2A2-T03 — Insurance and permit dates are removed (owner, 25 Oct 2026): no paper warnings; a transporter is always offered', async () => {
     const row = (await get(purchase, '/vendors?type=transporter')).json().vendors[0];
-    expect(row.paperWarnings).toEqual(['Insurance expired on 2020-01-31']);
+    expect(row).not.toHaveProperty('paperWarnings');
+    expect(row).not.toHaveProperty('insuranceValidTo');
     expect((await get(purchase, '/vendors?type=transporter&forPicker=true')).json().vendors.map((v: { id: number }) => v.id)).toContain(roadwaysId);
   });
 

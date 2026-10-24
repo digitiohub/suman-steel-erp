@@ -12,6 +12,7 @@ import { hashPassword } from '../src/auth/password.js';
 import { generateTotpSecret, timeStepOf, totpCode, TOTP_STEP_SECONDS } from '../src/auth/totp.js';
 import { setRoles } from '../src/auth/users.js';
 import { createPool, type Pool } from '../src/db.js';
+import { setTypeIds } from './partyFixtures.js';
 
 export const ORIGIN = 'https://erp.test';
 export const OFFICE_IP = '203.0.113.10';
@@ -98,6 +99,7 @@ export async function makeTestApp(): Promise<TestApp> {
   await migrator.end();
 
   const pool = createPool(databaseUrl);
+  setTypeIds((await pool.query<{ id: number; name: string }>(`SELECT id, name FROM erp.list_entry WHERE list = 'vendor_type'`)).rows);
   const clock = new FakeClock();
   const encryptionKey = randomBytes(32);
   const app = await buildApp(pool, {

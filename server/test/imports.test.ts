@@ -3,7 +3,7 @@
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
-import { badCheckDigit, gstin } from './partyFixtures.js';
+import { badCheckDigit, gstin, typeId } from './partyFixtures.js';
 
 let t: TestApp;
 let owner: DemoUser;
@@ -32,8 +32,9 @@ async function post(u: DemoUser, url: string, payload: unknown) {
   return send(u, url, payload);
 }
 
-const CUSTOMER_HEADERS = ['Customer name', 'Unregistered (Yes/No)', 'GSTIN', 'State (for unregistered)', 'Plant name', 'Address line 1', 'Address line 2', 'City', 'PIN code',
-  'Delivery address line 1', 'Delivery address line 2', 'Delivery city', 'Delivery PIN code', 'Contact person', 'Mobile', 'Email', 'Credit days (or Advance)', 'Credit limit (₹)', 'Tally ledger name'];
+const CUSTOMER_HEADERS = ['Customer name', 'Unregistered (Yes/No)', 'GSTIN', 'State (for unregistered)', 'Overseas / export (Yes/No)', 'Country (overseas only)', 'Customer category', 'Sales person',
+  'Plant name', 'Address line 1', 'Address line 2', 'City', 'PIN code', 'Delivery address line 1', 'Delivery address line 2', 'Delivery city', 'Delivery PIN code',
+  'Contact person', 'Contact designation', 'Mobile', 'WhatsApp (if not the mobile)', 'Email', 'Credit days (or Advance)', 'Credit limit (₹)', 'Tally ledger name'];
 
 type Row = Partial<Record<(typeof CUSTOMER_HEADERS)[number], string | number | ExcelJS.CellFormulaValue>>;
 
@@ -340,7 +341,7 @@ describe('C16 / V12 — Only a Tally file has its values turned round; our templ
   });
 
   it('V12 — Import vendors from Tally XML: types are set for every row on the mapping screen; same GSTIN in the file is refused; a similar name warns', async () => {
-    const base = await post(owner, '/vendors', { legalName: 'DEMO Konkan Steel Mills', types: ['supplier'], gstin: gstin('27', 'AAACK1010K') });
+    const base = await post(owner, '/vendors', { legalName: 'DEMO Konkan Steel Mills', typeIds: [typeId('Supplier')], gstin: gstin('27', 'AAACK1010K') });
     expect(base.statusCode).toBe(201);
     const g = gstin('24', 'AAACM1011L');
     const ledger = (name: string, gst: string) => `<TALLYMESSAGE><LEDGER NAME="${name}"><PARENT>Sundry Creditors</PARENT><PARTYGSTIN>${gst}</PARTYGSTIN><BILLCREDITPERIOD>30 Days</BILLCREDITPERIOD></LEDGER></TALLYMESSAGE>`;
@@ -348,8 +349,8 @@ describe('C16 / V12 — Only a Tally file has its values turned round; our templ
     const fileBase64 = Buffer.from(xml).toString('base64');
     const read = await post(head, '/imports/vendors/read', { fileName: 'creditors.xml', fileBase64 });
     const noTypes = await post(head, '/imports/vendors/check', { fileName: 'creditors.xml', fileBase64, mapping: read.json().mapping });
-    expect(noTypes.json().rows[0].reasons[0]).toMatch(/Tick at least one type/);
-    const mapping = { ...read.json().mapping, types: { value: 'supplier' } };
+    expect(noTypes.json().rows[0].reasons[0]).toMatch(/^Types missing: write one or more of Supplier, Machining & Grinding, Transporter/);
+    const mapping = { ...read.json().mapping, types: { value: 'Supplier' } };
     const res = await post(head, '/imports/vendors/check', { fileName: 'creditors.xml', fileBase64, mapping });
     expect(res.json().counts).toEqual({ ready: 1, problem: 1, exists: 0, skipped: 0 });
     expect(res.json().rows[0].note).toMatch(/Similar name already in the ERP: DEMO Konkan Steel Mills/);
@@ -627,15 +628,15 @@ describe('C16 / V12 — Import saves exactly what was checked', () => {
 
   it('V12 — The vendor type changed after Check: Import is refused ("press Check the file again") and nothing is saved', async () => {
     const fileBase64 = await file();
-    const checked = (await send(head, '/imports/vendors/check', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'supplier') })).json();
+    const checked = (await send(head, '/imports/vendors/check', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'Supplier') })).json();
     expect(checked.counts.ready).toBe(1);
     expect(checked.checkToken).toMatch(/^[0-9a-f]{64}$/);
-    const changed = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'grinding'), checkToken: checked.checkToken });
+    const changed = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'Machining & Grinding'), checkToken: checked.checkToken });
     expect(changed.statusCode).toBe(409);
     expect(changed.json().error).toBe('The file or the choices changed after Check — press Check the file again.');
-    const noToken = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'supplier') });
+    const noToken = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64, mapping: await withType(fileBase64, 'Supplier') });
     expect(noToken.statusCode).toBe(409);
-    const otherFile = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64: await xlsx(headers, [{ 'Vendor name': 'DEMO Token Other Works', GSTIN: gstin('27', 'AAACT7002T'), 'Address line 1': 'Shed 8', City: 'Pune', 'PIN code': '411026' }], [], 'Vendors'), mapping: await withType(fileBase64, 'supplier'), checkToken: checked.checkToken });
+    const otherFile = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64: await xlsx(headers, [{ 'Vendor name': 'DEMO Token Other Works', GSTIN: gstin('27', 'AAACT7002T'), 'Address line 1': 'Shed 8', City: 'Pune', 'PIN code': '411026' }], [], 'Vendors'), mapping: await withType(fileBase64, 'Supplier'), checkToken: checked.checkToken });
     expect(otherFile.statusCode).toBe(409);
     const { rows } = await t.pool.query(`SELECT count(*)::int AS n FROM erp.vendor WHERE legal_name LIKE 'DEMO Token%'`);
     expect(rows[0].n).toBe(0);
@@ -643,11 +644,11 @@ describe('C16 / V12 — Import saves exactly what was checked', () => {
 
   it('V12 — A normal Check then Import with the same choices saves the checked rows, with the type that was checked', async () => {
     const fileBase64 = await file();
-    const mapping = await withType(fileBase64, 'grinding');
+    const mapping = await withType(fileBase64, 'Machining & Grinding');
     const checked = (await send(head, '/imports/vendors/check', { fileName: 'token.xlsx', fileBase64, mapping })).json();
     const commit = await send(head, '/imports/vendors/commit', { fileName: 'token.xlsx', fileBase64, mapping, checkToken: checked.checkToken });
     expect(commit.statusCode).toBe(201);
-    const { rows } = await t.pool.query(`SELECT roles FROM erp.vendor WHERE legal_name = 'DEMO Token Works'`);
-    expect(rows[0].roles).toEqual(['grinding']);
+    const { rows } = await t.pool.query(`SELECT type_ids::int[] AS type_ids FROM erp.vendor WHERE legal_name = 'DEMO Token Works'`);
+    expect(rows[0].type_ids).toEqual([typeId('Machining & Grinding')]);
   });
 });

@@ -54,6 +54,9 @@ const TABLE_WORDS: Record<string, string> = {
   vendor_ledger: 'Tally link',
   tally_ledger: 'Tally ledger',
   import_batch: 'Import',
+  list_entry: 'List entry',
+  vendor_vehicle: 'Vehicle',
+  vendor_bank_document: 'Cheque copy',
   app_user: 'User',
   role: 'Role',
   role_permission: 'Role permission',
@@ -90,8 +93,18 @@ const FIELD_WORDS: Record<string, string> = {
   msme_udyam: 'Udyam number',
   msme_size: 'MSME size',
   msme_activity: 'MSME activity',
-  msme_agreed_days: 'MSME days agreed',
-  msme_protected: 'MSME 15/45-day rule',
+  category_id: 'customer category',
+  sales_person_id: 'sales person',
+  designation_id: 'designation',
+  type_ids: 'types',
+  country_code: 'country',
+  postal_code: 'postal code',
+  is_overseas: 'overseas',
+  vehicle_no: 'vehicle number',
+  bank_name: 'bank',
+  bank_account_id: 'bank account',
+  file_name: 'file',
+  size_bytes: 'size (bytes)',
   is_unregistered: 'unregistered',
   is_default: 'default',
   is_primary: 'main contact',
@@ -112,8 +125,11 @@ const PARTY_KEYS: Record<string, 'customer' | 'site' | 'vendor'> = {
 };
 
 function isUserKey(k: string): boolean {
-  return k === 'user_id' || k.endsWith('_by');
+  return k === 'user_id' || k === 'sales_person_id' || k.endsWith('_by');
 }
+
+/** Columns that hold ids of the editable lists (one id, or an array of ids). */
+const LIST_KEYS = new Set(['category_id', 'designation_id', 'type_ids']);
 
 function partyKindOf(item: LogItem, key: string): 'customer' | 'site' | 'vendor' | null {
   if (PARTY_KEYS[key]) return PARTY_KEYS[key]!;
@@ -169,7 +185,7 @@ async function dateColumns(db: Db, tables: string[]): Promise<Map<string, DateKi
 
 /** Turns log entries into words; the order of the result follows the input. */
 export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
-  const ids = { user: new Set<number>(), customer: new Set<number>(), site: new Set<number>(), vendor: new Set<number>(), ledger: new Set<number>(), role: new Set<number>(), state: new Set<string>(), company: new Set<number>() };
+  const ids = { user: new Set<number>(), customer: new Set<number>(), site: new Set<number>(), vendor: new Set<number>(), ledger: new Set<number>(), role: new Set<number>(), state: new Set<string>(), company: new Set<number>(), entry: new Set<number>(), country: new Set<string>(), bank: new Set<number>() };
   const recordIds: Record<string, Set<string>> = {};
   for (const item of items) {
     (recordIds[item.table] ??= new Set()).add(item.record);
@@ -183,6 +199,9 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
         if (k === 'role_id') ids.role.add(Number(v));
         if (k === 'state_code') ids.state.add(String(v));
         if (k === 'company_id') ids.company.add(Number(v));
+        if (LIST_KEYS.has(k)) for (const x of Array.isArray(v) ? v : [v]) ids.entry.add(Number(x));
+        if (k === 'country_code') ids.country.add(String(v));
+        if (k === 'bank_account_id') ids.bank.add(Number(v));
       }
     }
   }
@@ -199,7 +218,8 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
   for (const n of num(recordIds.role ?? new Set())) ids.role.add(n);
 
   const dates = await dateColumns(db, [...new Set(items.map((i) => i.table))]);
-  const [users, customers, sites, vendors, ledgers, roles, states, companies, addresses, contacts, banks, contracts, requests, tallyLedgers] = await Promise.all([
+  for (const n of num(recordIds.list_entry ?? new Set())) ids.entry.add(n);
+  const [users, customers, sites, vendors, ledgers, roles, states, companies, addresses, contacts, banks, contracts, requests, tallyLedgers, entries, countries, vehicles, documents, bankLabels] = await Promise.all([
     lookup('SELECT id::text AS k, full_name AS label FROM erp.app_user WHERE id = ANY ($1)', [...ids.user]),
     lookup(`SELECT id::text AS k, code || ' ' || legal_name AS label FROM erp.customer WHERE id = ANY ($1)`, [...ids.customer]),
     lookup(`SELECT s.id::text AS k, c.code || '/' || lpad(s.site_no::text, 2, '0') || ' ' || s.plant_name AS label FROM erp.customer_site s JOIN erp.customer c ON c.id = s.customer_id WHERE s.id = ANY ($1)`, [...ids.site]),
@@ -217,6 +237,11 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
       num(recordIds.change_request ?? new Set()),
     ),
     lookup(`SELECT id::text AS k, 'Tally ledger ' || name AS label FROM erp.tally_ledger WHERE id = ANY ($1)`, num(recordIds.tally_ledger ?? new Set())),
+    lookup('SELECT id::text AS k, name AS label FROM erp.list_entry WHERE id = ANY ($1)', [...ids.entry]),
+    lookup('SELECT code::text AS k, name AS label FROM erp.country WHERE code = ANY ($1)', [...ids.country]),
+    lookup(`SELECT id::text AS k, 'Vehicle ' || vehicle_no AS label FROM erp.vendor_vehicle WHERE id = ANY ($1)`, num(recordIds.vendor_vehicle ?? new Set())),
+    lookup(`SELECT id::text AS k, 'Cheque copy ' || file_name AS label FROM erp.vendor_bank_document WHERE id = ANY ($1)`, num(recordIds.vendor_bank_document ?? new Set())),
+    lookup(`SELECT id::text AS k, 'Bank account •••• ' || right(account_number, 4) AS label FROM erp.vendor_bank_account WHERE id = ANY ($1)`, [...ids.bank]),
   ]);
 
   const recordLabel = (item: LogItem): string => {
@@ -242,6 +267,12 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
         return tallyLedgers.get(r) ?? 'Tally ledger';
       case 'import_batch':
         return `Import #${r}`;
+      case 'list_entry':
+        return `List entry ${entries.get(r) ?? ''}`.trim();
+      case 'vendor_vehicle':
+        return vehicles.get(r) ?? 'Vehicle';
+      case 'vendor_bank_document':
+        return documents.get(r) ?? 'Cheque copy';
       case 'app_user':
         return `User ${users.get(r) ?? ''}`.trim();
       case 'role':
@@ -271,6 +302,10 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
     if (k === 'state_code') return states.get(String(v)) ?? String(v);
     if (k === 'company_id') return companies.get(String(v)) ?? '—';
     if (k === 'import_batch_id') return `Import #${v}`;
+    if (LIST_KEYS.has(k)) return (Array.isArray(v) ? v : [v]).map((x) => entries.get(String(x)) ?? '—').join(', ');
+    if (k === 'country_code') return countries.get(String(v)) ?? String(v);
+    if (k === 'bank_account_id') return bankLabels.get(String(v)) ?? '—';
+    if (k === 'list') return String(v).replace(/_/g, ' ');
     return plain(v, dates.get(`${item.table}.${k}`));
   };
   // One entry that cannot be put into words never stops the History or the activity log: it is shown as written.

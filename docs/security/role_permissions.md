@@ -1,4 +1,4 @@
-# What each role may do — owner-approved (12 Oct 2026, changed 24 Oct 2026)
+# What each role may do — owner-approved (12 Oct 2026, changed 24 and 25 Oct 2026)
 
 Agreed by the owner on the *Role Permissions Review* page. Owners (three) always have every permission; one Owner may approve their own action. Everything not ticked is denied. Approvals are always by a different person from the maker, except Owners.
 
@@ -27,6 +27,7 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `tax.edit` | Change HSN codes, GST rates with a date, and charges | ✓ | ✓ |  |  |  |  |  |  |
 | `master.import` | Import masters from Excel or Tally | ✓ | ✓ |  |  |  |  |  |  |
 | `master.approve` | Approve making a blocked or inactive vendor active again; correct a GSTIN typed wrongly before the party is used; mark a customer or vendor "Replaced by" another | ✓ | ✓ |  |  |  |  |  |  |
+| `master.list.manage` | Add, rename or deactivate entries of the editable lists: customer categories, contact designations, vendor types | ✓ | ✓ |  |  |  |  |  |  |
 | **Purchase** | | |  |  |  |  |  |  |  |
 | `purchase.requisition.create` | Raise a purchase requisition (no approval needed for now) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
 | `purchase.order.create` | Make and confirm a purchase order | ✓ |  |  |  | ✓ |  |  |  |
@@ -68,6 +69,7 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - `vendor.bank.approve` — Added as you decided: Accounts head or Owner. **Changed 24 Oct 2026: Owners only.** An account entered by an Owner is approved by a different Owner.
 - `master.approve` — New, 24 Oct 2026: a blocked or inactive vendor is made active again only with the approval of an Owner or the Accounts head (like customers, V06), and a GSTIN typed wrongly is corrected by them, with a reason, before the party is used on any document.
 - `customer.credit.override` — 24 Oct 2026: the Accounts head may also release a credit hold, with a reason (C08).
+- `master.list.manage` — New, 25 Oct 2026: the *Lists* screen under Administration. The owner decided that the Owner and the Accounts head add, rename or deactivate entries of the editable lists; an entry is never deleted, and every change is in the activity log. Everyone signed in sees the lists, because the forms pick from them.
 - `product.edit` — Decided: Accounts head, Accounts, Sales and Purchase; every change alerts the Owners.
   - Owner's note: Owner gets alerts
 - `tax.edit` — New. GST rate changes are entered here with an effective date.
@@ -105,3 +107,9 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - Credit hold: the Accounts head may also release it, with a reason (C08).
 - GSTIN typed wrongly: corrected by an Owner or the Accounts head (`master.approve`), with a reason, only before the party is used on any document. Only for a registered party.
 - "Replaced by" (second answer of 24 Oct 2026): marked only by an Owner or the Accounts head (`master.approve`), with a reason, logged. Others see the button disabled with "Ask an Owner or the Accounts head". An unregistered customer who later registers is handled the same way: add the registered customer, mark the old one "Replaced by".
+
+## Changes of 25 Oct 2026
+
+- Editable lists (customer categories, contact designations, vendor types): changed by an Owner or the Accounts head (`master.list.manage`, the only new permission), on the *Lists* screen.
+- Copy of a vendor's cancelled cheque or bank letter: opened only by those who approve bank accounts (`vendor.bank.approve`, Owners) and by the person who attached it. Every opening is in the activity log. No new permission: attaching it is part of entering the account (`vendor.edit`).
+- A customer's sales person is chosen from the active ERP users by anyone who may change the customer (`customer.edit`).

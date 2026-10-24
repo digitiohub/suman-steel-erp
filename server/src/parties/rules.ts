@@ -4,22 +4,24 @@
 // vendors.ts. Every message is written for the person at the screen.
 
 import { columnMaxUnits, parseRupees, RUPEE_PLACES, tooManyDecimals } from '../decimal.js';
+import { LIST_WORDS, type ListKind, type Lookups } from './lists.js';
 
 export type FieldErrors = Record<string, string>;
 
 /** Plant numbers run from 01 to 99 (customer_site.site_no, C06). */
 export const MAX_PLANTS = 99;
 
-export const VENDOR_TYPES = ['supplier', 'machining', 'grinding', 'heat_treatment', 'transporter', 'broker'] as const;
-export type VendorType = (typeof VENDOR_TYPES)[number];
-export const VENDOR_TYPE_LABELS: Record<VendorType, string> = {
-  supplier: 'Supplier',
-  machining: 'Machining',
-  grinding: 'Grinding',
-  heat_treatment: 'Heat treatment',
-  transporter: 'Transporter',
-  broker: 'Broker',
-};
+/** GST state code for a foreign country: an overseas customer and its addresses (owner, 25 Oct 2026). */
+export const FOREIGN_STATE = '96';
+
+/**
+ * What the rules need from the database, loaded once: the Indian state codes (never 96), the countries
+ * and the editable lists. The forms and the import pass the same context, so they decide alike.
+ */
+export interface RuleContext {
+  states: ReadonlySet<string>;
+  lookups: Lookups;
+}
 
 // ---------- GSTIN (C05, V03, T02) ----------
 
@@ -82,69 +84,114 @@ export interface AddressInput {
   city?: string | null;
   stateCode?: string | null;
   pincode?: string | null;
+  /** Empty for India; a country code for an address abroad. */
+  countryCode?: string | null;
+  /** Abroad only, instead of the PIN; optional (some countries have none). */
+  postalCode?: string | null;
 }
 export interface Address {
   line1: string;
   line2: string | null;
   city: string;
   stateCode: string;
-  pincode: string;
+  pincode: string | null;
+  countryCode: string | null;
+  postalCode: string | null;
 }
 
-export function checkAddress(a: AddressInput | null | undefined, at: string, errors: FieldErrors, states: ReadonlySet<string>, fallbackState: string | null): Address | null {
+/**
+ * An address in India (state and 6-digit PIN), or — for an overseas customer, whose addresses are all abroad —
+ * an address with its country and a free postal code, in GST state 96. `abroad` is the party's own country
+ * then (the default when the address names none), and null for every Indian party.
+ */
+export function checkAddress(a: AddressInput | null | undefined, at: string, errors: FieldErrors, ctx: RuleContext, fallbackState: string | null, abroad: string | null = null): Address | null {
   const line1 = clean(a?.line1);
   const line2 = clean(a?.line2);
   const city = clean(a?.city);
-  const pincode = clean(a?.pincode).replace(/\s/g, '');
-  const stateCode = clean(a?.stateCode) || fallbackState || '';
   if (!line1) errors[`${at}.line1`] = 'Enter the address (building, street or plot).';
   if (!city) errors[`${at}.city`] = 'Enter the city.';
+  if (abroad !== null) {
+    const own = clean(a?.countryCode).toUpperCase();
+    const countryCode = own || abroad;
+    const postalCode = clean(a?.postalCode) || clean(a?.pincode);
+    let ok = Boolean(line1 && city);
+    if (!ctx.lookups.countries.has(countryCode) || countryCode === 'IN') {
+      // With no country of its own, the customer's missing country is reported once, on the customer.
+      if (own || ctx.lookups.countries.has(abroad)) errors[`${at}.countryCode`] = 'An overseas customer’s address is abroad: choose its country.';
+      ok = false;
+    }
+    if (postalCode.length > 20) {
+      errors[`${at}.postalCode`] = 'The postal code is too long (20 characters at most).';
+      ok = false;
+    }
+    return ok ? { line1, line2: line2 || null, city, stateCode: FOREIGN_STATE, pincode: null, countryCode, postalCode: postalCode || null } : null;
+  }
+  const pincode = clean(a?.pincode).replace(/\s/g, '');
+  const stateCode = clean(a?.stateCode) || fallbackState || '';
+  const countryCode = clean(a?.countryCode).toUpperCase();
+  if (countryCode && countryCode !== 'IN') errors[`${at}.countryCode`] = 'This address is in India: only an overseas customer has addresses abroad.';
   if (!pincode) errors[`${at}.pincode`] = 'Enter the PIN code.';
   else if (!PIN.test(pincode)) errors[`${at}.pincode`] = 'A PIN code has 6 digits and does not start with 0.';
-  if (!states.has(stateCode)) errors[`${at}.stateCode`] = 'Choose the state of this address.';
-  if (!line1 || !city || !PIN.test(pincode) || !states.has(stateCode)) return null;
-  return { line1, line2: line2 || null, city, stateCode, pincode };
+  if (!ctx.states.has(stateCode)) errors[`${at}.stateCode`] = 'Choose the state of this address.';
+  if (!line1 || !city || !PIN.test(pincode) || !ctx.states.has(stateCode) || (countryCode && countryCode !== 'IN')) return null;
+  return { line1, line2: line2 || null, city, stateCode, pincode, countryCode: null, postalCode: null };
 }
 
 export function addressIsBlank(a: AddressInput | null | undefined): boolean {
-  return !clean(a?.line1) && !clean(a?.line2) && !clean(a?.city) && !clean(a?.pincode);
+  return !clean(a?.line1) && !clean(a?.line2) && !clean(a?.city) && !clean(a?.pincode) && !clean(a?.postalCode);
+}
+
+/** A list entry chosen on a form or named in a file: from the right list, and active unless the record already had it. */
+export function checkChoice(id: unknown, list: ListKind, at: string, errors: FieldErrors, lookups: Lookups, keep: number | null = null): number | null {
+  if (id === null || id === undefined || id === '') return null;
+  const e = typeof id === 'number' ? lookups.entries.get(id) : undefined;
+  const what = LIST_WORDS[list].one;
+  if (!e || e.list !== list) errors[at] = `Choose the ${what} from the list.`;
+  else if (!e.isActive && e.id !== keep) errors[at] = `The ${what} “${e.name}” is no longer in use: choose another one.`;
+  else return e.id;
+  return null;
 }
 
 export interface ContactInput {
   name?: string | null;
-  designation?: string | null;
+  designationId?: number | null;
   mobile?: string | null;
+  /** Ticked unless sent as false: the WhatsApp number is the mobile (owner, 25 Oct 2026). */
+  whatsappSameAsMobile?: boolean | null;
   whatsapp?: string | null;
   email?: string | null;
 }
 export interface Contact {
   name: string;
-  designation: string | null;
+  designationId: number | null;
   mobile: string | null;
   whatsapp: string | null;
   email: string | null;
 }
 
 export function contactIsBlank(c: ContactInput | null | undefined): boolean {
-  return !clean(c?.name) && !clean(c?.mobile) && !clean(c?.whatsapp) && !clean(c?.email) && !clean(c?.designation);
+  return !clean(c?.name) && !clean(c?.mobile) && !clean(c?.whatsapp) && !clean(c?.email) && (c?.designationId === null || c?.designationId === undefined);
 }
 
-export function checkContact(c: ContactInput | null | undefined, at: string, errors: FieldErrors): Contact | null {
+export function checkContact(c: ContactInput | null | undefined, at: string, errors: FieldErrors, lookups: Lookups): Contact | null {
   const name = clean(c?.name);
-  const designation = clean(c?.designation) || null;
   const mobile = c?.mobile ? normaliseMobile(clean(c.mobile)) : '';
-  const whatsapp = c?.whatsapp ? normaliseMobile(clean(c.whatsapp)) : '';
+  const same = c?.whatsappSameAsMobile !== false;
+  const whatsapp = same ? mobile : c?.whatsapp ? normaliseMobile(clean(c.whatsapp)) : '';
   const email = clean(c?.email).toLowerCase();
   let ok = true;
   if (!name) {
     errors[`${at}.name`] = 'Enter the contact person’s name.';
     ok = false;
   }
+  const before = Object.keys(errors).length;
+  const designationId = checkChoice(c?.designationId, 'contact_designation', `${at}.designationId`, errors, lookups);
+  if (Object.keys(errors).length > before) ok = false;
   if (mobile && !MOBILE.test(mobile)) {
     errors[`${at}.mobile`] = 'A mobile number has 10 digits and starts with 6, 7, 8 or 9.';
     ok = false;
   }
-  if (whatsapp && !MOBILE.test(whatsapp)) {
+  if (!same && whatsapp && !MOBILE.test(whatsapp)) {
     errors[`${at}.whatsapp`] = 'A WhatsApp number has 10 digits and starts with 6, 7, 8 or 9.';
     ok = false;
   }
@@ -156,26 +203,51 @@ export function checkContact(c: ContactInput | null | undefined, at: string, err
     errors[`${at}.mobile`] = 'Give a mobile number or an email for the contact.';
     ok = false;
   }
-  return ok ? { name, designation, mobile: mobile || null, whatsapp: whatsapp || null, email: email || null } : null;
+  return ok ? { name, designationId, mobile: mobile || null, whatsapp: whatsapp || null, email: email || null } : null;
 }
 
-// ---------- registration: GSTIN or unregistered + state ----------
+// ---------- registration: GSTIN, unregistered + state, or overseas + country ----------
 
 export interface Registration {
   unregistered: boolean;
+  overseas: boolean;
   gstin: string | null;
   pan: string | null;
   stateCode: string;
+  countryCode: string | null;
 }
 
+/**
+ * Registered (GSTIN), Unregistered (state, and a PAN for vendors) or — customers only — Overseas: no GSTIN,
+ * no PAN, a country other than India, GST state 96 (owner, 25 Oct 2026).
+ */
 export function checkRegistration(
-  input: { unregistered?: boolean | null; gstin?: string | null; stateCode?: string | null; pan?: string | null },
+  input: { unregistered?: boolean | null; overseas?: boolean | null; gstin?: string | null; stateCode?: string | null; pan?: string | null; countryCode?: string | null },
   errors: FieldErrors,
-  states: ReadonlySet<string>,
+  ctx: RuleContext,
   allowPanWhenUnregistered: boolean,
+  allowOverseas = false,
 ): Registration | null {
   const unregistered = Boolean(input.unregistered);
+  const overseas = allowOverseas && Boolean(input.overseas);
   const gstin = normaliseGstin(input.gstin);
+  if (overseas) {
+    const countryCode = clean(input.countryCode).toUpperCase();
+    let ok = true;
+    if (unregistered) {
+      errors.unregistered = 'Choose one: Unregistered (in India) or Overseas.';
+      ok = false;
+    }
+    if (gstin) {
+      errors.gstin = 'An overseas customer has no GSTIN. Clear the GSTIN, or choose Registered.';
+      ok = false;
+    }
+    if (!ctx.lookups.countries.has(countryCode) || countryCode === 'IN') {
+      errors.countryCode = 'Choose the customer’s country (not India).';
+      ok = false;
+    }
+    return ok ? { unregistered: false, overseas: true, gstin: null, pan: null, stateCode: FOREIGN_STATE, countryCode } : null;
+  }
   if (unregistered) {
     const stateCode = clean(input.stateCode);
     const pan = allowPanWhenUnregistered ? clean(input.pan).toUpperCase() : '';
@@ -184,7 +256,7 @@ export function checkRegistration(
       errors.gstin = 'An unregistered party has no GSTIN. Clear the GSTIN, or untick Unregistered.';
       ok = false;
     }
-    if (!states.has(stateCode)) {
+    if (!ctx.states.has(stateCode)) {
       errors.stateCode = 'Choose the state.';
       ok = false;
     }
@@ -192,18 +264,18 @@ export function checkRegistration(
       errors.pan = 'A PAN has 10 characters: 5 letters, 4 digits, 1 letter (for example AAPCP9001K).';
       ok = false;
     }
-    return ok ? { unregistered, gstin: null, pan: pan || null, stateCode } : null;
+    return ok ? { unregistered, overseas: false, gstin: null, pan: pan || null, stateCode, countryCode: null } : null;
   }
   if (!gstin) {
     errors.gstin = 'Enter the GSTIN, or tick Unregistered.';
     return null;
   }
-  const problem = gstinProblem(gstin, states);
+  const problem = gstinProblem(gstin, ctx.states);
   if (problem) {
     errors.gstin = problem;
     return null;
   }
-  return { unregistered, gstin, pan: gstin.slice(2, 12), stateCode: gstin.slice(0, 2) };
+  return { unregistered, overseas: false, gstin, pan: gstin.slice(2, 12), stateCode: gstin.slice(0, 2), countryCode: null };
 }
 
 // ---------- credit terms (C04, C09, C10) ----------
@@ -271,7 +343,7 @@ export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Cr
   return { creditBasis: basis, creditDays: basis === 'credit' ? days : null, creditLimit: noLimit || !limit ? null : (limit as { value: string }).value, noLimit };
 }
 
-// ---------- customers (C04–C06, C09–C13, C17) ----------
+// ---------- customers (C04–C06, C09–C13, C17; category, sales person and overseas: owner 25 Oct 2026) ----------
 
 export interface PlantInput extends CreditInput {
   plantName?: string | null;
@@ -292,28 +364,35 @@ export interface Plant extends Credit {
 export interface CustomerInput {
   legalName?: string | null;
   unregistered?: boolean | null;
+  overseas?: boolean | null;
   gstin?: string | null;
   stateCode?: string | null;
+  countryCode?: string | null;
+  categoryId?: number | null;
+  salesPersonId?: number | null;
   preferredTransporterId?: number | null;
   tallyLedger?: string | null;
   plants?: PlantInput[] | null;
 }
 export interface Customer extends Registration {
   legalName: string;
+  categoryId: number | null;
+  salesPersonId: number | null;
   preferredTransporterId: number | null;
   tallyLedger: string | null;
   plants: Plant[];
 }
 
-export function checkPlant(p: PlantInput, at: string, errors: FieldErrors, states: ReadonlySet<string>, stateCode: string | null, defaultName: string): Plant | null {
+/** `abroad`: the overseas customer's country (its addresses are abroad), or null for a customer in India. */
+export function checkPlant(p: PlantInput, at: string, errors: FieldErrors, ctx: RuleContext, stateCode: string | null, defaultName: string, abroad: string | null = null): Plant | null {
   const plantName = clean(p.plantName) || defaultName;
   if (!plantName) errors[`${at}.plantName`] = 'Enter the plant’s name heading, for example “Pune Precision Dies — Bhosari Plant”.';
   else if (plantName.length > 200) errors[`${at}.plantName`] = 'The plant name is too long (200 characters at most).';
   const credit = checkCredit(p, at, errors);
-  const billing = checkAddress(p.billing, `${at}.billing`, errors, states, stateCode);
+  const billing = checkAddress(p.billing, `${at}.billing`, errors, ctx, stateCode, abroad);
   const sameAsBilling = p.deliverySameAsBilling !== false && addressIsBlank(p.delivery);
-  const delivery = sameAsBilling ? billing : checkAddress(p.delivery, `${at}.delivery`, errors, states, stateCode);
-  const contact = contactIsBlank(p.contact) ? null : checkContact(p.contact, `${at}.contact`, errors);
+  const delivery = sameAsBilling ? billing : checkAddress(p.delivery, `${at}.delivery`, errors, ctx, stateCode, abroad);
+  const contact = contactIsBlank(p.contact) ? null : checkContact(p.contact, `${at}.contact`, errors, ctx.lookups);
   const contactOk = contactIsBlank(p.contact) || contact !== null;
   const tallyLedger = clean(p.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors[`${at}.tallyLedger`] = 'The Tally ledger name is too long (200 characters at most).';
@@ -321,13 +400,25 @@ export function checkPlant(p: PlantInput, at: string, errors: FieldErrors, state
   return { plantName, ...credit, billing, delivery, contact, tallyLedger };
 }
 
-export function checkCustomer(input: CustomerInput, states: ReadonlySet<string>): { errors: FieldErrors; value: Customer | null } {
+/** The sales person: an active ERP user (one who was chosen earlier may stay after leaving). */
+export function checkSalesPerson(id: unknown, errors: FieldErrors, lookups: Lookups, keep: number | null = null): number | null {
+  if (id === null || id === undefined || id === '') return null;
+  const u = typeof id === 'number' ? lookups.users.get(id) : undefined;
+  if (!u) errors.salesPersonId = 'Choose the sales person from the list of ERP users.';
+  else if (!u.isActive && u.id !== keep) errors.salesPersonId = `${u.name} is no longer an active user: choose another sales person.`;
+  else return u.id;
+  return null;
+}
+
+export function checkCustomer(input: CustomerInput, ctx: RuleContext): { errors: FieldErrors; value: Customer | null } {
   const errors: FieldErrors = {};
   const legalName = clean(input.legalName);
   if (!legalName) errors.legalName = 'Enter the customer’s name.';
   else if (legalName.length > 200) errors.legalName = 'The name is too long (200 characters at most).';
   if (!isPartyId(input.preferredTransporterId)) errors.preferredTransporterId = 'Choose an active transporter.';
-  const reg = checkRegistration(input, errors, states, false);
+  const reg = checkRegistration(input, errors, ctx, false, true);
+  const categoryId = checkChoice(input.categoryId, 'customer_category', 'categoryId', errors, ctx.lookups);
+  const salesPersonId = checkSalesPerson(input.salesPersonId, errors, ctx.lookups);
   const tallyLedger = clean(input.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors.tallyLedger = 'The Tally ledger name is too long (200 characters at most).';
   const plantsIn = Array.isArray(input.plants) ? input.plants : [];
@@ -335,8 +426,9 @@ export function checkCustomer(input: CustomerInput, states: ReadonlySet<string>)
   if (plantsIn.length > MAX_PLANTS) errors.plants = `A customer has at most ${MAX_PLANTS} plants.`;
   const plants: Plant[] = [];
   const seen = new Map<string, number>();
+  const abroad = input.overseas ? (reg?.countryCode ?? clean(input.countryCode).toUpperCase()) : null;
   plantsIn.forEach((p, i) => {
-    const plant = checkPlant(p, `plants.${i}`, errors, states, reg?.stateCode ?? null, plantsIn.length === 1 ? legalName : '');
+    const plant = checkPlant(p, `plants.${i}`, errors, ctx, reg?.stateCode ?? null, plantsIn.length === 1 ? legalName : '', abroad);
     if (plant) {
       const key = plant.plantName.toLowerCase();
       if (seen.has(key)) errors[`plants.${i}.plantName`] = `Two plants have the same name (plant ${seen.get(key)! + 1} and plant ${i + 1}).`;
@@ -347,15 +439,16 @@ export function checkCustomer(input: CustomerInput, states: ReadonlySet<string>)
   if (Object.keys(errors).length > 0 || !reg) return { errors, value: null };
   return {
     errors,
-    value: { ...reg, legalName, preferredTransporterId: input.preferredTransporterId ?? null, tallyLedger, plants },
+    value: { ...reg, legalName, categoryId, salesPersonId, preferredTransporterId: input.preferredTransporterId ?? null, tallyLedger, plants },
   };
 }
 
-// ---------- vendors (V03–V05, V07, V09–V11, T02, T03) ----------
+// ---------- vendors (V03–V05, V07, V09–V11, T02; types, MSME and transporters: owner 25 Oct 2026) ----------
 
 export interface VendorInput {
   legalName?: string | null;
-  types?: string[] | null;
+  /** Ids of entries of the vendor-type list. */
+  typeIds?: unknown[] | null;
   unregistered?: boolean | null;
   gstin?: string | null;
   stateCode?: string | null;
@@ -364,23 +457,17 @@ export interface VendorInput {
   msmeUdyam?: string | null;
   msmeSize?: string | null;
   msmeActivity?: string | null;
-  msmeAgreedDays?: number | string | null;
-  insuranceValidTo?: string | null;
-  permitValidTo?: string | null;
   address?: AddressInput | null;
   contact?: ContactInput | null;
   tallyLedger?: string | null;
 }
 export interface Vendor extends Registration {
   legalName: string;
-  types: VendorType[];
+  typeIds: number[];
   creditDays: number;
   msmeUdyam: string | null;
   msmeSize: 'micro' | 'small' | 'medium' | null;
   msmeActivity: 'manufacturing' | 'services' | 'trading' | null;
-  msmeAgreedDays: number | null;
-  insuranceValidTo: string | null;
-  permitValidTo: string | null;
   address: Address | null;
   contact: Contact | null;
   tallyLedger: string | null;
@@ -397,23 +484,30 @@ function validDate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/** MSME rule (V11): the 15/45-day payment rule applies to Micro and Small vendors in manufacturing or services. */
-export function msmeProtected(size: string | null, activity: string | null): boolean {
-  return (size === 'micro' || size === 'small') && (activity === 'manufacturing' || activity === 'services');
+/** One or more vendor types from the list; on an edit, a type the vendor already has may stay after it is deactivated. */
+export function checkVendorTypes(raw: unknown, errors: FieldErrors, lookups: Lookups, keep: readonly number[] = []): number[] {
+  const given = Array.isArray(raw) ? raw : [];
+  const ids: number[] = [];
+  for (const id of given) {
+    const at = 'types';
+    const before = Object.keys(errors).length;
+    const ok = checkChoice(id, 'vendor_type', at, errors, lookups, typeof id === 'number' && keep.includes(id) ? id : null);
+    if (Object.keys(errors).length > before) return [];
+    if (ok !== null && !ids.includes(ok)) ids.push(ok);
+  }
+  if (ids.length === 0) errors.types = 'Tick at least one vendor type.';
+  return ids;
 }
 
-export function checkVendor(input: VendorInput, states: ReadonlySet<string>): { errors: FieldErrors; value: Vendor | null } {
+/** MSME (V11, owner 25 Oct 2026): information only — Udyam number, size and activity. No payment-days rule. */
+export function checkVendor(input: VendorInput, ctx: RuleContext, keepTypeIds: readonly number[] = []): { errors: FieldErrors; value: Vendor | null } {
   const errors: FieldErrors = {};
   const legalName = clean(input.legalName);
   if (!legalName) errors.legalName = 'Enter the vendor’s name.';
   else if (legalName.length > 200) errors.legalName = 'The name is too long (200 characters at most).';
 
-  const types = [...new Set((Array.isArray(input.types) ? input.types : []).map((t) => clean(t).toLowerCase().replace(/[\s-]+/g, '_')))];
-  const unknown = types.filter((t) => !(VENDOR_TYPES as readonly string[]).includes(t));
-  if (types.length === 0) errors.types = 'Tick at least one type: supplier, machining, grinding, heat treatment, transporter or broker.';
-  else if (unknown.length > 0) errors.types = `Unknown vendor type “${unknown.join(', ')}”. Use supplier, machining, grinding, heat treatment, transporter or broker.`;
-
-  const reg = checkRegistration(input, errors, states, true);
+  const typeIds = checkVendorTypes(input.typeIds, errors, ctx.lookups, keepTypeIds);
+  const reg = checkRegistration(input, errors, ctx, true);
 
   const daysRaw = input.creditDays === null || input.creditDays === undefined || input.creditDays === '' ? 0 : Number(input.creditDays);
   if (!Number.isInteger(daysRaw) || daysRaw < 0 || daysRaw > 365) errors.creditDays = 'Credit days must be a whole number from 0 to 365.';
@@ -428,20 +522,10 @@ export function checkVendor(input: VendorInput, states: ReadonlySet<string>): { 
     if (size && !['micro', 'small', 'medium'].includes(size)) errors.msmeSize = 'MSME size is Micro, Small or Medium.';
     if (activity && !['manufacturing', 'services', 'trading'].includes(activity)) errors.msmeActivity = 'MSME activity is Manufacturing, Services or Trading.';
   }
-  const agreedRaw = input.msmeAgreedDays === null || input.msmeAgreedDays === undefined || input.msmeAgreedDays === '' ? null : Number(input.msmeAgreedDays);
-  if (agreedRaw !== null) {
-    if (!anyMsme) errors.msmeAgreedDays = 'Agreed MSME payment days apply only to an MSME vendor.';
-    else if (!Number.isInteger(agreedRaw) || agreedRaw < 1 || agreedRaw > 45) errors.msmeAgreedDays = 'The written agreement can allow 1 to 45 days, never more.';
-  }
 
-  const isTransporter = types.includes('transporter');
-  const insurance = isTransporter ? clean(input.insuranceValidTo) : '';
-  const permit = isTransporter ? clean(input.permitValidTo) : '';
-  if (insurance && !validDate(insurance)) errors.insuranceValidTo = 'Enter the date as day, month and year.';
-  if (permit && !validDate(permit)) errors.permitValidTo = 'Enter the date as day, month and year.';
-
-  const address = addressIsBlank(input.address) ? null : checkAddress(input.address, 'address', errors, states, reg?.stateCode ?? null);
-  const contact = contactIsBlank(input.contact) ? null : checkContact(input.contact, 'contact', errors);
+  // A vendor's address is optional, and always in India.
+  const address = addressIsBlank(input.address) ? null : checkAddress(input.address, 'address', errors, ctx, reg?.stateCode ?? null);
+  const contact = contactIsBlank(input.contact) ? null : checkContact(input.contact, 'contact', errors, ctx.lookups);
   const tallyLedger = clean(input.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors.tallyLedger = 'The Tally ledger name is too long (200 characters at most).';
 
@@ -451,14 +535,11 @@ export function checkVendor(input: VendorInput, states: ReadonlySet<string>): { 
     value: {
       ...reg,
       legalName,
-      types: types as VendorType[],
+      typeIds,
       creditDays: daysRaw,
       msmeUdyam: udyam || null,
       msmeSize: (size || null) as Vendor['msmeSize'],
       msmeActivity: (activity || null) as Vendor['msmeActivity'],
-      msmeAgreedDays: agreedRaw,
-      insuranceValidTo: insurance || null,
-      permitValidTo: permit || null,
       address,
       contact,
       tallyLedger,
@@ -466,17 +547,92 @@ export function checkVendor(input: VendorInput, states: ReadonlySet<string>): { 
   };
 }
 
-// ---------- bank accounts (V08) and freight contracts (T05, T06) ----------
+// ---------- bank accounts (V08), cheque copies, vehicles, freight contracts (T05, T06) ----------
 
-export function checkBankAccount(input: { accountName?: string | null; accountNumber?: string | null; ifsc?: string | null }): { errors: FieldErrors; value: { accountName: string; accountNumber: string; ifsc: string } | null } {
+export interface BankAccountValue {
+  bankName: string;
+  branch: string;
+  accountName: string;
+  accountNumber: string;
+  ifsc: string;
+}
+
+/** Bank name and branch are typed (owner, 25 Oct 2026); the screen may suggest the bank from the IFSC's first 4 letters. */
+export function checkBankAccount(input: { bankName?: string | null; branch?: string | null; accountName?: string | null; accountNumber?: string | null; ifsc?: string | null }): { errors: FieldErrors; value: BankAccountValue | null } {
   const errors: FieldErrors = {};
+  const bankName = clean(input.bankName);
+  const branch = clean(input.branch);
   const accountName = clean(input.accountName);
   const accountNumber = clean(input.accountNumber).replace(/\s/g, '');
   const ifsc = clean(input.ifsc).replace(/\s/g, '').toUpperCase();
+  if (!bankName) errors.bankName = 'Enter the bank’s name, as on the cancelled cheque.';
+  else if (bankName.length > 100) errors.bankName = 'The bank name is too long (100 characters at most).';
+  if (!branch) errors.branch = 'Enter the branch, as on the cancelled cheque.';
+  else if (branch.length > 100) errors.branch = 'The branch is too long (100 characters at most).';
   if (!accountName) errors.accountName = 'Enter the name on the account, as on the cancelled cheque.';
   if (!/^[0-9]{9,18}$/.test(accountNumber)) errors.accountNumber = 'An account number has 9 to 18 digits.';
   if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) errors.ifsc = 'An IFSC has 11 characters: 4 letters, a zero, then 6 letters or digits (for example HDFC0001234).';
-  return Object.keys(errors).length ? { errors, value: null } : { errors, value: { accountName, accountNumber, ifsc } };
+  return Object.keys(errors).length ? { errors, value: null } : { errors, value: { bankName, branch, accountName, accountNumber, ifsc } };
+}
+
+/** The largest copy of a cheque or bank letter: 5 MB (the database checks it too). */
+export const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
+
+export interface DocumentFile {
+  fileName: string;
+  contentType: 'application/pdf' | 'image/jpeg' | 'image/png';
+  content: Buffer;
+}
+
+/** What the file really is, read from its first bytes — never from its name. */
+export function fileKind(b: Buffer): DocumentFile['contentType'] | null {
+  if (b.length >= 5 && b.subarray(0, 5).toString('latin1') === '%PDF-') return 'application/pdf';
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  return null;
+}
+
+/** A copy of the cancelled cheque or bank letter: PDF, JPG or PNG, at most 5 MB. */
+export function checkDocument(input: { fileName?: unknown; fileBase64?: unknown } | null | undefined, at: string, errors: FieldErrors): DocumentFile | null {
+  const fileName = clean(typeof input?.fileName === 'string' ? input.fileName : '').replace(/[\\/]/g, '_').slice(0, 255);
+  const b64 = typeof input?.fileBase64 === 'string' ? input.fileBase64 : '';
+  if (!fileName || !b64) {
+    errors[at] = 'Choose the file of the cancelled cheque or bank letter.';
+    return null;
+  }
+  if (!/^[A-Za-z0-9+/=\s]*$/.test(b64)) {
+    errors[at] = 'The file did not arrive in one piece. Choose it again.';
+    return null;
+  }
+  const content = Buffer.from(b64, 'base64');
+  if (content.length === 0) {
+    errors[at] = 'The file is empty.';
+    return null;
+  }
+  if (content.length > MAX_DOCUMENT_BYTES) {
+    errors[at] = 'The file is larger than 5 MB. Scan it again at a lower resolution, or save it as a smaller PDF.';
+    return null;
+  }
+  const contentType = fileKind(content);
+  if (!contentType) {
+    errors[at] = 'Only a PDF, JPG or PNG file can be attached. This file is something else, whatever its name says.';
+    return null;
+  }
+  return { fileName, contentType, content };
+}
+
+const VEHICLE = /^([A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}|[0-9]{2}BH[0-9]{4}[A-Z]{1,2})$/;
+
+/** A transporter's vehicle: number in Indian format (MH04AB1234; Bharat series 22BH1234AB), and its type. */
+export function checkVehicle(input: { vehicleNo?: string | null; vehicleType?: string | null }): { errors: FieldErrors; value: { vehicleNo: string; vehicleType: string } | null } {
+  const errors: FieldErrors = {};
+  const vehicleNo = clean(input.vehicleNo).toUpperCase().replace(/[\s\-.]/g, '');
+  const vehicleType = clean(input.vehicleType);
+  if (!vehicleNo) errors.vehicleNo = 'Enter the vehicle number, for example MH04AB1234.';
+  else if (!VEHICLE.test(vehicleNo)) errors.vehicleNo = 'A vehicle number looks like MH04AB1234 (state, district, series, 4 digits) or 22BH1234AB.';
+  if (!vehicleType) errors.vehicleType = 'Enter the vehicle type, for example 407 tempo, truck or trailer.';
+  else if (vehicleType.length > 60) errors.vehicleType = 'The vehicle type is too long (60 characters at most).';
+  return Object.keys(errors).length ? { errors, value: null } : { errors, value: { vehicleNo, vehicleType } };
 }
 
 export const RATE_BASES = ['per_kg', 'per_tonne', 'per_trip'] as const;

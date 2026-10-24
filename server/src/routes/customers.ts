@@ -5,9 +5,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { assertDifferentPerson } from '../auth/makerChecker.js';
-import { FieldsError, linkTallyLedger, loadStates, rethrowDb, stateCodes, tallyLedgerOwner } from '../parties/common.js';
+import { FieldsError, linkTallyLedger, loadStates, rethrowDb, ruleContext, stateCodes, tallyLedgerOwner } from '../parties/common.js';
 import { createCustomer, customerHistory, replacedMatches, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
-import { checkAddress, checkContact, checkCredit, checkCustomer, checkPlant, clean, gstinProblem, isPartyId, MAX_PLANTS, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
+import { checkAddress, checkChoice, checkContact, checkCredit, checkCustomer, checkPlant, checkSalesPerson, clean, gstinProblem, isPartyId, MAX_PLANTS, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { twinMessage, unregisteredTwinAfterChange } from '../parties/identity.js';
 
@@ -18,7 +18,8 @@ const listQuery = {
   properties: {
     q: { type: 'string', maxLength: 100 },
     status: { type: 'string', enum: ['active', 'inactive', 'blocked', 'hold', 'all'] },
-    type: { type: 'string', enum: ['registered', 'unregistered', 'all'] },
+    type: { type: 'string', enum: ['registered', 'unregistered', 'overseas', 'all'] },
+    category: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
     sort: { type: 'string', enum: ['name', 'code', 'state', 'created'] },
     dir: { type: 'string', enum: ['asc', 'desc'] },
     page: { type: 'integer', minimum: 1, maximum: 100000 },
@@ -40,9 +41,10 @@ function reasonOf(body: { reason: string }): string {
   return r;
 }
 
-async function loadSite(app: FastifyInstance, customerId: number, siteId: number): Promise<{ id: number; plant_name: string; customer_status: string }> {
+async function loadSite(app: FastifyInstance, customerId: number, siteId: number): Promise<{ id: number; plant_name: string; customer_status: string; state_code: string; abroad: string | null }> {
   const { rows } = await app.db.query(
-    `SELECT s.id, s.plant_name, c.status AS customer_status FROM erp.customer_site s JOIN erp.customer c ON c.id = s.customer_id WHERE s.id = $1 AND s.customer_id = $2`,
+    `SELECT s.id, s.plant_name, c.status AS customer_status, c.state_code, c.country_code AS abroad
+       FROM erp.customer_site s JOIN erp.customer c ON c.id = s.customer_id WHERE s.id = $1 AND s.customer_id = $2`,
     [siteId, customerId],
   );
   if (!rows[0]) throw new FlowError(404, 'No such plant for this customer.');
@@ -62,10 +64,11 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: CustomerListFilter }>('/customers/export.xlsx', { config: { permission: 'customer.view' }, schema: { querystring: listQuery } }, async (request, reply) => {
     const rows = await exportCustomers(app.db, request.query);
     return sendWorkbook(reply, 'customers.xlsx', 'Customers', [
-      ['Code', 'code'], ['Customer', 'legal_name'], ['GSTIN', 'gstin'], ['PAN', 'pan'], ['State', 'state'], ['Status', 'status'], ['Status reason', 'status_reason'],
+      ['Code', 'code'], ['Customer', 'legal_name'], ['GSTIN', 'gstin'], ['PAN', 'pan'], ['State', 'state'], ['Country (overseas)', 'country'],
+      ['Category', 'category'], ['Sales person', 'sales_person'], ['Status', 'status'], ['Status reason', 'status_reason'],
       ['Credit hold', 'credit_hold'], ['Hold reason', 'credit_hold_reason'], ['Plant no.', 'site_no'], ['Plant', 'plant_name'], ['Plant active', 'plant_active'],
       ['Credit basis', 'credit_basis'], ['Credit days', 'credit_days'], ['Credit limit', 'credit_limit'], ['No limit', 'no_limit'],
-      ['Billing address', 'line1'], ['Address line 2', 'line2'], ['City', 'city'], ['PIN', 'pincode'], ['Contact', 'contact'], ['Mobile', 'mobile'], ['Email', 'email'],
+      ['Billing address', 'line1'], ['Address line 2', 'line2'], ['City', 'city'], ['PIN / postal code', 'pincode'], ['Contact', 'contact'], ['Mobile', 'mobile'], ['WhatsApp', 'whatsapp'], ['Email', 'email'],
     ], rows);
   });
 
@@ -76,7 +79,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     async (request) => {
       const gstin = normaliseGstin(request.query.gstin);
       const states = await loadStates(app.db);
-      const problem = gstinProblem(gstin, new Set(states.map((s) => s.code)));
+      const problem = gstinProblem(gstin, await stateCodes(app.db));
       if (problem) return { gstin, problem };
       const existing = await customerByGstin(app.db, gstin);
       const pan = gstin.slice(2, 12);
@@ -119,21 +122,27 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
   }));
 
   app.post<{ Body: CustomerInput }>('/customers', { config: { permission: 'customer.create' }, schema: { body: anyObject } }, async (request, reply) => {
-    const { errors, value } = checkCustomer(request.body, await stateCodes(app.db));
+    const { errors, value } = checkCustomer(request.body, await ruleContext(app.db));
     if (!value) throw new FieldsError(errors);
     const user = request.user!;
     const created = await withActor(app.db, actorOf(request), (db) => createCustomer(db, value, { userId: user.id, isOwner: user.isOwner })).catch(rethrowDb);
     return reply.code(201).send(created);
   });
 
-  // Name, preferred transporter (C17) and the customer's Tally ledger (C14). The GSTIN never changes (C06).
-  app.put<{ Params: { id: number }; Body: { legalName?: string; preferredTransporterId?: number | null; tallyLedger?: string | null } }>(
+  // Name, category and sales person (owner, 25 Oct 2026), preferred transporter (C17) and the customer's Tally
+  // ledger (C14). The GSTIN — or, for an overseas customer, the country — never changes (C06).
+  app.put<{ Params: { id: number }; Body: { legalName?: string; categoryId?: number | null; salesPersonId?: number | null; preferredTransporterId?: number | null; tallyLedger?: string | null } }>(
     '/customers/:id',
     { config: { permission: 'customer.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
     async (request) => {
       const errors: FieldErrors = {};
       const legalName = clean(request.body.legalName);
       if (!legalName) errors.legalName = 'Enter the customer’s name.';
+      const cur = await app.db.query<{ category_id: number | null; sales_person_id: number | null }>('SELECT category_id, sales_person_id FROM erp.customer WHERE id = $1', [request.params.id]);
+      if (!cur.rows[0]) throw new FlowError(404, 'No such customer.');
+      const { lookups } = await ruleContext(app.db);
+      const categoryId = checkChoice(request.body.categoryId, 'customer_category', 'categoryId', errors, lookups, cur.rows[0].category_id);
+      const salesPersonId = checkSalesPerson(request.body.salesPersonId, errors, lookups, cur.rows[0].sales_person_id);
       const transporter = request.body.preferredTransporterId ?? null;
       if (!isPartyId(transporter) || (transporter !== null && !(await isActiveTransporter(app.db, transporter)))) errors.preferredTransporterId = 'Choose an active transporter.';
       const ledger = clean(request.body.tallyLedger) || null;
@@ -143,7 +152,13 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
       }
       if (Object.keys(errors).length) throw new FieldsError(errors);
       await withActor(app.db, actorOf(request), async (db) => {
-        const r = await db.query('UPDATE erp.customer SET legal_name = $2, preferred_transporter_id = $3 WHERE id = $1', [request.params.id, legalName, transporter]);
+        const r = await db.query('UPDATE erp.customer SET legal_name = $2, preferred_transporter_id = $3, category_id = $4, sales_person_id = $5 WHERE id = $1', [
+          request.params.id,
+          legalName,
+          transporter,
+          categoryId,
+          salesPersonId,
+        ]);
         if (r.rowCount === 0) throw new FlowError(404, 'No such customer.');
         const twin = await unregisteredTwinAfterChange(db, 'customer', request.params.id);
         if (twin) throw new FieldsError({ legalName: twinMessage('customer', twin) });
@@ -250,10 +265,10 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     { config: { permission: 'customer.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
     async (request, reply) => {
       const user = request.user!;
-      const c = await app.db.query<{ state_code: string }>('SELECT state_code FROM erp.customer WHERE id = $1', [request.params.id]);
+      const c = await app.db.query<{ state_code: string; country_code: string | null }>('SELECT state_code, country_code FROM erp.customer WHERE id = $1', [request.params.id]);
       if (!c.rows[0]) throw new FlowError(404, 'No such customer.');
       const errors: FieldErrors = {};
-      const plant = checkPlant(request.body, 'plant', errors, await stateCodes(app.db), c.rows[0].state_code, '');
+      const plant = checkPlant(request.body, 'plant', errors, await ruleContext(app.db), c.rows[0].state_code, '', c.rows[0].country_code);
       if (plant) {
         const same = await app.db.query<{ plant_name: string }>(
           'SELECT plant_name FROM erp.customer_site WHERE customer_id = $1 AND lower(btrim(plant_name)) = lower($2)',
@@ -343,9 +358,8 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const site = await loadSite(app, request.params.id, request.params.siteId);
-      const c = await app.db.query<{ state_code: string }>('SELECT state_code FROM erp.customer WHERE id = $1', [request.params.id]);
       const errors: FieldErrors = {};
-      const a = checkAddress(request.body.address, 'address', errors, await stateCodes(app.db), c.rows[0]!.state_code);
+      const a = checkAddress(request.body.address, 'address', errors, await ruleContext(app.db), site.state_code, site.abroad);
       if (!a) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         if (request.body.isDefault) await db.query('UPDATE erp.address SET is_default = false WHERE customer_site_id = $1 AND kind = $2 AND is_default', [site.id, request.body.kind]);
@@ -403,7 +417,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const site = await loadSite(app, request.params.id, request.params.siteId);
       const errors: FieldErrors = {};
-      const contact = checkContact(request.body.contact, 'contact', errors);
+      const contact = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups);
       if (!contact) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const hasPrimary = await db.query('SELECT 1 FROM erp.contact WHERE customer_site_id = $1 AND is_primary AND is_active', [site.id]);
