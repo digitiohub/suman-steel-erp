@@ -196,6 +196,9 @@ describe('2A2-CUST — Customer category and sales person', () => {
     const trader = await entry('customer_category', 'Trader');
     expect((await put(sales, `/customers/${id}`, { legalName: 'DEMO No Category Dies', categoryId: trader.id, salesPersonId: head.id })).statusCode).toBe(200);
     expect(await customer(id)).toMatchObject({ categoryName: 'Trader', salesPersonName: 'DEMO Accounts Head' });
+    // A change that does not send them (only the name) keeps them.
+    expect((await put(sales, `/customers/${id}`, { legalName: 'DEMO No Category Dies' })).statusCode).toBe(200);
+    expect(await customer(id)).toMatchObject({ categoryName: 'Trader', salesPersonName: 'DEMO Accounts Head' });
     const h = (await get(head, `/customers/${id}/history`)).json().entries;
     expect(h[0].changes).toMatchObject({ 'customer category': { old: '—', new: 'Trader' }, 'sales person': { old: '—', new: 'DEMO Accounts Head' } });
     // The sales person who leaves stays on the customer until someone changes it.

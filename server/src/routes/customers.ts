@@ -141,8 +141,9 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
       const cur = await app.db.query<{ category_id: number | null; sales_person_id: number | null }>('SELECT category_id, sales_person_id FROM erp.customer WHERE id = $1', [request.params.id]);
       if (!cur.rows[0]) throw new FlowError(404, 'No such customer.');
       const { lookups } = await ruleContext(app.db);
-      const categoryId = checkChoice(request.body.categoryId, 'customer_category', 'categoryId', errors, lookups, cur.rows[0].category_id);
-      const salesPersonId = checkSalesPerson(request.body.salesPersonId, errors, lookups, cur.rows[0].sales_person_id);
+      // Not sent: unchanged. Sent empty: cleared.
+      const categoryId = request.body.categoryId === undefined ? cur.rows[0].category_id : checkChoice(request.body.categoryId, 'customer_category', 'categoryId', errors, lookups, cur.rows[0].category_id);
+      const salesPersonId = request.body.salesPersonId === undefined ? cur.rows[0].sales_person_id : checkSalesPerson(request.body.salesPersonId, errors, lookups, cur.rows[0].sales_person_id);
       const transporter = request.body.preferredTransporterId ?? null;
       if (!isPartyId(transporter) || (transporter !== null && !(await isActiveTransporter(app.db, transporter)))) errors.preferredTransporterId = 'Choose an active transporter.';
       const ledger = clean(request.body.tallyLedger) || null;
