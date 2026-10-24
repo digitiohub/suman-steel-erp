@@ -189,6 +189,7 @@ describe('Customers — credit (C09, C10, C11)', () => {
     const tooMany: Record<string, string> = {
       '300000.105': 'Credit limit 300000.105 has more than 2 decimals — round it to 300000.11.',
       '999999999999.99001': 'Credit limit 999999999999.99001 has more than 2 decimals — round it to 999999999999.99.',
+      '-5': 'Credit limit cannot be negative.',
     };
     for (const wrong of ['300000.105', '999999999999.99001', '0', '0.00', '-5', '1e6', 'abc']) {
       const bad = await post(sales, '/customers', customerBody('DEMO Paise Dies X', gstin('27', 'AAACP9029Q'), [plant('DEMO Paise Dies X', { creditDays: 30, creditLimit: wrong })]));

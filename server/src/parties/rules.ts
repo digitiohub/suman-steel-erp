@@ -258,7 +258,9 @@ export function checkCredit(c: CreditInput, at: string, errors: FieldErrors): Cr
         ? 'Send the credit limit as text, for example "300000.50": a number loses its decimals before it can be checked.'
         : !limit.ok && limit.reason === 'places'
           ? tooManyDecimals('Credit limit', String(c.creditLimit), RUPEE_PLACES)
-          : 'The credit limit is an amount in rupees above 0, with at most 2 decimals, for example 300000 or 300000.50.';
+          : /^\s*-/.test(String(c.creditLimit))
+            ? 'Credit limit cannot be negative.'
+            : 'The credit limit is an amount in rupees above 0, with at most 2 decimals, for example 300000 or 300000.50.';
       ok = false;
     } else if (noLimit) {
       errors[`${at}.creditLimit`] = 'Choose either a credit limit or “No limit”, not both.';

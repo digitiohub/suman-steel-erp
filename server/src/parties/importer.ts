@@ -16,7 +16,7 @@ import { dbRefusalMessage, loadStates, tallyLedgerOwner, type State } from './co
 import { insertCustomer, insertPlant, nextSiteNo, type Ctx } from './customers.js';
 import { addSheet, workbookBuffer } from './excel.js';
 import { checkCustomer, checkVendor, clean, MAX_PLANTS, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type Vendor, type VendorInput } from './rules.js';
-import { nameKey, sameUnregistered, similarNote, similarParties } from './identity.js';
+import { nameKey, similarNote, similarParties, unregisteredMatches } from './identity.js';
 import { insertVendor } from './vendors.js';
 
 export type Kind = 'customer' | 'vendor';
@@ -45,7 +45,7 @@ const common = {
   line2: { key: 'line2', label: 'Address line 2', required: false, help: 'Area or landmark (optional).', example: 'Near Telco Road', synonyms: ['address 2', 'address line 2', 'address2', 'billing address line 2', 'addr2'] },
   city: { key: 'city', label: 'City', required: true, help: 'Town or city.', example: 'Pune', synonyms: ['city', 'town', 'place', 'billing city'] },
   pincode: { key: 'pincode', label: 'PIN code', required: true, help: '6 digits.', example: '411026', synonyms: ['pincode', 'pin code', 'pin', 'postal code', 'zip', 'billing pin code'] },
-  contactName: { key: 'contactName', label: 'Contact person', required: false, help: 'Name of the person to talk to (optional).', example: 'Anil Kulkarni', synonyms: ['contact person', 'contact', 'contact name', 'ledgercontact'] },
+  contactName: { key: 'contactName', label: 'Contact person', required: false, help: 'Name of the person to talk to. Needed when a mobile or email is given.', example: 'Anil Kulkarni', synonyms: ['contact person', 'contact', 'contact name', 'ledgercontact'] },
   mobile: { key: 'mobile', label: 'Mobile', required: false, help: '10 digits, starting 6, 7, 8 or 9. Needed when a contact person is given, unless there is an email.', example: '9000000001', synonyms: ['mobile', 'mobile no', 'mobile number', 'phone', 'phone no', 'telephone', 'ledgermobile', 'contact number'] },
   email: { key: 'email', label: 'Email', required: false, help: 'Optional.', example: 'purchase@example.test', synonyms: ['email', 'e-mail', 'email id', 'e mail', 'mail'] },
   tallyLedger: { key: 'tallyLedger', label: 'Tally ledger name', required: false, help: 'The ledger name exactly as in Tally, so every voucher is linked to it (C14). Optional.', example: '', synonyms: ['tally ledger', 'tally ledger name', 'ledger name in tally'] },
@@ -324,12 +324,17 @@ function valuesOf(kind: Kind, row: SheetRow, mapping: Mapping): Record<string, s
 
 // ---------- turning a row into form input ----------
 
-function yesNo(s: string): boolean | null {
+// A value is changed on its way in only where Tally writes it its own way ("-500000.00 Dr", "30 Days",
+// "Regular"); in our own template every value goes to the form's rules as written, so the import never
+// accepts what the form would refuse.
+
+/** Yes / No; Tally's GST registration types too, in a Tally file. undefined: not a yes or no. */
+function yesNo(s: string, tally: boolean): boolean | null | undefined {
   const t = s.trim().toLowerCase();
   if (!t) return null;
-  if (['yes', 'y', 'true', '1', 'unregistered', 'consumer', 'unknown'].includes(t)) return true;
-  if (['no', 'n', 'false', '0', 'regular', 'registered', 'composition'].includes(t)) return false;
-  return null;
+  if (['yes', 'y', 'true', '1'].includes(t) || (tally && ['unregistered', 'consumer', 'unknown'].includes(t))) return true;
+  if (['no', 'n', 'false', '0'].includes(t) || (tally && ['regular', 'registered', 'composition'].includes(t))) return false;
+  return undefined;
 }
 
 function stateCodeOf(s: string, states: State[]): string {
@@ -340,25 +345,26 @@ function stateCodeOf(s: string, states: State[]): string {
   return states.find((x) => norm(x.name) === n)?.code ?? `?${t}`;
 }
 
-function daysOf(s: string): { advance: boolean; days: string } {
+function daysOf(s: string, tally: boolean): { advance: boolean; days: string } {
   const t = s.trim().toLowerCase();
-  if (t === 'advance' || t === 'adv') return { advance: true, days: '' };
-  const m = /^(\d+)\s*(days?)?$/.exec(t);
+  if (t === 'advance') return { advance: true, days: '' };
+  // Tally writes the credit period as "30 Days".
+  const m = tally ? /^(\d+)\s*(days?)?$/.exec(t) : null;
   return { advance: false, days: m ? m[1]! : s.trim() };
 }
 
-function limitOf(s: string): { noLimit: boolean; limit: string } {
+function limitOf(s: string, tally: boolean): { noLimit: boolean; limit: string } {
   const t = s.trim();
   if (/^no\s*limit$/i.test(t)) return { noLimit: true, limit: '' };
-  // Tally writes a debit limit as a negative number ("-500000.00 Dr").
-  return { noLimit: false, limit: t.replace(/\s*(dr|cr)$/i, '').replace(/^-/, '') };
+  // Tally writes a debit limit as a negative number ("-500000.00 Dr"); only a Tally file is turned round.
+  return { noLimit: false, limit: tally ? t.replace(/\s*(dr|cr)$/i, '').replace(/^-/, '') : t };
 }
 
-function customerInput(v: Record<string, string>, states: State[]): CustomerInput {
+function customerInput(v: Record<string, string>, states: State[], tally: boolean): CustomerInput {
   const gstin = normaliseGstin(v.gstin);
-  const unreg = yesNo(v.unregistered ?? '');
-  const days = daysOf(v.creditDays ?? '');
-  const lim = limitOf(v.creditLimit ?? '');
+  const unreg = yesNo(v.unregistered ?? '', tally);
+  const days = daysOf(v.creditDays ?? '', tally);
+  const lim = limitOf(v.creditLimit ?? '', tally);
   const delivery = { line1: v.deliveryLine1, line2: v.deliveryLine2, city: v.deliveryCity, pincode: v.deliveryPincode };
   return {
     legalName: v.name,
@@ -376,16 +382,21 @@ function customerInput(v: Record<string, string>, states: State[]): CustomerInpu
         billing: { line1: v.line1, line2: v.line2, city: v.city, pincode: v.pincode },
         deliverySameAsBilling: !delivery.line1 && !delivery.city && !delivery.pincode,
         delivery,
-        contact: { name: v.contactName || (v.mobile || v.email ? v.name : ''), mobile: v.mobile, email: v.email },
+        contact: contactOf(v, tally),
         tallyLedger: v.tallyLedger || null,
       },
     ],
   };
 }
 
-function vendorInput(v: Record<string, string>, states: State[]): VendorInput {
+/** A Tally ledger has a mobile but often no contact person: there the party's name is used. Our template asks for the person. */
+function contactOf(v: Record<string, string>, tally: boolean): { name: string; mobile: string; email: string } {
+  return { name: v.contactName || (tally && (v.mobile || v.email) ? v.name! : ''), mobile: v.mobile!, email: v.email! };
+}
+
+function vendorInput(v: Record<string, string>, states: State[], tally: boolean): VendorInput {
   const gstin = normaliseGstin(v.gstin);
-  const unreg = yesNo(v.unregistered ?? '');
+  const unreg = yesNo(v.unregistered ?? '', tally);
   return {
     legalName: v.name,
     types: (v.types ?? '').split(/[,;/]+/).map((t) => t.trim()).filter(Boolean),
@@ -393,12 +404,12 @@ function vendorInput(v: Record<string, string>, states: State[]): VendorInput {
     gstin: unreg ? (gstin || null) : gstin,
     stateCode: stateCodeOf(v.state ?? '', states),
     pan: v.pan || null,
-    creditDays: daysOf(v.creditDays ?? '').days,
+    creditDays: daysOf(v.creditDays ?? '', tally).days,
     msmeUdyam: v.msmeUdyam,
     msmeSize: v.msmeSize,
     msmeActivity: v.msmeActivity,
     address: { line1: v.line1, line2: v.line2, city: v.city, pincode: v.pincode },
-    contact: { name: v.contactName || (v.mobile || v.email ? v.name : ''), mobile: v.mobile, email: v.email },
+    contact: contactOf(v, tally),
     tallyLedger: v.tallyLedger || null,
   };
 }
@@ -605,7 +616,12 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
       result.reasons = [skip];
       continue;
     }
-    const { errors, value } = checkCustomer(customerInput(v, states), codes);
+    if (yesNo(v.unregistered ?? '', sheet.source !== 'excel') === undefined) {
+      result.status = 'problem';
+      result.reasons = [`Unregistered must be Yes or No, not “${v.unregistered}”.`];
+      continue;
+    }
+    const { errors, value } = checkCustomer(customerInput(v, states, sheet.source !== 'excel'), codes);
     if (!value) {
       result.status = 'problem';
       result.reasons = reasonsFrom(errors, 'customer', v);
@@ -629,13 +645,15 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
   // Unregistered: the same customer only when name + state + city (or PIN) match (owner, 24 Oct 2026),
   // within the file as against the ERP.
   const group = unregisteredGrouper();
-  const placeKey = (c: Customer) => group.key(c, c.legalName, c.stateCode, c.plants[0]!.billing);
+  const placeKey = (c: Customer, row: number) => group.key(c, row, c.legalName, c.stateCode, c.plants[0]!.billing);
   const byUnreg = new Map<string, { id: number; code: string; legal_name: string }>();
+  const unclear = new Map<string, string>();
   for (const c of checked.filter((x) => !x.customer.gstin)) {
-    const k = placeKey(c.customer);
-    if (byUnreg.has(k)) continue;
-    const found = await sameUnregistered(db, 'customer', c.customer.legalName, c.customer.stateCode, [c.customer.plants[0]!.billing]);
-    if (found) byUnreg.set(k, { id: found.id, code: found.code, legal_name: found.legalName });
+    const k = placeKey(c.customer, c.result.rowNumber);
+    if (byUnreg.has(k) || unclear.has(k) || group.problem(c.customer)) continue;
+    const found = await unregisteredMatches(db, 'customer', c.customer.legalName, c.customer.stateCode, [c.customer.plants[0]!.billing]);
+    if (found.length > 1) unclear.set(k, erpAmbiguity('customer', found));
+    else if (found[0]) byUnreg.set(k, { id: found[0].id, code: found[0].code, legal_name: found[0].legalName });
   }
   const existingIds = [...byGstin.values(), ...byUnreg.values()].map((c) => c.id);
   const plantsOf = new Map<number, Set<string>>();
@@ -652,7 +670,13 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
   const ledgerRow = new Map<string, { row: number; key: string }>();
   for (const { result, customer } of checked) {
     const plant = customer.plants[0]!;
-    const fileKey = customer.gstin ?? placeKey(customer);
+    const fileKey = customer.gstin ?? placeKey(customer, result.rowNumber);
+    const unclearWhy = customer.gstin ? null : (group.problem(customer) ?? unclear.get(fileKey) ?? null);
+    if (unclearWhy) {
+      result.status = 'problem';
+      result.reasons = [unclearWhy];
+      continue;
+    }
     const existing = customer.gstin ? byGstin.get(customer.gstin) : byUnreg.get(fileKey);
     // Rows of different groups in the file can resolve to the same customer in the ERP (an unregistered
     // customer with plants in two cities): from here on they are keyed by that customer, so the plant-name
@@ -766,40 +790,57 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
 /**
  * Rows of one file that are the same unregistered party: name + state + city or PIN (owner, 24 Oct 2026),
  * the rule sameUnregistered() applies against the ERP and the form. One key per party; each record keeps
- * its key, and why it joined an earlier row ("same name, state and PIN").
+ * its key, and why it joined an earlier row ("same name, state and PIN"). A row that matches two earlier
+ * parties of the file (one by city, another by PIN) is never merged into either: problem() says why.
  */
 function unregisteredGrouper(): {
-  key: (ref: object, name: string, state: string, place: { city?: string | null; pincode?: string | null } | null) => string;
+  key: (ref: object, row: number, name: string, state: string, place: { city?: string | null; pincode?: string | null } | null) => string;
   why: (ref: object) => string | null;
+  problem: (ref: object) => string | null;
 } {
-  const groups: { key: string; name: string; state: string; cities: Set<string>; pins: Set<string> }[] = [];
-  const keys = new WeakMap<object, { key: string; why: string | null }>();
+  const groups: { key: string; row: number; name: string; state: string; cities: Set<string>; pins: Set<string> }[] = [];
+  const keys = new WeakMap<object, { key: string; why: string | null; problem: string | null }>();
   return {
-    key: (ref, name, state, place) => {
+    key: (ref, row, name, state, place) => {
       const known = keys.get(ref);
       if (known) return known.key;
       const nk = nameKey(name);
       const city = (place?.city ?? '').trim().toLowerCase();
       const pin = (place?.pincode ?? '').trim();
-      let why: string | null = null;
-      let g = groups.find((x) => {
-        if (x.name !== nk || x.state !== state) return false;
-        if (pin && x.pins.has(pin)) why = 'same name, state and PIN';
-        else if (city && x.cities.has(city)) why = 'same name, state and city';
-        else if (!city && !pin && x.cities.size === 0 && x.pins.size === 0) why = 'same name and state, no address';
-        return why !== null;
-      });
+      const hits: { g: (typeof groups)[number]; by: 'PIN' | 'city' | 'no address' }[] = [];
+      for (const x of groups) {
+        if (x.name !== nk || x.state !== state) continue;
+        if (pin && x.pins.has(pin)) hits.push({ g: x, by: 'PIN' });
+        else if (city && x.cities.has(city)) hits.push({ g: x, by: 'city' });
+        else if (!city && !pin && x.cities.size === 0 && x.pins.size === 0) hits.push({ g: x, by: 'no address' });
+      }
+      if (hits.length > 1) {
+        const rows = hits.map((h) => h.g.row);
+        const list = `${rows.slice(0, -1).join(', ')} and ${rows.at(-1)}`;
+        const problem = `Same name as rows ${list} — matches ${hits.map((h) => `row ${h.g.row} by ${h.by}`).join(' and ')}; please check these rows.`;
+        const key = `ambiguous|${row}`;
+        keys.set(ref, { key, why: null, problem });
+        return key;
+      }
+      let g = hits[0]?.g;
+      const why = hits[0] ? (hits[0].by === 'no address' ? 'same name and state, no address' : `same name, state and ${hits[0].by}`) : null;
       if (!g) {
-        g = { key: `unregistered|${nk}|${state}|${groups.length}`, name: nk, state, cities: new Set(), pins: new Set() };
+        g = { key: `unregistered|${nk}|${state}|${groups.length}`, row, name: nk, state, cities: new Set(), pins: new Set() };
         groups.push(g);
       }
       if (city) g.cities.add(city);
       if (pin) g.pins.add(pin);
-      keys.set(ref, { key: g.key, why });
+      keys.set(ref, { key: g.key, why, problem: null });
       return g.key;
     },
     why: (ref) => keys.get(ref)?.why ?? null,
+    problem: (ref) => keys.get(ref)?.problem ?? null,
   };
+}
+
+/** More than one unregistered party in the ERP matches: never a guess. */
+function erpAmbiguity(noun: string, matches: { code: string; legalName: string }[]): string {
+  return `Matches more than one unregistered ${noun} in the ERP (${matches.map((m) => `${m.code} ${m.legalName}`).join(', ')}) by name, state and city or PIN; please check which one this is.`;
 }
 
 async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: State[], codes: Set<string>): Promise<CheckOutcome> {
@@ -815,7 +856,12 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
       result.reasons = [skip];
       continue;
     }
-    const { errors, value } = checkVendor(vendorInput(v, states), codes);
+    if (yesNo(v.unregistered ?? '', sheet.source !== 'excel') === undefined) {
+      result.status = 'problem';
+      result.reasons = [`Unregistered must be Yes or No, not “${v.unregistered}”.`];
+      continue;
+    }
+    const { errors, value } = checkVendor(vendorInput(v, states, sheet.source !== 'excel'), codes);
     if (!value) {
       result.status = 'problem';
       result.reasons = reasonsFrom(errors, 'vendor', v);
@@ -831,14 +877,16 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
   }
   // Unregistered: name + state + city (or PIN); an unregistered vendor's PAN stays unique.
   const group = unregisteredGrouper();
-  const vendorKey = (v: Vendor) => group.key(v, v.legalName, v.stateCode, v.address);
+  const vendorKey = (v: Vendor, row: number) => group.key(v, row, v.legalName, v.stateCode, v.address);
   const byUnreg = new Map<string, { code: string; legal_name: string }>();
+  const unclear = new Map<string, string>();
   const byPan = new Map<string, { code: string; legal_name: string }>();
   for (const c of checked.filter((x) => !x.vendor.gstin)) {
-    const k = vendorKey(c.vendor);
-    if (!byUnreg.has(k)) {
-      const found = await sameUnregistered(db, 'vendor', c.vendor.legalName, c.vendor.stateCode, c.vendor.address ? [c.vendor.address] : []);
-      if (found) byUnreg.set(k, { code: found.code, legal_name: found.legalName });
+    const k = vendorKey(c.vendor, c.result.rowNumber);
+    if (!byUnreg.has(k) && !unclear.has(k) && !group.problem(c.vendor)) {
+      const found = await unregisteredMatches(db, 'vendor', c.vendor.legalName, c.vendor.stateCode, c.vendor.address ? [c.vendor.address] : []);
+      if (found.length > 1) unclear.set(k, erpAmbiguity('vendor', found));
+      else if (found[0]) byUnreg.set(k, { code: found[0].code, legal_name: found[0].legalName });
     }
     if (c.vendor.pan && !byPan.has(c.vendor.pan)) {
       const { rows } = await db.query<{ code: string; legal_name: string }>('SELECT code, legal_name FROM erp.vendor WHERE gstin IS NULL AND pan = $1', [c.vendor.pan]);
@@ -852,7 +900,13 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
   const panSeen = new Map<string, number>();
   const plan: { row: number; vendor: Vendor }[] = [];
   for (const { result, vendor } of checked) {
-    const key = vendor.gstin ?? vendorKey(vendor);
+    const key = vendor.gstin ?? vendorKey(vendor, result.rowNumber);
+    const unclearWhy = vendor.gstin ? null : (group.problem(vendor) ?? unclear.get(key) ?? null);
+    if (unclearWhy) {
+      result.status = 'problem';
+      result.reasons = [unclearWhy];
+      continue;
+    }
     const existing = vendor.gstin ? byGstin.get(vendor.gstin) : (byUnreg.get(key) ?? (vendor.pan ? byPan.get(vendor.pan) : undefined));
     if (existing) {
       result.status = 'exists';

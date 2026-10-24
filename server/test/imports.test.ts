@@ -48,7 +48,7 @@ const GOOD = [
   customerRow('DEMO Alpha Dies Pvt Ltd', A, { 'Plant name': 'DEMO Alpha Dies — Bhosari Plant', 'Tally ledger name': 'DEMO Alpha Dies' }),
   customerRow('DEMO Alpha Dies Pvt Ltd', A, { 'Plant name': 'DEMO Alpha Dies — Chakan Plant', City: 'Chakan', 'PIN code': '410501', 'Tally ledger name': 'DEMO Alpha Dies' }),
   customerRow('DEMO Beta Moulds', B, { 'Credit days (or Advance)': 'Advance', 'Credit limit (₹)': '' }),
-  customerRow('DEMO Gamma Tools', C, { City: 'Ahmedabad', 'PIN code': '382110', 'Credit days (or Advance)': '45 days' }),
+  customerRow('DEMO Gamma Tools', C, { City: 'Ahmedabad', 'PIN code': '382110', 'Credit days (or Advance)': 45 }),
   customerRow('DEMO Unregistered Traders', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra' }),
 ];
 
@@ -280,6 +280,54 @@ describe('C16 / V12 — Tally files', () => {
     const check = await post(head, '/imports/customers/check', { fileName: 'ledgers.xlsx', fileBase64: file, mapping: { ...read.json().mapping, city: { value: 'Pune' } } });
     expect(check.json().counts.ready).toBe(1);
   });
+});
+
+describe('C16 / V12 — Only a Tally file has its values turned round; our template goes to the form’s rules as written', () => {
+  it('C09 / C16 — Our template: a credit limit of -1000 is a problem row ("Credit limit cannot be negative"), never turned into 1000', async () => {
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, [
+      customerRow('DEMO Minus Dies', gstin('27', 'AAACM5001M'), { 'Credit limit (₹)': -1000 }),
+      customerRow('DEMO Minus Text Dies', gstin('27', 'AAACM5002M'), { 'Credit limit (₹)': '-500000.00 Dr' }),
+      customerRow('DEMO Days Text Dies', gstin('27', 'AAACM5003M'), { 'Credit days (or Advance)': '45 days' }),
+      customerRow('DEMO No Contact Dies', gstin('27', 'AAACM5004M'), { 'Contact person': '' }),
+      customerRow('DEMO Maybe Dies', gstin('27', 'AAACM5005M'), { 'Unregistered (Yes/No)': 'Regular' }),
+      customerRow('DEMO Plain Dies', gstin('27', 'AAACM5006M')),
+    ]);
+    const check = (await post(head, '/imports/customers/check', { fileName: 'template-signs.xlsx', fileBase64 })).json();
+    expect(check.counts).toEqual({ ready: 1, problem: 5, exists: 0, skipped: 0 });
+    expect(check.rows[0].reasons).toEqual(['Credit limit cannot be negative.']);
+    expect(check.rows[1].reasons).toEqual(['Credit limit cannot be negative.']);
+    expect(check.rows[2].reasons).toEqual(['Credit days must be a whole number from 1 to 365.']);
+    expect(check.rows[3].reasons).toEqual(['Contact person missing for the mobile or email given.']);
+    expect(check.rows[4].reasons).toEqual(['Unregistered must be Yes or No, not “Regular”.']);
+  });
+
+  it('C09 / C16 — Tally XML: a credit limit written "-500000.00 Dr" is ₹500000.00; "45 Days" is 45 days', async () => {
+    const xml = `<ENVELOPE><BODY><IMPORTDATA><REQUESTDATA>
+ <TALLYMESSAGE><LEDGER NAME="DEMO Tally Sign Dies"><PARENT>Sundry Debtors</PARENT><PARTYGSTIN>${gstin('27', 'AAACM5007M')}</PARTYGSTIN>
+  <ADDRESS.LIST><ADDRESS>Shed 9</ADDRESS></ADDRESS.LIST><PINCODE>411026</PINCODE><BILLCREDITPERIOD>45 Days</BILLCREDITPERIOD><CREDITLIMIT>-500000.00 Dr</CREDITLIMIT>
+ </LEDGER></TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+    const fileBase64 = Buffer.from(xml).toString('base64');
+    const mapping = { ...(await post(head, '/imports/customers/read', { fileName: 'sign.xml', fileBase64 })).json().mapping, city: { value: 'Pune' } };
+    const check = (await post(head, '/imports/customers/check', { fileName: 'sign.xml', fileBase64, mapping })).json();
+    expect(check.counts.ready, JSON.stringify(check.rows)).toBe(1);
+    expect((await post(head, '/imports/customers/commit', { fileName: 'sign.xml', fileBase64, mapping })).statusCode).toBe(201);
+    const { rows } = await t.pool.query(`SELECT s.credit_limit::text AS l, s.credit_days AS d FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = 'DEMO Tally Sign Dies'`);
+    expect(rows[0]).toEqual({ l: '500000.00', d: 45 });
+  });
+
+  it('C09 / C16 — Tally’s ledger list in Excel: a credit limit written "-500000.00 Dr" is ₹500000.00 too', async () => {
+    const headers = ['Particulars', 'Under', 'Address', 'PIN Code', 'State', 'GSTIN/UIN', 'Mobile No', 'Credit Period', 'Credit Limit'];
+    const file = await xlsx(headers, [
+      { Particulars: 'DEMO Excel Sign Dies', Under: 'Sundry Debtors', Address: 'Plot 3', 'PIN Code': '411019', State: 'Maharashtra', 'GSTIN/UIN': gstin('27', 'AAACM5008M'), 'Mobile No': '9000000004', 'Credit Period': '15 Days', 'Credit Limit': '-500000.00 Dr' },
+    ], ['DEMO SUMAN STEELS (company name line)', 'List of Ledgers'], 'Ledgers');
+    const read = (await post(head, '/imports/customers/read', { fileName: 'ledgers-sign.xlsx', fileBase64: file })).json();
+    expect(read.source).toBe('tally_excel');
+    const mapping = { ...read.mapping, city: { value: 'Pune' } };
+    expect((await post(head, '/imports/customers/check', { fileName: 'ledgers-sign.xlsx', fileBase64: file, mapping })).json().counts.ready).toBe(1);
+    expect((await post(head, '/imports/customers/commit', { fileName: 'ledgers-sign.xlsx', fileBase64: file, mapping })).statusCode).toBe(201);
+    const { rows } = await t.pool.query(`SELECT s.credit_limit::text AS l, s.credit_days AS d FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = 'DEMO Excel Sign Dies'`);
+    expect(rows[0]).toEqual({ l: '500000.00', d: 15 });
+  });
 
   it('V12 — Import vendors from Tally XML: types are set for every row on the mapping screen; same GSTIN in the file is refused; a similar name warns', async () => {
     const base = await post(owner, '/vendors', { legalName: 'DEMO Konkan Steel Mills', types: ['supplier'], gstin: gstin('27', 'AAACK1010K') });
@@ -379,6 +427,41 @@ describe('C16 — Rows of one file that are the same party (review, 24 Oct 2026)
     const res = await post(head, '/imports/customers/check', { fileName: 'two-towns.xlsx', fileBase64 });
     expect(res.json().counts).toEqual({ ready: 2, problem: 0, exists: 0, skipped: 0 });
     expect(res.json().rows[1].note ?? '').not.toMatch(/further plant/);
+  });
+
+  it('C16 — A row that matches two different earlier rows (one by city, another by PIN) is a problem row, never merged into either: Pune 411026, Mumbai 400002, Pune 400002', async () => {
+    const unreg = (city: string, pin: string) =>
+      customerRow('DEMO Two Way Tools', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'Plant name': `DEMO Two Way Tools — ${city} ${pin}`, City: city, 'PIN code': pin });
+    const fileBase64 = await xlsx(CUSTOMER_HEADERS, [unreg('Pune', '411026'), unreg('Mumbai', '400002'), unreg('Pune', '400002')]);
+    const res = await post(head, '/imports/customers/check', { fileName: 'two-way.xlsx', fileBase64 });
+    expect(res.json().counts).toEqual({ ready: 2, problem: 1, exists: 0, skipped: 0 });
+    expect(res.json().rows[2].reasons).toEqual(['Same name as rows 2 and 3 — matches row 2 by city and row 3 by PIN; please check these rows.']);
+    const commit = await post(head, '/imports/customers/commit', { fileName: 'two-way.xlsx', fileBase64 });
+    expect(commit.json()).toMatchObject({ imported: 2, problems: 1 });
+    const { rows } = await t.pool.query(`SELECT count(*)::int AS n FROM erp.customer WHERE legal_name = 'DEMO Two Way Tools'`);
+    expect(rows[0].n).toBe(2);
+  });
+
+  it('V12 — A vendor row that matches two different earlier rows (one by city, another by PIN) is a problem row: Pune 411026, Mumbai 400002, Pune 400002', async () => {
+    const headers = ['Vendor name', 'Unregistered (Yes/No)', 'State (for unregistered)', 'Types', 'Address line 1', 'City', 'PIN code'];
+    const row = (city: string, pin: string) => ({ 'Vendor name': 'DEMO Two Way Works', 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', Types: 'grinding', 'Address line 1': 'Gala 9', City: city, 'PIN code': pin });
+    const fileBase64 = await xlsx(headers, [row('Pune', '411026'), row('Mumbai', '400002'), row('Pune', '400002')], [], 'Vendors');
+    const res = await post(head, '/imports/vendors/check', { fileName: 'two-way-vendors.xlsx', fileBase64 });
+    expect(res.json().counts).toMatchObject({ ready: 2, problem: 1 });
+    expect(res.json().rows[2].reasons).toEqual(['Same name as rows 2 and 3 — matches row 2 by city and row 3 by PIN; please check these rows.']);
+    expect((await post(head, '/imports/vendors/commit', { fileName: 'two-way-vendors.xlsx', fileBase64 })).json()).toMatchObject({ imported: 2, problems: 1 });
+  });
+
+  it('C16 / V12 — A row that matches two unregistered parties already in the ERP (one by city, another by PIN) is a problem row naming both, never a guess', async () => {
+    // The two customers and two vendors made by the previous tests: Pune 411026 and Mumbai 400002.
+    const customer = customerRow('DEMO Two Way Tools', null, { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', 'Plant name': 'DEMO Two Way Tools — Pune 400002', City: 'Pune', 'PIN code': '400002' });
+    const c = (await post(head, '/imports/customers/check', { fileName: 'two-way-erp.xlsx', fileBase64: await xlsx(CUSTOMER_HEADERS, [customer]) })).json();
+    expect(c.rows[0].status).toBe('problem');
+    expect(c.rows[0].reasons[0]).toMatch(/^Matches more than one unregistered customer in the ERP \(C-\d{5} DEMO Two Way Tools, C-\d{5} DEMO Two Way Tools\) by name, state and city or PIN; please check which one this is\.$/);
+    const headers = ['Vendor name', 'Unregistered (Yes/No)', 'State (for unregistered)', 'Types', 'Address line 1', 'City', 'PIN code'];
+    const v = (await post(head, '/imports/vendors/check', { fileName: 'two-way-erp-v.xlsx', fileBase64: await xlsx(headers, [{ 'Vendor name': 'DEMO Two Way Works', 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', Types: 'grinding', 'Address line 1': 'Gala 9', City: 'Pune', 'PIN code': '400002' }], [], 'Vendors') })).json();
+    expect(v.rows[0].status).toBe('problem');
+    expect(v.rows[0].reasons[0]).toMatch(/^Matches more than one unregistered vendor in the ERP/);
   });
 
   const ledgerFile = (gst: string, name: string, ledgers: string[]) =>
