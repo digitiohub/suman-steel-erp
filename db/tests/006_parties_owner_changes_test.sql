@@ -76,8 +76,8 @@ SELECT pg_temp.act('DEMO Sales');
 SELECT pg_temp.new_customer('DEMO Old Name Dies', pg_temp.mk_gstin('27AAOCD0001A1Z'));
 SELECT pg_temp.new_customer('DEMO New Name Dies', pg_temp.mk_gstin('27AANCD0002A1Z'));
 SELECT pg_temp.new_customer('DEMO Typo Dies', pg_temp.mk_gstin('27AATCD0003A1Z'));
-INSERT INTO vendor (legal_name, roles, gstin, pan, state_code, status, status_reason)
-VALUES ('DEMO Sleeping Mills', ARRAY['supplier'], pg_temp.mk_gstin('27AASCM0004A1Z'), 'AASCM0004A', '27', 'inactive', 'no orders');
+INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code, status, status_reason)
+VALUES ('DEMO Sleeping Mills', ARRAY[list_entry_id('vendor_type','Supplier')], pg_temp.mk_gstin('27AASCM0004A1Z'), 'AASCM0004A', '27', 'inactive', 'no orders');
 SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED;
 CREATE FUNCTION pg_temp.cid(n text) RETURNS bigint LANGUAGE sql AS $$ SELECT id FROM erp.customer WHERE legal_name = n $$;
 

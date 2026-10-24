@@ -81,7 +81,7 @@ SELECT pg_temp.fails('RP11', 'The activity log cannot be truncated', $q$TRUNCATE
 SELECT pg_temp.eq('RP11', 'The application role cannot change or delete the activity log',
   has_table_privilege('erp_app', 'erp.activity_log', 'UPDATE') OR has_table_privilege('erp_app', 'erp.activity_log', 'DELETE'), false);
 SELECT pg_temp.eq('RP11', 'Every master table and the user/role/setting tables are audited',
-  (SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\_audit' AND NOT tgisinternal AND tgrelid <> 'erp.import_batch'::regclass), 34::bigint);
+  (SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\_audit' AND NOT tgisinternal AND tgrelid NOT IN ('erp.import_batch'::regclass, 'erp.list_entry'::regclass, 'erp.vendor_vehicle'::regclass, 'erp.vendor_bank_document'::regclass)), 34::bigint);
 
 -- ---------- Financial years ----------
 SELECT pg_temp.eq('FY', 'Years run 1 April – 31 March: 31 Mar 2027 is 26-27, 1 Apr 2027 is 27-28',
