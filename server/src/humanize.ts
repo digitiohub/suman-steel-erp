@@ -129,24 +129,42 @@ function words(k: string): string {
   return FIELD_WORDS[k] ?? k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase();
 }
 
-function plain(v: unknown): string {
+type DateKind = 'date' | 'timestamp' | 'daterange';
+
+/** A value in words. Only a known date or time column is shown as a date; everything else, free text included, as written. */
+function plain(v: unknown, kind?: DateKind): string {
   if (v === null || v === undefined || v === '') return '—';
   if (typeof v === 'boolean') return v ? 'yes' : 'no';
-  if (Array.isArray(v)) return v.map(plain).join(', ');
+  if (Array.isArray(v)) return v.map((x) => plain(x)).join(', ');
   if (typeof v === 'object') {
     return Object.entries(v as Record<string, unknown>)
       .map(([k, x]) => `${words(k)}: ${plain(x)}`)
       .join(', ');
   }
   const s = String(v);
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return indiaTime(s);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return day(s);
+  return (kind && asDate(s, kind)) ?? s;
+}
+
+/** The date in words, or null when the text is not one (the text is then shown as written). */
+function asDate(s: string, kind: DateKind): string | null {
+  const valid = (iso: string) => !Number.isNaN(new Date(iso).getTime());
+  if (kind === 'timestamp') return valid(s) ? indiaTime(s) : null;
+  if (kind === 'date') return /^\d{4}-\d{2}-\d{2}$/.test(s) && valid(`${s}T00:00:00Z`) ? day(s) : null;
   const range = /^\[(\d{4}-\d{2}-\d{2}),(\d{4}-\d{2}-\d{2})?\)$/.exec(s);
-  if (range) {
-    const to = range[2] ? new Date(Date.parse(`${range[2]}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : null;
-    return `${day(range[1]!)} – ${to ? day(to) : 'until changed'}`;
-  }
-  return s;
+  if (!range || !valid(`${range[1]}T00:00:00Z`) || (range[2] && !valid(`${range[2]}T00:00:00Z`))) return null;
+  const to = range[2] ? new Date(Date.parse(`${range[2]}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10) : null;
+  return `${day(range[1]!)} – ${to ? day(to) : 'until changed'}`;
+}
+
+/** The date, time and date-range columns of the logged tables, read from the database itself. */
+async function dateColumns(db: Db, tables: string[]): Promise<Map<string, DateKind>> {
+  const { rows } = await db.query<{ t: string; c: string; type: string }>(
+    `SELECT table_name AS t, column_name AS c, data_type AS type FROM information_schema.columns
+      WHERE table_schema = 'erp' AND table_name = ANY ($1)
+        AND data_type IN ('date', 'timestamp with time zone', 'timestamp without time zone', 'daterange', 'tstzrange')`,
+    [tables],
+  );
+  return new Map(rows.map((r) => [`${r.t}.${r.c}`, r.type === 'date' ? 'date' : r.type.endsWith('range') ? 'daterange' : 'timestamp']));
 }
 
 /** Turns log entries into words; the order of the result follows the input. */
@@ -180,6 +198,7 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
   for (const n of num(recordIds.app_user ?? new Set())) ids.user.add(n);
   for (const n of num(recordIds.role ?? new Set())) ids.role.add(n);
 
+  const dates = await dateColumns(db, [...new Set(items.map((i) => i.table))]);
   const [users, customers, sites, vendors, ledgers, roles, states, companies, addresses, contacts, banks, contracts, requests, tallyLedgers] = await Promise.all([
     lookup('SELECT id::text AS k, full_name AS label FROM erp.app_user WHERE id = ANY ($1)', [...ids.user]),
     lookup(`SELECT id::text AS k, code || ' ' || legal_name AS label FROM erp.customer WHERE id = ANY ($1)`, [...ids.customer]),
@@ -252,7 +271,15 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
     if (k === 'state_code') return states.get(String(v)) ?? String(v);
     if (k === 'company_id') return companies.get(String(v)) ?? '—';
     if (k === 'import_batch_id') return `Import #${v}`;
-    return plain(v);
+    return plain(v, dates.get(`${item.table}.${k}`));
+  };
+  // One entry that cannot be put into words never stops the History or the activity log: it is shown as written.
+  const safely = (item: LogItem, k: string, v: unknown): string | undefined => {
+    try {
+      return valueOf(item, k, v);
+    } catch {
+      return v === undefined ? undefined : typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
+    }
   };
 
   return items.map((item) => {
@@ -260,8 +287,8 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
     for (const [k, c] of Object.entries(item.changes)) {
       if (HIDDEN.has(k)) continue;
       const out: { old?: string; new?: string } = {};
-      const o = valueOf(item, k, c.old);
-      const n = valueOf(item, k, c.new);
+      const o = safely(item, k, c.old);
+      const n = safely(item, k, c.new);
       if (o !== undefined) out.old = o;
       if (n !== undefined) out.new = n;
       changes[words(k)] = out;

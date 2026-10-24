@@ -55,17 +55,6 @@ export async function sameUnregistered(
   stateCode: string,
   places: { city: string | null; pincode: string | null }[],
 ): Promise<PartyRef | null> {
-  return (await unregisteredMatches(db, kind, name, stateCode, places))[0] ?? null;
-}
-
-/** Every unregistered party the rule above matches (at most 5), oldest first: more than one means "please check", never a guess. */
-export async function unregisteredMatches(
-  db: Db,
-  kind: 'customer' | 'vendor',
-  name: string,
-  stateCode: string,
-  places: { city: string | null; pincode: string | null }[],
-): Promise<PartyRef[]> {
   const cities = places.map((p) => (p.city ?? '').trim().toLowerCase()).filter(Boolean);
   const pins = places.map((p) => (p.pincode ?? '').trim()).filter(Boolean);
   if (kind === 'customer') {
@@ -74,10 +63,10 @@ export async function unregisteredMatches(
         WHERE c.gstin IS NULL AND erp.name_key(c.legal_name) = erp.name_key($1) AND c.state_code = $2
           AND EXISTS (SELECT 1 FROM erp.customer_site s JOIN erp.address a ON a.customer_site_id = s.id
                        WHERE s.customer_id = c.id AND (lower(btrim(a.city)) = ANY ($3) OR a.pincode = ANY ($4)))
-        ORDER BY c.id LIMIT 5`,
+        ORDER BY c.id LIMIT 1`,
       [name, stateCode, cities, pins],
     );
-    return rows;
+    return rows[0] ?? null;
   }
   const { rows } = await db.query<PartyRef>(
     `SELECT v.id, v.code, v.legal_name AS "legalName" FROM erp.vendor v
@@ -85,10 +74,10 @@ export async function unregisteredMatches(
         AND CASE WHEN cardinality($3::text[]) + cardinality($4::text[]) = 0
                  THEN NOT EXISTS (SELECT 1 FROM erp.address a WHERE a.vendor_id = v.id)
                  ELSE EXISTS (SELECT 1 FROM erp.address a WHERE a.vendor_id = v.id AND (lower(btrim(a.city)) = ANY ($3) OR a.pincode = ANY ($4))) END
-      ORDER BY v.id LIMIT 5`,
+      ORDER BY v.id LIMIT 1`,
     [name, stateCode, cities, pins],
   );
-  return rows;
+  return rows[0] ?? null;
 }
 
 export function similarNote(similar: SimilarParty[], kind: 'customer' | 'vendor'): string | null {

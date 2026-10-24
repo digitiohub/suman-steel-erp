@@ -136,7 +136,7 @@ describe('C16 / V12 — A green Check never fails at Import', () => {
     await checkThenImport('customers', [customer('DEMO Many Plants Dies', g, { 'Plant name': 'DEMO Many Plants — One more' }), customer('DEMO Erp Good Five', gstin('27', 'AAACF2023A'))], 2, /at most 99 plants: this would be plant 100/, 'e-plant-100.xlsx');
   });
 
-  it('C16 — customer_site_name_uq: two rows for the same unregistered customer in the ERP (plants in Pune and Mumbai) with one new plant name — the second is a problem row', async () => {
+  it('C16 — customer_site_name_uq: rows for an unregistered customer already in the ERP (plants in Pune and Mumbai) are never attached to it: each is a problem row, the other rows import', async () => {
     const res = await post('/customers', customerBody('DEMO Two City Traders', null, [
       plantBody('DEMO Two City Traders — Pune', { billing: address('Pune', '411026') }),
       plantBody('DEMO Two City Traders — Mumbai', { billing: address('Mumbai', '400002') }),
@@ -146,13 +146,13 @@ describe('C16 / V12 — A green Check never fails at Import', () => {
       customer('DEMO Two City Traders', '', { 'Unregistered (Yes/No)': 'Yes', 'State (for unregistered)': 'Maharashtra', City: city, 'PIN code': pin, 'Plant name': name });
     await checkThenImport(
       'customers',
-      [unreg('Pune', '411026', 'DEMO Two City Traders — Thane'), unreg('Mumbai', '400002', 'DEMO Two City Traders — Thane'), unreg('Mumbai', '400002', 'DEMO Two City Traders — Vashi')],
+      [customer('DEMO Two City Neighbour', gstin('27', 'AAACF2106A')), unreg('Pune', '411026', 'DEMO Two City Traders — Thane'), unreg('Mumbai', '400002', 'DEMO Two City Traders — Thane')],
       3,
-      /Same plant name as row 2 for the same customer in the ERP \(DEMO Two City Traders, C-\d{5}\)/,
+      /^A similar unregistered customer already exists \(C-\d{5} DEMO Two City Traders\) and is in row 4 — add this plant or customer on the screen instead\.$/,
       'e-two-city.xlsx',
     );
-    const { rows } = await t.pool.query(`SELECT count(*)::int AS n FROM erp.customer WHERE legal_name = 'DEMO Two City Traders'`);
-    expect(rows[0].n).toBe(1);
+    const { rows } = await t.pool.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer c ON c.id = s.customer_id WHERE c.legal_name = 'DEMO Two City Traders'`);
+    expect(rows[0].n).toBe(2);
   });
 
   // ---------- broken only against the ERP ----------

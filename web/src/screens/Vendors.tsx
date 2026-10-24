@@ -850,6 +850,7 @@ function FreightContracts({ v, may, onChanged, setNotice }: { v: VendorFull; may
       </table>
       {editing ? (
         <ContractForm
+          key={editing === 'new' ? 'new' : editing.id}
           vendorId={v.id}
           contract={editing === 'new' ? null : editing}
           onCancel={() => setEditing(null)}

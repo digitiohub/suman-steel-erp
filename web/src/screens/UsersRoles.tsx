@@ -128,7 +128,7 @@ export function UsersRolesScreen({ myId }: { myId: number }) {
         </table>
       </Card>
 
-      {selectedUser ? <ManageUser user={selectedUser} roles={roles} myId={myId} onChanged={reload} /> : null}
+      {selectedUser ? <ManageUser key={selectedUser.id} user={selectedUser} roles={roles} myId={myId} onChanged={reload} /> : null}
 
       <AddUser roles={roles} onAdded={reload} />
       <OfficeLoginCard office={office} onChanged={reload} />

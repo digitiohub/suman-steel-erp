@@ -115,22 +115,24 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
 
   function route(): { page: ReactNode; title?: string } {
     let m: Record<string, string> | null;
+    // Every screen of one record is keyed by that record (and each "new" or import screen by its own key), so
+    // opening another record never reuses the form state of the one before: a form starts from its own record.
     if (path === '/customers' && can('customer.view')) return { page: <CustomersScreen canCreate={can('customer.create')} /> };
-    if (path === '/customers/new' && can('customer.create')) return { page: <CustomerNewScreen isOwner={me.user.isOwner} />, title: 'Add a customer' };
-    if ((m = match('/customers/:id/edit', path)) && can('customer.edit')) return { page: <CustomerEditScreen id={Number(m.id)} />, title: 'Edit customer' };
+    if (path === '/customers/new' && can('customer.create')) return { page: <CustomerNewScreen key="customer-new" isOwner={me.user.isOwner} />, title: 'Add a customer' };
+    if ((m = match('/customers/:id/edit', path)) && can('customer.edit')) return { page: <CustomerEditScreen key={`ce${m.id}`} id={Number(m.id)} />, title: 'Edit customer' };
     if ((m = match('/customers/:id', path)) && can('customer.view')) return { page: <CustomerViewScreen key={m.id} id={Number(m.id)} />, title: 'Customer' };
     if (path === '/vendors' && can('vendor.view')) return { page: <VendorsScreen canCreate={can('vendor.create')} /> };
     if (path === '/transporters' && can('vendor.view')) return { page: <VendorsScreen canCreate={can('vendor.create')} transporters /> };
-    if (path === '/vendors/new' && can('vendor.create')) return { page: <VendorFormScreen />, title: 'Add a vendor' };
+    if (path === '/vendors/new' && can('vendor.create')) return { page: <VendorFormScreen key="vendor-new" />, title: 'Add a vendor' };
     // A transporter opened from Transporters keeps "Transporters" highlighted (owner, 24 Oct 2026).
-    if (path === '/transporters/new' && can('vendor.create')) return { page: <VendorFormScreen home="/transporters" startType="transporter" />, title: 'Add a transporter' };
+    if (path === '/transporters/new' && can('vendor.create')) return { page: <VendorFormScreen key="transporter-new" home="/transporters" startType="transporter" />, title: 'Add a transporter' };
     if ((m = match('/transporters/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`te${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Edit transporter' };
     if ((m = match('/transporters/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={`t${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Transporter' };
     if ((m = match('/vendors/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`e${m.id}`} id={Number(m.id)} />, title: 'Edit vendor' };
     if ((m = match('/vendors/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor' };
     if (path === '/approvals' && (can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'))) return { page: <ApprovalsScreen /> };
-    if (path === '/import/customers' && can('master.import')) return { page: <ImportScreen kind="customers" /> };
-    if (path === '/import/vendors' && can('master.import')) return { page: <ImportScreen kind="vendors" /> };
+    if (path === '/import/customers' && can('master.import')) return { page: <ImportScreen key="customers" kind="customers" /> };
+    if (path === '/import/vendors' && can('master.import')) return { page: <ImportScreen key="vendors" kind="vendors" /> };
     if (path === '/users' && can('user.view')) return { page: <UsersRolesScreen myId={me.user.id} /> };
     if (path === '/roles' && can('role.manage')) return { page: <RolePermissionsScreen /> };
     if (path === '/alerts' && can('alerts.view')) return { page: <AlertsScreen /> };

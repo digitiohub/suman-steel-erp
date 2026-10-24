@@ -111,3 +111,48 @@ describe('Money — History and the activity log show amounts exactly as saved',
     expect(rates.sort()).toEqual(['1500.00', '2.50']);
   });
 });
+
+describe('B1 — History shows free text as written', () => {
+  it('History — a reason that starts like a date ("2026-10-24T10:00:00 — cheque bounced") is shown as written; History and the activity log still open', async () => {
+    const made = await send('POST', '/customers', customerBody('DEMO Dated Reason Dies', gstin('27', 'AAACN7010N')));
+    expect(made.statusCode).toBe(201);
+    const id = made.json().id;
+    const reason = '2026-10-24T10:00:00 — cheque bounced';
+    expect((await send('POST', `/customers/${id}/hold`, { reason })).statusCode).toBeLessThan(300);
+    const history = await send('GET', `/customers/${id}/history`);
+    expect(history.statusCode).toBe(200);
+    expect(JSON.stringify(history.json())).toContain(reason);
+    for (const url of ['/activity-log?table=customer&pageSize=10', '/activity-log/export.xlsx', '/activity-log/export.pdf']) {
+      expect((await send('GET', url)).statusCode, url).toBe(200);
+    }
+  });
+});
+
+describe('B1 — History formats only date and time columns', () => {
+  it('History — the same dated reason in the Excel and PDF exports of the activity log; a real time column is still shown as a date', async () => {
+    const reason = '2026-10-24T10:00:00 — cheque bounced';
+    const xlsxRes = await send('GET', '/activity-log/export.xlsx');
+    expect(xlsxRes.statusCode).toBe(200);
+    const ExcelJS = (await import('exceljs')).default;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(xlsxRes.rawPayload as unknown as ArrayBuffer);
+    const cells: string[] = [];
+    wb.worksheets[0]!.eachRow((row) => row.eachCell((cell) => cells.push(String(cell.value))));
+    expect(cells.some((c) => c.includes(reason))).toBe(true);
+    const pdf = await send('GET', '/activity-log/export.pdf');
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers['content-type']).toMatch(/pdf/);
+    const log = (await send('GET', '/activity-log?table=customer&pageSize=50')).json().entries as { changes: Record<string, { new?: string }> }[];
+    const held = log.flatMap((e) => Object.entries(e.changes)).filter(([k]) => /credit hold at/i.test(k));
+    expect(held.length).toBeGreaterThan(0);
+    expect(held[0]![1].new).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$/);
+    const reasons = log.flatMap((e) => Object.entries(e.changes)).filter(([k]) => /credit hold reason/i.test(k)).map(([, c]) => c.new);
+    expect(reasons).toContain(reason);
+    // A reason that is wholly a date and time is still free text: shown as typed, never turned into a date.
+    const made = await send('POST', '/customers', customerBody('DEMO Dated Status Dies', gstin('27', 'AAACN7011N')));
+    expect((await send('POST', `/customers/${made.json().id}/status`, { status: 'blocked', reason: '2026-10-24T10:00:00' })).statusCode).toBeLessThan(300);
+    const history = (await send('GET', `/customers/${made.json().id}/history`)).json().entries as { changes: Record<string, { new?: string }> }[];
+    const status = history.flatMap((e) => Object.entries(e.changes)).filter(([k]) => /status reason/i.test(k)).map(([, c]) => c.new);
+    expect(status).toContain('2026-10-24T10:00:00');
+  });
+});

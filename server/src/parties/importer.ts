@@ -16,7 +16,7 @@ import { dbRefusalMessage, loadStates, tallyLedgerOwner, type State } from './co
 import { insertCustomer, insertPlant, nextSiteNo, type Ctx } from './customers.js';
 import { addSheet, workbookBuffer } from './excel.js';
 import { checkCustomer, checkVendor, clean, MAX_PLANTS, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type Vendor, type VendorInput } from './rules.js';
-import { nameKey, similarNote, similarParties, unregisteredMatches } from './identity.js';
+import { similarNote, similarParties } from './identity.js';
 import { insertVendor } from './vendors.js';
 
 export type Kind = 'customer' | 'vendor';
@@ -642,20 +642,9 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     const { rows } = await db.query<{ id: number; code: string; legal_name: string; gstin: string }>('SELECT id, code, legal_name, gstin FROM erp.customer WHERE gstin = ANY ($1)', [gstins]);
     for (const r of rows) byGstin.set(r.gstin, r);
   }
-  // Unregistered: the same customer only when name + state + city (or PIN) match (owner, 24 Oct 2026),
-  // within the file as against the ERP.
-  const group = unregisteredGrouper();
-  const placeKey = (c: Customer, row: number) => group.key(c, row, c.legalName, c.stateCode, c.plants[0]!.billing);
-  const byUnreg = new Map<string, { id: number; code: string; legal_name: string }>();
-  const unclear = new Map<string, string>();
-  for (const c of checked.filter((x) => !x.customer.gstin)) {
-    const k = placeKey(c.customer, c.result.rowNumber);
-    if (byUnreg.has(k) || unclear.has(k) || group.problem(c.customer)) continue;
-    const found = await unregisteredMatches(db, 'customer', c.customer.legalName, c.customer.stateCode, [c.customer.plants[0]!.billing]);
-    if (found.length > 1) unclear.set(k, erpAmbiguity('customer', found));
-    else if (found[0]) byUnreg.set(k, { id: found[0].id, code: found[0].code, legal_name: found[0].legalName });
-  }
-  const existingIds = [...byGstin.values(), ...byUnreg.values()].map((c) => c.id);
+  // Unregistered rows are never joined to a party by the import (owner, 24 Oct 2026): see unregisteredClashes().
+  const clash = await unregisteredClashes(db, 'customer', checked.filter((x) => !x.customer.gstin).map((x) => ({ ref: x.customer, row: x.result.rowNumber, name: x.customer.legalName, state: x.customer.stateCode })));
+  const existingIds = [...byGstin.values()].map((c) => c.id);
   const plantsOf = new Map<number, Set<string>>();
   if (existingIds.length) {
     const { rows } = await db.query<{ customer_id: number; n: string }>('SELECT customer_id, lower(btrim(plant_name)) AS n FROM erp.customer_site WHERE customer_id = ANY ($1)', [existingIds]);
@@ -670,20 +659,17 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
   const ledgerRow = new Map<string, { row: number; key: string }>();
   for (const { result, customer } of checked) {
     const plant = customer.plants[0]!;
-    const fileKey = customer.gstin ?? placeKey(customer, result.rowNumber);
-    const unclearWhy = customer.gstin ? null : (group.problem(customer) ?? unclear.get(fileKey) ?? null);
-    if (unclearWhy) {
+    const clashWhy = customer.gstin ? null : clash.get(customer);
+    if (clashWhy) {
       result.status = 'problem';
-      result.reasons = [unclearWhy];
+      result.reasons = [clashWhy];
       continue;
     }
-    const existing = customer.gstin ? byGstin.get(customer.gstin) : byUnreg.get(fileKey);
-    // Rows of different groups in the file can resolve to the same customer in the ERP (an unregistered
-    // customer with plants in two cities): from here on they are keyed by that customer, so the plant-name
-    // and ledger checks and the plan see them as one.
-    const key = existing ? `customer:${existing.id}` : fileKey;
+    // A registered row is keyed by its GSTIN, or by the ERP customer it belongs to; an unregistered row is
+    // always a new customer of its own.
+    const existing = customer.gstin ? byGstin.get(customer.gstin) : undefined;
+    const key = existing ? `customer:${existing.id}` : (customer.gstin ?? `unregistered|${result.rowNumber}`);
     const plantKey = `${key}|${low(plant.plantName)}`;
-    const same = customer.gstin ? 'Same GSTIN' : 'Same unregistered customer';
 
     if (existing && customer.gstin && existing.legal_name.trim().toLowerCase() !== customer.legalName.toLowerCase()) {
       result.status = 'problem';
@@ -703,13 +689,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     }
     if (plantRow.has(plantKey)) {
       result.status = 'problem';
-      result.reasons = [
-        customer.gstin
-          ? `${same} and plant name as row ${plantRow.get(plantKey)}.`
-          : existing
-            ? `Same plant name as row ${plantRow.get(plantKey)} for the same customer in the ERP (${existing.legal_name}, ${existing.code}).`
-            : `Same party as row ${plantRow.get(plantKey)} — ${group.why(customer)} — and the same plant name.`,
-      ];
+      result.reasons = [`Same GSTIN and plant name as row ${plantRow.get(plantKey)}.`];
       continue;
     }
     if (plant.tallyLedger) {
@@ -731,7 +711,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     if (!first) firstRowOf.set(key, { row: result.rowNumber, name: customer.legalName });
     plantRow.set(plantKey, result.rowNumber);
     if (existing) result.note = `Adds a plant to ${existing.legal_name} (${existing.code}).`;
-    else if (first) result.note = `A further plant of the customer in row ${first.row}${customer.gstin ? '' : ` (same party: ${group.why(customer)})`}.`;
+    else if (first) result.note = `A further plant of the customer in row ${first.row}.`;
     const item = plan.get(key) ?? { key, existingId: existing?.id ?? null, customer, plants: [] };
     item.plants.push({ row: result.rowNumber, plant });
     plan.set(key, item);
@@ -788,59 +768,39 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
 }
 
 /**
- * Rows of one file that are the same unregistered party: name + state + city or PIN (owner, 24 Oct 2026),
- * the rule sameUnregistered() applies against the ERP and the form. One key per party; each record keeps
- * its key, and why it joined an earlier row ("same name, state and PIN"). A row that matches two earlier
- * parties of the file (one by city, another by PIN) is never merged into either: problem() says why.
+ * Unregistered parties in an import (owner, 24 Oct 2026): the import never joins an unregistered row to a
+ * party in the ERP or to another row of the file. A row whose name + state (the database's name_key(), as
+ * the form compares) matches an unregistered party in the ERP, or another unregistered row of the file, is a
+ * problem row: such a plant or party is added on the screen, where the form's full rule (name + state +
+ * city or PIN) decides. Rows with no such match are new parties.
  */
-function unregisteredGrouper(): {
-  key: (ref: object, row: number, name: string, state: string, place: { city?: string | null; pincode?: string | null } | null) => string;
-  why: (ref: object) => string | null;
-  problem: (ref: object) => string | null;
-} {
-  const groups: { key: string; row: number; name: string; state: string; cities: Set<string>; pins: Set<string> }[] = [];
-  const keys = new WeakMap<object, { key: string; why: string | null; problem: string | null }>();
-  return {
-    key: (ref, row, name, state, place) => {
-      const known = keys.get(ref);
-      if (known) return known.key;
-      const nk = nameKey(name);
-      const city = (place?.city ?? '').trim().toLowerCase();
-      const pin = (place?.pincode ?? '').trim();
-      const hits: { g: (typeof groups)[number]; by: 'PIN' | 'city' | 'no address' }[] = [];
-      for (const x of groups) {
-        if (x.name !== nk || x.state !== state) continue;
-        if (pin && x.pins.has(pin)) hits.push({ g: x, by: 'PIN' });
-        else if (city && x.cities.has(city)) hits.push({ g: x, by: 'city' });
-        else if (!city && !pin && x.cities.size === 0 && x.pins.size === 0) hits.push({ g: x, by: 'no address' });
-      }
-      if (hits.length > 1) {
-        const rows = hits.map((h) => h.g.row);
-        const list = `${rows.slice(0, -1).join(', ')} and ${rows.at(-1)}`;
-        const problem = `Same name as rows ${list} — matches ${hits.map((h) => `row ${h.g.row} by ${h.by}`).join(' and ')}; please check these rows.`;
-        const key = `ambiguous|${row}`;
-        keys.set(ref, { key, why: null, problem });
-        return key;
-      }
-      let g = hits[0]?.g;
-      const why = hits[0] ? (hits[0].by === 'no address' ? 'same name and state, no address' : `same name, state and ${hits[0].by}`) : null;
-      if (!g) {
-        g = { key: `unregistered|${nk}|${state}|${groups.length}`, row, name: nk, state, cities: new Set(), pins: new Set() };
-        groups.push(g);
-      }
-      if (city) g.cities.add(city);
-      if (pin) g.pins.add(pin);
-      keys.set(ref, { key: g.key, why, problem: null });
-      return g.key;
-    },
-    why: (ref) => keys.get(ref)?.why ?? null,
-    problem: (ref) => keys.get(ref)?.problem ?? null,
-  };
-}
-
-/** More than one unregistered party in the ERP matches: never a guess. */
-function erpAmbiguity(noun: string, matches: { code: string; legalName: string }[]): string {
-  return `Matches more than one unregistered ${noun} in the ERP (${matches.map((m) => `${m.code} ${m.legalName}`).join(', ')}) by name, state and city or PIN; please check which one this is.`;
+async function unregisteredClashes(db: Db, noun: 'customer' | 'vendor', rows: { ref: object; row: number; name: string; state: string }[]): Promise<WeakMap<object, string>> {
+  const out = new WeakMap<object, string>();
+  if (rows.length === 0) return out;
+  const keys = await db.query<{ i: number; k: string }>('SELECT i, erp.name_key(n) AS k FROM unnest($1::int[], $2::text[]) AS f(i, n)', [rows.map((_, i) => i), rows.map((r) => r.name)]);
+  const keyOf = new Map(keys.rows.map((r) => [r.i, `${r.k}|${rows[r.i]!.state}`]));
+  const table = noun === 'customer' ? 'erp.customer' : 'erp.vendor';
+  const erp = await db.query<{ i: number; label: string }>(
+    `SELECT f.i, p.code || ' ' || p.legal_name AS label
+       FROM unnest($1::int[], $2::text[], $3::text[]) AS f(i, n, s)
+       JOIN ${table} p ON p.gstin IS NULL AND p.state_code = f.s AND erp.name_key(p.legal_name) = erp.name_key(f.n)
+      ORDER BY f.i, p.id`,
+    [rows.map((_, i) => i), rows.map((r) => r.name), rows.map((r) => r.state)],
+  );
+  const inErp = new Map<number, string[]>();
+  for (const r of erp.rows) (inErp.get(r.i) ?? inErp.set(r.i, []).get(r.i)!).push(r.label);
+  const byKey = new Map<string, number[]>();
+  rows.forEach((r, i) => (byKey.get(keyOf.get(i)!) ?? byKey.set(keyOf.get(i)!, []).get(keyOf.get(i)!)!).push(r.row));
+  rows.forEach((r, i) => {
+    const others = byKey.get(keyOf.get(i)!)!.filter((n) => n !== r.row);
+    const existing = inErp.get(i) ?? [];
+    if (existing.length === 0 && others.length === 0) return;
+    const list = (ns: number[]) => (ns.length === 1 ? `row ${ns[0]}` : `rows ${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
+    const where = [existing.length ? `already exists (${existing.join(', ')})` : '', others.length ? `is in ${list(others)}` : ''].filter(Boolean).join(' and ');
+    const what = noun === 'customer' ? 'this plant or customer' : 'this vendor';
+    out.set(r.ref, `A similar unregistered ${noun} ${where} — add ${what} on the screen instead.`);
+  });
+  return out;
 }
 
 async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: State[], codes: Set<string>): Promise<CheckOutcome> {
@@ -875,19 +835,11 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
     const { rows } = await db.query<{ code: string; legal_name: string; gstin: string }>('SELECT code, legal_name, gstin FROM erp.vendor WHERE gstin = ANY ($1)', [gstins]);
     for (const r of rows) byGstin.set(r.gstin, r);
   }
-  // Unregistered: name + state + city (or PIN); an unregistered vendor's PAN stays unique.
-  const group = unregisteredGrouper();
-  const vendorKey = (v: Vendor, row: number) => group.key(v, row, v.legalName, v.stateCode, v.address);
-  const byUnreg = new Map<string, { code: string; legal_name: string }>();
-  const unclear = new Map<string, string>();
+  // Unregistered rows are never joined to a party by the import (owner, 24 Oct 2026); an unregistered
+  // vendor's PAN stays unique.
+  const clash = await unregisteredClashes(db, 'vendor', checked.filter((x) => !x.vendor.gstin).map((x) => ({ ref: x.vendor, row: x.result.rowNumber, name: x.vendor.legalName, state: x.vendor.stateCode })));
   const byPan = new Map<string, { code: string; legal_name: string }>();
   for (const c of checked.filter((x) => !x.vendor.gstin)) {
-    const k = vendorKey(c.vendor, c.result.rowNumber);
-    if (!byUnreg.has(k) && !unclear.has(k) && !group.problem(c.vendor)) {
-      const found = await unregisteredMatches(db, 'vendor', c.vendor.legalName, c.vendor.stateCode, c.vendor.address ? [c.vendor.address] : []);
-      if (found.length > 1) unclear.set(k, erpAmbiguity('vendor', found));
-      else if (found[0]) byUnreg.set(k, { code: found[0].code, legal_name: found[0].legalName });
-    }
     if (c.vendor.pan && !byPan.has(c.vendor.pan)) {
       const { rows } = await db.query<{ code: string; legal_name: string }>('SELECT code, legal_name FROM erp.vendor WHERE gstin IS NULL AND pan = $1', [c.vendor.pan]);
       if (rows[0]) byPan.set(c.vendor.pan, rows[0]);
@@ -900,14 +852,14 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
   const panSeen = new Map<string, number>();
   const plan: { row: number; vendor: Vendor }[] = [];
   for (const { result, vendor } of checked) {
-    const key = vendor.gstin ?? vendorKey(vendor, result.rowNumber);
-    const unclearWhy = vendor.gstin ? null : (group.problem(vendor) ?? unclear.get(key) ?? null);
-    if (unclearWhy) {
+    const key = vendor.gstin ?? `unregistered|${result.rowNumber}`;
+    const clashWhy = vendor.gstin ? null : clash.get(vendor);
+    if (clashWhy) {
       result.status = 'problem';
-      result.reasons = [unclearWhy];
+      result.reasons = [clashWhy];
       continue;
     }
-    const existing = vendor.gstin ? byGstin.get(vendor.gstin) : (byUnreg.get(key) ?? (vendor.pan ? byPan.get(vendor.pan) : undefined));
+    const existing = vendor.gstin ? byGstin.get(vendor.gstin) : vendor.pan ? byPan.get(vendor.pan) : undefined;
     if (existing) {
       result.status = 'exists';
       result.reasons = [`Already in the ERP: ${existing.legal_name} (${existing.code}).`];
@@ -915,7 +867,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
     }
     if (seen.has(key)) {
       result.status = 'problem';
-      result.reasons = [vendor.gstin ? `Same GSTIN as row ${seen.get(key)}.` : `Same party as row ${seen.get(key)} — ${group.why(vendor)}.`];
+      result.reasons = [`Same GSTIN as row ${seen.get(key)}.`];
       continue;
     }
     // An unregistered vendor's PAN is unique (V04, as on the form), within the file as against the ERP.

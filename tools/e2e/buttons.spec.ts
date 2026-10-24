@@ -216,6 +216,24 @@ test('Buttons — the vendor page: purchase and payment holds, edit, addresses, 
   await expect(route).toContainText('Finalized');
   await withReason(page, route, 'Reopen', 'DEMO: rate revised');
   await expect(route).toContainText('Draft');
+
+  // Changing one contract and then another, without Cancel, shows the second contract's own values.
+  await page.getByRole('button', { name: 'Add a freight contract' }).click();
+  await fill(page, { fromCity: 'Nashik', toCity: 'Mumbai', rateBasis: 'per_kg', rate: '3.10', effectiveFrom: '2026-04-01' });
+  await page.getByRole('button', { name: 'Save contract' }).click();
+  const second = page.getByRole('row', { name: /Nashik → Mumbai/ });
+  await expect(second).toContainText('₹3.10');
+  await route.getByRole('button', { name: 'Change' }).click();
+  await expect(field(page, 'toCity')).toHaveValue('Pune');
+  await second.getByRole('button', { name: 'Change' }).click();
+  await expect(field(page, 'toCity')).toHaveValue('Mumbai');
+  await expect(field(page, 'rate')).toHaveValue('3.10');
+  // Saved to B only: B has the new rate, A keeps its own.
+  await fill(page, { rate: '3.20' });
+  await page.getByRole('button', { name: 'Save contract' }).click();
+  await expect(second).toContainText('₹3.20');
+  await expect(route).toContainText('₹2.75');
+  await expect(route).toContainText('Nashik → Pune');
 });
 
 test('Buttons — Import: an Owner undoes an import none of whose records is used', async ({ page }) => {
