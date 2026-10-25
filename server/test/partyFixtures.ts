@@ -35,10 +35,27 @@ export function customerBody(name: string, g: string | null, plants: unknown[] =
   return { legalName: name, unregistered: g === null, gstin: g, stateCode: g ? null : '27', plants, ...extra };
 }
 
+/**
+ * Vendor types by name, as the list is seeded (010_owner_field_review.sql). makeTestApp() fills it from the
+ * test database. The old type words of Phase 2a still work here, mapped as the owner decided (25 Oct 2026).
+ */
+const TYPE_IDS = new Map<string, number>();
+const OLD_WORDS: Record<string, string> = { supplier: 'Supplier', machining: 'Machining & Grinding', grinding: 'Machining & Grinding', heat_treatment: 'Machining & Grinding', transporter: 'Transporter', broker: 'Broker' };
+
+export function setTypeIds(rows: { id: number; name: string }[]): void {
+  for (const r of rows) TYPE_IDS.set(r.name, r.id);
+}
+
+export function typeId(name: string): number {
+  const id = TYPE_IDS.get(OLD_WORDS[name] ?? name);
+  if (id === undefined) throw new Error(`no vendor type "${name}" — is makeTestApp() running?`);
+  return id;
+}
+
 export function vendorBody(name: string, g: string | null, types: string[] = ['supplier'], extra: Record<string, unknown> = {}) {
   return {
     legalName: name,
-    types,
+    typeIds: [...new Set(types.map(typeId))],
     unregistered: g === null,
     gstin: g,
     stateCode: g ? null : '27',

@@ -8,7 +8,7 @@
 // No placeholder buttons: a feature that is not built has no button.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, message } from '../api';
+import { api, ApiError, message } from '../api';
 import { navigate } from '../router';
 import { Problem } from '../ui';
 import { decimalText, groupIndian, RUPEE_PLACES } from './decimal';
@@ -310,7 +310,7 @@ export function ReasonAction({
             setOpen(false);
             setReason('');
           } catch (err) {
-            setProblem(message(err));
+            setProblem(problemText(err));
           } finally {
             setBusy(false);
           }
@@ -324,6 +324,11 @@ export function ReasonAction({
       {problem ? <span className="field-error">{problem}</span> : null}
     </span>
   );
+}
+
+/** What went wrong, in the server's own words: the per-field messages when a form was refused. */
+export function problemText(err: unknown): string {
+  return err instanceof ApiError && Object.keys(err.fields).length ? Object.values(err.fields).join(' ') : message(err);
 }
 
 // ---------- history from the activity log ----------
@@ -341,7 +346,7 @@ interface HistoryEntry {
   reason: string | null;
 }
 
-const ACTION_WORDS: Record<string, string> = { insert: 'added', update: 'changed', delete: 'removed' };
+const ACTION_WORDS: Record<string, string> = { insert: 'added', update: 'changed', delete: 'removed', view: 'opened' };
 
 /** "23 Oct 2026, 23:49", India time. */
 export function when(iso: string): string {

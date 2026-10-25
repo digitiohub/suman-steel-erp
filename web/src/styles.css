@@ -825,3 +825,19 @@ tr.result-skipped td {
 .status-reason {
   margin: 0 0.6rem 0 0.15rem;
 }
+
+/* Phase 2a2 (owner's review of 25 Oct 2026): cheque copies, the Lists screen. */
+.copies {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lists-table td {
+  vertical-align: top;
+}
+.list-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}

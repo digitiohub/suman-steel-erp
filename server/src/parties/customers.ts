@@ -31,7 +31,7 @@ export function gstinClashMessage(c: ExistingCustomer): string {
 }
 
 export async function isActiveTransporter(db: Db, vendorId: number): Promise<boolean> {
-  const { rows } = await db.query(`SELECT 1 FROM erp.vendor WHERE id = $1 AND status = 'active' AND 'transporter' = ANY (roles)`, [vendorId]);
+  const { rows } = await db.query(`SELECT 1 FROM erp.vendor WHERE id = $1 AND status = 'active' AND erp.transporter_type_id() = ANY (type_ids)`, [vendorId]);
   return rows.length > 0;
 }
 
@@ -43,8 +43,10 @@ export async function newCustomerClashes(db: Db, c: Customer, ctx: Ctx): Promise
     if (other) errors.gstin = gstinClashMessage(other);
   } else {
     // Owner 24 Oct 2026: the same unregistered party only when name + state + city (or PIN) match.
-    const other = await sameUnregistered(db, 'customer', c.legalName, c.stateCode, c.plants.map((p) => p.billing));
-    if (other) errors.legalName = `This unregistered customer already exists in the same state and city: ${other.legalName} (${other.code}). To add a plant, open that customer.`;
+    // An overseas customer has no GSTIN either: the same name in the same country's city is the same party.
+    // Overseas: the country decides as well — London (UK) and London (Canada) are two parties (review, 25 Oct 2026).
+    const other = await sameUnregistered(db, 'customer', c.legalName, c.stateCode, c.plants.flatMap((p) => [p.billing, p.delivery]), null, c.countryCode);
+    if (other) errors.legalName = `This ${c.overseas ? 'overseas' : 'unregistered'} customer already exists in the same ${c.overseas ? 'country' : 'state'} and city: ${other.legalName} (${other.code}). To add a plant, open that customer.`;
   }
   if (c.preferredTransporterId !== null && !(await isActiveTransporter(db, c.preferredTransporterId))) {
     errors.preferredTransporterId = 'Choose an active transporter.';
@@ -70,9 +72,9 @@ export async function newCustomerClashes(db: Db, c: Customer, ctx: Ctx): Promise
 
 async function insertAddress(db: Db, owner: { siteId?: number; vendorId?: number }, kind: 'billing' | 'delivery', a: Address, isDefault: boolean, batchId: number | null = null): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO erp.address (customer_site_id, vendor_id, kind, is_default, line1, line2, city, state_code, pincode, import_batch_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
-    [owner.siteId ?? null, owner.vendorId ?? null, kind, isDefault, a.line1, a.line2, a.city, a.stateCode, a.pincode, batchId],
+    `INSERT INTO erp.address (customer_site_id, vendor_id, kind, is_default, line1, line2, city, state_code, pincode, country_code, postal_code, import_batch_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+    [owner.siteId ?? null, owner.vendorId ?? null, kind, isDefault, a.line1, a.line2, a.city, a.stateCode, a.pincode, a.countryCode, a.postalCode, batchId],
   );
   return rows[0]!.id;
 }
@@ -80,9 +82,9 @@ export { insertAddress };
 
 export async function insertContact(db: Db, owner: { siteId?: number; vendorId?: number }, c: Contact, isPrimary: boolean, batchId: number | null = null): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO erp.contact (customer_site_id, vendor_id, name, designation, mobile, whatsapp, email, is_primary, import_batch_id)
+    `INSERT INTO erp.contact (customer_site_id, vendor_id, name, designation_id, mobile, whatsapp, email, is_primary, import_batch_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-    [owner.siteId ?? null, owner.vendorId ?? null, c.name, c.designation, c.mobile, c.whatsapp, c.email, isPrimary, batchId],
+    [owner.siteId ?? null, owner.vendorId ?? null, c.name, c.designationId, c.mobile, c.whatsapp, c.email, isPrimary, batchId],
   );
   return rows[0]!.id;
 }
@@ -112,9 +114,10 @@ export async function nextSiteNo(db: Db, customerId: number): Promise<number> {
 /** Saves a checked customer with its plants. The caller runs it inside withActor(). */
 export async function insertCustomer(db: Db, c: Customer, ctx: Ctx): Promise<{ id: number; code: string }> {
   const { rows } = await db.query<{ id: number; code: string }>(
-    `INSERT INTO erp.customer (legal_name, is_unregistered, gstin, pan, state_code, preferred_transporter_id, created_by, import_batch_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, code`,
-    [c.legalName, c.unregistered, c.gstin, c.pan, c.stateCode, c.preferredTransporterId, ctx.userId, ctx.batchId ?? null],
+    `INSERT INTO erp.customer (legal_name, is_unregistered, is_overseas, gstin, pan, state_code, country_code, category_id, sales_person_id,
+                               preferred_transporter_id, created_by, import_batch_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, code`,
+    [c.legalName, c.unregistered, c.overseas, c.gstin, c.pan, c.stateCode, c.countryCode, c.categoryId, c.salesPersonId, c.preferredTransporterId, ctx.userId, ctx.batchId ?? null],
   );
   const customer = rows[0]!;
   for (const [i, p] of c.plants.entries()) await insertPlant(db, customer.id, i + 1, p, ctx);
@@ -136,7 +139,8 @@ export async function createCustomer(db: Db, c: Customer, ctx: Ctx): Promise<{ i
 export interface CustomerListFilter {
   q?: string;
   status?: 'active' | 'inactive' | 'blocked' | 'hold' | 'all';
-  type?: 'registered' | 'unregistered' | 'all';
+  type?: 'registered' | 'unregistered' | 'overseas' | 'all';
+  category?: number;
   sort?: 'name' | 'code' | 'state' | 'created';
   dir?: 'asc' | 'desc';
   page?: number;
@@ -167,12 +171,22 @@ function customerWhere(f: CustomerListFilter): { where: string; params: unknown[
     parts.push(`c.status = $${params.length}`);
   }
   if (f.type === 'registered') parts.push('c.gstin IS NOT NULL');
-  if (f.type === 'unregistered') parts.push('c.gstin IS NULL');
+  if (f.type === 'unregistered') parts.push('c.is_unregistered');
+  if (f.type === 'overseas') parts.push('c.is_overseas');
+  if (f.category) {
+    params.push(f.category);
+    parts.push(`c.category_id = $${params.length}`);
+  }
   return { where: parts.length ? `WHERE ${parts.join(' AND ')}` : '', params };
 }
 
 const CUSTOMER_ROW = `
   c.id, c.code, c.legal_name AS "legalName", c.gstin, c.pan, c.state_code AS "stateCode", s.name AS "stateName",
+  c.is_overseas AS overseas, c.country_code AS "countryCode", (SELECT k.name FROM erp.country k WHERE k.code = c.country_code) AS "countryName",
+  (c.is_overseas AND EXISTS (SELECT 1 FROM erp.customer_site cs JOIN erp.address a ON a.customer_site_id = cs.id
+                              WHERE cs.customer_id = c.id AND a.is_active AND a.country_code IS NULL)) AS "consigneeInIndia",
+  c.category_id AS "categoryId", (SELECT e.name FROM erp.list_entry e WHERE e.id = c.category_id) AS "categoryName",
+  c.sales_person_id AS "salesPersonId", (SELECT u.full_name FROM erp.app_user u WHERE u.id = c.sales_person_id) AS "salesPersonName",
   c.status, c.status_reason AS "statusReason", c.credit_hold AS "creditHold", c.credit_hold_reason AS "creditHoldReason",
   (SELECT count(*)::int FROM erp.customer_site cs WHERE cs.customer_id = c.id) AS plants,
   (SELECT a.city FROM erp.customer_site cs JOIN erp.address a ON a.customer_site_id = cs.id
@@ -209,10 +223,14 @@ export async function exportCustomers(db: Db, f: CustomerListFilter): Promise<Re
   const { where, params } = customerWhere(f);
   const order = `${CUSTOMER_SORT[f.sort ?? 'name'] ?? CUSTOMER_SORT.name} ${f.dir === 'desc' ? 'DESC' : 'ASC'}, c.id, cs.site_no`;
   const { rows } = await db.query(
-    `SELECT c.code, c.legal_name, c.gstin, c.pan, st.name AS state, c.status, c.status_reason, c.credit_hold, c.credit_hold_reason,
+    `SELECT c.code, c.legal_name, c.gstin, c.pan, st.name AS state, k.name AS country, cat.name AS category, sp.full_name AS sales_person,
+            c.status, c.status_reason, c.credit_hold, c.credit_hold_reason,
             cs.site_no, cs.plant_name, cs.is_active AS plant_active, cs.credit_basis, cs.credit_days, cs.credit_limit::text AS credit_limit, cs.no_limit,
-            a.line1, a.line2, a.city, a.pincode, ct.name AS contact, ct.mobile, ct.email
+            a.line1, a.line2, a.city, coalesce(a.pincode, a.postal_code) AS pincode, ct.name AS contact, ct.mobile, ct.whatsapp, ct.email
        FROM erp.customer c JOIN erp.gst_state st ON st.code = c.state_code
+       LEFT JOIN erp.country k ON k.code = c.country_code
+       LEFT JOIN erp.list_entry cat ON cat.id = c.category_id
+       LEFT JOIN erp.app_user sp ON sp.id = c.sales_person_id
        JOIN erp.customer_site cs ON cs.customer_id = c.id
        LEFT JOIN LATERAL (SELECT * FROM erp.address WHERE customer_site_id = cs.id AND kind = 'billing' AND is_active ORDER BY is_default DESC, id LIMIT 1) a ON true
        LEFT JOIN LATERAL (SELECT * FROM erp.contact WHERE customer_site_id = cs.id AND is_active ORDER BY is_primary DESC, id LIMIT 1) ct ON true
@@ -277,13 +295,19 @@ export async function getCustomer(db: Db, id: number): Promise<Record<string, un
   );
   const siteIds = plants.rows.map((p) => p.id as number);
   const addresses = await db.query(
-    `SELECT a.id, a.customer_site_id AS "siteId", a.kind, a.is_default AS "isDefault", a.line1, a.line2, a.city, a.state_code AS "stateCode", s.name AS "stateName", a.pincode, a.is_active AS "isActive"
-       FROM erp.address a JOIN erp.gst_state s ON s.code = a.state_code WHERE a.customer_site_id = ANY ($1) ORDER BY a.kind, a.is_default DESC, a.id`,
+    `SELECT a.id, a.customer_site_id AS "siteId", a.kind, a.is_default AS "isDefault", a.line1, a.line2, a.city, a.state_code AS "stateCode",
+            CASE WHEN a.country_code IS NULL THEN s.name END AS "stateName", a.pincode, a.country_code AS "countryCode", k.name AS "countryName",
+            a.postal_code AS "postalCode", a.is_active AS "isActive",
+            (c.is_overseas AND a.country_code IS NULL) AS "consigneeInIndia"
+       FROM erp.address a JOIN erp.gst_state s ON s.code = a.state_code LEFT JOIN erp.country k ON k.code = a.country_code
+       JOIN erp.customer_site cs ON cs.id = a.customer_site_id JOIN erp.customer c ON c.id = cs.customer_id
+      WHERE a.customer_site_id = ANY ($1) ORDER BY a.kind, a.is_default DESC, a.id`,
     [siteIds],
   );
   const contacts = await db.query(
-    `SELECT id, customer_site_id AS "siteId", name, designation, mobile, whatsapp, email::text, is_primary AS "isPrimary", is_active AS "isActive"
-       FROM erp.contact WHERE customer_site_id = ANY ($1) ORDER BY is_primary DESC, id`,
+    `SELECT ct.id, ct.customer_site_id AS "siteId", ct.name, ct.designation_id AS "designationId", d.name AS designation, ct.mobile, ct.whatsapp, ct.email::text,
+            ct.is_primary AS "isPrimary", ct.is_active AS "isActive"
+       FROM erp.contact ct LEFT JOIN erp.list_entry d ON d.id = ct.designation_id WHERE ct.customer_site_id = ANY ($1) ORDER BY ct.is_primary DESC, ct.id`,
     [siteIds],
   );
   const requests = await db.query(

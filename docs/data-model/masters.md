@@ -74,6 +74,8 @@ Each choice below has a recommendation. The owner decides the business questions
 
 **Q4 — Credit terms belong to the plant.** Because C06 gives each plant its own credit limit, credit days and limit sit on the plant. A customer with one plant is unaffected. *Follows C06 (confirmed).*
 
+**Q2, update 25 Oct 2026:** vendor types are now an editable list; "transporter" is the list's Transporter type (`system_key`), see [`parties.md`](parties.md).
+
 **Q5 — Stock unit for Tally.** P14 says the Tally stock item's unit must match "the product's unit". A product has a buying unit and a selling unit (P10), which can differ. So a third field, **stock unit**, holds the unit Tally uses (usually kg), and the check uses that. *Reviewer: agree?*
 
 ## Rules that were awaiting re-confirmation (all now confirmed)

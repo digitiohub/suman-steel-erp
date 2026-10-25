@@ -10,6 +10,7 @@ import { ActButton, Badge, ReasonAction, when } from '../masters/kit';
 import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
 import { creditText } from './Customers';
+import { CopyLinks, type BankDocument } from './Vendors';
 
 interface CustomerRequest {
   id: number;
@@ -47,6 +48,9 @@ interface VendorRequest {
 
 interface BankRequest {
   id: number;
+  bankName: string;
+  branch: string;
+  documents: BankDocument[];
   accountName: string;
   accountNumber: string;
   ifsc: string;
@@ -200,7 +204,7 @@ export function ApprovalsScreen() {
       ) : null}
       {data.bankAccounts ? (
         <Card title={`Vendor bank accounts (${data.bankAccounts.length})`} wide>
-          <p className="small muted">Only an Owner approves a bank account; an account an Owner entered is approved by another Owner (V08). Check the account against the vendor’s cancelled cheque or letter before approving. A call to the vendor on a number you already have protects against fake “we have changed our bank” requests.</p>
+          <p className="small muted">Only an Owner approves a bank account; an account an Owner entered is approved by another Owner (V08). Check the account against the vendor’s cancelled cheque or letter before approving (the copy is optional; opening it is recorded in the activity log). A call to the vendor on a number you already have protects against fake “we have changed our bank” requests.</p>
           {data.bankAccounts.length === 0 ? (
             <p className="muted">Nothing is waiting.</p>
           ) : (
@@ -209,6 +213,7 @@ export function ApprovalsScreen() {
                 <tr>
                   <th>Vendor</th>
                   <th>New account</th>
+                  <th>Cheque copy</th>
                   <th>Current account</th>
                   <th>Entered by</th>
                   <th />
@@ -228,6 +233,12 @@ export function ApprovalsScreen() {
                       <div>
                         <code>{b.accountNumber}</code> · <code>{b.ifsc}</code>
                       </div>
+                      <div className="small muted">
+                        {b.bankName}, {b.branch}
+                      </div>
+                    </td>
+                    <td>
+                      <CopyLinks documents={b.documents} />
                     </td>
                     <td>{b.currentAccount ? <code>{b.currentAccount}</code> : <span className="muted">none</span>}</td>
                     <td className="small">

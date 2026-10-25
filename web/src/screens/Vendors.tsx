@@ -4,30 +4,28 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
-import { AddressFields, addressErrors, addressText, CheckIn, ContactFields, contactErrors, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
-import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when } from '../masters/kit';
+import { AddressFields, addressBody, addressErrors, addressText, contactBody, ContactFields, contactErrors, contactLine, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
+import { bankFromIfsc, choices, idOrNull, useCountries, useLists } from '../masters/lists';
+import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, problemText, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when } from '../masters/kit';
 import { CorrectGstin, ReplaceAction, ReplaceLinks, type PartyRef } from '../masters/party';
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
 import { Notice, Problem } from '../ui';
-import { AddAddress, AddContact, GstinBlock, RequestList, type ChangeRequest } from './Customers';
+import { AddAddress, AddContact, GstinBlock, Registration, RegistrationChoice, RequestList, type ChangeRequest } from './Customers';
 
-export const TYPE_LABELS: Record<string, string> = {
-  supplier: 'Supplier',
-  machining: 'Machining',
-  grinding: 'Grinding',
-  heat_treatment: 'Heat treatment',
-  transporter: 'Transporter',
-  broker: 'Broker',
-};
-const TYPES = Object.keys(TYPE_LABELS);
 const BASIS: Record<string, string> = { per_kg: 'per kg', per_tonne: 'per tonne', per_trip: 'per trip' };
 
 interface VendorRow {
   id: number;
   code: string;
   legalName: string;
+  overseas: boolean;
+  countryCode: string | null;
+  countryName: string | null;
+  /** The type names, from the editable list (owner, 25 Oct 2026). */
   types: string[];
+  typeIds: number[];
+  isTransporter: boolean;
   gstin: string | null;
   stateName: string;
   status: string;
@@ -36,13 +34,12 @@ interface VendorRow {
   phone: string | null;
   purchaseHold: boolean;
   paymentHold: boolean;
-  msmeProtected: boolean;
+  msmeUdyam: string | null;
   msmeSize: string | null;
+  msmeActivity: string | null;
   bankAccount: string | null;
   bankPending: number;
-  paperWarnings: string[];
-  insuranceValidTo: string | null;
-  permitValidTo: string | null;
+  vehicles: number;
   creditDays: number;
   linkedByPan: number;
   replacedBy: PartyRef | null;
@@ -57,13 +54,18 @@ function Holds({ r }: { r: Pick<VendorRow, 'purchaseHold' | 'paymentHold'> }) {
   );
 }
 
-function MsmeBadge({ r }: { r: Pick<VendorRow, 'msmeProtected' | 'msmeSize'> }) {
-  if (r.msmeProtected) return <Badge kind="info" title="Micro or Small, in manufacturing or services: pay within 15 days of accepting the goods, or up to 45 days with a written agreement (V11).">MSME 15/45 days</Badge>;
-  if (r.msmeSize) return <Badge title="The MSME payment rule does not apply (Medium, or a trader).">MSME {r.msmeSize}</Badge>;
-  return null;
+/** MSME is information only (owner, 25 Oct 2026): a plain badge, no payment days. */
+function MsmeBadge({ r }: { r: Pick<VendorRow, 'msmeUdyam' | 'msmeSize' | 'msmeActivity'> }) {
+  if (!r.msmeUdyam) return null;
+  return (
+    <Badge kind="info" title={`Udyam ${r.msmeUdyam} · ${r.msmeSize} · ${r.msmeActivity}`}>
+      MSME
+    </Badge>
+  );
 }
 
 export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean; transporters?: boolean }) {
+  const { data: lists } = useLists();
   return (
     <ListPage<VendorRow>
       endpoint="/vendors"
@@ -92,7 +94,7 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
             { value: 'hold', label: 'On hold' },
           ],
         },
-        ...(transporters ? [] : [{ key: 'type', label: 'Type', options: [{ value: '', label: 'All' }, ...TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t]! }))] }]),
+        ...(transporters ? [] : [{ key: 'type', label: 'Type', options: [{ value: '', label: 'All' }, ...choices(lists, 'vendor_type').map((t) => ({ value: String(t.id), label: t.name }))] }]),
       ]}
       columns={[
         { key: 'code', label: 'Code', sort: 'code', render: (r) => <code>{r.code}</code>, width: 90 },
@@ -104,19 +106,19 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
             <>
               <strong>{r.legalName}</strong>
               <div className="small muted">
-                {r.types.map((t) => TYPE_LABELS[t] ?? t).join(', ')}
+                {r.types.join(', ')}
                 {r.linkedByPan ? ` · linked by PAN to ${r.linkedByPan} more` : ''}
                 {r.replacedBy ? ` · replaced by ${r.replacedBy.code} ${r.replacedBy.legalName}` : ''}
               </div>
             </>
           ),
         },
-        { key: 'gstin', label: 'GSTIN', render: (r) => (r.gstin ? <code>{r.gstin}</code> : <Badge>Unregistered</Badge>) },
+        { key: 'gstin', label: 'GSTIN', render: (r) => <Registration r={r} /> },
         { key: 'state', label: 'State', sort: 'state', render: (r) => r.stateName },
         { key: 'city', label: 'City', render: (r) => r.city ?? '' },
         { key: 'phone', label: 'Phone', render: (r) => r.phone ?? '' },
         transporters
-          ? { key: 'papers', label: 'Insurance / permit', render: (r) => (r.paperWarnings.length ? r.paperWarnings.map((w) => <Badge key={w} kind="warn">{w}</Badge>) : <span className="small muted">{[r.insuranceValidTo, r.permitValidTo].filter(Boolean).join(' / ') || '—'}</span>) }
+          ? { key: 'vehicles', label: 'Vehicles', render: (r) => (r.vehicles ? String(r.vehicles) : <span className="muted">—</span>) }
           : { key: 'bank', label: 'Bank', render: (r) => (r.bankAccount ? <code>{r.bankAccount}</code> : r.bankPending ? <Badge kind="warn">Pending approval</Badge> : <span className="muted">—</span>) },
         {
           key: 'status',
@@ -138,8 +140,10 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
 
 interface VendorState {
   legalName: string;
-  types: string[];
-  unregistered: boolean;
+  typeIds: number[];
+  /** Registered (GSTIN), Unregistered or Overseas (import) — owner, 25 Oct 2026. */
+  registration: 'registered' | 'unregistered' | 'overseas';
+  countryCode: string;
   gstin: string;
   stateCode: string;
   pan: string;
@@ -147,9 +151,6 @@ interface VendorState {
   msmeUdyam: string;
   msmeSize: string;
   msmeActivity: string;
-  msmeAgreedDays: string;
-  insuranceValidTo: string;
-  permitValidTo: string;
   address: AddressState;
   contact: ContactState;
   tallyLedger: string;
@@ -158,45 +159,70 @@ interface VendorState {
 function vendorErrors(v: VendorState, isNew: boolean): Record<string, string> {
   const e: Record<string, string> = {};
   if (!v.legalName.trim()) e.legalName = 'Enter the vendor’s name.';
-  if (v.types.length === 0) e.types = 'Tick at least one type.';
+  if (v.typeIds.length === 0) e.types = 'Tick at least one vendor type.';
   if (isNew) {
-    if (v.unregistered) {
+    if (v.registration === 'overseas') {
+      if (!v.countryCode) e.countryCode = 'Choose the vendor’s country (not India).';
+    } else if (v.registration === 'unregistered') {
       if (!v.stateCode) e.stateCode = 'Choose the state.';
       if (v.pan.trim() && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(v.pan.trim())) e.pan = 'A PAN has 10 characters: 5 letters, 4 digits, 1 letter.';
     } else if (!v.gstin.trim()) e.gstin = 'Enter the GSTIN, or tick Unregistered.';
     else if (v.gstin.trim().length !== 15) e.gstin = `A GSTIN has 15 characters; this one has ${v.gstin.trim().length}.`;
     else if (!gstinLooksRight(v.gstin.trim())) e.gstin = 'GSTIN check digit wrong — please look for a typing mistake.';
-    addressErrors(v.address, 'address', e, false);
-    contactErrors(v.contact, 'contact', e);
+    addressErrors(v.address, 'address', e, false, v.registration === 'overseas');
+    contactErrors(v.contact, 'contact', e, v.registration === 'overseas');
   }
   const d = Number(v.creditDays || '0');
   if (!Number.isInteger(d) || d < 0 || d > 365) e.creditDays = 'Credit days must be a whole number from 0 to 365.';
   const any = v.msmeUdyam || v.msmeSize || v.msmeActivity;
   if (any && (!v.msmeUdyam || !v.msmeSize || !v.msmeActivity)) e.msmeUdyam = 'Udyam number, size and activity go together: fill all three, or leave all three empty.';
   if (v.msmeUdyam && !/^UDYAM-[A-Z]{2}-[0-9]{2}-[0-9]{7}$/.test(v.msmeUdyam.trim())) e.msmeUdyam = 'An Udyam number looks like UDYAM-MH-26-0000001.';
-  if (v.msmeAgreedDays) {
-    const a = Number(v.msmeAgreedDays);
-    if (!any) e.msmeAgreedDays = 'Agreed MSME payment days apply only to an MSME vendor.';
-    else if (!Number.isInteger(a) || a < 1 || a > 45) e.msmeAgreedDays = 'The written agreement can allow 1 to 45 days, never more.';
-  }
   return e;
 }
 
-interface VendorFull extends VendorRow {
+export interface BankDocument {
+  id: number;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  uploadedBy: string;
+  uploadedAt: string;
+  canOpen: boolean;
+}
+
+interface BankAccount {
+  id: number;
+  bankName: string;
+  branch: string;
+  accountName: string;
+  accountNumber: string;
+  ifsc: string;
+  status: string;
+  requestedAt: string;
+  requestedBy: string;
+  requestedById: number;
+  decidedAt: string | null;
+  decidedBy: string | null;
+  decisionNote: string | null;
+  retiredBy: string | null;
+  retireReason: string | null;
+  documents: BankDocument[];
+}
+
+interface VendorFull extends Omit<VendorRow, 'vehicles'> {
   pan: string | null;
   unregistered: boolean;
   purchaseHoldReason: string | null;
   paymentHoldReason: string | null;
   msmeUdyam: string | null;
-  msmeActivity: string | null;
-  msmeAgreedDays: number | null;
   tallyLedger: string | null;
   createdAt: string;
   createdBy: string | null;
   importBatchId: number | null;
   addresses: { id: number; kind: string; isDefault: boolean; line1: string; line2: string | null; city: string; pincode: string; stateName: string; isActive: boolean }[];
-  contacts: { id: number; name: string; mobile: string | null; email: string | null; isPrimary: boolean; isActive: boolean }[];
-  bankAccounts: { id: number; accountName: string; accountNumber: string; ifsc: string; status: string; requestedAt: string; requestedBy: string; requestedById: number; decidedAt: string | null; decidedBy: string | null; decisionNote: string | null; retiredBy: string | null; retireReason: string | null }[];
+  contacts: { id: number; name: string; designation: string | null; mobile: string | null; whatsapp: string | null; email: string | null; isPrimary: boolean; isActive: boolean }[];
+  bankAccounts: BankAccount[];
+  vehicles: { id: number; vehicleNo: string; vehicleType: string; isActive: boolean; deactivatedReason: string | null; createdBy: string | null; createdAt: string }[];
   freightContracts: { id: number; fromCity: string; toCity: string; vehicleType: string; rateBasis: string; rate: string; minimumCharge: string | null; effectiveFrom: string; effectiveTo: string | null; status: string; finalizedBy: string | null; finalizedAt: string | null }[];
   linked: { id: number; code: string; legalName: string; gstin: string | null; stateName: string }[];
   replaces: PartyRef[];
@@ -204,14 +230,18 @@ interface VendorFull extends VendorRow {
   requests: ChangeRequest[];
 }
 
-export function VendorFormScreen({ id, home = '/vendors', startType = new URLSearchParams(window.location.search).get('type') }: { id?: number; home?: string; startType?: string | null }) {
+/** `startTransporter`: a new vendor opened from Transporters starts with the Transporter type ticked. */
+export function VendorFormScreen({ id, home = '/vendors', startTransporter = false }: { id?: number; home?: string; startTransporter?: boolean }) {
   const states = useStates();
+  const countries = useCountries();
+  const { data: lists } = useLists();
   const isNew = id === undefined;
   const f = useForm<VendorState>(
     {
       legalName: '',
-      types: startType && TYPES.includes(startType) ? [startType] : [],
-      unregistered: false,
+      typeIds: [],
+      registration: 'registered',
+      countryCode: '',
       gstin: '',
       stateCode: '',
       pan: '',
@@ -219,9 +249,6 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
       msmeUdyam: '',
       msmeSize: '',
       msmeActivity: '',
-      msmeAgreedDays: '',
-      insuranceValidTo: '',
-      permitValidTo: '',
       address: emptyAddress(),
       contact: emptyContact(),
       tallyLedger: '',
@@ -231,6 +258,11 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
   const [loaded, setLoaded] = useState<VendorFull | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [similar, setSimilar] = useState<{ id: number; code: string; legalName: string }[]>([]);
+  // From Transporters, the Transporter type is ticked to start with.
+  const transporterType = lists?.lists.find((l) => l.key === 'vendor_type')?.entries.find((e) => e.systemKey === 'transporter');
+  useEffect(() => {
+    if (isNew && startTransporter && transporterType && f.value.typeIds.length === 0) f.set('typeIds', [transporterType.id]);
+  }, [transporterType?.id]);
   const [info, setInfo] = useState<{ problem: string | null; stateName?: string; pan?: string; existing?: { id: number; code: string; legalName: string; message: string } | null; samePan?: { id: number; code: string; legalName: string; stateName: string; gstin: string }[] } | null>(null);
 
   useEffect(() => {
@@ -241,8 +273,9 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
         f.replace({
           ...f.value,
           legalName: v.legalName,
-          types: v.types,
-          unregistered: v.unregistered,
+          typeIds: v.typeIds,
+          registration: v.overseas ? 'overseas' : v.unregistered ? 'unregistered' : 'registered',
+          countryCode: v.countryCode ?? '',
           gstin: v.gstin ?? '',
           stateCode: v.stateName,
           pan: v.pan ?? '',
@@ -250,9 +283,6 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
           msmeUdyam: v.msmeUdyam ?? '',
           msmeSize: v.msmeSize ?? '',
           msmeActivity: v.msmeActivity ?? '',
-          msmeAgreedDays: v.msmeAgreedDays ? String(v.msmeAgreedDays) : '',
-          insuranceValidTo: v.insuranceValidTo ?? '',
-          permitValidTo: v.permitValidTo ?? '',
           tallyLedger: v.tallyLedger ?? '',
         });
       })
@@ -263,7 +293,7 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
   useEffect(() => {
     const p = new URLSearchParams();
     const g = f.value.gstin.trim();
-    if (isNew && !f.value.unregistered && g.length === 15 && gstinLooksRight(g)) p.set('gstin', g);
+    if (isNew && f.value.registration === 'registered' && g.length === 15 && gstinLooksRight(g)) p.set('gstin', g);
     if (f.value.legalName.trim().length >= 3) p.set('name', f.value.legalName.trim());
     if (![...p.keys()].length) {
       setInfo(null);
@@ -279,13 +309,12 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
         .catch(() => undefined);
     }, 300);
     return () => clearTimeout(h);
-  }, [f.value.gstin, f.value.legalName, f.value.unregistered, isNew, id]);
+  }, [f.value.gstin, f.value.legalName, f.value.registration, isNew, id]);
 
   const v = f.value;
   const blocked = Boolean(info?.existing);
   const valid = Object.keys(f.clientErrors).length === 0 && !blocked;
-  const isTransporter = v.types.includes('transporter');
-  const msmeRule = (v.msmeSize === 'micro' || v.msmeSize === 'small') && (v.msmeActivity === 'manufacturing' || v.msmeActivity === 'services');
+  const typeChoices = choices(lists, 'vendor_type', loaded?.typeIds ?? []);
 
   async function save() {
     f.setSubmitted(true);
@@ -293,20 +322,19 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
     setProblem(null);
     const body = {
       legalName: v.legalName,
-      types: v.types,
-      unregistered: v.unregistered,
-      gstin: v.unregistered ? null : v.gstin,
-      stateCode: v.unregistered ? v.stateCode : null,
-      pan: v.unregistered ? v.pan || null : null,
+      typeIds: v.typeIds,
+      unregistered: v.registration === 'unregistered',
+      overseas: v.registration === 'overseas',
+      countryCode: v.registration === 'overseas' ? v.countryCode : null,
+      gstin: v.registration === 'registered' ? v.gstin : null,
+      stateCode: v.registration === 'unregistered' ? v.stateCode : null,
+      pan: v.registration === 'unregistered' ? v.pan || null : null,
       creditDays: v.creditDays || 0,
       msmeUdyam: v.msmeUdyam || null,
       msmeSize: v.msmeSize || null,
       msmeActivity: v.msmeActivity || null,
-      msmeAgreedDays: v.msmeAgreedDays || null,
-      insuranceValidTo: isTransporter ? v.insuranceValidTo || null : null,
-      permitValidTo: isTransporter ? v.permitValidTo || null : null,
-      address: isNew ? v.address : null,
-      contact: isNew ? v.contact : null,
+      address: isNew ? addressBody(v.address, v.registration === 'overseas') : null,
+      contact: isNew ? contactBody(v.contact) : null,
       tallyLedger: v.tallyLedger || null,
     };
     try {
@@ -340,23 +368,29 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
             Similar name already in the ERP: {similar.map((s) => `${s.legalName} (${s.code})`).join(', ')}. Check it is not the same vendor.
           </p>
         ) : null}
-        <FormField label="Types" required error={f.error('types')} hint="A vendor may have more than one type (V05).">
-          <span className="checks">
-            {TYPES.map((t) => (
-              <label key={t}>
-                <input type="checkbox" checked={v.types.includes(t)} onChange={(e) => (f.set('types', e.target.checked ? [...v.types, t] : v.types.filter((x) => x !== t)), f.touch('types'))} /> {TYPE_LABELS[t]}
+        <FormField label="Types" required error={f.error('types')} hint="A vendor may have more than one type (V05). The list is kept on the Lists screen.">
+          <span className="checks" role="group" aria-label="Types">
+            {typeChoices.map((t) => (
+              <label key={t.id}>
+                <input type="checkbox" checked={v.typeIds.includes(t.id)} onChange={(e) => (f.set('typeIds', e.target.checked ? [...v.typeIds, t.id] : v.typeIds.filter((x) => x !== t.id)), f.touch('types'))} /> {t.name}
+                {t.isActive ? null : <span className="small muted"> (no longer in use)</span>}
               </label>
             ))}
           </span>
         </FormField>
         {isNew ? (
           <>
-            <CheckIn f={f} path="unregistered" label="Unregistered (no GSTIN)" />
-            {v.unregistered ? (
+            <RegistrationChoice f={f} overseasLabel="Overseas (import)" />
+            {v.registration === 'unregistered' ? (
               <Fields>
-                <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.map((s) => ({ value: s.code, label: s.name }))]} />
+                <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.filter((s) => s.code !== '96').map((s) => ({ value: s.code, label: s.name }))]} />
                 <TextIn f={f} path="pan" label="PAN (optional)" upper width={160} />
               </Fields>
+            ) : v.registration === 'overseas' ? (
+              <>
+                <SelectIn f={f} path="countryCode" label="Country" required options={[{ value: '', label: 'Choose…' }, ...countries.filter((c) => c.code !== 'IN').map((c) => ({ value: c.code, label: c.name }))]} />
+                <p className="small muted">No GSTIN and no PAN. GST state code 96 (foreign country). Customs, Bill of Entry, IGST on import and the currency come in Phase 3.</p>
+              </>
             ) : (
               <GstinBlock f={f} info={info} kind="vendor" />
             )}
@@ -374,31 +408,17 @@ export function VendorFormScreen({ id, home = '/vendors', startType = new URLSea
         )}
         <TextIn f={f} path="creditDays" label="Credit days" inputMode="numeric" width={110} hint="From the vendor’s invoice date to payment (V07). Vendors have no credit limit (V10)." />
       </Section>
-      <Section title="MSME (Udyam)" aside="Fill all three, or leave all three empty (V11).">
+      <Section title="MSME (Udyam)" aside="Information only (owner, 25 Oct 2026). Fill all three, or leave all three empty (V11).">
         <Fields>
           <TextIn f={f} path="msmeUdyam" label="Udyam number" upper placeholder="UDYAM-MH-26-0000001" width={230} />
           <SelectIn f={f} path="msmeSize" label="Size" options={[{ value: '', label: '—' }, { value: 'micro', label: 'Micro' }, { value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }]} />
           <SelectIn f={f} path="msmeActivity" label="Activity" options={[{ value: '', label: '—' }, { value: 'manufacturing', label: 'Manufacturing' }, { value: 'services', label: 'Services' }, { value: 'trading', label: 'Trading' }]} />
-          <TextIn f={f} path="msmeAgreedDays" label="Days agreed in writing (max 45)" inputMode="numeric" width={110} />
         </Fields>
-        {msmeRule ? <p className="small"><Badge kind="info">MSME 15/45 days</Badge> Pay within 15 days of accepting the goods, or within the days agreed in writing (at most 45). The alert comes in Phase 4.</p> : null}
       </Section>
-      {isTransporter ? (
-        <Section title="Transporter papers" aside="A gentle warning when they expire; never a block (T03).">
-          <Fields>
-            <FormField label="Insurance valid to" error={f.error('insuranceValidTo')}>
-              <input type="date" name="insuranceValidTo" value={v.insuranceValidTo} onChange={(e) => f.set('insuranceValidTo', e.target.value)} />
-            </FormField>
-            <FormField label="Permit valid to" error={f.error('permitValidTo')}>
-              <input type="date" name="permitValidTo" value={v.permitValidTo} onChange={(e) => f.set('permitValidTo', e.target.value)} />
-            </FormField>
-          </Fields>
-        </Section>
-      ) : null}
       {isNew ? (
         <Section title="Address and contact (optional)">
-          <AddressFields f={f} at="address" states={states} />
-          <ContactFields f={f} at="contact" />
+          <AddressFields f={f} at="address" states={states} abroad={v.registration === 'overseas'} countries={countries} ownCountry={v.countryCode || undefined} party="vendor" />
+          <ContactFields f={f} at="contact" lists={lists} international={v.registration === 'overseas'} />
         </Section>
       ) : null}
       <Section title="Tally">
@@ -460,7 +480,7 @@ export function VendorViewScreen({ id, home = '/vendors' }: { id: number; home?:
     setNotice(r.applied === false ? 'Sent for approval by an Owner or the Accounts head.' : done);
     await reload();
   };
-  const isTransporter = v.types.includes('transporter');
+  const isTransporter = v.isTransporter;
   const pendingReactivation = v.requests.some((r) => r.status === 'pending' && r.kind === 'reactivate');
   return (
     <div className="view">
@@ -479,11 +499,6 @@ export function VendorViewScreen({ id, home = '/vendors' }: { id: number; home?:
             {v.purchaseHold ? <Badge kind="warn">Purchase hold: {v.purchaseHoldReason}</Badge> : null}
             {v.paymentHold ? <Badge kind="warn">Payment hold: {v.paymentHoldReason}</Badge> : null}
             <MsmeBadge r={v} />
-            {v.paperWarnings.map((w) => (
-              <Badge key={w} kind="warn">
-                {w}
-              </Badge>
-            ))}
           </div>
           <ReplaceLinks kind="vendor" replacedBy={v.replacedBy} replaces={v.replaces} />
         </div>
@@ -552,7 +567,12 @@ export function VendorViewScreen({ id, home = '/vendors' }: { id: number; home?:
           tabs={[
             { key: 'details', label: 'Details', content: <VendorDetails v={v} may={may} me={me} onChanged={reload} /> },
             { key: 'bank', label: `Bank accounts (${v.bankAccounts.filter((b) => b.status === 'approved' || b.status === 'pending').length})`, content: <BankAccounts v={v} may={may} me={me} onChanged={reload} setNotice={setNotice} /> },
-            ...(isTransporter ? [{ key: 'freight', label: `Freight contracts (${v.freightContracts.length})`, content: <FreightContracts v={v} may={may} onChanged={reload} setNotice={setNotice} /> }] : []),
+            ...(isTransporter
+              ? [
+                  { key: 'vehicles', label: `Vehicles (${v.vehicles.filter((x) => x.isActive).length})`, content: <Vehicles v={v} may={may} onChanged={reload} setNotice={setNotice} /> },
+                  { key: 'freight', label: `Freight contracts (${v.freightContracts.length})`, content: <FreightContracts v={v} may={may} onChanged={reload} setNotice={setNotice} /> },
+                ]
+              : []),
             ...(may.history ? [{ key: 'history', label: 'History', content: <History endpoint={`${base}/history`} /> }] : []),
           ]}
         />
@@ -573,25 +593,19 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
           <code>{v.code}</code>
         </dd>
         <dt>Types</dt>
-        <dd>{v.types.map((t) => TYPE_LABELS[t] ?? t).join(', ')}</dd>
+        <dd>{v.types.join(', ')}</dd>
         <dt>GSTIN</dt>
-        <dd>{v.gstin ? <code>{v.gstin}</code> : <Badge>Unregistered</Badge>}</dd>
+        <dd>
+          <Registration r={v} />
+        </dd>
         <dt>PAN</dt>
         <dd>{v.pan ?? '—'}</dd>
-        <dt>State</dt>
-        <dd>{v.stateName}</dd>
+        <dt>{v.overseas ? 'Country' : 'State'}</dt>
+        <dd>{v.overseas ? `${v.countryName} (GST state code 96, foreign country)` : v.stateName}</dd>
         <dt>Credit days</dt>
         <dd>{v.creditDays}</dd>
         <dt>MSME</dt>
-        <dd>{v.msmeUdyam ? `${v.msmeUdyam} · ${v.msmeSize} · ${v.msmeActivity}${v.msmeAgreedDays ? ` · ${v.msmeAgreedDays} days agreed in writing` : ''}` : '—'}</dd>
-        {v.types.includes('transporter') ? (
-          <>
-            <dt>Insurance / permit</dt>
-            <dd>
-              {v.insuranceValidTo ?? '—'} / {v.permitValidTo ?? '—'}
-            </dd>
-          </>
-        ) : null}
+        <dd>{v.msmeUdyam ? `${v.msmeUdyam} · ${v.msmeSize} · ${v.msmeActivity} (information only)` : '—'}</dd>
         <dt>Tally ledger</dt>
         <dd>{v.tallyLedger ?? '—'}</dd>
         <dt>Added</dt>
@@ -637,7 +651,7 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
         ))}
         {v.addresses.length === 0 ? <li className="muted small">No address yet.</li> : null}
       </ul>
-      {may.edit ? addingAddress ? <AddAddress vendor base={`${base}/addresses`} onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
+      {may.edit ? addingAddress ? <AddAddress vendor base={`${base}/addresses`} abroad={v.overseas ? v.countryCode : null} onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
         <button type="button" className="secondary" onClick={() => setAddingAddress(true)}>
           Add an address
         </button>
@@ -649,7 +663,7 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
             {ct.name}
             {ct.isPrimary ? <Badge kind="ok">Main</Badge> : null}
             {ct.isActive ? null : <Badge kind="off">Inactive</Badge>}
-            <span className="small muted"> {[ct.mobile, ct.email].filter(Boolean).join(' · ')}</span>
+            <span className="small muted"> {contactLine(ct)}</span>
             {may.edit && ct.isActive ? (
               <span className="inline-actions">
                 <ReasonAction label="Deactivate" placeholder="Why?" onConfirm={(reason) => api('POST', `${base}/contacts/${ct.id}/deactivate`, { reason }).then(onChanged)} />
@@ -659,7 +673,7 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
         ))}
         {v.contacts.length === 0 ? <li className="muted small">No contact yet.</li> : null}
       </ul>
-      {may.edit ? addingContact ? <AddContact path={`${base}/contacts`} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
+      {may.edit ? addingContact ? <AddContact path={`${base}/contacts`} international={v.overseas} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
         <button type="button" className="secondary" onClick={() => setAddingContact(true)}>
           Add a contact
         </button>
@@ -675,25 +689,110 @@ const BANK_STATUS: Record<string, { label: string; kind: 'warn' | 'ok' | 'off' |
   retired: { label: 'Retired', kind: 'plain' },
 };
 
+/** Reads a chosen file as base64 for the server (at most 5 MB; the server checks what the file really is). */
+export function readFileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
+    r.onerror = () => reject(new Error('The file could not be read.'));
+    r.readAsDataURL(file);
+  });
+}
+
+const MAX_COPY_BYTES = 5 * 1024 * 1024;
+
+/** The copies of the cancelled cheque or bank letter: open (approvers and the uploader only), or who attached it. */
+export function CopyLinks({ documents }: { documents: BankDocument[] }) {
+  if (documents.length === 0) return <span className="small muted">No cheque copy attached</span>;
+  return (
+    <span className="copies">
+      {documents.map((d) =>
+        d.canOpen ? (
+          <a key={d.id} className="small" href={`/bank-documents/${d.id}/${encodeURIComponent(d.fileName)}`} target="_blank" rel="noopener noreferrer">
+            Open cheque copy ({d.fileName})
+          </a>
+        ) : (
+          <span key={d.id} className="small muted" title="Only an approver of bank accounts or the person who attached it may open it">
+            Cheque copy attached by {d.uploadedBy}
+          </span>
+        ),
+      )}
+    </span>
+  );
+}
+
+function ChooseCopy({ label, onChosen, problem }: { label: string; onChosen: (f: File | null) => void; problem?: string | null }) {
+  return (
+    <FormField label={label} error={problem} hint="Optional. PDF, JPG or PNG, at most 5 MB.">
+      <input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" aria-label={label} onChange={(e) => onChosen(e.target.files?.[0] ?? null)} />
+    </FormField>
+  );
+}
+
+function AttachCopy({ accountId, onDone }: { accountId: number; onDone: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (!open)
+    return (
+      <button type="button" className="secondary" onClick={() => setOpen(true)}>
+        Attach cheque copy
+      </button>
+    );
+  return (
+    <span className="reason-box">
+      <ChooseCopy label="Cheque copy file" onChosen={setFile} problem={problem} />
+      <button
+        type="button"
+        className="primary"
+        disabled={!file}
+        onClick={async () => {
+          setProblem(null);
+          if (file && file.size > MAX_COPY_BYTES) return setProblem('The file is larger than 5 MB.');
+          try {
+            await api('POST', `/bank-accounts/${accountId}/documents`, { fileName: file!.name, fileBase64: await readFileBase64(file!) });
+            setOpen(false);
+            await onDone();
+          } catch (err) {
+            setProblem(problemText(err));
+          }
+        }}
+      >
+        Attach
+      </button>
+      <button type="button" className="link-button" onClick={() => (setOpen(false), setProblem(null))}>
+        Cancel
+      </button>
+    </span>
+  );
+}
+
 function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may: Can; me: number; onChanged: () => Promise<void>; setNotice: (s: string) => void }) {
   const [adding, setAdding] = useState(false);
-  const f = useForm({ accountName: '', accountNumber: '', ifsc: '' }, (b) => {
+  const [file, setFile] = useState<File | null>(null);
+  const empty = { bankName: '', branch: '', accountName: '', accountNumber: '', ifsc: '' };
+  const f = useForm(empty, (b) => {
     const e: Record<string, string> = {};
+    if (!b.bankName.trim()) e.bankName = 'Enter the bank’s name, as on the cancelled cheque.';
+    if (!b.branch.trim()) e.branch = 'Enter the branch, as on the cancelled cheque.';
     if (!b.accountName.trim()) e.accountName = 'Enter the name on the account, as on the cancelled cheque.';
     if (!/^[0-9]{9,18}$/.test(b.accountNumber.replace(/\s/g, ''))) e.accountNumber = 'An account number has 9 to 18 digits.';
     if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(b.ifsc.trim().toUpperCase())) e.ifsc = 'An IFSC has 11 characters: 4 letters, a zero, then 6 letters or digits.';
     return e;
   });
   const [problem, setProblem] = useState<string | null>(null);
+  const suggested = bankFromIfsc(f.value.ifsc);
   return (
     <div>
-      <p className="small muted">A new or changed account stays pending until someone other than the person who entered it approves it. No payment can go to an account that is not approved (V08).</p>
+      <p className="small muted">A new or changed account stays pending until someone other than the person who entered it approves it. No payment can go to an account that is not approved (V08). A copy of the cancelled cheque or bank letter is optional; only an approver and the person who attached it can open it.</p>
       <table>
         <thead>
           <tr>
+            <th>Bank and branch</th>
             <th>Name on account</th>
             <th>Account</th>
             <th>IFSC</th>
+            <th>Cheque copy</th>
             <th>Status</th>
             <th>Entered by</th>
             <th />
@@ -702,12 +801,20 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
         <tbody>
           {v.bankAccounts.map((b) => (
             <tr key={b.id} className={b.status === 'retired' || b.status === 'rejected' ? 'greyed' : ''}>
+              <td>
+                {b.bankName}
+                <div className="small muted">{b.branch}</div>
+              </td>
               <td>{b.accountName}</td>
               <td>
                 <code>{b.accountNumber}</code>
               </td>
               <td>
                 <code>{b.ifsc}</code>
+              </td>
+              <td>
+                <CopyLinks documents={b.documents} />
+                {may.edit && (b.status === 'pending' || b.status === 'approved') ? <AttachCopy accountId={b.id} onDone={async () => (setNotice('Cheque copy attached.'), await onChanged())} /> : null}
               </td>
               <td>
                 <Badge kind={BANK_STATUS[b.status]?.kind}>{BANK_STATUS[b.status]?.label ?? b.status}</Badge>
@@ -740,7 +847,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
           ))}
           {v.bankAccounts.length === 0 ? (
             <tr>
-              <td colSpan={6} className="muted">
+              <td colSpan={8} className="muted">
                 No bank account yet.
               </td>
             </tr>
@@ -750,9 +857,115 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
       {may.edit ? adding ? (
         <div className="add-box">
           <Fields>
+            <TextIn f={f} path="ifsc" label="IFSC" required upper width={160} />
+            <TextIn f={f} path="bankName" label="Bank name" required hint={suggested && suggested !== f.value.bankName ? undefined : 'As on the cancelled cheque.'} />
+            <TextIn f={f} path="branch" label="Branch" required />
+          </Fields>
+          {suggested && suggested !== f.value.bankName ? (
+            <p className="small">
+              IFSC {f.value.ifsc.trim().toUpperCase().slice(0, 4)} is {suggested}.{' '}
+              <button type="button" className="link-button" onClick={() => f.set('bankName', suggested)}>
+                Use “{suggested}”
+              </button>
+            </p>
+          ) : null}
+          <Fields>
             <TextIn f={f} path="accountName" label="Name on the account" required />
             <TextIn f={f} path="accountNumber" label="Account number" required inputMode="numeric" />
-            <TextIn f={f} path="ifsc" label="IFSC" required upper width={160} />
+          </Fields>
+          <ChooseCopy label="Copy of the cancelled cheque or bank letter" onChosen={setFile} />
+          <Problem message={problem} />
+          <div className="form-actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={Object.keys(f.clientErrors).length > 0}
+              onClick={async () => {
+                setProblem(null);
+                if (file && file.size > MAX_COPY_BYTES) return setProblem('The copy is larger than 5 MB. Scan it again at a lower resolution.');
+                try {
+                  const document = file ? { fileName: file.name, fileBase64: await readFileBase64(file) } : null;
+                  await api('POST', `/vendors/${v.id}/bank-accounts`, { ...f.value, document });
+                  setAdding(false);
+                  setFile(null);
+                  f.replace(empty);
+                  setNotice('Bank account saved. It waits for approval by an Owner (another Owner if you are one).');
+                  await onChanged();
+                } catch (err) {
+                  if (err instanceof ApiError) f.setServerErrors(err.fields);
+                  // The copy has no box of its own for a message: its problem is said here.
+                  setProblem(err instanceof ApiError && err.fields.document ? err.fields.document : message(err));
+                }
+              }}
+            >
+              Save account
+            </button>
+            <button type="button" className="secondary" onClick={() => (setAdding(false), setFile(null))}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" className="secondary" onClick={() => setAdding(true)}>
+          Add a bank account
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function Vehicles({ v, may, onChanged, setNotice }: { v: VendorFull; may: Can; onChanged: () => Promise<void>; setNotice: (s: string) => void }) {
+  const [adding, setAdding] = useState(false);
+  const { data: lists } = useLists();
+  const f = useForm({ vehicleNo: '', vehicleTypeId: '' }, (x) => {
+    const e: Record<string, string> = {};
+    const no = x.vehicleNo.toUpperCase().replace(/[\s\-.]/g, '');
+    if (!no) e.vehicleNo = 'Enter the vehicle number, for example MH04AB1234.';
+    else if (!/^([A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}|[0-9]{2}BH[0-9]{4}[A-Z]{1,2})$/.test(no)) e.vehicleNo = 'A vehicle number looks like MH04AB1234 (state, district, series, 4 digits) or 22BH1234AB.';
+    if (!x.vehicleTypeId) e.vehicleTypeId = 'Choose the vehicle type, for example 407 tempo, truck or trailer.';
+    return e;
+  });
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <div>
+      <p className="small muted">The transporter’s vehicles, picked later on the GRN and the delivery challan. A vehicle sold is deactivated with a reason, never deleted.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Vehicle number</th>
+            <th>Type</th>
+            <th>Status</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {v.vehicles.map((x) => (
+            <tr key={x.id} className={x.isActive ? '' : 'greyed'}>
+              <td>
+                <code>{x.vehicleNo}</code>
+              </td>
+              <td>{x.vehicleType}</td>
+              <td>
+                {x.isActive ? <Badge kind="ok">Active</Badge> : <Badge kind="off">Inactive</Badge>}
+                {x.deactivatedReason ? <div className="small muted">{x.deactivatedReason}</div> : null}
+              </td>
+              <td>{x.isActive && may.edit ? <ReasonAction label="Deactivate" placeholder="Why? e.g. sold" onConfirm={(reason) => api('POST', `/vehicles/${x.id}/deactivate`, { reason }).then(onChanged)} /> : null}</td>
+            </tr>
+          ))}
+          {v.vehicles.length === 0 ? (
+            <tr>
+              <td colSpan={4} className="muted">
+                No vehicle yet.
+              </td>
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+      {may.edit ? adding ? (
+        <div className="add-box">
+          <Fields>
+            <TextIn f={f} path="vehicleNo" label="Vehicle number" required upper placeholder="MH04AB1234" width={170} />
+            <SelectIn f={f} path="vehicleTypeId" label="Vehicle type" required hint="The list is kept on the Lists screen." options={[{ value: '', label: 'Choose…' }, ...choices(lists, 'vehicle_type').map((t) => ({ value: String(t.id), label: t.name }))]} />
           </Fields>
           <Problem message={problem} />
           <div className="form-actions">
@@ -761,11 +974,12 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
               className="primary"
               disabled={Object.keys(f.clientErrors).length > 0}
               onClick={async () => {
+                setProblem(null);
                 try {
-                  await api('POST', `/vendors/${v.id}/bank-accounts`, f.value);
+                  await api('POST', `/vendors/${v.id}/vehicles`, { vehicleNo: f.value.vehicleNo, vehicleTypeId: idOrNull(f.value.vehicleTypeId) });
                   setAdding(false);
-                  f.replace({ accountName: '', accountNumber: '', ifsc: '' });
-                  setNotice('Bank account saved. It waits for approval by an Owner (another Owner if you are one).');
+                  f.replace({ vehicleNo: '', vehicleTypeId: '' });
+                  setNotice('Vehicle added.');
                   await onChanged();
                 } catch (err) {
                   if (err instanceof ApiError) f.setServerErrors(err.fields);
@@ -773,7 +987,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
                 }
               }}
             >
-              Save account
+              Save vehicle
             </button>
             <button type="button" className="secondary" onClick={() => setAdding(false)}>
               Cancel
@@ -782,7 +996,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
         </div>
       ) : (
         <button type="button" className="secondary" onClick={() => setAdding(true)}>
-          Add a bank account
+          Add a vehicle
         </button>
       ) : null}
     </div>

@@ -6,7 +6,7 @@ import { exactChanges, readable } from '../humanize.js';
 import { FieldsError, likePattern, linkTallyLedger, maskAccount, paging, tallyLedgerOwner } from './common.js';
 import { insertAddress, insertContact, type Ctx } from './customers.js';
 import { sameUnregistered } from './identity.js';
-import { msmeProtected, type FieldErrors, type Vendor } from './rules.js';
+import type { FieldErrors, Vendor } from './rules.js';
 
 export interface ExistingVendor {
   id: number;
@@ -37,8 +37,8 @@ export async function newVendorClashes(db: Db, v: Vendor): Promise<FieldErrors> 
     if (other) errors.gstin = `This GSTIN already belongs to ${other.legalName} (${other.code}).`;
   } else {
     // Owner 24 Oct 2026: the same unregistered party only when name + state + city (or PIN) match.
-    const other = await sameUnregistered(db, 'vendor', v.legalName, v.stateCode, v.address ? [v.address] : []);
-    if (other) errors.legalName = `This unregistered vendor already exists in the same state and city: ${other.legalName} (${other.code}).`;
+    const other = await sameUnregistered(db, 'vendor', v.legalName, v.stateCode, v.address ? [v.address] : [], null, v.countryCode);
+    if (other) errors.legalName = `This ${v.overseas ? 'overseas' : 'unregistered'} vendor already exists in the same ${v.overseas ? 'country' : 'state'} and city: ${other.legalName} (${other.code}).`;
     if (v.pan) {
       const samePan = await db.query<ExistingVendor>(`SELECT id, code, legal_name AS "legalName" FROM erp.vendor WHERE gstin IS NULL AND pan = $1`, [v.pan]);
       if (samePan.rows[0]) errors.pan = `This PAN already belongs to ${samePan.rows[0].legalName} (${samePan.rows[0].code}).`;
@@ -53,11 +53,10 @@ export async function newVendorClashes(db: Db, v: Vendor): Promise<FieldErrors> 
 
 export async function insertVendor(db: Db, v: Vendor, ctx: Ctx): Promise<{ id: number; code: string }> {
   const { rows } = await db.query<{ id: number; code: string }>(
-    `INSERT INTO erp.vendor (legal_name, roles, is_unregistered, gstin, pan, state_code, credit_days,
-                             msme_udyam, msme_size, msme_activity, msme_agreed_days, insurance_valid_to, permit_valid_to, created_by, import_batch_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id, code`,
-    [v.legalName, v.types, v.unregistered, v.gstin, v.pan, v.stateCode, v.creditDays, v.msmeUdyam, v.msmeSize, v.msmeActivity, v.msmeAgreedDays,
-      v.insuranceValidTo, v.permitValidTo, ctx.userId, ctx.batchId ?? null],
+    `INSERT INTO erp.vendor (legal_name, type_ids, is_unregistered, is_overseas, gstin, pan, state_code, country_code, credit_days,
+                             msme_udyam, msme_size, msme_activity, created_by, import_batch_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id, code`,
+    [v.legalName, v.typeIds, v.unregistered, v.overseas, v.gstin, v.pan, v.stateCode, v.countryCode, v.creditDays, v.msmeUdyam, v.msmeSize, v.msmeActivity, ctx.userId, ctx.batchId ?? null],
   );
   const vendor = rows[0]!;
   if (v.address) await insertAddress(db, { vendorId: vendor.id }, 'billing', v.address, true, ctx.batchId ?? null);
@@ -80,6 +79,7 @@ export async function createVendor(db: Db, v: Vendor, ctx: Ctx): Promise<{ id: n
 export interface VendorListFilter {
   q?: string;
   status?: 'active' | 'inactive' | 'blocked' | 'hold' | 'all';
+  /** "transporter" (the Transporters list), or the id of a vendor type. */
   type?: string;
   sort?: 'name' | 'code' | 'state' | 'created';
   dir?: 'asc' | 'desc';
@@ -109,19 +109,23 @@ function vendorWhere(f: VendorListFilter): { where: string; params: unknown[] } 
     params.push(f.status);
     parts.push(`v.status = $${params.length}`);
   }
-  if (f.type && f.type !== 'all') {
-    params.push(f.type);
-    parts.push(`$${params.length} = ANY (v.roles)`);
+  if (f.type === 'transporter') parts.push('erp.transporter_type_id() = ANY (v.type_ids)');
+  else if (f.type && /^\d{1,15}$/.test(f.type)) {
+    params.push(Number(f.type));
+    parts.push(`$${params.length}::bigint = ANY (v.type_ids)`);
   }
   return { where: parts.length ? `WHERE ${parts.join(' AND ')}` : '', params };
 }
 
 const VENDOR_ROW = `
-  v.id, v.code, v.legal_name AS "legalName", v.roles AS types, v.gstin, v.pan, v.state_code AS "stateCode", s.name AS "stateName",
+  v.id, v.code, v.legal_name AS "legalName", v.type_ids::int[] AS "typeIds",
+  ARRAY(SELECT e.name FROM erp.list_entry e WHERE e.id = ANY (v.type_ids) ORDER BY e.sort_order, e.name) AS types,
+  erp.transporter_type_id() = ANY (v.type_ids) AS "isTransporter", v.gstin,
+  v.is_overseas AS overseas, v.country_code AS "countryCode", (SELECT k.name FROM erp.country k WHERE k.code = v.country_code) AS "countryName", v.pan, v.state_code AS "stateCode", s.name AS "stateName",
   v.status, v.status_reason AS "statusReason", v.credit_days AS "creditDays",
   v.purchase_hold AS "purchaseHold", v.purchase_hold_reason AS "purchaseHoldReason", v.payment_hold AS "paymentHold", v.payment_hold_reason AS "paymentHoldReason",
-  v.msme_udyam AS "msmeUdyam", v.msme_size AS "msmeSize", v.msme_activity AS "msmeActivity", v.msme_agreed_days AS "msmeAgreedDays", v.msme_protected AS "msmeProtected",
-  to_char(v.insurance_valid_to, 'YYYY-MM-DD') AS "insuranceValidTo", to_char(v.permit_valid_to, 'YYYY-MM-DD') AS "permitValidTo",
+  v.msme_udyam AS "msmeUdyam", v.msme_size AS "msmeSize", v.msme_activity AS "msmeActivity",
+  (SELECT count(*)::int FROM erp.vendor_vehicle vv WHERE vv.vendor_id = v.id AND vv.is_active) AS vehicles,
   (SELECT a.city FROM erp.address a WHERE a.vendor_id = v.id AND a.is_active ORDER BY a.is_default DESC, a.id LIMIT 1) AS city,
   (SELECT ct.mobile FROM erp.contact ct WHERE ct.vendor_id = v.id AND ct.is_active ORDER BY ct.is_primary DESC, ct.id LIMIT 1) AS phone,
   (SELECT b.account_number FROM erp.vendor_bank_account b WHERE b.vendor_id = v.id AND b.status = 'approved' ORDER BY b.id DESC LIMIT 1) AS "bankAccount",
@@ -129,30 +133,12 @@ const VENDOR_ROW = `
   (SELECT count(*)::int FROM erp.vendor o WHERE o.pan = v.pan AND o.id <> v.id) AS "linkedByPan",
   (SELECT json_build_object('id', r.id, 'code', r.code, 'legalName', r.legal_name) FROM erp.vendor r WHERE r.id = v.replaced_by_id) AS "replacedBy"`;
 
-function present(row: Record<string, unknown>, today: string): Record<string, unknown> {
-  const out = { ...row };
-  out.bankAccount = row.bankAccount ? maskAccount(String(row.bankAccount)) : null; // lists show the last 4 digits only (V08)
-  const warnings: string[] = [];
-  const types = (row.types as string[]) ?? [];
-  if (types.includes('transporter')) {
-    // T03: a gentle warning only, never a block.
-    for (const [key, label] of [['insuranceValidTo', 'Insurance'], ['permitValidTo', 'Permit']] as const) {
-      const d = row[key] as string | null;
-      if (d && d < today) warnings.push(`${label} expired on ${d}`);
-      else if (d && d <= addDays(today, 30)) warnings.push(`${label} expires on ${d}`);
-    }
-  }
-  out.paperWarnings = warnings;
-  return out;
+function present(row: Record<string, unknown>): Record<string, unknown> {
+  // Lists show the last 4 digits of a bank account only (V08).
+  return { ...row, bankAccount: row.bankAccount ? maskAccount(String(row.bankAccount)) : null };
 }
 
-function addDays(iso: string, n: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-
-export async function listVendors(db: Db, f: VendorListFilter, today: string): Promise<{ rows: Record<string, unknown>[]; total: number }> {
+export async function listVendors(db: Db, f: VendorListFilter): Promise<{ rows: Record<string, unknown>[]; total: number }> {
   const { where, params } = vendorWhere(f);
   const { page, pageSize } = paging(f);
   // The sort column comes from a fixed list (never from the request text); every value is a parameter.
@@ -163,17 +149,17 @@ export async function listVendors(db: Db, f: VendorListFilter, today: string): P
      ORDER BY ${order} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
     [...params, pageSize, (page - 1) * pageSize],
   );
-  return { rows: rows.map((r) => present(r, today)), total: total.rows[0]!.n };
+  return { rows: rows.map(present), total: total.rows[0]!.n };
 }
 
-export async function exportVendors(db: Db, f: VendorListFilter, today: string): Promise<Record<string, unknown>[]> {
+export async function exportVendors(db: Db, f: VendorListFilter): Promise<Record<string, unknown>[]> {
   const { where, params } = vendorWhere(f);
   const order = `${VENDOR_SORT[f.sort ?? 'name'] ?? VENDOR_SORT.name} ${f.dir === 'desc' ? 'DESC' : 'ASC'}, v.id`;
   const { rows } = await db.query(`SELECT ${VENDOR_ROW} FROM erp.vendor v JOIN erp.gst_state s ON s.code = v.state_code ${where} ORDER BY ${order}`, params);
-  return rows.map((r) => present(r, today));
+  return rows.map(present);
 }
 
-export async function getVendor(db: Db, id: number, today: string, canSeeFullAccount: boolean): Promise<Record<string, unknown> | null> {
+export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, me: number): Promise<Record<string, unknown> | null> {
   const { rows } = await db.query(
     `SELECT ${VENDOR_ROW}, v.is_unregistered AS unregistered, v.created_at AS "createdAt", u.full_name AS "createdBy", v.import_batch_id AS "importBatchId",
             (SELECT t.name FROM erp.vendor_ledger vl JOIN erp.tally_ledger t ON t.id = vl.ledger_id WHERE vl.vendor_id = v.id LIMIT 1) AS "tallyLedger"
@@ -183,16 +169,20 @@ export async function getVendor(db: Db, id: number, today: string, canSeeFullAcc
   const vendor = rows[0];
   if (!vendor) return null;
   const addresses = await db.query(
-    `SELECT a.id, a.kind, a.is_default AS "isDefault", a.line1, a.line2, a.city, a.state_code AS "stateCode", s.name AS "stateName", a.pincode, a.is_active AS "isActive"
-       FROM erp.address a JOIN erp.gst_state s ON s.code = a.state_code WHERE a.vendor_id = $1 ORDER BY a.is_default DESC, a.id`,
+    `SELECT a.id, a.kind, a.is_default AS "isDefault", a.line1, a.line2, a.city, a.state_code AS "stateCode",
+            CASE WHEN a.country_code IS NULL THEN s.name END AS "stateName", a.pincode, a.country_code AS "countryCode", k.name AS "countryName",
+            a.postal_code AS "postalCode", a.is_active AS "isActive"
+       FROM erp.address a JOIN erp.gst_state s ON s.code = a.state_code LEFT JOIN erp.country k ON k.code = a.country_code
+      WHERE a.vendor_id = $1 ORDER BY a.is_default DESC, a.id`,
     [id],
   );
   const contacts = await db.query(
-    `SELECT id, name, designation, mobile, whatsapp, email::text, is_primary AS "isPrimary", is_active AS "isActive" FROM erp.contact WHERE vendor_id = $1 ORDER BY is_primary DESC, id`,
+    `SELECT ct.id, ct.name, ct.designation_id AS "designationId", d.name AS designation, ct.mobile, ct.whatsapp, ct.email::text, ct.is_primary AS "isPrimary", ct.is_active AS "isActive"
+       FROM erp.contact ct LEFT JOIN erp.list_entry d ON d.id = ct.designation_id WHERE ct.vendor_id = $1 ORDER BY ct.is_primary DESC, ct.id`,
     [id],
   );
   const banks = await db.query(
-    `SELECT b.id, b.account_name AS "accountName", b.account_number AS "accountNumber", b.ifsc, b.status,
+    `SELECT b.id, b.bank_name AS "bankName", b.branch, b.account_name AS "accountName", b.account_number AS "accountNumber", b.ifsc, b.status,
             b.requested_at AS "requestedAt", ru.full_name AS "requestedBy", b.requested_by AS "requestedById",
             b.decided_at AS "decidedAt", du.full_name AS "decidedBy", b.decision_note AS "decisionNote",
             b.retired_at AS "retiredAt", tu.full_name AS "retiredBy", b.retire_reason AS "retireReason"
@@ -211,16 +201,23 @@ export async function getVendor(db: Db, id: number, today: string, canSeeFullAcc
       WHERE f.transporter_id = $1 ORDER BY lower(f.effective) DESC, f.from_city, f.to_city`,
     [id],
   );
-  const presented = present(vendor, today);
+  const documents = await bankDocuments(db, banks.rows.map((b) => b.id as number), canSeeFullAccount, me);
+  const vehicles = await db.query(
+    `SELECT vv.id, vv.vehicle_no AS "vehicleNo", vv.vehicle_type_id AS "vehicleTypeId", t.name AS "vehicleType", vv.is_active AS "isActive",
+            vv.deactivated_reason AS "deactivatedReason", u.full_name AS "createdBy", vv.created_at AS "createdAt"
+       FROM erp.vendor_vehicle vv JOIN erp.list_entry t ON t.id = vv.vehicle_type_id LEFT JOIN erp.app_user u ON u.id = vv.created_by WHERE vv.vendor_id = $1 ORDER BY vv.is_active DESC, vv.vehicle_no`,
+    [id],
+  );
   return {
-    ...presented,
-    msmeProtected: msmeProtected(vendor.msmeSize as string | null, vendor.msmeActivity as string | null),
+    ...present(vendor),
     addresses: addresses.rows,
     contacts: contacts.rows,
     bankAccounts: banks.rows.map((b) => ({
       ...b,
       accountNumber: canSeeFullAccount && b.status === 'pending' ? b.accountNumber : maskAccount(b.accountNumber as string),
+      documents: documents.filter((d) => d.bankAccountId === b.id),
     })),
+    vehicles: vehicles.rows,
     freightContracts: contracts.rows,
     linked: await samePanVendors(db, vendor.pan as string | null, id),
     replaces: (await db.query(`SELECT id, code, legal_name AS "legalName" FROM erp.vendor WHERE replaced_by_id = $1 ORDER BY code`, [id])).rows,
@@ -244,6 +241,8 @@ export async function vendorHistory(db: Db, id: number): Promise<Record<string, 
         UNION ALL SELECT 'address', id::text FROM erp.address WHERE vendor_id = $1::bigint
         UNION ALL SELECT 'contact', id::text FROM erp.contact WHERE vendor_id = $1::bigint
         UNION ALL SELECT 'vendor_bank_account', id::text FROM erp.vendor_bank_account WHERE vendor_id = $1::bigint
+        UNION ALL SELECT 'vendor_bank_document', d.id::text FROM erp.vendor_bank_document d JOIN erp.vendor_bank_account b ON b.id = d.bank_account_id WHERE b.vendor_id = $1::bigint
+        UNION ALL SELECT 'vendor_vehicle', id::text FROM erp.vendor_vehicle WHERE vendor_id = $1::bigint
         UNION ALL SELECT 'freight_contract', id::text FROM erp.freight_contract WHERE transporter_id = $1::bigint
         UNION ALL SELECT 'change_request', id::text FROM erp.change_request WHERE entity = 'vendor' AND entity_id = $1::bigint)
      SELECT l.id, l.at, u.full_name AS "userName", host(l.ip) AS ip, l.table_name AS "tableName", l.record_id AS "recordId", l.action, l.changes::text AS changes, l.reason
@@ -261,4 +260,30 @@ export async function vendorHistory(db: Db, id: number): Promise<Record<string, 
   });
   const words = await readable(db, masked.map((r) => ({ table: r.tableName, record: r.recordId, changes: r.changes })));
   return masked.map((r, i) => ({ ...r, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel }));
+}
+
+export interface BankDocument {
+  id: number;
+  bankAccountId: number;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  uploadedBy: string;
+  uploadedById: number;
+  uploadedAt: string;
+  /** Holders of vendor.bank.approve and the person who uploaded it may open it (owner, 25 Oct 2026). */
+  canOpen: boolean;
+}
+
+/** The cheque copies of these bank accounts, newest first — never their bytes. */
+export async function bankDocuments(db: Db, accountIds: number[], mayApprove: boolean, me: number): Promise<BankDocument[]> {
+  if (accountIds.length === 0) return [];
+  const { rows } = await db.query<Omit<BankDocument, 'canOpen'>>(
+    `SELECT d.id, d.bank_account_id AS "bankAccountId", d.file_name AS "fileName", d.content_type AS "contentType", d.size_bytes AS "sizeBytes",
+            u.full_name AS "uploadedBy", d.uploaded_by AS "uploadedById", d.uploaded_at AS "uploadedAt"
+       FROM erp.vendor_bank_document d JOIN erp.app_user u ON u.id = d.uploaded_by
+      WHERE d.bank_account_id = ANY ($1) ORDER BY d.id DESC`,
+    [accountIds],
+  );
+  return rows.map((d) => ({ ...d, canOpen: mayApprove || d.uploadedById === me }));
 }

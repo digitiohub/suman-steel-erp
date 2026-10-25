@@ -2,7 +2,7 @@
 
 Written record of the Masters rules for the new SUMAN ERP, from the owner's review on the *ERP Blueprint Review* page.
 
-**Status (64 rules):** 49 agreed · 15 updated from owner's note.
+**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule). **Owner's answers of 25 Oct 2026:** overseas vendors (V03), consignee in India (C04, C12), international phone numbers (C13), vehicle types from a list (T03), the country in duplicate checks (C04, V04).
 
 References: C customers · V vendors · T transporters · P products · G tax.
 
@@ -30,6 +30,9 @@ Status: Updated from owner's note · Flag: decide
 Prototype today: Only the name is required.  
 Owner's earlier note: “Multiple billing address and multiple shipping address”  
 Earlier wording: ~~Name, GSTIN (or tick “Unregistered”), state, one billing address and credit terms are all required.~~
+**Changed 25 Oct 2026 (owner's field review):** a customer is Registered (GSTIN), Unregistered (in India, with its state) or **Overseas (export)**: no GSTIN and no PAN, a country (not India), GST state code 96 (foreign country), and addresses abroad with the country and a free postal code instead of the 6-digit PIN. An overseas customer is never "same PAN" linked. How exports are taxed (zero-rated with LUT, or IGST) and the invoice currency are Phase 4 questions for the owner and the CA (`docs/data-model/parties.md`, open questions). A customer may also have an optional **category** (from the editable list on the *Lists* screen) and an optional **sales person** (an active ERP user).
+
+**Owner's answers, 25 Oct 2026:** (1) two unregistered or overseas customers of the same name are the same party only in the same **country** as well as state and city or PIN — a London in the UK and a London in Canada are two customers (form, database and import). (2) An overseas customer may have **delivery addresses in India** (Indian state and 6-digit PIN), marked "Consignee in India" on the address and the customer page; billing addresses stay abroad. How GST applies to such supplies is decided with the CA in Phase 4 (open question Q-2a2-9); no tax logic is built now.
 
 ### C05 — GSTIN check  
 Status: Agreed · Flag: problem  
@@ -86,6 +89,9 @@ Prototype today: A customer can have several billing and delivery addresses. The
 Status: Agreed · Flag: keep  
 **Rule:** Same — keep, and check mobile numbers and emails for the right format.  
 Prototype today: The primary contact fills “Purchaser” on the sales order. Contact emails and WhatsApp numbers are used to send documents and payment reminders.  
+**Changed 25 Oct 2026:** a contact's **designation** is picked from the editable list (optional), and the contact has its own **WhatsApp** number, with a "Same as mobile" tick that is ticked by default. Customers and vendors alike.
+
+**Owner's answer, 25 Oct 2026:** a contact of an overseas customer or vendor may have international numbers: + and the country code (for example +971501234567). Indian contacts keep the 10-digit rule.
 
 ### C14 — Link to Tally  
 Status: Agreed · Flag: problem  
@@ -127,6 +133,8 @@ Status: Agreed · Flag: decide
 **Rule:** Name, type, GSTIN (or tick “Unregistered”) and state are required. The GSTIN is checked, and state and PAN are filled in from it.  
 Prototype today: Only the name and one vendor type are required. A GSTIN is optional, but if entered it is fully checked.  
 
+**Owner's answer, 25 Oct 2026 ("we do not import now, but will soon — be ready"):** a vendor is Registered (GSTIN), Unregistered (in India) or **Overseas (import)**, exactly like overseas customers: no GSTIN and no PAN, a country (not India), GST state code 96, addresses abroad with the country and a postal code, never same-PAN linked, the country in the duplicate checks; the import template has the columns. Customs, Bill of Entry, IGST on import, currency and foreign bank details come in Phase 3 (open questions Q-2a2-10 to 12) and are not built now.
+
 ### V04 — Duplicate vendors  
 Status: Updated from owner's note · Flag: problem  
 **Rule:** The same GSTIN is refused everywhere. The same PAN with a different GSTIN is allowed — one company's branches in different states — and those vendors are linked by PAN so the total owed to the company shows in one place. A similar name shows a warning. The rules are the same on every screen.  
@@ -138,6 +146,7 @@ Earlier wording: ~~The same GSTIN or PAN is refused everywhere. A similar name s
 Status: Agreed · Flag: problem  
 **Rule:** Suppliers on PO, GRN and purchase bill. Machining, grinding and heat-treatment vendors on job-work challans. Transporters on freight. Brokers as brokers.  
 Prototype today: 15 vendor types exist. The PO allows almost any type; the GRN and purchase bill allow only suppliers; the job-work challan allows any vendor at all.  
+**Changed 25 Oct 2026:** vendor types are an **editable list** (*Lists* screen; Owner or Accounts head add, rename or deactivate; never deleted). Seeded: Supplier, Machining & Grinding, Transporter, Broker, Office supplies, Maintenance. Each type says where it may be used later: material purchase (PO, GRN, purchase bill), job work, freight, broker, expense bills. Old types were mapped: supplier → Supplier; machining, grinding and heat treatment → Machining & Grinding; transporter → Transporter; broker → Broker. The Transporters list, freight contracts and vehicles work off the Transporter type, which can be renamed but not deactivated.
 
 ### V06 — Vendor status  
 Status: Agreed · Flag: problem  
@@ -153,6 +162,7 @@ Prototype today: The purchase bill fills a due date from the vendor, and Vendor 
 Status: Agreed · Flag: keep  
 **Rule:** Same — keep. This protects you against fake “we have changed our bank” requests.  
 Prototype today: A new or changed bank account needs approval, and no payment can go to an unapproved account.  
+**Changed 25 Oct 2026:** bank name and branch are required (typed; the screen suggests the bank's name from the IFSC's first 4 letters, without any outside service). A copy of the cancelled cheque or bank letter is **optional** — approval is possible without it. When attached (with the account or later): PDF, JPG or PNG, at most 5 MB, file type checked on its content, kept in the database (so it is in every backup). Only those who approve bank accounts and the person who attached it may open it; every opening is in the activity log. Approvals shows it, or "No cheque copy attached".
 
 ### V09 — Purchase hold and payment hold  
 Status: Agreed · Flag: keep  
@@ -171,6 +181,7 @@ Example: Demo Machining Works is registered on Udyam as Micro, Manufacturing. Yo
 Prototype today: An MSME 45-day payment alert exists in the code, but nothing switches it on.  
 Owner's earlier note: “Just give an alert because if vendor is a trader , i think rule doesnt apply, if he is a hardcore manufacturer then only its required, just check the rule book of msme and udhyam.”  
 Earlier wording: ~~For MSME vendors, warn before a bill goes past 45 days unpaid.~~
+**Changed 25 Oct 2026 (owner): MSME is information only.** Each vendor still records its Udyam number, size and activity. "Days agreed in writing" is removed, and no payment-days rule or 15/45-day alert is enforced; the vendor shows a plain "MSME" badge. A year-end MSME list for the CA, if wanted, is a later question.
 
 ### V12 — Importing vendors  
 Status: Updated from owner's note · Flag: problem  
@@ -198,6 +209,9 @@ Status: Updated from owner's note · Flag: problem
 Prototype today: A transporter with expired documents can still be chosen. Expiry only shows on the dashboard.  
 Owner's earlier note: “Not completely required”  
 Earlier wording: ~~A warning appears when choosing a transporter whose documents have expired.~~
+**Removed 25 Oct 2026 (owner's decision):** insurance and permit valid-to dates are no longer kept — removed from the screen, list, import, template, demo data and badges. Instead a transporter has an optional list of **vehicles** (number in Indian format, e.g. MH04AB1234, and vehicle type such as 407 tempo, truck, trailer), picked later on the GRN and the delivery challan.
+
+**Owner's answer, 25 Oct 2026:** the vehicle type is picked from a fixed list, **Vehicle types**, kept on the *Lists* screen with the same rules as the other lists (Owner or Accounts head; never deleted). Seeded: 407 tempo, Tata Ace, Pickup, Truck, Trailer, Container. Types typed earlier were mapped to the list by name; any that did not match were added to the list.
 
 ### T04 — Paying transporters  
 Status: Agreed · Flag: problem  

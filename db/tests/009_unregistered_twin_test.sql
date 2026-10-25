@@ -76,7 +76,7 @@ SELECT pg_temp.act('DEMO Owner');
 SELECT pg_temp.unreg_customer('DEMO Twin One', 'Pune', '411026');
 SELECT pg_temp.unreg_customer('DEMO Twin Two', 'Pune', '411026');
 SELECT pg_temp.unreg_customer('DEMO Twin One', 'Mumbai', '400002');
-INSERT INTO vendor (legal_name, roles, is_unregistered, state_code) VALUES ('DEMO Twin Works', ARRAY['grinding'], true, '27'), ('DEMO Other Twin Works', ARRAY['grinding'], true, '27');
+INSERT INTO vendor (legal_name, type_ids, is_unregistered, state_code) VALUES ('DEMO Twin Works', ARRAY[list_entry_id('vendor_type','Machining & Grinding')], true, '27'), ('DEMO Other Twin Works', ARRAY[list_entry_id('vendor_type','Machining & Grinding')], true, '27');
 INSERT INTO address (vendor_id, kind, is_default, line1, city, state_code, pincode)
 SELECT id, 'billing', true, 'Shed 1', 'Nashik', '27', '422010' FROM vendor WHERE legal_name IN ('DEMO Twin Works', 'DEMO Other Twin Works');
 SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED;

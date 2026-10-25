@@ -12,10 +12,11 @@ import ExcelJS from 'exceljs';
 import { XMLParser } from 'fast-xml-parser';
 import { FlowError } from '../auth/flows.js';
 import type { Db } from '../db.js';
-import { dbRefusalMessage, loadStates, tallyLedgerOwner, type State } from './common.js';
+import { dbRefusalMessage, loadStates, ruleContext, tallyLedgerOwner, type State } from './common.js';
 import { insertCustomer, insertPlant, nextSiteNo, type Ctx } from './customers.js';
 import { addSheet, workbookBuffer } from './excel.js';
-import { checkCustomer, checkVendor, clean, MAX_PLANTS, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type Vendor, type VendorInput } from './rules.js';
+import { activeNames, countryCodeOf, entriesOf, entryByName, LIST_WORDS, nameKey, USE_WORDS, type ListKind, type Lookups } from './lists.js';
+import { checkCustomer, checkVendor, clean, MAX_PLANTS, normaliseGstin, type Customer, type CustomerInput, type FieldErrors, type Plant, type RuleContext, type Vendor, type VendorInput } from './rules.js';
 import { similarNote, similarParties } from './identity.js';
 import { insertVendor } from './vendors.js';
 
@@ -44,9 +45,11 @@ const common = {
   line1: { key: 'line1', label: 'Address line 1', required: true, help: 'Building, plot or street.', example: 'Plot T-21, MIDC Bhosari', synonyms: ['address', 'address 1', 'address line 1', 'address1', 'billing address', 'billing address line 1', 'addr1'] },
   line2: { key: 'line2', label: 'Address line 2', required: false, help: 'Area or landmark (optional).', example: 'Near Telco Road', synonyms: ['address 2', 'address line 2', 'address2', 'billing address line 2', 'addr2'] },
   city: { key: 'city', label: 'City', required: true, help: 'Town or city.', example: 'Pune', synonyms: ['city', 'town', 'place', 'billing city'] },
-  pincode: { key: 'pincode', label: 'PIN code', required: true, help: '6 digits.', example: '411026', synonyms: ['pincode', 'pin code', 'pin', 'postal code', 'zip', 'billing pin code'] },
+  pincode: { key: 'pincode', label: 'PIN code', required: true, help: '6 digits. For an overseas customer: the postal code, if the country has one (optional).', example: '411026', synonyms: ['pincode', 'pin code', 'pin', 'postal code', 'zip', 'billing pin code'] },
   contactName: { key: 'contactName', label: 'Contact person', required: false, help: 'Name of the person to talk to. Needed when a mobile or email is given.', example: 'Anil Kulkarni', synonyms: ['contact person', 'contact', 'contact name', 'ledgercontact'] },
+  designation: { key: 'designation', label: 'Contact designation', required: false, help: 'Optional. One of the contact designations on the Lists screen (see the Lists sheet), for example Purchase.', example: 'Purchase', synonyms: ['designation', 'contact designation', 'post', 'role'] },
   mobile: { key: 'mobile', label: 'Mobile', required: false, help: '10 digits, starting 6, 7, 8 or 9. Needed when a contact person is given, unless there is an email.', example: '9000000001', synonyms: ['mobile', 'mobile no', 'mobile number', 'phone', 'phone no', 'telephone', 'ledgermobile', 'contact number'] },
+  whatsapp: { key: 'whatsapp', label: 'WhatsApp (if not the mobile)', required: false, help: 'Leave empty when the WhatsApp number is the mobile (as the form’s “Same as mobile” tick). Otherwise 10 digits.', example: '', synonyms: ['whatsapp', 'whatsapp number', 'whatsapp no'] },
   email: { key: 'email', label: 'Email', required: false, help: 'Optional.', example: 'purchase@example.test', synonyms: ['email', 'e-mail', 'email id', 'e mail', 'mail'] },
   tallyLedger: { key: 'tallyLedger', label: 'Tally ledger name', required: false, help: 'The ledger name exactly as in Tally, so every voucher is linked to it (C14). Optional.', example: '', synonyms: ['tally ledger', 'tally ledger name', 'ledger name in tally'] },
   group: { key: 'group', label: 'Tally group', required: false, help: 'In Tally files only: rows not under Sundry Debtors / Sundry Creditors are skipped.', example: '', synonyms: ['group', 'under', 'parent', 'tally group'], tallyOnly: true },
@@ -59,6 +62,10 @@ export const FIELDS: Record<Kind, FieldDef[]> = {
     common.unregistered,
     common.gstin,
     common.state,
+    { key: 'overseas', label: 'Overseas / export (Yes/No)', required: false, help: 'Yes for a customer abroad (export): no GSTIN, no PAN; give the Country. Leave empty or No for a customer in India.', example: 'No', synonyms: ['overseas', 'export', 'overseas customer', 'export customer'] },
+    { key: 'country', label: 'Country (overseas only)', required: false, help: 'Only for an overseas customer: the country’s name, for example United Arab Emirates.', example: '', synonyms: ['country', 'country name', 'countryname', 'ledcountryname'] },
+    { key: 'category', label: 'Customer category', required: false, help: 'Optional. One of the customer categories on the Lists screen (see the Lists sheet).', example: 'Die & Mould maker', synonyms: ['category', 'customer category', 'segment', 'industry'] },
+    { key: 'salesPerson', label: 'Sales person', required: false, help: 'Optional. The full name of an active ERP user (see the Lists sheet).', example: '', synonyms: ['sales person', 'salesperson', 'sales executive', 'sales man', 'salesman'] },
     { key: 'plant', label: 'Plant name', required: false, help: 'The plant’s name heading, for example “Pune Precision Dies — Bhosari Plant”. Several rows with the same GSTIN and different plant names make one customer with several plants. Empty: the customer name is used.', example: 'DEMO Example Dies — Bhosari Plant', synonyms: ['plant', 'plant name', 'site', 'branch'] },
     common.line1,
     common.line2,
@@ -67,9 +74,13 @@ export const FIELDS: Record<Kind, FieldDef[]> = {
     { key: 'deliveryLine1', label: 'Delivery address line 1', required: false, help: 'Leave the four delivery columns empty when goods go to the billing address.', example: '', synonyms: ['delivery address', 'delivery address line 1', 'shipping address', 'ship to address'] },
     { key: 'deliveryLine2', label: 'Delivery address line 2', required: false, help: 'Optional.', example: '', synonyms: ['delivery address line 2', 'shipping address 2'] },
     { key: 'deliveryCity', label: 'Delivery city', required: false, help: 'Needed when a delivery address is given.', example: '', synonyms: ['delivery city', 'shipping city'] },
-    { key: 'deliveryPincode', label: 'Delivery PIN code', required: false, help: 'Needed when a delivery address is given.', example: '', synonyms: ['delivery pin code', 'delivery pincode', 'shipping pin code'] },
+    { key: 'deliveryPincode', label: 'Delivery PIN code', required: false, help: 'Needed when a delivery address in India is given. Abroad: the postal code, if any.', example: '', synonyms: ['delivery pin code', 'delivery pincode', 'shipping pin code'] },
+    { key: 'deliveryState', label: 'Delivery state', required: false, help: 'Optional: the state of a delivery address in India, when it is not the customer’s own. For an overseas customer with a consignee in India, write the Indian state here and India under Delivery country.', example: '', synonyms: ['delivery state', 'shipping state'] },
+    { key: 'deliveryCountry', label: 'Delivery country (overseas only)', required: false, help: 'Only for an overseas customer: empty = the customer’s country; “India” for a consignee in India (then give the Delivery state and a 6-digit Delivery PIN code); or another country.', example: '', synonyms: ['delivery country', 'shipping country'] },
     common.contactName,
+    common.designation,
     common.mobile,
+    common.whatsapp,
     common.email,
     { key: 'creditDays', label: 'Credit days (or Advance)', required: true, help: 'A number from 1 to 365, or the word Advance for customers who pay before delivery (C10).', example: '30', synonyms: ['credit days', 'credit period', 'billcreditperiod', 'default credit period', 'payment terms', 'days'] },
     { key: 'creditLimit', label: 'Credit limit (₹)', required: false, help: 'Amount in rupees, for example 300000. Needed before the first order (C09). “No limit” can be set by an Owner only.', example: '300000', synonyms: ['credit limit', 'creditlimit', 'limit'] },
@@ -78,22 +89,26 @@ export const FIELDS: Record<Kind, FieldDef[]> = {
   vendor: [
     { key: 'name', label: 'Vendor name', required: true, help: 'The registered name, as on the GST certificate.', example: `${EXAMPLE_MARK} — DEMO Example Steel Mills`, synonyms: ['vendor name', 'name', 'particulars', 'ledger name', 'party name', 'supplier', 'vendor', 'ledger'] },
     common.group,
-    { key: 'types', label: 'Types', required: true, help: 'One or more of: supplier, machining, grinding, heat treatment, transporter, broker — separated by commas (V05).', example: 'supplier', synonyms: ['types', 'type', 'vendor type', 'category'] },
+    { key: 'types', label: 'Types', required: true, help: 'One or more vendor types from the Lists screen (see the Lists sheet), separated by commas, for example “Supplier, Transporter” (V05).', example: 'Supplier', synonyms: ['types', 'type', 'vendor type', 'category'] },
     common.unregistered,
     common.gstin,
     common.state,
+    { key: 'overseas', label: 'Overseas / import (Yes/No)', required: false, help: 'Yes for a vendor abroad (you import from it): no GSTIN, no PAN; give the Country. Leave empty or No for a vendor in India.', example: 'No', synonyms: ['overseas', 'import', 'overseas vendor', 'foreign vendor'] },
+    { key: 'country', label: 'Country (overseas only)', required: false, help: 'Only for an overseas vendor: the country’s name, for example Sweden.', example: '', synonyms: ['country', 'country name', 'countryname', 'ledcountryname'] },
     { key: 'pan', label: 'PAN (unregistered only)', required: false, help: 'Optional, only for an unregistered vendor. For a registered vendor the PAN comes from the GSTIN.', example: '', synonyms: ['pan', 'pan no', 'income tax number', 'incometaxnumber', 'it pan'] },
     { ...common.line1, required: false, help: 'Optional. When an address is given, line 1, city and PIN code are all needed.' },
     common.line2,
     { ...common.city, required: false, help: 'Needed when an address is given.' },
     { ...common.pincode, required: false, help: 'Needed when an address is given.' },
     common.contactName,
+    common.designation,
     common.mobile,
+    common.whatsapp,
     common.email,
     { key: 'creditDays', label: 'Credit days', required: false, help: 'Days from the vendor’s invoice date to payment (V07). Empty means 0.', example: '30', synonyms: ['credit days', 'credit period', 'billcreditperiod', 'default credit period', 'payment terms', 'days'] },
     { key: 'msmeUdyam', label: 'Udyam number', required: false, help: 'For MSME vendors, for example UDYAM-MH-26-0000001. With it, give size and activity too (V11).', example: '', synonyms: ['udyam', 'udyam number', 'udyam no', 'msme number', 'msme no', 'udyam registration number'] },
     { key: 'msmeSize', label: 'MSME size (Micro/Small/Medium)', required: false, help: 'Micro, Small or Medium.', example: '', synonyms: ['msme size', 'size', 'enterprise type', 'msme type'] },
-    { key: 'msmeActivity', label: 'MSME activity (Manufacturing/Services/Trading)', required: false, help: 'Manufacturing, Services or Trading. The 15/45-day payment rule applies to Micro and Small in manufacturing or services.', example: '', synonyms: ['msme activity', 'activity', 'major activity'] },
+    { key: 'msmeActivity', label: 'MSME activity (Manufacturing/Services/Trading)', required: false, help: 'Manufacturing, Services or Trading. Information only (owner, 25 Oct 2026).', example: '', synonyms: ['msme activity', 'activity', 'major activity'] },
     common.tallyLedger,
   ],
 };
@@ -198,7 +213,7 @@ async function readExcel(data: Buffer, kind: Kind): Promise<Sheet> {
   return { source, headers, rows };
 }
 
-const TALLY_HEADERS = ['Name', 'Group', 'GSTIN', 'Registration type', 'State', 'Address 1', 'Address 2', 'Pincode', 'Mobile', 'Email', 'PAN', 'Credit period', 'Credit limit', 'Contact person'];
+const TALLY_HEADERS = ['Name', 'Group', 'GSTIN', 'Registration type', 'State', 'Country', 'Address 1', 'Address 2', 'Pincode', 'Mobile', 'Email', 'PAN', 'Credit period', 'Credit limit', 'Contact person'];
 
 function xmlText(v: unknown): string {
   if (v === null || v === undefined) return '';
@@ -266,6 +281,7 @@ function readTallyXml(data: Buffer): Sheet {
         GSTIN: xmlText(l.PARTYGSTIN) || xmlText(gst?.GSTIN),
         'Registration type': xmlText(l.GSTREGISTRATIONTYPE) || xmlText(gst?.GSTREGISTRATIONTYPE),
         State: xmlText(l.LEDSTATENAME) || xmlText(l.STATENAME) || xmlText(mailing?.STATE) || xmlText(gst?.STATE),
+        Country: xmlText(l.COUNTRYNAME) || xmlText(l.LEDCOUNTRYNAME) || xmlText(mailing?.COUNTRY),
         'Address 1': lines[0] ?? '',
         'Address 2': lines.slice(1).join(', '),
         Pincode: xmlText(l.PINCODE) || xmlText(mailing?.PINCODE),
@@ -360,17 +376,53 @@ function limitOf(s: string, tally: boolean): { noLimit: boolean; limit: string }
   return { noLimit: false, limit: tally ? t.replace(/\s*(dr|cr)$/i, '').replace(/^-/, '') : t };
 }
 
-function customerInput(v: Record<string, string>, states: State[], tally: boolean): CustomerInput {
+/** A name from one of the editable lists → its id; -1 when the list has no such name (the rule then refuses it). */
+function listId(l: Lookups, list: ListKind, name: string | undefined): number | null {
+  const n = (name ?? '').trim();
+  if (!n) return null;
+  return entryByName(l, list, n)?.id ?? -1;
+}
+
+/** The ERP user with this full name; -1 when none or more than one have it. */
+function userId(l: Lookups, name: string | undefined): number | null {
+  const n = (name ?? '').trim();
+  if (!n) return null;
+  const hits = [...l.users.values()].filter((u) => nameKey(u.name) === nameKey(n));
+  return hits.length === 1 ? hits[0]!.id : -1;
+}
+
+/** Overseas: Yes under Overseas; in a Tally file, also a country other than India. */
+function isOverseas(v: Record<string, string>, l: Lookups, tally: boolean): boolean {
+  if (yesNo(v.overseas ?? '', false)) return true;
+  const country = (v.country ?? '').trim();
+  return tally && Boolean(country) && countryCodeOf(l, country) !== 'IN';
+}
+
+function customerInput(v: Record<string, string>, states: State[], l: Lookups, tally: boolean): CustomerInput {
   const gstin = normaliseGstin(v.gstin);
   const unreg = yesNo(v.unregistered ?? '', tally);
+  const overseas = isOverseas(v, l, tally);
   const days = daysOf(v.creditDays ?? '', tally);
   const lim = limitOf(v.creditLimit ?? '', tally);
-  const delivery = { line1: v.deliveryLine1, line2: v.deliveryLine2, city: v.deliveryCity, pincode: v.deliveryPincode };
+  const deliveryCountry = (v.deliveryCountry ?? '').trim();
+  const delivery = {
+    line1: v.deliveryLine1,
+    line2: v.deliveryLine2,
+    city: v.deliveryCity,
+    pincode: v.deliveryPincode,
+    stateCode: (v.deliveryState ?? '').trim() ? stateCodeOf(v.deliveryState!, states) : null,
+    countryCode: deliveryCountry ? (countryCodeOf(l, deliveryCountry) ?? `?${deliveryCountry}`) : null,
+  };
   return {
     legalName: v.name,
-    unregistered: unreg ?? false,
-    gstin: unreg ? (gstin || null) : gstin,
+    // A Tally export of a foreign party says "Unregistered" too: overseas decides.
+    unregistered: overseas && tally ? false : (unreg ?? false),
+    overseas,
+    gstin: unreg || overseas ? (gstin || null) : gstin,
     stateCode: stateCodeOf(v.state ?? '', states),
+    countryCode: overseas ? (countryCodeOf(l, v.country ?? '') ?? `?${v.country ?? ''}`) : null,
+    categoryId: listId(l, 'customer_category', v.category),
+    salesPersonId: userId(l, v.salesPerson),
     tallyLedger: null,
     plants: [
       {
@@ -382,26 +434,50 @@ function customerInput(v: Record<string, string>, states: State[], tally: boolea
         billing: { line1: v.line1, line2: v.line2, city: v.city, pincode: v.pincode },
         deliverySameAsBilling: !delivery.line1 && !delivery.city && !delivery.pincode,
         delivery,
-        contact: contactOf(v, tally),
+        contact: contactOf(v, l, tally),
         tallyLedger: v.tallyLedger || null,
       },
     ],
   };
 }
 
-/** A Tally ledger has a mobile but often no contact person: there the party's name is used. Our template asks for the person. */
-function contactOf(v: Record<string, string>, tally: boolean): { name: string; mobile: string; email: string } {
-  return { name: v.contactName || (tally && (v.mobile || v.email) ? v.name! : ''), mobile: v.mobile!, email: v.email! };
+/**
+ * A Tally ledger has a mobile but often no contact person: there the party's name is used. Our template asks
+ * for the person. An empty WhatsApp column means "same as the mobile", as the form's tick (owner, 25 Oct 2026).
+ */
+function contactOf(v: Record<string, string>, l: Lookups, tally: boolean) {
+  return {
+    name: v.contactName || (tally && (v.mobile || v.email) ? v.name! : ''),
+    designationId: listId(l, 'contact_designation', v.designation),
+    mobile: v.mobile!,
+    whatsappSameAsMobile: !v.whatsapp,
+    whatsapp: v.whatsapp || null,
+    email: v.email!,
+  };
 }
 
-function vendorInput(v: Record<string, string>, states: State[], tally: boolean): VendorInput {
+/** The old fixed types of Phase 2a, as the owner mapped them on 25 Oct 2026, so an older file still reads. */
+const OLD_TYPE_WORDS: Record<string, string> = { machining: 'Machining & Grinding', grinding: 'Machining & Grinding', 'heat treatment': 'Machining & Grinding', heat_treatment: 'Machining & Grinding' };
+
+function vendorTypeIds(text: string, l: Lookups): number[] {
+  return text
+    .split(/[,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((t) => entryByName(l, 'vendor_type', t)?.id ?? entryByName(l, 'vendor_type', OLD_TYPE_WORDS[nameKey(t)] ?? '')?.id ?? -1);
+}
+
+function vendorInput(v: Record<string, string>, states: State[], l: Lookups, tally: boolean): VendorInput {
   const gstin = normaliseGstin(v.gstin);
   const unreg = yesNo(v.unregistered ?? '', tally);
+  const overseas = isOverseas(v, l, tally);
   return {
     legalName: v.name,
-    types: (v.types ?? '').split(/[,;/]+/).map((t) => t.trim()).filter(Boolean),
-    unregistered: unreg ?? false,
-    gstin: unreg ? (gstin || null) : gstin,
+    typeIds: vendorTypeIds(v.types ?? '', l),
+    unregistered: overseas && tally ? false : (unreg ?? false),
+    overseas,
+    countryCode: overseas ? (countryCodeOf(l, v.country ?? '') ?? `?${v.country ?? ''}`) : null,
+    gstin: unreg || overseas ? (gstin || null) : gstin,
     stateCode: stateCodeOf(v.state ?? '', states),
     pan: v.pan || null,
     creditDays: daysOf(v.creditDays ?? '', tally).days,
@@ -409,22 +485,55 @@ function vendorInput(v: Record<string, string>, states: State[], tally: boolean)
     msmeSize: v.msmeSize,
     msmeActivity: v.msmeActivity,
     address: { line1: v.line1, line2: v.line2, city: v.city, pincode: v.pincode },
-    contact: contactOf(v, tally),
+    contact: contactOf(v, l, tally),
     tallyLedger: v.tallyLedger || null,
   };
 }
 
+/** The Overseas and Country columns: Yes or No; a country (or a delivery country) only for an overseas party. */
+function overseasColumnsProblem(noun: 'customer' | 'vendor', v: Record<string, string>, ourTemplate: boolean): string | null {
+  if (yesNo(v.overseas ?? '', false) === undefined) return `Overseas must be Yes or No, not “${v.overseas}”.`;
+  const overseas = Boolean(yesNo(v.overseas ?? '', false));
+  if (ourTemplate && (v.country ?? '').trim() && !overseas) return `A country is given only for an overseas ${noun}: write Yes under Overseas, or clear the country.`;
+  if ((v.deliveryCountry ?? '').trim() && !overseas) return 'A delivery country is given only for an overseas customer: write Yes under Overseas, or clear the delivery country.';
+  return null;
+}
+
+function notInList(l: Lookups, list: ListKind, name: string): string {
+  return `${LIST_WORDS[list].one[0]!.toUpperCase()}${LIST_WORDS[list].one.slice(1)} “${name}” is not in the list. Use one of: ${activeNames(l, list)} — or add it on the Lists screen first.`;
+}
+
 /** Plain reasons from the form's field errors, with the column name where it helps. */
-function reasonsFrom(errors: FieldErrors, kind: Kind, v: Record<string, string>): string[] {
+function reasonsFrom(errors: FieldErrors, kind: Kind, v: Record<string, string>, l: Lookups): string[] {
   const out: string[] = [];
   for (const [path, msg] of Object.entries(errors)) {
     let m = msg;
     if (path.endsWith('gstin') && !v.gstin && kind) m = 'GSTIN missing: enter the GSTIN, or write Yes under Unregistered.';
-    if (path.endsWith('stateCode') && path.startsWith('plants')) continue; // the plant's state follows the customer's
+    if (path.endsWith('billing.stateCode')) continue; // the billing address's state follows the customer's
+    if (path.endsWith('delivery.stateCode')) m = (v.deliveryState ?? '').trim() ? `Delivery state “${v.deliveryState}” is not an Indian state name.` : 'Delivery state missing: a delivery address in India needs its state.';
+    if (path.endsWith('delivery.countryCode') && (v.deliveryCountry ?? '').trim() && countryCodeOf(l, v.deliveryCountry!) === null) m = `Delivery country “${v.deliveryCountry}” is not in the country list: write its English name.`;
+    if (path.endsWith('delivery.countryCode') && !(v.deliveryCountry ?? '').trim() && !(v.overseas ?? '').trim()) m = 'A delivery country is only for an overseas customer.';
     if (path === 'stateCode' && (v.state ?? '').trim()) m = `State “${v.state}” is not an Indian state name.`;
+    if (path === 'countryCode' && (v.country ?? '').trim()) {
+      m = countryCodeOf(l, v.country!) === 'IN'
+        ? 'The country is India: an overseas customer is abroad. Write its country, or No under Overseas.'
+        : `Country “${v.country}” is not in the country list: write its English name, for example United Arab Emirates.`;
+    }
+    if (path === 'countryCode' && !(v.country ?? '').trim()) m = `Country missing: an overseas ${kind} needs its country.`;
     if (path.endsWith('creditBasis')) m = 'Credit days missing: write the number of days, or Advance.';
     if (path.endsWith('creditLimit')) m = m.replace(' — round it to ', ' — round it in Excel to ');
     if (path.endsWith('contact.name') && !v.contactName) m = 'Contact person missing for the mobile or email given.';
+    if (path === 'categoryId' && /from the list/.test(m)) m = notInList(l, 'customer_category', v.category ?? '');
+    if (path.endsWith('designationId') && /from the list/.test(m)) m = notInList(l, 'contact_designation', v.designation ?? '');
+    if (path === 'salesPersonId' && /from the list/.test(m)) {
+      const n = [...l.users.values()].filter((u) => nameKey(u.name) === nameKey(v.salesPerson ?? '')).length;
+      m = n > 1 ? `Two ERP users are called “${v.salesPerson}”: choose the sales person on the screen instead.` : `Sales person “${v.salesPerson}” is not an ERP user: write the user’s full name as on the Users screen.`;
+    }
+    if (path === 'types' && /from the list/.test(m)) {
+      const unknown = (v.types ?? '').split(/[,;]+/).map((t) => t.trim()).filter((t) => t && !entryByName(l, 'vendor_type', t) && !entryByName(l, 'vendor_type', OLD_TYPE_WORDS[nameKey(t)] ?? ''));
+      m = notInList(l, 'vendor_type', unknown.join(', '));
+    }
+    if (path === 'types' && /at least one/.test(m)) m = `Types missing: write one or more of ${activeNames(l, 'vendor_type')}.`;
     if (!out.includes(m)) out.push(m);
   }
   return out;
@@ -475,17 +584,19 @@ export const IMPORT_TABLES = ['customer', 'customer_site', 'vendor', 'address', 
  * same test: a new CHECK fails the tests until it is listed here and checked.
  */
 export const IMPORT_CHECK_RULES: Record<string, string> = {
+  address_india_or_abroad: 'checkAddress: in India a state and a 6-digit PIN; abroad (overseas customers and vendors) a country and a postal code of at most 20 characters',
   address_kind_check: 'by construction: billing or delivery',
   address_line1_check: 'checkAddress: line 1 required',
   address_one_owner: 'by construction: an address belongs to the new plant or vendor',
   address_pincode_check: 'checkAddress: 6-digit PIN not starting with 0',
   contact_email_check: 'checkContact: email format',
-  contact_mobile_check: 'checkContact: 10-digit mobile starting 6–9 (+91 removed)',
+  contact_mobile_format: 'checkContact: 10-digit mobile starting 6–9 (+91 removed), or E.164 for an overseas party’s contact',
   contact_name_check: 'checkContact: a contact needs a name',
   contact_one_owner: 'by construction: a contact belongs to the new plant or vendor',
   contact_reachable: 'checkContact: a mobile, WhatsApp or email',
-  contact_whatsapp_check: 'checkContact: WhatsApp number format',
-  customer_gstin_or_unregistered: 'checkRegistration: a GSTIN, or Unregistered',
+  contact_whatsapp_format: 'checkContact: WhatsApp number format, as the mobile',
+  customer_registration: 'checkRegistration: a GSTIN, Unregistered or Overseas — exactly one',
+  customer_overseas: 'checkRegistration: overseas — a foreign country, state 96, no PAN; otherwise an Indian state (stateCodes() leaves out 96)',
   customer_gstin_valid: 'checkRegistration: GSTIN format and check digit',
   customer_hold_reason: 'by construction: the import never puts a customer on hold',
   customer_legal_name_check: 'checkCustomer: name required',
@@ -505,13 +616,12 @@ export const IMPORT_CHECK_RULES: Record<string, string> = {
   site_no_limit_by: 'checkCustomers: "No limit" only when an Owner imports (recorded as approved by them)',
   tally_ledger_name_check: 'clean(): a blank ledger name is no ledger',
   vendor_credit_days_check: 'checkVendor: 0 to 365 days',
-  vendor_gstin_or_unregistered: 'checkRegistration: a GSTIN, or Unregistered',
+  vendor_registration: 'checkRegistration: a GSTIN, Unregistered or Overseas — exactly one',
+  vendor_overseas: 'checkRegistration: overseas — a foreign country, state 96, no PAN; otherwise an Indian state (stateCodes() leaves out 96)',
   vendor_gstin_valid: 'checkRegistration: GSTIN format and check digit',
   vendor_legal_name_check: 'checkVendor: name required',
   vendor_msme_activity_check: 'checkVendor: manufacturing, services or trading',
-  vendor_msme_agreed_days_check: 'checkVendor: 1 to 45 agreed days',
   vendor_msme_complete: 'checkVendor: Udyam number, size and activity together',
-  vendor_msme_days: 'checkVendor: agreed days only for an MSME vendor',
   vendor_msme_size_check: 'checkVendor: micro, small or medium',
   vendor_msme_udyam_check: 'checkVendor: UDYAM-XX-00-0000000',
   vendor_pan_from_gstin: 'checkRegistration: PAN taken from the GSTIN',
@@ -519,10 +629,41 @@ export const IMPORT_CHECK_RULES: Record<string, string> = {
   vendor_payment_hold_reason: 'by construction: the import never puts a vendor on hold',
   vendor_purchase_hold_reason: 'by construction: the import never puts a vendor on hold',
   vendor_replaced_inactive: 'by construction: the import never sets "Replaced by"',
-  vendor_roles_valid: 'checkVendor: at least one known type',
+  vendor_types_given: 'checkVendorTypes: at least one type from the list, each once',
   vendor_state_from_gstin: 'checkRegistration: state taken from the GSTIN',
   vendor_status_check: 'by construction: imported vendors are active',
   vendor_status_reason: 'by construction: imported vendors are active',
+};
+
+/**
+ * Every trigger that can refuse a row on the same tables (activity-log triggers aside), and how Check keeps a
+ * green row from tripping it. Compared with the database by the same test as the two lists above (since the
+ * owner's field review of 25 Oct 2026 added triggers that refuse inactive list entries).
+ */
+export const IMPORT_TRIGGER_RULES: Record<string, string> = {
+  address_country_guard: 'checkCustomer / checkVendor: an overseas party’s addresses abroad (an overseas customer’s delivery address may be in India); every other address in India (checkAddress)',
+  address_no_delete: 'by construction: the import never deletes',
+  address_unregistered_twin: 'unregisteredClashes(): an unregistered or overseas row whose name and state match another is a problem row',
+  contact_choice_guard: 'checkContact: the designation from the list and active (checkChoice)',
+  contact_phone_guard: 'checkContact: an international number only for an overseas party’s contact (international flag)',
+  contact_no_delete: 'by construction: the import never deletes',
+  customer_choice_guard: 'checkCustomer: category from the list and active; the sales person an active user; the country never changes (new rows only)',
+  customer_code_fixed: 'by construction: the code is generated, never changed',
+  customer_complete: 'checkCustomer: every new customer has a plant with a billing address',
+  customer_guard: 'by construction: the import never reactivates, releases a hold or changes a GSTIN',
+  customer_no_delete: 'by construction: the import never deletes',
+  customer_preferred_transporter: 'by construction: the import never sets a preferred transporter',
+  customer_site_complete: 'checkCustomer: every new plant has a billing address',
+  customer_site_guard: 'checkCustomers: "No limit" only when an Owner imports; the import never changes existing credit terms',
+  customer_site_no_delete: 'by construction: the import never deletes',
+  customer_unregistered_twin: 'unregisteredClashes(): never joins or duplicates an unregistered or overseas party',
+  tally_ledger_no_delete: 'by construction: the import never deletes',
+  vendor_code_fixed: 'by construction: the code is generated, never changed',
+  vendor_country_guard: 'by construction: the import never changes an existing vendor',
+  vendor_guard: 'by construction: the import never reactivates or changes a GSTIN',
+  vendor_no_delete: 'by construction: the import never deletes',
+  vendor_types_guard: 'checkVendorTypes: types from the list, each once, active',
+  vendor_unregistered_twin: 'unregisteredClashes(): never joins or duplicates an unregistered vendor',
 };
 
 interface CustomerPlanItem {
@@ -590,8 +731,8 @@ function skipReason(kind: Kind, v: Record<string, string>, row: SheetRow): strin
 
 export async function checkSheet(db: Db, kind: Kind, sheet: Sheet, mapping: Mapping, ctx: Ctx): Promise<CheckOutcome> {
   const states = await loadStates(db);
-  const codes = new Set(states.map((s) => s.code));
-  return kind === 'customer' ? checkCustomers(db, sheet, mapping, ctx, states, codes) : checkVendors(db, sheet, mapping, states, codes);
+  const rules = await ruleContext(db);
+  return kind === 'customer' ? checkCustomers(db, sheet, mapping, ctx, states, rules) : checkVendors(db, sheet, mapping, states, rules);
 }
 
 async function ledgerOwners(db: Db, names: string[], low: Lower): Promise<Map<string, string>> {
@@ -603,7 +744,7 @@ async function ledgerOwners(db: Db, names: string[], low: Lower): Promise<Map<st
   return out;
 }
 
-async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, states: State[], codes: Set<string>): Promise<CheckOutcome> {
+async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, states: State[], rules: RuleContext): Promise<CheckOutcome> {
   const results: RowResult[] = [];
   const checked: { result: RowResult; customer: Customer }[] = [];
   for (const row of sheet.rows) {
@@ -621,10 +762,16 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
       result.reasons = [`Unregistered must be Yes or No, not “${v.unregistered}”.`];
       continue;
     }
-    const { errors, value } = checkCustomer(customerInput(v, states, sheet.source !== 'excel'), codes);
+    const overseasProblem = overseasColumnsProblem('customer', v, sheet.source === 'excel');
+    if (overseasProblem) {
+      result.status = 'problem';
+      result.reasons = [overseasProblem];
+      continue;
+    }
+    const { errors, value } = checkCustomer(customerInput(v, states, rules.lookups, sheet.source !== 'excel'), rules);
     if (!value) {
       result.status = 'problem';
-      result.reasons = reasonsFrom(errors, 'customer', v);
+      result.reasons = reasonsFrom(errors, 'customer', v, rules.lookups);
       continue;
     }
     if (value.plants[0]!.noLimit && !ctx.isOwner) {
@@ -643,7 +790,7 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     for (const r of rows) byGstin.set(r.gstin, r);
   }
   // Unregistered rows are never joined to a party by the import (owner, 24 Oct 2026): see unregisteredClashes().
-  const clash = await unregisteredClashes(db, 'customer', checked.filter((x) => !x.customer.gstin).map((x) => ({ ref: x.customer, row: x.result.rowNumber, name: x.customer.legalName, state: x.customer.stateCode })));
+  const clash = await unregisteredClashes(db, 'customer', checked.filter((x) => !x.customer.gstin).map((x) => ({ ref: x.customer, row: x.result.rowNumber, name: x.customer.legalName, state: x.customer.stateCode, country: x.customer.countryCode, overseas: x.customer.overseas })));
   const existingIds = [...byGstin.values()].map((c) => c.id);
   const plantsOf = new Map<number, Set<string>>();
   if (existingIds.length) {
@@ -774,18 +921,19 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
  * problem row: such a plant or party is added on the screen, where the form's full rule (name + state +
  * city or PIN) decides. Rows with no such match are new parties.
  */
-async function unregisteredClashes(db: Db, noun: 'customer' | 'vendor', rows: { ref: object; row: number; name: string; state: string }[]): Promise<WeakMap<object, string>> {
+async function unregisteredClashes(db: Db, noun: 'customer' | 'vendor', rows: { ref: object; row: number; name: string; state: string; country: string | null; overseas?: boolean }[]): Promise<WeakMap<object, string>> {
   const out = new WeakMap<object, string>();
   if (rows.length === 0) return out;
   const keys = await db.query<{ i: number; k: string }>('SELECT i, erp.name_key(n) AS k FROM unnest($1::int[], $2::text[]) AS f(i, n)', [rows.map((_, i) => i), rows.map((r) => r.name)]);
-  const keyOf = new Map(keys.rows.map((r) => [r.i, `${r.k}|${rows[r.i]!.state}`]));
+  // Overseas parties: the country is part of the key — London (UK) and London (Canada) are two parties (review, 25 Oct 2026).
+  const keyOf = new Map(keys.rows.map((r) => [r.i, `${r.k}|${rows[r.i]!.state}|${rows[r.i]!.country ?? ''}`]));
   const table = noun === 'customer' ? 'erp.customer' : 'erp.vendor';
   const erp = await db.query<{ i: number; label: string }>(
     `SELECT f.i, p.code || ' ' || p.legal_name AS label
-       FROM unnest($1::int[], $2::text[], $3::text[]) AS f(i, n, s)
-       JOIN ${table} p ON p.gstin IS NULL AND p.state_code = f.s AND erp.name_key(p.legal_name) = erp.name_key(f.n)
+       FROM unnest($1::int[], $2::text[], $3::text[], $4::text[]) AS f(i, n, s, c)
+       JOIN ${table} p ON p.gstin IS NULL AND p.state_code = f.s AND p.country_code IS NOT DISTINCT FROM f.c::char(2) AND erp.name_key(p.legal_name) = erp.name_key(f.n)
       ORDER BY f.i, p.id`,
-    [rows.map((_, i) => i), rows.map((r) => r.name), rows.map((r) => r.state)],
+    [rows.map((_, i) => i), rows.map((r) => r.name), rows.map((r) => r.state), rows.map((r) => r.country)],
   );
   const inErp = new Map<number, string[]>();
   for (const r of erp.rows) (inErp.get(r.i) ?? inErp.set(r.i, []).get(r.i)!).push(r.label);
@@ -798,12 +946,12 @@ async function unregisteredClashes(db: Db, noun: 'customer' | 'vendor', rows: { 
     const list = (ns: number[]) => (ns.length === 1 ? `row ${ns[0]}` : `rows ${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
     const where = [existing.length ? `already exists (${existing.join(', ')})` : '', others.length ? `is in ${list(others)}` : ''].filter(Boolean).join(' and ');
     const what = noun === 'customer' ? 'this plant or customer' : 'this vendor';
-    out.set(r.ref, `A similar unregistered ${noun} ${where} — add ${what} on the screen instead.`);
+    out.set(r.ref, `A similar ${r.overseas ? 'overseas' : 'unregistered'} ${noun} ${where} — add ${what} on the screen instead.`);
   });
   return out;
 }
 
-async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: State[], codes: Set<string>): Promise<CheckOutcome> {
+async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: State[], rules: RuleContext): Promise<CheckOutcome> {
   const results: RowResult[] = [];
   const checked: { result: RowResult; vendor: Vendor }[] = [];
   for (const row of sheet.rows) {
@@ -821,10 +969,16 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
       result.reasons = [`Unregistered must be Yes or No, not “${v.unregistered}”.`];
       continue;
     }
-    const { errors, value } = checkVendor(vendorInput(v, states, sheet.source !== 'excel'), codes);
+    const overseasProblem = overseasColumnsProblem('vendor', v, sheet.source === 'excel');
+    if (overseasProblem) {
+      result.status = 'problem';
+      result.reasons = [overseasProblem];
+      continue;
+    }
+    const { errors, value } = checkVendor(vendorInput(v, states, rules.lookups, sheet.source !== 'excel'), rules);
     if (!value) {
       result.status = 'problem';
-      result.reasons = reasonsFrom(errors, 'vendor', v);
+      result.reasons = reasonsFrom(errors, 'vendor', v, rules.lookups);
       continue;
     }
     checked.push({ result, vendor: value });
@@ -837,7 +991,7 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
   }
   // Unregistered rows are never joined to a party by the import (owner, 24 Oct 2026); an unregistered
   // vendor's PAN stays unique.
-  const clash = await unregisteredClashes(db, 'vendor', checked.filter((x) => !x.vendor.gstin).map((x) => ({ ref: x.vendor, row: x.result.rowNumber, name: x.vendor.legalName, state: x.vendor.stateCode })));
+  const clash = await unregisteredClashes(db, 'vendor', checked.filter((x) => !x.vendor.gstin).map((x) => ({ ref: x.vendor, row: x.result.rowNumber, name: x.vendor.legalName, state: x.vendor.stateCode, country: x.vendor.countryCode, overseas: x.vendor.overseas })));
   const byPan = new Map<string, { code: string; legal_name: string }>();
   for (const c of checked.filter((x) => !x.vendor.gstin)) {
     if (c.vendor.pan && !byPan.has(c.vendor.pan)) {
@@ -950,7 +1104,7 @@ export async function commitImport(
 
 // ---------- the template and the problem rows ----------
 
-export async function templateWorkbook(kind: Kind): Promise<Buffer> {
+export async function templateWorkbook(kind: Kind, lookups: Lookups): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   const fields = templateFields(kind);
   const example = Object.fromEntries(fields.map((f) => [f.key, f.example]));
@@ -971,6 +1125,21 @@ export async function templateWorkbook(kind: Kind): Promise<Buffer> {
   if (kind === 'customer') help.addRow({ label: 'One row = one plant', required: '', help: 'Several rows with the same GSTIN and different plant names make one customer with several plants (C06).', example: '' });
   for (const f of fields) help.addRow({ label: f.label, required: f.required ? 'Yes' : '', help: f.help, example: f.example.replace(`${EXAMPLE_MARK} — `, '') });
   help.getColumn('help').alignment = { wrapText: true, vertical: 'top' };
+  // The names the list columns accept today (they change on the Lists screen).
+  const lists = wb.addWorksheet('Lists');
+  const columns: [string, string[]][] = [
+    ...(kind === 'customer'
+      ? ([['Customer category', entriesOf(lookups, 'customer_category').filter((e) => e.isActive).map((e) => e.name)],
+          ['Sales person', [...lookups.users.values()].filter((u) => u.isActive).map((u) => u.name)],
+          ['Country (overseas only)', [...lookups.countries.entries()].filter(([c]) => c !== 'IN').map(([, n]) => n)]] as [string, string[]][])
+      : ([['Country (overseas only)', [...lookups.countries.entries()].filter(([c]) => c !== 'IN').map(([, n]) => n)],
+          ['Types', entriesOf(lookups, 'vendor_type').filter((e) => e.isActive).map((e) => `${e.name} — ${e.uses.map((u) => USE_WORDS[u as keyof typeof USE_WORDS] ?? u).join(', ')}`)]] as [string, string[]][])),
+    ['Contact designation', entriesOf(lookups, 'contact_designation').filter((e) => e.isActive).map((e) => e.name)],
+  ];
+  lists.columns = columns.map(([header], i) => ({ header, key: String(i), width: 45 }));
+  lists.getRow(1).font = { bold: true };
+  const longest = Math.max(...columns.map(([, values]) => values.length));
+  for (let r = 0; r < longest; r++) lists.addRow(Object.fromEntries(columns.map(([, values], i) => [String(i), values[r] ?? null])));
   return workbookBuffer(wb);
 }
 

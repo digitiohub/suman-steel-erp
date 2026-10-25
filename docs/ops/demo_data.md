@@ -2,7 +2,7 @@
 
 **Owner's rules, 13 October 2026.**
 
-**Where it lives.** All demo data is in one file in the repository, `db/tests/fixtures/demo_parties.sql`: 5 customers, 5 vendors and 2 freight contracts. Every name starts with "DEMO ", every GSTIN is invented (with a correct check digit so the screens accept it), and every phone number is 90000 0000x. The automatic tests and the screenshots use only this data.
+**Where it lives.** All demo data is in one file in the repository, `db/tests/fixtures/demo_parties.sql`: 6 customers (one of them overseas: DEMO Gulf Tooling LLC, United Arab Emirates, with a delivery address in Bhiwandi marked "Consignee in India"), 6 vendors (one of them overseas: DEMO Nordic Tool Steel AB, Sweden), 2 freight contracts and 2 vehicles of DEMO Roadways (types from the Vehicle types list). Customers carry a category and contacts a designation from the editable lists. Every name starts with "DEMO ", every GSTIN is invented (with a correct check digit so the screens accept it), and every phone number is 90000 0000x (an overseas contact has the country code in front, e.g. +46 9000000002). The automatic tests and the screenshots use only this data.
 
 **How it gets in.** Only with the command `npm run demo:load`. It refuses to run unless two things are both true: the server is marked as a demo server (`ERP_ENV=demo`), and the database's own name ends in `_demo`. It also refuses to load twice into the same database.
 

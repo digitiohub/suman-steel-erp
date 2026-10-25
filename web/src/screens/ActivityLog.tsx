@@ -26,7 +26,7 @@ interface UserOption {
   fullName: string;
 }
 
-const ACTION_WORDS: Record<string, string> = { insert: 'added', update: 'changed', delete: 'removed' };
+const ACTION_WORDS: Record<string, string> = { insert: 'added', update: 'changed', delete: 'removed', view: 'opened' };
 
 export function ActivityLogScreen() {
   const [filter, setFilter] = useState({ from: '', to: '', userId: '', table: '', record: '', q: '' });

@@ -5,12 +5,13 @@ import type { FastifyInstance } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { MakerCheckerError } from '../auth/makerChecker.js';
-import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, stateCodes, tallyLedgerOwner } from '../parties/common.js';
+import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, ruleContext, stateCodes, tallyLedgerOwner } from '../parties/common.js';
 import { insertAddress, insertContact } from '../parties/customers.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { twinMessage, unregisteredTwinAfterChange } from '../parties/identity.js';
-import { checkAddress, checkBankAccount, checkContact, checkFreight, checkVendor, clean, gstinProblem, normaliseGstin, VENDOR_TYPES, type FieldErrors, type VendorInput } from '../parties/rules.js';
-import { createVendor, exportVendors, getVendor, listVendors, samePanVendors, vendorByGstin, vendorHistory, type VendorListFilter } from '../parties/vendors.js';
+import { checkAddress, checkBankAccount, checkContact, checkDocument, checkFreight, checkVehicle, checkVendor, clean, gstinProblem, MAX_DOCUMENT_BYTES, normaliseGstin, type DocumentFile, type FieldErrors, type VendorInput } from '../parties/rules.js';
+import { bankDocuments, createVendor, exportVendors, getVendor, listVendors, samePanVendors, vendorByGstin, vendorHistory, type VendorListFilter } from '../parties/vendors.js';
+import type { Db } from '../db.js';
 import { may } from './customers.js';
 import { replacedMatches } from '../parties/customers.js';
 import { similarParties } from '../parties/identity.js';
@@ -23,7 +24,8 @@ const listQuery = {
   properties: {
     q: { type: 'string', maxLength: 100 },
     status: { type: 'string', enum: ['active', 'inactive', 'blocked', 'hold', 'all'] },
-    type: { type: 'string', enum: [...VENDOR_TYPES, 'all'] },
+    // "transporter" (the Transporters list), the id of a vendor type, or all.
+    type: { type: 'string', pattern: '^(all|transporter|[0-9]{1,15})$' },
     sort: { type: 'string', enum: ['name', 'code', 'state', 'created'] },
     dir: { type: 'string', enum: ['asc', 'desc'] },
     page: { type: 'integer', minimum: 1, maximum: 100000 },
@@ -42,26 +44,40 @@ function reasonOf(body: { reason: string }): string {
   return r;
 }
 
-async function vendorExists(app: FastifyInstance, vendorId: number): Promise<{ roles: string[]; state_code: string }> {
-  const { rows } = await app.db.query<{ roles: string[]; state_code: string }>('SELECT roles, state_code FROM erp.vendor WHERE id = $1', [vendorId]);
+// 5 MB of file is about 6.7 MB of base64, plus the account's own fields.
+const DOCUMENT_BODY_LIMIT = Math.ceil((MAX_DOCUMENT_BYTES * 4) / 3) + 64 * 1024;
+
+/** Stores a copy of the cancelled cheque or bank letter, in the database (it is in every backup). */
+async function insertDocument(db: Db, bankAccountId: number, doc: DocumentFile, userId: number, at: Date): Promise<number> {
+  const { rows } = await db.query<{ id: number }>(
+    'INSERT INTO erp.vendor_bank_document (bank_account_id, file_name, content_type, content, uploaded_by, uploaded_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+    [bankAccountId, doc.fileName, doc.contentType, doc.content, userId, at],
+  );
+  return rows[0]!.id;
+}
+
+async function vendorExists(app: FastifyInstance, vendorId: number): Promise<{ isTransporter: boolean; state_code: string; abroad: string | null }> {
+  const { rows } = await app.db.query<{ isTransporter: boolean; state_code: string; abroad: string | null }>(
+    'SELECT erp.transporter_type_id() = ANY (type_ids) AS "isTransporter", state_code, country_code AS abroad FROM erp.vendor WHERE id = $1',
+    [vendorId],
+  );
   if (!rows[0]) throw new FlowError(404, 'No such vendor.');
   return rows[0];
 }
 
 export function registerVendorRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: VendorListFilter }>('/vendors', { config: { permission: 'vendor.view' }, schema: { querystring: listQuery } }, async (request) => {
-    const r = await listVendors(app.db, request.query, todayIn(app));
+    const r = await listVendors(app.db, request.query);
     const replaced = request.query.forPicker && request.query.q ? await replacedMatches(app.db, 'vendor', request.query.q) : undefined;
     return { vendors: r.rows, total: r.total, ...(replaced ? { replaced } : {}) };
   });
 
   app.get<{ Querystring: VendorListFilter }>('/vendors/export.xlsx', { config: { permission: 'vendor.view' }, schema: { querystring: listQuery } }, async (request, reply) => {
-    const rows = await exportVendors(app.db, request.query, todayIn(app));
+    const rows = await exportVendors(app.db, request.query);
     return sendWorkbook(reply, request.query.type === 'transporter' ? 'transporters.xlsx' : 'vendors.xlsx', 'Vendors', [
       ['Code', 'code'], ['Vendor', 'legalName'], ['Types', 'types'], ['GSTIN', 'gstin'], ['PAN', 'pan'], ['State', 'stateName'], ['City', 'city'], ['Mobile', 'phone'],
       ['Status', 'status'], ['Status reason', 'statusReason'], ['Credit days', 'creditDays'], ['Purchase hold', 'purchaseHold'], ['Payment hold', 'paymentHold'],
-      ['Udyam', 'msmeUdyam'], ['MSME size', 'msmeSize'], ['MSME activity', 'msmeActivity'], ['MSME 15/45-day rule', 'msmeProtected'],
-      ['Insurance valid to', 'insuranceValidTo'], ['Permit valid to', 'permitValidTo'], ['Bank account', 'bankAccount'],
+      ['Udyam', 'msmeUdyam'], ['MSME size', 'msmeSize'], ['MSME activity', 'msmeActivity'], ['Vehicles', 'vehicles'], ['Bank account', 'bankAccount'],
     ], rows);
   });
 
@@ -73,7 +89,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
       if (request.query.gstin) {
         const gstin = normaliseGstin(request.query.gstin);
         const states = await loadStates(app.db);
-        const problem = gstinProblem(gstin, new Set(states.map((s) => s.code)));
+        const problem = gstinProblem(gstin, await stateCodes(app.db));
         out.gstin = gstin;
         out.problem = problem;
         if (!problem) {
@@ -92,7 +108,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
   );
 
   app.get<{ Params: { id: number } }>('/vendors/:id', { config: { permission: 'vendor.view' }, schema: { params: { type: 'object', properties: { id } } } }, async (request) => {
-    const v = await getVendor(app.db, request.params.id, todayIn(app), may(request, 'vendor.bank.approve'));
+    const v = await getVendor(app.db, request.params.id, may(request, 'vendor.bank.approve'), request.user!.id);
     if (!v) throw new FlowError(404, 'No such vendor.');
     return {
       vendor: v,
@@ -115,7 +131,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
   }));
 
   app.post<{ Body: VendorInput }>('/vendors', { config: { permission: 'vendor.create' }, schema: { body: anyObject } }, async (request, reply) => {
-    const { errors, value } = checkVendor(request.body, await stateCodes(app.db));
+    const { errors, value } = checkVendor(request.body, await ruleContext(app.db));
     if (!value) throw new FieldsError(errors);
     const user = request.user!;
     const created = await withActor(app.db, actorOf(request), (db) => createVendor(db, value, { userId: user.id, isOwner: user.isOwner })).catch(rethrowDb);
@@ -124,14 +140,14 @@ export function registerVendorRoutes(app: FastifyInstance): void {
 
   // Everything except the GSTIN, which identifies the vendor (V04).
   app.put<{ Params: { id: number }; Body: VendorInput }>('/vendors/:id', { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } }, async (request) => {
-    const current = await app.db.query<{ is_unregistered: boolean; gstin: string | null; state_code: string; pan: string | null }>(
-      'SELECT is_unregistered, gstin, state_code, pan FROM erp.vendor WHERE id = $1',
+    const current = await app.db.query<{ is_unregistered: boolean; is_overseas: boolean; country_code: string | null; gstin: string | null; state_code: string; pan: string | null; type_ids: number[] }>(
+      'SELECT is_unregistered, is_overseas, country_code, gstin, state_code, pan, type_ids::int[] AS type_ids FROM erp.vendor WHERE id = $1',
       [request.params.id],
     );
     const cur = current.rows[0];
     if (!cur) throw new FlowError(404, 'No such vendor.');
-    const input: VendorInput = { ...request.body, unregistered: cur.is_unregistered, gstin: cur.gstin, stateCode: cur.state_code, pan: cur.is_unregistered ? request.body.pan : null, address: null, contact: null };
-    const { errors, value } = checkVendor(input, await stateCodes(app.db));
+    const input: VendorInput = { ...request.body, unregistered: cur.is_unregistered, overseas: cur.is_overseas, countryCode: cur.country_code, gstin: cur.gstin, stateCode: cur.state_code, pan: cur.is_unregistered ? request.body.pan : null, address: null, contact: null };
+    const { errors, value } = checkVendor(input, await ruleContext(app.db), cur.type_ids);
     if (!value) throw new FieldsError(errors);
     if (value.tallyLedger) {
       const owner = await tallyLedgerOwner(app.db, value.tallyLedger);
@@ -139,10 +155,10 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     }
     await withActor(app.db, actorOf(request), async (db) => {
       await db.query(
-        `UPDATE erp.vendor SET legal_name = $2, roles = $3, pan = CASE WHEN gstin IS NULL THEN $4 ELSE pan END, credit_days = $5,
-                msme_udyam = $6, msme_size = $7, msme_activity = $8, msme_agreed_days = $9, insurance_valid_to = $10, permit_valid_to = $11
+        `UPDATE erp.vendor SET legal_name = $2, type_ids = $3, pan = CASE WHEN gstin IS NULL THEN $4 ELSE pan END, credit_days = $5,
+                msme_udyam = $6, msme_size = $7, msme_activity = $8
           WHERE id = $1`,
-        [request.params.id, value.legalName, value.types, value.pan, value.creditDays, value.msmeUdyam, value.msmeSize, value.msmeActivity, value.msmeAgreedDays, value.insuranceValidTo, value.permitValidTo],
+        [request.params.id, value.legalName, value.typeIds, value.pan, value.creditDays, value.msmeUdyam, value.msmeSize, value.msmeActivity],
       );
       const twin = await unregisteredTwinAfterChange(db, 'vendor', request.params.id);
       if (twin) throw new FieldsError({ legalName: twinMessage('vendor', twin) });
@@ -224,7 +240,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const v = await vendorExists(app, request.params.id);
       const errors: FieldErrors = {};
-      const a = checkAddress(request.body.address, 'address', errors, await stateCodes(app.db), v.state_code);
+      const a = checkAddress(request.body.address, 'address', errors, await ruleContext(app.db), v.state_code, v.abroad);
       if (!a) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const has = await db.query(`SELECT 1 FROM erp.address WHERE vendor_id = $1 AND kind = 'billing' AND is_default AND is_active`, [request.params.id]);
@@ -255,9 +271,9 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     '/vendors/:id/contacts',
     { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['contact'], properties: { contact: anyObject, isPrimary: { type: 'boolean' } } } } },
     async (request, reply) => {
-      await vendorExists(app, request.params.id);
+      const v = await vendorExists(app, request.params.id);
       const errors: FieldErrors = {};
-      const c = checkContact(request.body.contact, 'contact', errors);
+      const c = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, v.abroad !== null);
       if (!c) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const has = await db.query('SELECT 1 FROM erp.contact WHERE vendor_id = $1 AND is_primary AND is_active', [request.params.id]);
@@ -283,13 +299,17 @@ export function registerVendorRoutes(app: FastifyInstance): void {
 
   // ---------- bank accounts (V08) ----------
 
-  app.post<{ Params: { id: number }; Body: { accountName: string; accountNumber: string; ifsc: string } }>(
+  // V08: a new account waits for an Owner's approval. Bank name and branch are required; a copy of the
+  // cancelled cheque or bank letter is optional and may be attached now or later (owner, 25 Oct 2026).
+  app.post<{ Params: { id: number }; Body: { bankName: string; branch: string; accountName: string; accountNumber: string; ifsc: string; document?: { fileName: string; fileBase64: string } | null } }>(
     '/vendors/:id/bank-accounts',
-    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
+    { config: { permission: 'vendor.edit' }, bodyLimit: DOCUMENT_BODY_LIMIT, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
     async (request, reply) => {
       await vendorExists(app, request.params.id);
       const { errors, value } = checkBankAccount(request.body);
-      if (!value) throw new FieldsError(errors);
+      const doc = request.body.document ? checkDocument(request.body.document, 'document', errors) : null;
+      if (!value || Object.keys(errors).length) throw new FieldsError(errors);
+      const user = request.user!;
       const newId = await withActor(app.db, actorOf(request, 'New bank account, waiting for approval'), async (db) => {
         // A rejected or retired account may be entered again (e.g. with the holder's name corrected): it is a new
         // record that waits for a fresh approval; the old one keeps its history.
@@ -299,12 +319,66 @@ export function registerVendorRoutes(app: FastifyInstance): void {
         );
         if (dup.rows[0]) throw new FieldsError({ accountNumber: `This account is already recorded for this vendor (${dup.rows[0].status === 'pending' ? 'waiting for approval' : 'approved'}).` });
         const r = await db.query<{ id: number }>(
-          'INSERT INTO erp.vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by, requested_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-          [request.params.id, value.accountName, value.accountNumber, value.ifsc, request.user!.id, app.clock.now()],
+          `INSERT INTO erp.vendor_bank_account (vendor_id, bank_name, branch, account_name, account_number, ifsc, requested_by, requested_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+          [request.params.id, value.bankName, value.branch, value.accountName, value.accountNumber, value.ifsc, user.id, app.clock.now()],
         );
+        if (doc) await insertDocument(db, r.rows[0]!.id, doc, user.id, app.clock.now());
         return r.rows[0]!.id;
       }).catch(rethrowDb);
       return reply.code(201).send({ id: newId, status: 'pending' });
+    },
+  );
+
+  // A copy attached later, to any account of the vendor. A wrong copy stays in the history; the newest is shown first.
+  app.post<{ Params: { id: number }; Body: { fileName: string; fileBase64: string } }>(
+    '/bank-accounts/:id/documents',
+    { config: { permission: 'vendor.edit' }, bodyLimit: DOCUMENT_BODY_LIMIT, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
+    async (request, reply) => {
+      const errors: FieldErrors = {};
+      const doc = checkDocument(request.body, 'document', errors);
+      if (!doc) throw new FieldsError(errors);
+      const user = request.user!;
+      const newId = await withActor(app.db, actorOf(request, 'Copy of the cancelled cheque or bank letter attached'), async (db) => {
+        const b = await db.query('SELECT 1 FROM erp.vendor_bank_account WHERE id = $1', [request.params.id]);
+        if (!b.rows[0]) throw new FlowError(404, 'No such bank account.');
+        return insertDocument(db, request.params.id, doc, user.id, app.clock.now());
+      }).catch(rethrowDb);
+      return reply.code(201).send({ id: newId });
+    },
+  );
+
+  // Opened only by holders of vendor.bank.approve and by the person who uploaded it; every opening is logged.
+  // The address ends with the file's name (…/7/cheque.pdf), so the browser opens it as a file.
+  app.get<{ Params: { id: number; fileName: string } }>(
+    '/bank-documents/:id/:fileName',
+    { config: { permission: 'signed_in' }, schema: { params: { type: 'object', properties: { id, fileName: { type: 'string', maxLength: 300 } } } } },
+    async (request, reply) => {
+    const user = request.user!;
+    const { rows } = await app.db.query<{ file_name: string; content_type: string; content: Buffer; uploaded_by: number; bank_account_id: number }>(
+      'SELECT file_name, content_type, content, uploaded_by, bank_account_id FROM erp.vendor_bank_document WHERE id = $1',
+      [request.params.id],
+    );
+    const d = rows[0];
+    if (!d) throw new FlowError(404, 'No such file.');
+    if (!may(request, 'vendor.bank.approve') && d.uploaded_by !== user.id) {
+      throw new FlowError(403, 'Only an approver of bank accounts or the person who attached it may open this file.');
+    }
+    await withActor(app.db, actorOf(request, 'Copy of the cancelled cheque or bank letter opened'), (db) =>
+      db.query(
+        `INSERT INTO erp.activity_log (user_id, ip, user_agent, table_name, record_id, action, changes, reason)
+         VALUES ($1, $2, $3, 'vendor_bank_document', $4, 'view', $5, 'Copy of the cancelled cheque or bank letter opened')`,
+        [user.id, request.ip, request.headers['user-agent'] ?? null, String(request.params.id), JSON.stringify({ file_name: { old: d.file_name } })],
+      ),
+    );
+    const safeName = d.file_name.replace(/[^A-Za-z0-9._ -]/g, '_');
+    return reply
+      .header('content-type', d.content_type)
+      .header('content-disposition', `inline; filename="${safeName}"`)
+      .header('cache-control', 'no-store')
+      // Only the file itself: no scripts, no other content. (No "sandbox": it stops the browser's own PDF viewer.)
+      .header('content-security-policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
+      .send(d.content);
     },
   );
 
@@ -353,6 +427,45 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     },
   );
 
+  // ---------- vehicles of a transporter (owner, 25 Oct 2026) ----------
+
+  app.post<{ Params: { id: number }; Body: { vehicleNo: string; vehicleTypeId: number } }>(
+    '/vendors/:id/vehicles',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
+    async (request, reply) => {
+      const v = await vendorExists(app, request.params.id);
+      if (!v.isTransporter) throw new FlowError(409, 'Vehicles are only for a vendor with the Transporter type.');
+      const { errors, value } = checkVehicle(request.body, (await ruleContext(app.db)).lookups);
+      if (!value) throw new FieldsError(errors);
+      const newId = await withActor(app.db, actorOf(request), async (db) => {
+        const taken = await db.query<{ code: string; legal_name: string }>(
+          `SELECT v.code, v.legal_name FROM erp.vendor_vehicle vv JOIN erp.vendor v ON v.id = vv.vendor_id WHERE vv.vehicle_no = $1 AND vv.is_active`,
+          [value.vehicleNo],
+        );
+        if (taken.rows[0]) throw new FieldsError({ vehicleNo: `${value.vehicleNo} is already recorded for ${taken.rows[0].legal_name} (${taken.rows[0].code}). If it was sold, deactivate it there first.` });
+        const r = await db.query<{ id: number }>(
+          'INSERT INTO erp.vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id, created_by, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+          [request.params.id, value.vehicleNo, value.vehicleTypeId, request.user!.id, app.clock.now()],
+        );
+        return r.rows[0]!.id;
+      }).catch(rethrowDb);
+      return reply.code(201).send({ id: newId });
+    },
+  );
+
+  app.post<{ Params: { id: number }; Body: { reason: string } }>(
+    '/vehicles/:id/deactivate',
+    { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } },
+    async (request) => {
+      const reason = reasonOf(request.body);
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        const r = await db.query('UPDATE erp.vendor_vehicle SET is_active = false, deactivated_reason = $2 WHERE id = $1 AND is_active', [request.params.id, reason]);
+        if (r.rowCount === 0) throw new FlowError(404, 'No such active vehicle.');
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
   // ---------- freight rate contracts (T05, T06) ----------
 
   app.post<{ Params: { id: number }; Body: Record<string, unknown> }>(
@@ -360,7 +473,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
     async (request, reply) => {
       const v = await vendorExists(app, request.params.id);
-      if (!v.roles.includes('transporter')) throw new FlowError(409, 'Freight contracts are only for transporters (V05).');
+      if (!v.isTransporter) throw new FlowError(409, 'Freight contracts are only for transporters (V05).');
       const { errors, value } = checkFreight(request.body);
       if (!value) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
@@ -440,13 +553,14 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     }
     if (may(request, 'vendor.bank.approve')) {
       const { rows } = await app.db.query(
-        `SELECT b.id, b.account_name AS "accountName", b.account_number AS "accountNumber", b.ifsc, b.requested_at AS "requestedAt",
+        `SELECT b.id, b.bank_name AS "bankName", b.branch, b.account_name AS "accountName", b.account_number AS "accountNumber", b.ifsc, b.requested_at AS "requestedAt",
                 ru.full_name AS "requestedBy", b.requested_by AS "requestedById", v.id AS "vendorId", v.code, v.legal_name AS "legalName",
                 (SELECT o.account_number FROM erp.vendor_bank_account o WHERE o.vendor_id = v.id AND o.status = 'approved' ORDER BY o.id DESC LIMIT 1) AS "currentAccount"
            FROM erp.vendor_bank_account b JOIN erp.vendor v ON v.id = b.vendor_id JOIN erp.app_user ru ON ru.id = b.requested_by
           WHERE b.status = 'pending' ORDER BY b.id`,
       );
-      out.bankAccounts = rows.map((r) => ({ ...r, currentAccount: r.currentAccount ? maskAccount(r.currentAccount) : null }));
+      const docs = await bankDocuments(app.db, rows.map((r) => r.id as number), true, user.id);
+      out.bankAccounts = rows.map((r) => ({ ...r, currentAccount: r.currentAccount ? maskAccount(r.currentAccount) : null, documents: docs.filter((d) => d.bankAccountId === r.id) }));
     }
     return out;
   });

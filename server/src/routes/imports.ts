@@ -12,6 +12,7 @@ import { FlowError } from '../auth/flows.js';
 import { rethrowDb } from '../parties/common.js';
 import { sendBuffer } from '../parties/excel.js';
 import { checkSheet, cleanMapping, commitImport, fieldsFor, MAX_FILE_BYTES, problemsWorkbook, proposeMapping, readFile, templateFields, templateWorkbook, type Kind, type Sheet } from '../parties/importer.js';
+import { loadLookups } from '../parties/lists.js';
 import { clean } from '../parties/rules.js';
 
 const kindParam = { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['customers', 'vendors'] } } };
@@ -62,7 +63,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
   app.get<{ Params: { kind: 'customers' | 'vendors' } }>(
     '/imports/:kind/template.xlsx',
     { config: { permission: 'master.import' }, schema: { params: kindParam } },
-    async (request, reply) => sendBuffer(reply, `${request.params.kind}-template.xlsx`, await templateWorkbook(kindOf(request.params))),
+    async (request, reply) => sendBuffer(reply, `${request.params.kind}-template.xlsx`, await templateWorkbook(kindOf(request.params), await loadLookups(app.db))),
   );
 
   // Step 0: what is in the file, and which column we think feeds which field.

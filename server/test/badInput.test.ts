@@ -32,15 +32,12 @@ describe('Input — what the database cannot hold is refused in plain words, nev
 </REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
     const fileBase64 = Buffer.from(xml, 'utf8').toString('base64');
     const mapping = (await send('POST', '/imports/vendors/read', { fileName: 'nul.xml', fileBase64 })).json().mapping;
-    const check = await send('POST', '/imports/vendors/check', { fileName: 'nul.xml', fileBase64, mapping: { ...mapping, types: { value: 'supplier' }, city: { value: 'Pune' } } });
+    const check = await send('POST', '/imports/vendors/check', { fileName: 'nul.xml', fileBase64, mapping: { ...mapping, types: { value: 'Supplier' }, city: { value: 'Pune' } } });
     expect(check.statusCode).toBe(200);
     expect(check.json().rows[0].label).toBe('DEMO Nul Mills');
   });
 
-  it('Input — a date before 1900 (the database has no year 0000) is refused at the form: insurance, permit, contract dates', async () => {
-    const res = await send('POST', '/vendors', vendorBody('DEMO Year Zero Roadways', gstin('27', 'AAACN7003N'), ['transporter'], { insuranceValidTo: '0000-01-01', permitValidTo: '0000-01-01' }));
-    expect(res.statusCode).toBe(400);
-    expect(Object.keys(res.json().fields).sort()).toEqual(['insuranceValidTo', 'permitValidTo']);
+  it('Input — a date before 1900 (the database has no year 0000) is refused at the form: contract dates', async () => {
     const ok = await send('POST', '/vendors', vendorBody('DEMO Year Roadways', gstin('27', 'AAACN7004N'), ['transporter']));
     expect(ok.statusCode).toBe(201);
     const id = ok.json().id;
@@ -83,7 +80,7 @@ describe('Input — what the database cannot hold is refused in plain words, nev
   });
 
   it('V05 / C06 — Types or plants sent as text instead of a list are refused in plain words', async () => {
-    const vendor = await send('POST', '/vendors', { ...vendorBody('DEMO Text Types', gstin('27', 'AAACN7006N')), types: 'supplier' });
+    const vendor = await send('POST', '/vendors', { ...vendorBody('DEMO Text Types', gstin('27', 'AAACN7006N')), typeIds: 'supplier' });
     expect(vendor.statusCode).toBe(400);
     expect(Object.keys(vendor.json().fields)).toContain('types');
     const customer = await send('POST', '/customers', { ...customerBody('DEMO Object Plants', gstin('27', 'AAACN7007N')), plants: { plantName: 'x' } });

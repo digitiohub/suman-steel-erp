@@ -3,7 +3,8 @@
 import pg from 'pg';
 import { FlowError } from '../auth/flows.js';
 import type { Db } from '../db.js';
-import type { FieldErrors } from './rules.js';
+import { loadLookups } from './lists.js';
+import { FOREIGN_STATE, type FieldErrors, type RuleContext } from './rules.js';
 
 /** A form that cannot be saved: one plain message per field. */
 export class FieldsError extends FlowError {
@@ -25,8 +26,15 @@ export async function loadStates(db: Db): Promise<State[]> {
   return rows;
 }
 
+/** The Indian state codes: every GST state code except 96, which is for an overseas customer only. */
 export async function stateCodes(db: Db): Promise<Set<string>> {
-  return new Set((await loadStates(db)).map((s) => s.code));
+  return new Set((await loadStates(db)).map((s) => s.code).filter((c) => c !== FOREIGN_STATE));
+}
+
+/** Everything the shared rules need from the database, for one request (forms and import alike). */
+export async function ruleContext(db: Db): Promise<RuleContext> {
+  const [states, lookups] = await Promise.all([stateCodes(db), loadLookups(db)]);
+  return { states, lookups };
 }
 
 /** One company for now (owner, 3 Oct 2026: "Mostly 1 company"). */
@@ -53,6 +61,13 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   address_default_site_uq: 'This plant already has a default address of that kind.',
   contact_primary_site_uq: 'This plant already has a main contact.',
   freight_contract_transporter_id_lower_lower1_lower2_effect_excl: 'Another contract for this route and vehicle covers some of the same dates.',
+  list_entry_name_uq: 'This list already has an entry with that name.',
+  vendor_vehicle_active_uq: 'This vehicle number is already recorded for a transporter. Deactivate it there first if it was sold.',
+  customer_registration: 'A customer is either registered (GSTIN), unregistered or overseas — one of the three.',
+  customer_overseas: 'An overseas customer has a country and no GSTIN or PAN; a customer in India has a state and no country.',
+  address_india_or_abroad: 'An address in India has a state and a 6-digit PIN; an address abroad has a country and, if any, a postal code.',
+  bank_document_content: 'Only a PDF, JPG or PNG file can be attached.',
+  bank_document_size: 'The file is larger than 5 MB.',
 };
 
 export function dbRefusalMessage(err: unknown): string | null {

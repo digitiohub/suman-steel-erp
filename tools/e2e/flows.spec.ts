@@ -139,7 +139,10 @@ test('Flow 4 — V08: add a vendor with a bank account; only an Owner approves t
   await expect(page.getByRole('heading', { name: 'DEMO Satara Bright Bars' })).toBeVisible();
   await page.getByRole('tab', { name: /Bank accounts/ }).click();
   await page.getByRole('button', { name: 'Add a bank account' }).click();
-  await fill(page, { accountName: 'DEMO Satara Bright Bars', accountNumber: '000123456789', ifsc: 'HDFC0001234' });
+  await fill(page, { ifsc: 'HDFC0001234', branch: 'DEMO Satara branch', accountName: 'DEMO Satara Bright Bars', accountNumber: '000123456789' });
+  // The bank's name is suggested from the IFSC (HDFC), and typed or accepted (owner, 25 Oct 2026).
+  await page.getByRole('button', { name: 'Use “HDFC Bank”' }).click();
+  await expect(page.locator('[name="bankName"]')).toHaveValue('HDFC Bank');
   await beat(page);
   await page.getByRole('button', { name: 'Save account' }).click();
   await expect(page.getByText('Bank account saved. It waits for approval by an Owner (another Owner if you are one).')).toBeVisible();
@@ -158,6 +161,8 @@ test('Flow 4 — V08: add a vendor with a bank account; only an Owner approves t
   await actAs(page, 'owner', '/approvals');
   const row = page.getByRole('row', { name: /DEMO Satara Bright Bars/ });
   await expect(row).toContainText('000123456789');
+  await expect(row).toContainText('HDFC Bank, DEMO Satara branch');
+  await expect(row).toContainText('No cheque copy attached');
   await beat(page, 1200);
   await row.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByText('Bank account of DEMO Satara Bright Bars approved.')).toBeVisible();

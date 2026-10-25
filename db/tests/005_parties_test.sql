@@ -6,6 +6,9 @@ SET search_path = erp, public;
 SET client_min_messages = warning;
 \pset pager off
 
+-- Bank name and branch (required since 010) do not matter to these older tests: a demo default, rolled back with the rest.
+ALTER TABLE vendor_bank_account ALTER COLUMN bank_name SET DEFAULT 'DEMO Bank', ALTER COLUMN branch SET DEFAULT 'DEMO Branch';
+
 CREATE TEMP TABLE t_result (n serial, rule text, name text, ok boolean, detail text);
 
 -- Build a valid demo GSTIN from its first 14 characters.
@@ -68,7 +71,7 @@ SELECT pg_temp.act('DEMO Sales');
 WITH c AS (INSERT INTO customer (legal_name, gstin, pan, state_code) VALUES ('DEMO Hand Dies', pg_temp.mk_gstin('27AAHCD0001A1Z'), 'AAHCD0001A', '27') RETURNING id),
      s AS (INSERT INTO customer_site (customer_id, site_no, plant_name, credit_basis, credit_days) SELECT id, 1, 'DEMO Hand Dies — Main', 'credit', 30 FROM c RETURNING id)
 INSERT INTO address (customer_site_id, kind, is_default, line1, city, state_code, pincode) SELECT id, 'billing', true, 'Plot 1', 'Pune', '27', '411026' FROM s;
-INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('DEMO Hand Mills', ARRAY['supplier'], pg_temp.mk_gstin('27AAHCM0001A1Z'), 'AAHCM0001A', '27');
+INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code) VALUES ('DEMO Hand Mills', ARRAY[list_entry_id('vendor_type','Supplier')], pg_temp.mk_gstin('27AAHCM0001A1Z'), 'AAHCM0001A', '27');
 
 SELECT pg_temp.act('DEMO Accounts Head');
 INSERT INTO import_batch (kind, source, file_name, rows_in_file, imported, already_existed, problems, created_by)
@@ -86,7 +89,7 @@ INSERT INTO address (customer_site_id, kind, is_default, line1, city, state_code
 INSERT INTO tally_ledger (company_id, name, tally_group, import_batch_id) VALUES (1, 'DEMO Imported Dies', 'Sundry Debtors', pg_temp.batch('customer'));
 INSERT INTO customer_ledger (company_id, customer_id, ledger_id)
 SELECT 1, c.id, t.id FROM customer c, tally_ledger t WHERE c.legal_name = 'DEMO Imported Dies' AND t.name = 'DEMO Imported Dies';
-INSERT INTO vendor (legal_name, roles, gstin, pan, state_code, import_batch_id) VALUES ('DEMO Imported Roadways', ARRAY['transporter'], pg_temp.mk_gstin('27AAICR0001A1Z'), 'AAICR0001A', '27', pg_temp.batch('vendor'));
+INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code, import_batch_id) VALUES ('DEMO Imported Roadways', ARRAY[list_entry_id('vendor_type','Transporter')], pg_temp.mk_gstin('27AAICR0001A1Z'), 'AAICR0001A', '27', pg_temp.batch('vendor'));
 SET CONSTRAINTS ALL IMMEDIATE; SET CONSTRAINTS ALL DEFERRED;
 
 -- ---------- C07 / C08 / C09 / C11: the database repeats the server's checks ----------

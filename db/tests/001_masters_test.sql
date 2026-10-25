@@ -6,6 +6,9 @@ SET search_path = erp, public;
 SET client_min_messages = warning;
 \pset pager off
 
+-- Bank name and branch (required since 010) do not matter to these older tests: a demo default, rolled back with the rest.
+ALTER TABLE vendor_bank_account ALTER COLUMN bank_name SET DEFAULT 'DEMO Bank', ALTER COLUMN branch SET DEFAULT 'DEMO Branch';
+
 CREATE TEMP TABLE t_result (n serial, rule text, name text, ok boolean, detail text);
 
 -- Build a valid demo GSTIN from its first 14 characters.
@@ -175,37 +178,31 @@ SELECT pg_temp.fails('C14','The same ledger for another customer is refused',
 
 -- ---------- Vendors and transporters ----------
 SELECT pg_temp.ok('V03','Supplier vendor saves with MSME details',
-  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code, credit_days, msme_udyam, msme_size, msme_activity)
-            VALUES ('Demo Mills', '{supplier}', %L, 'AABCM5555G', '27', 30, 'UDYAM-MH-26-0012345', 'small', 'manufacturing')$q$,
+  format($q$INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code, credit_days, msme_udyam, msme_size, msme_activity)
+            VALUES ('Demo Mills', ARRAY[list_entry_id('vendor_type','Supplier')], %L, 'AABCM5555G', '27', 30, 'UDYAM-MH-26-0012345', 'small', 'manufacturing')$q$,
          pg_temp.mk_gstin('27AABCM5555G1Z')));
 SELECT pg_temp.eq('V01','Vendor code is automatic', (SELECT code FROM vendor WHERE legal_name='Demo Mills'), 'V-00001');
-SELECT pg_temp.eq('V11','Small manufacturer is MSME-protected', (SELECT msme_protected FROM vendor WHERE legal_name='Demo Mills'), true);
 SELECT pg_temp.ok('V11','Micro trader saves',
-  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code, msme_udyam, msme_size, msme_activity)
-            VALUES ('Demo Traders', '{supplier}', %L, 'AABCT6666H', '27', 'UDYAM-MH-26-0054321', 'micro', 'trading')$q$,
+  format($q$INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code, msme_udyam, msme_size, msme_activity)
+            VALUES ('Demo Traders', ARRAY[list_entry_id('vendor_type','Supplier')], %L, 'AABCT6666H', '27', 'UDYAM-MH-26-0054321', 'micro', 'trading')$q$,
          pg_temp.mk_gstin('27AABCT6666H1Z')));
-SELECT pg_temp.eq('V11','A trader is not MSME-protected', (SELECT msme_protected FROM vendor WHERE legal_name='Demo Traders'), false);
-SELECT pg_temp.fails('V11','Agreed MSME days over 45 are refused',
-  $q$UPDATE vendor SET msme_agreed_days = 60 WHERE legal_name = 'Demo Mills'$q$);
 SELECT pg_temp.fails('V11','Udyam number without size and activity is refused',
   $q$UPDATE vendor SET msme_size = NULL WHERE legal_name = 'Demo Mills'$q$);
 SELECT pg_temp.ok('V04','Same company''s Gujarat branch (same PAN, new GSTIN) saves',
-  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('Demo Mills', '{supplier}', %L, 'AABCM5555G', '24')$q$,
+  format($q$INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code) VALUES ('Demo Mills', ARRAY[list_entry_id('vendor_type','Supplier')], %L, 'AABCM5555G', '24')$q$,
          pg_temp.mk_gstin('24AABCM5555G1Z')));
 SELECT pg_temp.eq('V04','Both branches are found by PAN', (SELECT count(*) FROM vendor WHERE pan='AABCM5555G'), 2::bigint);
 SELECT pg_temp.fails('V04','The same GSTIN again is refused',
-  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code) VALUES ('Demo Mills copy', '{supplier}', %L, 'AABCM5555G', '24')$q$,
+  format($q$INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code) VALUES ('Demo Mills copy', ARRAY[list_entry_id('vendor_type','Supplier')], %L, 'AABCM5555G', '24')$q$,
          pg_temp.mk_gstin('24AABCM5555G1Z')));
 SELECT pg_temp.fails('V05','An unknown vendor type is refused',
-  $q$INSERT INTO vendor (legal_name, roles, is_unregistered, state_code) VALUES ('X', '{painter}', true, '27')$q$);
+  $q$INSERT INTO vendor (legal_name, type_ids, is_unregistered, state_code) VALUES ('X', '{999999}', true, '27')$q$);
 SELECT pg_temp.fails('V09','Payment hold without a reason is refused',
   $q$UPDATE vendor SET payment_hold = true WHERE legal_name = 'Demo Mills'$q$);
-SELECT pg_temp.ok('T01','Transporter saves as a vendor with the transporter role',
-  format($q$INSERT INTO vendor (legal_name, roles, gstin, pan, state_code, insurance_valid_to)
-            VALUES ('Demo Roadways', '{transporter}', %L, 'AABCR7777J', '27', '2026-01-31')$q$,
+SELECT pg_temp.ok('T01','Transporter saves as a vendor with the Transporter type',
+  format($q$INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code)
+            VALUES ('Demo Roadways', ARRAY[list_entry_id('vendor_type','Transporter')], %L, 'AABCR7777J', '27')$q$,
          pg_temp.mk_gstin('27AABCR7777J1Z')));
-SELECT pg_temp.ok('T03','Expired insurance does not block anything',
-  $q$UPDATE vendor SET credit_days = 15 WHERE legal_name = 'Demo Roadways'$q$);
 SELECT pg_temp.fails('V08','Bank account approved by the person who entered it is refused',
   $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, status, requested_by, decided_by, decided_at)
      VALUES (1,'Demo Mills','123456789012','HDFC0001234','approved',3,3,now())$q$);

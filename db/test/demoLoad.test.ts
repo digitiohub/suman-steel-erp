@@ -50,7 +50,7 @@ describe('Demo data — loaded only where it belongs', () => {
 
   it('Demo data — demo:load fills a _demo database with the small, tidy demo set', async () => {
     const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
-    expect(r).toMatchObject({ customers: 5, plants: 6, vendors: 5, freightContracts: 2 });
+    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 6, freightContracts: 2 });
     const c = clients.demo!;
     const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
     expect(twoPlants.rows[0].n).toBe(2);
@@ -58,19 +58,25 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT count(*)::int FROM erp.customer WHERE is_unregistered) AS unregistered,
         (SELECT count(*)::int FROM erp.customer WHERE status = 'blocked') AS blocked,
         (SELECT count(*)::int FROM erp.vendor WHERE msme_size = 'micro' AND msme_activity = 'manufacturing') AS msme_micro,
-        (SELECT array_agg(DISTINCT r ORDER BY r) FROM erp.vendor, unnest(roles) r) AS roles`);
-    expect(kinds.rows[0]).toMatchObject({ unregistered: 1, blocked: 1, msme_micro: 1 });
-    expect(kinds.rows[0].roles).toEqual(expect.arrayContaining(['supplier', 'machining', 'transporter', 'broker']));
+        (SELECT count(*)::int FROM erp.customer WHERE is_overseas AND country_code = 'AE') AS overseas,
+        (SELECT count(*)::int FROM erp.vendor WHERE is_overseas AND country_code = 'SE') AS overseas_vendors,
+        (SELECT count(*)::int FROM erp.address WHERE kind = 'delivery' AND country_code IS NULL
+            AND customer_site_id IN (SELECT s.id FROM erp.customer_site s JOIN erp.customer c ON c.id = s.customer_id WHERE c.is_overseas)) AS consignee_in_india,
+        (SELECT count(*)::int FROM erp.vendor_vehicle) AS vehicles,
+        (SELECT array_agg(DISTINCT e.name ORDER BY e.name) FROM erp.vendor v, unnest(v.type_ids) t JOIN erp.list_entry e ON e.id = t) AS types`);
+    expect(kinds.rows[0]).toMatchObject({ unregistered: 1, blocked: 1, msme_micro: 1, overseas: 1, overseas_vendors: 1, consignee_in_india: 1, vehicles: 2 });
+    expect(kinds.rows[0].types).toEqual(['Broker', 'Machining & Grinding', 'Supplier', 'Transporter']);
   });
 
-  it('Demo data — every demo name starts with "DEMO " and every phone is 90000 0000x', async () => {
+  it('Demo data — every demo name starts with "DEMO " and every phone is 90000 0000x (+ a country code abroad)', async () => {
     const c = clients.demo!;
     const bad = await c.query(`
       SELECT legal_name AS n FROM erp.customer WHERE legal_name NOT LIKE 'DEMO %'
       UNION ALL SELECT plant_name FROM erp.customer_site WHERE plant_name NOT LIKE 'DEMO %'
       UNION ALL SELECT legal_name FROM erp.vendor WHERE legal_name NOT LIKE 'DEMO %'
       UNION ALL SELECT name FROM erp.contact WHERE name NOT LIKE 'DEMO %'
-      UNION ALL SELECT mobile FROM erp.contact WHERE mobile !~ '^900000000[0-9]$'
+      UNION ALL SELECT mobile FROM erp.contact WHERE mobile !~ '^(\\+[1-9][0-9]{0,2})?900000000[0-9]$'
+      UNION ALL SELECT whatsapp FROM erp.contact WHERE whatsapp !~ '^(\\+[1-9][0-9]{0,2})?900000000[0-9]$'
       UNION ALL SELECT email::text FROM erp.contact WHERE email IS NOT NULL AND email::text NOT LIKE '%@example.test'`);
     expect(bad.rows).toEqual([]);
   });

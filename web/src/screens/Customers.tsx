@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
-import { AddressFields, addressErrors, addressText, CheckIn, ContactFields, contactErrors, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
+import { AddressFields, addressBody, addressErrors, addressText, CheckIn, contactBody, ContactFields, contactErrors, contactLine, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
+import { choices, idOrNull, useCountries, useLists, useSalesPeople, type Country, type ListsReply } from '../masters/lists';
 import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when, type State } from '../masters/kit';
 import { CorrectGstin, PartyPicker, ReplaceAction, ReplaceLinks, SimilarNames, useSimilarCustomers, type PartyRef } from '../masters/party';
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
@@ -29,9 +30,18 @@ interface CustomerRow {
   noLimit: boolean;
   linkedByPan: number;
   replacedBy: PartyRef | null;
+  overseas: boolean;
+  countryCode: string | null;
+  countryName: string | null;
+  categoryId: number | null;
+  categoryName: string | null;
+  salesPersonId: number | null;
+  salesPersonName: string | null;
+  consigneeInIndia: boolean;
 }
 
 export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
+  const { data: lists } = useLists();
   return (
     <ListPage<CustomerRow>
       endpoint="/customers"
@@ -66,7 +76,13 @@ export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
             { value: '', label: 'All' },
             { value: 'registered', label: 'GST registered' },
             { value: 'unregistered', label: 'Unregistered' },
+            { value: 'overseas', label: 'Overseas (export)' },
           ],
+        },
+        {
+          key: 'category',
+          label: 'Category',
+          options: [{ value: '', label: 'All' }, ...choices(lists, 'customer_category').map((c) => ({ value: String(c.id), label: c.name }))],
         },
       ]}
       columns={[
@@ -80,14 +96,15 @@ export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
               <strong>{r.legalName}</strong>
               <div className="small muted">
                 {r.plants} {r.plants === 1 ? 'plant' : 'plants'}
+                {r.categoryName ? ` · ${r.categoryName}` : ''}
                 {r.linkedByPan ? ` · linked by PAN to ${r.linkedByPan} more` : ''}
                 {r.replacedBy ? ` · replaced by ${r.replacedBy.code} ${r.replacedBy.legalName}` : ''}
               </div>
             </>
           ),
         },
-        { key: 'gstin', label: 'GSTIN', render: (r) => (r.gstin ? <code>{r.gstin}</code> : <Badge>Unregistered</Badge>) },
-        { key: 'state', label: 'State', sort: 'state', render: (r) => r.stateName },
+        { key: 'gstin', label: 'GSTIN', render: (r) => <Registration r={r} /> },
+        { key: 'state', label: 'State', sort: 'state', render: (r) => (r.overseas ? r.countryName : r.stateName) },
         { key: 'city', label: 'City', render: (r) => r.city ?? '' },
         { key: 'phone', label: 'Phone', render: (r) => r.phone ?? '' },
         { key: 'credit', label: 'Credit', render: (r) => (r.credit === 'Advance' ? <Badge kind="info">Advance</Badge> : (r.credit ?? '')) },
@@ -131,13 +148,46 @@ interface PlantState {
   tallyLedger: string;
 }
 
+type RegistrationKind = 'registered' | 'unregistered' | 'overseas';
+
 interface CustomerState {
   legalName: string;
-  unregistered: boolean;
+  registration: RegistrationKind;
   gstin: string;
   stateCode: string;
+  countryCode: string;
+  categoryId: string;
+  salesPersonId: string;
   tallyLedger: string;
   plants: PlantState[];
+}
+
+/** Registered (GSTIN), Unregistered (in India) or Overseas — customers (export) and vendors (import) alike. */
+export function RegistrationChoice({ f, overseasLabel }: { f: ReturnType<typeof useForm<any>>; overseasLabel: string }) {  // eslint-disable-line @typescript-eslint/no-explicit-any
+  return (
+    <FormField label="Registration" required error={f.error('registration')}>
+      <span className="checks" role="radiogroup" aria-label="Registration">
+        {(
+          [
+            ['registered', 'Registered (GSTIN)'],
+            ['unregistered', 'Unregistered (in India)'],
+            ['overseas', overseasLabel],
+          ] as const
+        ).map(([value, label]) => (
+          <label key={value}>
+            <input type="radio" name="registration" value={value} checked={f.value.registration === value} onChange={() => f.set('registration', value)} /> {label}
+          </label>
+        ))}
+      </span>
+    </FormField>
+  );
+}
+
+/** GSTIN, "Unregistered" or "Overseas · country", for lists and the view. */
+export function Registration({ r }: { r: { gstin: string | null; overseas?: boolean; countryName?: string | null } }) {
+  if (r.gstin) return <code>{r.gstin}</code>;
+  if (r.overseas) return <Badge kind="info">Overseas · {r.countryName}</Badge>;
+  return <Badge>Unregistered</Badge>;
 }
 
 const emptyPlant = (name = ''): PlantState => ({
@@ -165,25 +215,27 @@ function creditErrors(p: { creditBasis: string; creditDays: string; creditLimit:
   if (lim && p.noLimit) e[`${at}.creditLimit`] = 'Choose either a credit limit or “No limit”, not both.';
 }
 
-function plantErrors(p: PlantState, at: string, e: Record<string, string>): void {
+function plantErrors(p: PlantState, at: string, e: Record<string, string>, abroad: boolean): void {
   if (!p.plantName.trim()) e[`${at}.plantName`] = 'Enter the plant’s name heading, for example “Pune Precision Dies — Bhosari Plant”.';
   creditErrors(p, at, e);
-  addressErrors(p.billing, `${at}.billing`, e, true);
-  if (!p.deliverySame) addressErrors(p.delivery, `${at}.delivery`, e, true);
-  contactErrors(p.contact, `${at}.contact`, e);
+  addressErrors(p.billing, `${at}.billing`, e, true, abroad);
+  if (!p.deliverySame) addressErrors(p.delivery, `${at}.delivery`, e, true, abroad);
+  contactErrors(p.contact, `${at}.contact`, e, abroad);
 }
 
 function customerErrors(c: CustomerState): Record<string, string> {
   const e: Record<string, string> = {};
   if (!c.legalName.trim()) e.legalName = 'Enter the customer’s name.';
-  if (c.unregistered) {
+  if (c.registration === 'overseas') {
+    if (!c.countryCode) e.countryCode = 'Choose the customer’s country (not India).';
+  } else if (c.registration === 'unregistered') {
     if (!c.stateCode) e.stateCode = 'Choose the state.';
   } else if (!c.gstin.trim()) e.gstin = 'Enter the GSTIN, or tick Unregistered.';
   else if (c.gstin.trim().length !== 15) e.gstin = `A GSTIN has 15 characters; this one has ${c.gstin.trim().length}.`;
   else if (!gstinLooksRight(c.gstin.trim())) e.gstin = 'GSTIN check digit wrong — please look for a typing mistake.';
   const names = new Map<string, number>();
   c.plants.forEach((p, i) => {
-    plantErrors(p, `plants.${i}`, e);
+    plantErrors(p, `plants.${i}`, e, c.registration === 'overseas');
     const k = p.plantName.trim().toLowerCase();
     if (k && names.has(k)) e[`plants.${i}.plantName`] = `Two plants have the same name (plant ${names.get(k)! + 1} and plant ${i + 1}).`;
     names.set(k, i);
@@ -191,17 +243,17 @@ function customerErrors(c: CustomerState): Record<string, string> {
   return e;
 }
 
-function plantBody(p: PlantState) {
+function plantBody(p: PlantState, abroad: boolean) {
   return {
     plantName: p.plantName,
     creditBasis: p.creditBasis || null,
     creditDays: p.creditBasis === 'credit' ? p.creditDays : null,
     creditLimit: (decimalText(p.creditLimit, RUPEE_PLACES) as string | null) ?? null,
     noLimit: p.noLimit,
-    billing: p.billing,
+    billing: addressBody(p.billing, abroad),
     deliverySameAsBilling: p.deliverySame,
-    delivery: p.deliverySame ? null : p.delivery,
-    contact: p.contact,
+    delivery: p.deliverySame ? null : addressBody(p.delivery, abroad),
+    contact: contactBody(p.contact),
     tallyLedger: p.tallyLedger || null,
   };
 }
@@ -259,7 +311,13 @@ export function GstinBlock({ f, info, kind }: { f: ReturnType<typeof useForm<any
   );
 }
 
-function PlantFields({ f, at, states, isOwner, onRemove, index }: { f: ReturnType<typeof useForm<any>>; at: string; states: State[]; isOwner: boolean; onRemove?: () => void; index: number }) {  // eslint-disable-line @typescript-eslint/no-explicit-any
+interface Abroad {
+  /** The overseas customer's country, or null for a customer in India. */
+  country: string | null;
+  countries: Country[];
+}
+
+function PlantFields({ f, at, states, isOwner, onRemove, index, abroad, lists }: { f: ReturnType<typeof useForm<any>>; at: string; states: State[]; isOwner: boolean; onRemove?: () => void; index: number; abroad: Abroad; lists: ListsReply | null }) {  // eslint-disable-line @typescript-eslint/no-explicit-any
   const p = at.split('.').reduce((o: any, k) => o?.[k], f.value) as PlantState;  // eslint-disable-line @typescript-eslint/no-explicit-any
   return (
     <div className="plant-box">
@@ -280,16 +338,16 @@ function PlantFields({ f, at, states, isOwner, onRemove, index }: { f: ReturnTyp
         {isOwner ? <CheckIn f={f} path={`${at}.noLimit`} label="No limit (Owner only)" /> : null}
       </Fields>
       <h4>Billing address</h4>
-      <AddressFields f={f} at={`${at}.billing`} states={states} required />
+      <AddressFields f={f} at={`${at}.billing`} states={states} required abroad={abroad.country !== null} countries={abroad.countries} ownCountry={abroad.country ?? undefined} />
       <CheckIn f={f} path={`${at}.deliverySame`} label="Deliver to the billing address" />
       {!p.deliverySame ? (
         <>
           <h4>Delivery address</h4>
-          <AddressFields f={f} at={`${at}.delivery`} states={states} required showState />
+          <AddressFields f={f} at={`${at}.delivery`} states={states} required showState abroad={abroad.country !== null} countries={abroad.countries} ownCountry={abroad.country ?? undefined} consignee />
         </>
       ) : null}
       <h4>Contact</h4>
-      <ContactFields f={f} at={`${at}.contact`} />
+      <ContactFields f={f} at={`${at}.contact`} lists={lists} international={abroad.country !== null} />
       <TextIn f={f} path={`${at}.tallyLedger`} label="Tally ledger for this plant (only if you keep plant-wise ledgers)" />
     </div>
   );
@@ -297,12 +355,17 @@ function PlantFields({ f, at, states, isOwner, onRemove, index }: { f: ReturnTyp
 
 export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
   const states = useStates();
+  const countries = useCountries();
+  const people = useSalesPeople();
+  const { data: lists } = useLists();
   const [transporter, setTransporter] = useState<PartyRef | null>(null);
   const f = useForm<CustomerState>(
-    { legalName: '', unregistered: false, gstin: '', stateCode: '', tallyLedger: '', plants: [emptyPlant()] },
+    { legalName: '', registration: 'registered', gstin: '', stateCode: '', countryCode: '', categoryId: '', salesPersonId: '', tallyLedger: '', plants: [emptyPlant()] },
     customerErrors,
   );
-  const info = useGstinInfo(f.value.unregistered ? '' : f.value.gstin, '/customers/gstin-check');
+  const overseas = f.value.registration === 'overseas';
+  const abroad: Abroad = { country: overseas ? f.value.countryCode : null, countries };
+  const info = useGstinInfo(f.value.registration === 'registered' ? f.value.gstin : '', '/customers/gstin-check');
   const similar = useSimilarCustomers(f.value.legalName);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -325,12 +388,16 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
       const c = f.value;
       const r = await api<{ id: number }>('POST', '/customers', {
         legalName: c.legalName,
-        unregistered: c.unregistered,
-        gstin: c.unregistered ? null : c.gstin,
-        stateCode: c.unregistered ? c.stateCode : null,
+        unregistered: c.registration === 'unregistered',
+        overseas: c.registration === 'overseas',
+        gstin: c.registration === 'registered' ? c.gstin : null,
+        stateCode: c.registration === 'unregistered' ? c.stateCode : null,
+        countryCode: c.registration === 'overseas' ? c.countryCode : null,
+        categoryId: idOrNull(c.categoryId),
+        salesPersonId: idOrNull(c.salesPersonId),
         preferredTransporterId: transporter?.id ?? null,
         tallyLedger: c.tallyLedger || null,
-        plants: c.plants.map(plantBody),
+        plants: c.plants.map((p) => plantBody(p, c.registration === 'overseas')),
       });
       navigate(`/customers/${r.id}`);
     } catch (err) {
@@ -354,12 +421,21 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
           <input type="text" name="legalName" value={f.value.legalName} onChange={(e) => setName(e.target.value)} onBlur={() => f.touch('legalName')} />
         </FormField>
         <SimilarNames kind="customer" similar={similar} />
-        <CheckIn f={f} path="unregistered" label="Unregistered (no GSTIN)" />
-        {f.value.unregistered ? (
-          <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.map((s) => ({ value: s.code, label: s.name }))]} />
+        <RegistrationChoice f={f} overseasLabel="Overseas (export)" />
+        {f.value.registration === 'unregistered' ? (
+          <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.filter((s) => s.code !== '96').map((s) => ({ value: s.code, label: s.name }))]} />
+        ) : overseas ? (
+          <>
+            <SelectIn f={f} path="countryCode" label="Country" required options={[{ value: '', label: 'Choose…' }, ...countries.filter((c) => c.code !== 'IN').map((c) => ({ value: c.code, label: c.name }))]} />
+            <p className="small muted">No GSTIN and no PAN. GST state code 96 (foreign country). How exports are taxed and invoiced (LUT, IGST, currency) is decided in Phase 4.</p>
+          </>
         ) : (
           <GstinBlock f={f} info={info} kind="customer" />
         )}
+        <Fields>
+          <SelectIn f={f} path="categoryId" label="Customer category" options={[{ value: '', label: '—' }, ...choices(lists, 'customer_category').map((c) => ({ value: String(c.id), label: c.name }))]} />
+          <SelectIn f={f} path="salesPersonId" label="Sales person" options={[{ value: '', label: '—' }, ...people.map((p) => ({ value: String(p.id), label: p.name }))]} />
+        </Fields>
       </Section>
       <Section title={f.value.plants.length === 1 ? 'Plant' : `Plants (${f.value.plants.length})`} aside="Each plant has its own addresses, contact and credit terms (C06).">
         {f.value.plants.map((_, i) => (
@@ -370,6 +446,8 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
             index={i}
             states={states}
             isOwner={isOwner}
+            abroad={abroad}
+            lists={lists}
             onRemove={i > 0 ? () => f.set('plants', f.value.plants.filter((__, j) => j !== i)) : undefined}
           />
         ))}
@@ -406,14 +484,19 @@ interface Address {
   line1: string;
   line2: string | null;
   city: string;
-  pincode: string;
-  stateName: string;
+  pincode: string | null;
+  postalCode: string | null;
+  stateName: string | null;
+  countryName: string | null;
   isActive: boolean;
+  consigneeInIndia: boolean;
 }
 interface Contact {
   id: number;
   name: string;
+  designation: string | null;
   mobile: string | null;
+  whatsapp: string | null;
   email: string | null;
   isPrimary: boolean;
   isActive: boolean;
@@ -534,6 +617,8 @@ export function CustomerViewScreen({ id }: { id: number }) {
               </Badge>
             ) : null}
             {c.limitNeeded && !c.replacedBy ? <Badge kind="missing">Credit limit missing — needed before the first order</Badge> : null}
+            {c.overseas ? <Badge kind="info">Overseas (export) · {c.countryName}</Badge> : null}
+            {c.consigneeInIndia ? <Badge kind="info" title="A delivery address of this overseas customer is in India">Consignee in India</Badge> : null}
           </div>
           <ReplaceLinks kind="customer" replacedBy={c.replacedBy} replaces={c.replaces} />
         </div>
@@ -676,11 +761,17 @@ function CustomerDetails({ c, may, me, onChanged }: { c: CustomerFull; may: Can;
           <code>{c.code}</code>
         </dd>
         <dt>GSTIN</dt>
-        <dd>{c.gstin ? <code>{c.gstin}</code> : <Badge>Unregistered</Badge>}</dd>
+        <dd>
+          <Registration r={c} />
+        </dd>
         <dt>PAN</dt>
         <dd>{c.pan ?? '—'}</dd>
-        <dt>State</dt>
-        <dd>{c.stateName}</dd>
+        <dt>{c.overseas ? 'Country' : 'State'}</dt>
+        <dd>{c.overseas ? `${c.countryName} (GST state code 96, foreign country)` : c.stateName}</dd>
+        <dt>Category</dt>
+        <dd>{c.categoryName ?? '—'}</dd>
+        <dt>Sales person</dt>
+        <dd>{c.salesPersonName ?? '—'}</dd>
         <dt>Preferred transporter</dt>
         <dd>{c.preferredTransporterName ? `${c.preferredTransporterName} (${c.preferredTransporterCode})` : '—'}</dd>
         <dt>Tally ledger</dt>
@@ -731,9 +822,11 @@ function CustomerPlants({ c, may, onChanged, setNotice }: { c: CustomerFull; may
 
 function AddPlant({ c, isOwner, onDone, onCancel }: { c: CustomerFull; isOwner: boolean; onDone: () => Promise<void>; onCancel: () => void }) {
   const states = useStates();
+  const countries = useCountries();
+  const { data: lists } = useLists();
   const f = useForm<{ plant: PlantState }>({ plant: emptyPlant() }, (v) => {
     const e: Record<string, string> = {};
-    plantErrors(v.plant, 'plant', e);
+    plantErrors(v.plant, 'plant', e, c.overseas);
     const taken = c.plants.find((p) => p.plantName.trim().toLowerCase() === v.plant.plantName.trim().toLowerCase());
     if (taken) e['plant.plantName'] = `This customer already has a plant called “${taken.plantName}”. Give the new plant its own name.`;
     return e;
@@ -748,7 +841,7 @@ function AddPlant({ c, isOwner, onDone, onCancel }: { c: CustomerFull; isOwner: 
         f.setSubmitted(true);
         if (!valid) return;
         try {
-          await api('POST', `/customers/${c.id}/plants`, plantBody(f.value.plant));
+          await api('POST', `/customers/${c.id}/plants`, plantBody(f.value.plant, c.overseas));
           await onDone();
         } catch (err) {
           if (err instanceof ApiError) f.setServerErrors(err.fields);
@@ -757,7 +850,7 @@ function AddPlant({ c, isOwner, onDone, onCancel }: { c: CustomerFull; isOwner: 
       }}
     >
       <h3>New plant</h3>
-      <PlantFields f={f} at="plant" index={c.plants.length} states={states} isOwner={isOwner} />
+      <PlantFields f={f} at="plant" index={c.plants.length} states={states} isOwner={isOwner} abroad={{ country: c.overseas ? c.countryCode : null, countries }} lists={lists} />
       <Problem message={problem} />
       <div className="form-actions">
         <button className="primary" type="submit" disabled={!valid}>
@@ -836,6 +929,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               <li key={a.id} className={a.isActive ? '' : 'greyed'}>
                 <Badge>{a.kind === 'billing' ? 'Billing' : 'Delivery'}</Badge>
                 {a.isDefault ? <Badge kind="ok">Default</Badge> : null}
+                {a.consigneeInIndia ? <Badge kind="info" title="The bill goes abroad; the goods go to this address in India. GST treatment: Phase 4, with the CA.">Consignee in India</Badge> : null}
                 {a.isActive ? null : <Badge kind="off">Inactive</Badge>} {addressText(a)}
                 {may.edit && a.isActive && !a.isDefault ? (
                   <span className="row inline-actions">
@@ -846,7 +940,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               </li>
             ))}
           </ul>
-          {may.edit ? addingAddress ? <AddAddress base={`${base}/plants/${p.id}/addresses`} onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
+          {may.edit ? addingAddress ? <AddAddress base={`${base}/plants/${p.id}/addresses`} abroad={c.overseas ? c.countryCode : null} consignee onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
             <button type="button" className="secondary" onClick={() => setAddingAddress(true)}>
               Add an address
             </button>
@@ -860,7 +954,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
                 {ct.name}
                 {ct.isPrimary ? <Badge kind="ok">Main</Badge> : null}
                 {ct.isActive ? null : <Badge kind="off">Inactive</Badge>}
-                <span className="small muted"> {[ct.mobile, ct.email].filter(Boolean).join(' · ')}</span>
+                <span className="small muted"> {contactLine(ct)}</span>
                 {may.edit && ct.isActive ? (
                   <span className="inline-actions">
                     <ReasonAction label="Deactivate" placeholder="Why? e.g. left the company" onConfirm={(reason) => api('POST', `${base}/contacts/${ct.id}/deactivate`, { reason }).then(onChanged)} />
@@ -869,7 +963,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               </li>
             ))}
           </ul>
-          {may.edit ? addingContact ? <AddContact path={`${base}/plants/${p.id}/contacts`} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
+          {may.edit ? addingContact ? <AddContact path={`${base}/plants/${p.id}/contacts`} international={c.overseas} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
             <button type="button" className="secondary" onClick={() => setAddingContact(true)}>
               Add a contact
             </button>
@@ -927,11 +1021,15 @@ function CreditTermsForm({ p, isOwner, onSave, onCancel }: { p: Plant; isOwner: 
   );
 }
 
-export function AddAddress({ base, onDone, onCancel, vendor }: { base: string; onDone: () => Promise<void>; onCancel: () => void; vendor?: boolean }) {
+/** `abroad`: the overseas customer's country — its addresses are abroad; null in India. */
+/** `consignee`: an overseas customer's delivery address may be in India (not a billing one). */
+export function AddAddress({ base, onDone, onCancel, vendor, abroad = null, consignee = false }: { base: string; onDone: () => Promise<void>; onCancel: () => void; vendor?: boolean; abroad?: string | null; consignee?: boolean }) {
   const states = useStates();
+  const countries = useCountries();
   const f = useForm({ kind: 'billing', isDefault: false, address: emptyAddress() }, (v) => {
     const e: Record<string, string> = {};
-    addressErrors(v.address, 'address', e, true);
+    addressErrors(v.address, 'address', e, true, abroad !== null);
+    if (abroad !== null && v.address.countryCode === 'IN' && v.kind !== 'delivery') e['address.countryCode'] = 'Only a delivery address of an overseas customer may be in India.';
     return e;
   });
   const [problem, setProblem] = useState<string | null>(null);
@@ -941,7 +1039,7 @@ export function AddAddress({ base, onDone, onCancel, vendor }: { base: string; o
         {vendor ? null : <SelectIn f={f} path="kind" label="Kind" options={[{ value: 'billing', label: 'Billing' }, { value: 'delivery', label: 'Delivery' }]} />}
         <CheckIn f={f} path="isDefault" label="Make it the default" />
       </Fields>
-      <AddressFields f={f} at="address" states={states} required showState />
+      <AddressFields f={f} at="address" states={states} required showState abroad={abroad !== null} countries={countries} ownCountry={abroad ?? undefined} consignee={consignee && f.value.kind === 'delivery'} party={vendor ? 'vendor' : 'customer'} />
       <Problem message={problem} />
       <div className="form-actions">
         <button
@@ -950,7 +1048,8 @@ export function AddAddress({ base, onDone, onCancel, vendor }: { base: string; o
           disabled={Object.keys(f.clientErrors).length > 0}
           onClick={async () => {
             try {
-              await api('POST', base, vendor ? { address: f.value.address, isDefault: f.value.isDefault } : f.value);
+              const address = addressBody(f.value.address, abroad !== null);
+              await api('POST', base, vendor ? { address, isDefault: f.value.isDefault } : { ...f.value, address });
               await onDone();
             } catch (err) {
               if (err instanceof ApiError) f.setServerErrors(err.fields);
@@ -968,17 +1067,19 @@ export function AddAddress({ base, onDone, onCancel, vendor }: { base: string; o
   );
 }
 
-export function AddContact({ path, onDone, onCancel }: { path: string; onDone: () => Promise<void>; onCancel: () => void }) {
+/** `international`: the contact of an overseas customer or vendor (numbers with a country code allowed). */
+export function AddContact({ path, onDone, onCancel, international = false }: { path: string; onDone: () => Promise<void>; onCancel: () => void; international?: boolean }) {
+  const { data: lists } = useLists();
   const f = useForm({ contact: emptyContact(), isPrimary: false }, (v) => {
     const e: Record<string, string> = {};
-    contactErrors(v.contact, 'contact', e);
+    contactErrors(v.contact, 'contact', e, international);
     if (!v.contact.name.trim()) e['contact.name'] = 'Enter the contact person’s name.';
     return e;
   });
   const [problem, setProblem] = useState<string | null>(null);
   return (
     <div className="add-box">
-      <ContactFields f={f} at="contact" />
+      <ContactFields f={f} at="contact" lists={lists} international={international} />
       <CheckIn f={f} path="isPrimary" label="Main contact" />
       <Problem message={problem} />
       <div className="form-actions">
@@ -988,7 +1089,7 @@ export function AddContact({ path, onDone, onCancel }: { path: string; onDone: (
           disabled={Object.keys(f.clientErrors).length > 0}
           onClick={async () => {
             try {
-              await api('POST', path, f.value);
+              await api('POST', path, { contact: contactBody(f.value.contact), isPrimary: f.value.isPrimary });
               await onDone();
             } catch (err) {
               if (err instanceof ApiError) f.setServerErrors(err.fields);
@@ -1012,7 +1113,9 @@ export function CustomerEditScreen({ id }: { id: number }) {
   const [c, setC] = useState<CustomerFull | null>(null);
   const [transporter, setTransporter] = useState<PartyRef | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const f = useForm({ legalName: '', tallyLedger: '' }, (v): Record<string, string> => (v.legalName.trim() ? {} : { legalName: 'Enter the customer’s name.' }));
+  const { data: lists } = useLists();
+  const people = useSalesPeople();
+  const f = useForm({ legalName: '', tallyLedger: '', categoryId: '', salesPersonId: '' }, (v): Record<string, string> => (v.legalName.trim() ? {} : { legalName: 'Enter the customer’s name.' }));
   const similar = useSimilarCustomers(c && f.value.legalName !== c.legalName ? f.value.legalName : '', id);
   useEffect(() => {
     api<{ customer: CustomerFull }>('GET', `/customers/${id}`)
@@ -1020,7 +1123,7 @@ export function CustomerEditScreen({ id }: { id: number }) {
         setC(r.customer);
         const t = r.customer;
         setTransporter(t.preferredTransporterId ? { id: t.preferredTransporterId, code: t.preferredTransporterCode ?? '', legalName: t.preferredTransporterName ?? '' } : null);
-        f.replace({ legalName: t.legalName, tallyLedger: t.tallyLedger ?? '' });
+        f.replace({ legalName: t.legalName, tallyLedger: t.tallyLedger ?? '', categoryId: t.categoryId ? String(t.categoryId) : '', salesPersonId: t.salesPersonId ? String(t.salesPersonId) : '' });
       })
       .catch((err) => setProblem(message(err)));
   }, [id]);
@@ -1032,7 +1135,13 @@ export function CustomerEditScreen({ id }: { id: number }) {
       onSubmit={async (e) => {
         e.preventDefault();
         try {
-          await api('PUT', `/customers/${id}`, { legalName: f.value.legalName, preferredTransporterId: transporter?.id ?? null, tallyLedger: f.value.tallyLedger || null });
+          await api('PUT', `/customers/${id}`, {
+            legalName: f.value.legalName,
+            categoryId: idOrNull(f.value.categoryId),
+            salesPersonId: idOrNull(f.value.salesPersonId),
+            preferredTransporterId: transporter?.id ?? null,
+            tallyLedger: f.value.tallyLedger || null,
+          });
           navigate(`/customers/${id}`);
         } catch (err) {
           if (err instanceof ApiError) f.setServerErrors(err.fields);
@@ -1040,9 +1149,22 @@ export function CustomerEditScreen({ id }: { id: number }) {
         }
       }}
     >
-      <Section title={`Edit ${c.code}`} aside="The GSTIN stays fixed: one customer is one GSTIN (C06). A typing mistake is corrected with “Correct GSTIN” before first use; a new GSTIN is a new customer, and this one is marked “Replaced by”. Plants, addresses, contacts and credit terms are changed on the Plants tab.">
+      <Section title={`Edit ${c.code}`} aside="The GSTIN stays fixed (for an overseas customer, its country): one customer is one GSTIN (C06). A typing mistake is corrected with “Correct GSTIN” before first use; a new GSTIN is a new customer, and this one is marked “Replaced by”. Plants, addresses, contacts and credit terms are changed on the Plants tab.">
         <TextIn f={f} path="legalName" label="Customer name" required wide />
         <SimilarNames kind="customer" similar={similar} />
+        <Fields>
+          <SelectIn f={f} path="categoryId" label="Customer category" options={[{ value: '', label: '—' }, ...choices(lists, 'customer_category', [c.categoryId]).map((x) => ({ value: String(x.id), label: x.isActive ? x.name : `${x.name} (no longer in use)` }))]} />
+          <SelectIn
+            f={f}
+            path="salesPersonId"
+            label="Sales person"
+            options={[
+              { value: '', label: '—' },
+              ...(c.salesPersonId && !people.some((p) => p.id === c.salesPersonId) ? [{ value: String(c.salesPersonId), label: `${c.salesPersonName} (no longer active)` }] : []),
+              ...people.map((p) => ({ value: String(p.id), label: p.name })),
+            ]}
+          />
+        </Fields>
         <Fields>
           <PartyPicker kind="vendor" type="transporter" label="Preferred transporter" value={transporter} onChange={setTransporter} />
           {c.tallyLedger ? (

@@ -142,7 +142,9 @@ test('Buttons — the customer page: holds, inactive and active, plants, address
 
 test('Buttons — the vendor page: purchase and payment holds, edit, addresses, contacts, bank accounts rejected, approved and retired, freight contracts', async ({ page }) => {
   await actAs(page, 'owner', '/vendors');
-  const { id } = await post(page, '/vendors', { legalName: 'DEMO Button Roadways', types: ['transporter'], gstin: gstin('27AAACZ8803Z1Z'), creditDays: '30' });
+  const lists = await (await page.request.get('/lists')).json();
+  const transporter = lists.lists.find((l: { key: string }) => l.key === 'vendor_type').entries.find((e: { systemKey: string | null }) => e.systemKey === 'transporter').id;
+  const { id } = await post(page, '/vendors', { legalName: 'DEMO Button Roadways', typeIds: [transporter], gstin: gstin('27AAACZ8803Z1Z'), creditDays: '30' });
   await page.goto(`/transporters/${id}`);
 
   // V09: holds on and off.
@@ -183,7 +185,7 @@ test('Buttons — the vendor page: purchase and payment holds, edit, addresses, 
   await page.getByRole('tab', { name: /Bank accounts/ }).click();
   for (const [name, number] of [['DEMO Button Roadwys', '000111222333'], ['DEMO Button Roadways', '000444555666']]) {
     await page.getByRole('button', { name: 'Add a bank account' }).click();
-    await fill(page, { accountName: name!, accountNumber: number!, ifsc: 'SBIN0001234' });
+    await fill(page, { ifsc: 'SBIN0001234', bankName: 'State Bank of India', branch: 'DEMO Nashik Road', accountName: name!, accountNumber: number! });
     await page.getByRole('button', { name: 'Save account' }).click();
     await expect(page.getByText('Bank account saved. It waits for approval by an Owner (another Owner if you are one).')).toBeVisible();
   }

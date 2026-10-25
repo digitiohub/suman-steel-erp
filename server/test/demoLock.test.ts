@@ -66,7 +66,7 @@ describe('Demo lock', () => {
     await t.pool.query(`UPDATE erp.customer SET legal_name = 'Real Name ' || id WHERE legal_name LIKE 'DEMO %'`);
     await t.pool.query(`UPDATE erp.customer_site SET plant_name = 'Main ' || id WHERE plant_name LIKE 'DEMO %'`);
     await expect(startServer(env('live'), { logger: false }).then((a) => a.close())).resolves.toBeUndefined();
-    await t.pool.query(`INSERT INTO erp.vendor (legal_name, roles, is_unregistered, state_code) VALUES ('DEMO Vendor', ARRAY['broker'], true, '27')`);
+    await t.pool.query(`INSERT INTO erp.vendor (legal_name, type_ids, is_unregistered, state_code) VALUES ('DEMO Vendor', ARRAY[erp.list_entry_id('vendor_type', 'Broker')], true, '27')`);
     await expect(startServer(env('live'), { logger: false })).rejects.toThrow(/vendor “DEMO Vendor”/);
     await t.pool.query(`UPDATE erp.vendor SET legal_name = 'Real Vendor' WHERE legal_name = 'DEMO Vendor'`);
     await t.pool.query(`INSERT INTO erp.grade (code, material_code, description) VALUES ('X1', 'TOOL', 'DEMO grade')`);
