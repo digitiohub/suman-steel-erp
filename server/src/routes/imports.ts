@@ -89,7 +89,7 @@ function mappingOf(w: Which, sheet: Sheet, raw: unknown): ReturnType<typeof clea
 async function checkOf(app: FastifyInstance, request: FastifyRequest, w: Which, sheet: Sheet, mapping: ReturnType<typeof cleanMapping>) {
   const user = request.user!;
   if (w.party) return checkSheet(app.db, w.party, sheet, mapping, { userId: user.id, isOwner: user.isOwner });
-  return checkTaxSheet(app.db, w.tax!, sheet, mapping, { userId: user.id, mayVerify: may(request, 'tax.edit') });
+  return checkTaxSheet(app.db, w.tax!, sheet, mapping, { userId: user.id, mayApprove: may(request, 'tax.approve'), mayConfirmCa: may(request, 'company.settings'), today: app.clock.now().toISOString().slice(0, 10) });
 }
 
 export function registerImportRoutes(app: FastifyInstance): void {
@@ -168,7 +168,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
       const result = await withActor(app.db, actorOf(request), (db) =>
         w.party
           ? commitImport(db, w.party, sheet, mapping, { userId: user.id, isOwner: user.isOwner }, fileName)
-          : commitTaxImport(db, w.tax!, sheet, mapping, { userId: user.id, mayVerify: may(request, 'tax.edit') }, fileName, app.clock.now()),
+          : commitTaxImport(db, w.tax!, sheet, mapping, { userId: user.id, mayApprove: may(request, 'tax.approve'), mayConfirmCa: may(request, 'company.settings'), today: app.clock.now().toISOString().slice(0, 10) }, fileName, app.clock.now()),
       ).catch(rethrowDb);
       return reply.code(201).send(result);
     },

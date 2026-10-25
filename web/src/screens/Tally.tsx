@@ -133,7 +133,7 @@ export function GstLedgersScreen() {
       {notice ? <Notice>{notice}</Notice> : null}
       <Card title={`GST and other tax ledgers${data.rateWise ? ' (rate-wise)' : ''}`} wide>
         <p className="small muted">
-          Each head picks one Tally ledger; then an Owner or the Accounts head confirms it. Input and output GST never share a ledger. A ledger picked again waits for a new confirmation.
+          Each head picks one Tally ledger; then an Owner or the Accounts head confirms it. Input, output and reverse-charge GST never share a ledger. A ledger picked again waits for a new confirmation.
           {data.rateWise ? ' Your GST ledgers are rate-wise: each GST head has one line per rate in force.' : ''}
         </p>
         <table className="list gst-ledgers" aria-label="GST ledger heads">

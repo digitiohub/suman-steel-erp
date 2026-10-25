@@ -145,6 +145,8 @@ interface CodeRow {
   statusReason: string | null;
   rateToday: string | null;
   rateLines: number;
+  /** A proposed rate change waits for an Owner or the Accounts head (owner, 26 Oct 2026). */
+  rateWaiting: boolean;
   usedBy: number;
 }
 
@@ -168,7 +170,21 @@ export function HsnCodesScreen({ canEdit, canImport }: { canEdit: boolean; canIm
         { key: 'code', label: 'Code', render: (r) => <code>{r.code}</code> },
         { key: 'kind', label: 'Kind', render: (r) => r.kind },
         { key: 'description', label: 'Description', render: (r) => r.description },
-        { key: 'rate', label: 'GST rate today', render: (r) => (r.status === 'verified' ? rateLabel(r.rateToday) : r.rateToday ? <span className="muted">{rateLabel(r.rateToday)} (not usable yet)</span> : '—') },
+        {
+          key: 'rate',
+          label: 'GST rate today',
+          render: (r) => (
+            <>
+              {r.status === 'verified' ? rateLabel(r.rateToday) : r.rateToday ? <span className="muted">{rateLabel(r.rateToday)} (not usable yet)</span> : '—'}
+              {r.rateWaiting ? (
+                <>
+                  {' '}
+                  <Badge kind="warn">Rate change waiting</Badge>
+                </>
+              ) : null}
+            </>
+          ),
+        },
         { key: 'status', label: 'Status', render: (r) => <CodeStatus c={r} /> },
         { key: 'used', label: 'Used by', render: (r) => (r.usedBy ? `${r.usedBy} charges / stock items` : '') },
       ]}
@@ -231,7 +247,7 @@ export function HsnNewScreen() {
         <TextIn f={f} path="description" label="Description" required wide />
       </Section>
       <Section title="First GST rate (optional)">
-        <p className="small muted">A new code is provisional: its rate is not used on any document until someone verifies the code (G06).</p>
+        <p className="small muted">A new code is provisional: its rate is not used on any document until an Owner or the Accounts head verifies the code and approves the rate (G05, G06).</p>
         <Fields>
           <SelectIn f={f} path="rate" label="GST rate" options={RATE_OPTIONS} />
           <FormField label="From" error={f.error('from')}>
@@ -254,8 +270,45 @@ export function HsnNewScreen() {
 
 interface CodeView {
   code: CodeRow & { verifiedBy: string | null; verifiedAt: string | null; createdBy: string | null; createdAt: string; importBatchId: number | null };
-  rates: { id: number; rate: string; from: string; to: string | null; createdBy: string | null; createdAt: string }[];
-  may: { edit: boolean; history: boolean };
+  rates: RateLine[];
+  may: { edit: boolean; approve: boolean; withdraw: boolean; history: boolean };
+}
+
+interface RateLine {
+  id: number;
+  rate: string;
+  from: string;
+  to: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  /** Proposed by tax.edit; usable once tax.approve approves it; withdrawn by an Owner with a reason (owner, 26 Oct 2026). */
+  status: 'proposed' | 'usable' | 'withdrawn';
+  approvedBy: string | null;
+  approvedAt: string | null;
+  withdrawnBy: string | null;
+  withdrawnAt: string | null;
+  withdrawReason: string | null;
+  /** The kind of document that uses the line, if any: then it is never withdrawn. */
+  usedBy: string | null;
+}
+
+function RateStatus({ r }: { r: RateLine }) {
+  if (r.status === 'withdrawn')
+    return (
+      <>
+        <Badge kind="off">Withdrawn</Badge>
+        <div className="small muted">
+          by {r.withdrawnBy}, {when(r.withdrawnAt!)}: {r.withdrawReason}
+        </div>
+      </>
+    );
+  if (r.status === 'proposed') return <Badge kind="warn" title="Used on documents only once an Owner or the Accounts head approves it">Waiting for approval</Badge>;
+  return (
+    <>
+      <Badge kind="ok">Usable</Badge>
+      {r.approvedBy ? <div className="small muted">approved by {r.approvedBy}</div> : null}
+    </>
+  );
 }
 
 export function HsnViewScreen({ id }: { id: number }) {
@@ -289,7 +342,14 @@ export function HsnViewScreen({ id }: { id: number }) {
         <dd>{c.description}</dd>
         <dt>Status</dt>
         <dd>
-          <CodeStatus c={c} /> {c.status === 'verified' ? <span className="small muted">by {c.verifiedBy}, {when(c.verifiedAt!)}</span> : <span className="small muted">no usable rate until it is verified (G06)</span>}
+          <CodeStatus c={c} />{' '}
+          {c.status === 'verified' ? (
+            <span className="small muted">
+              by {c.verifiedBy}, {when(c.verifiedAt!)}
+            </span>
+          ) : (
+            <span className="small muted">no usable rate until an Owner or the Accounts head verifies it (G06)</span>
+          )}
           {!c.isActive && c.statusReason ? <div className="small muted">{c.statusReason}</div> : null}
         </dd>
         <dt>Added</dt>
@@ -314,10 +374,10 @@ export function HsnViewScreen({ id }: { id: number }) {
             <CodeStatus c={c} />
           </div>
         </div>
-        {may.edit ? (
+        {may.edit || may.approve ? (
           <div className="view-actions">
-            {c.status === 'provisional' && c.isActive ? <ActButton label="Verify" kind="primary" run={() => api('POST', `/hsn-codes/${c.id}/verify`, {}).then(done(`${c.kind} ${c.code} verified: its rates are now used on documents.`))} /> : null}
-            {c.isActive ? (
+            {may.approve && c.status === 'provisional' && c.isActive ? <ActButton label="Verify" kind="primary" run={() => api('POST', `/hsn-codes/${c.id}/verify`, {}).then(done(`${c.kind} ${c.code} verified: its rates are now used on documents.`))} /> : null}
+            {!may.edit ? null : c.isActive ? (
               <ReasonAction label="Deactivate" placeholder="Why? e.g. entered by mistake" onConfirm={(reason) => api('POST', `/hsn-codes/${c.id}/deactivate`, { reason }).then(done(`${c.kind} ${c.code} deactivated.`))} />
             ) : (
               <ActButton label="Make active" run={() => api('POST', `/hsn-codes/${c.id}/activate`, {}).then(done(`${c.kind} ${c.code} is active again.`))} />
@@ -327,7 +387,10 @@ export function HsnViewScreen({ id }: { id: number }) {
       </div>
       {notice ? <Notice>{notice}</Notice> : null}
       <Card title="GST rates" wide>
-        <p className="small muted">A rate change is a new line from its date; the line before ends the day before. Lines are never edited or removed (G04).</p>
+        <p className="small muted">
+          A rate change is a new line from its date; the line before ends the day before once the change is approved. Sales and Accounts propose a rate; an Owner or the Accounts head makes it usable. Lines are never edited or
+          removed; an Owner may withdraw a wrong line with a reason while no document uses it (G04, G05).
+        </p>
         <table className="list" aria-label="GST rate lines">
           <thead>
             <tr>
@@ -335,32 +398,52 @@ export function HsnViewScreen({ id }: { id: number }) {
               <th>From</th>
               <th>To</th>
               <th>Entered</th>
+              <th>Status</th>
+              <th aria-label="Actions" />
             </tr>
           </thead>
           <tbody>
             {rates.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  <strong>{rateLabel(r.rate)}</strong>
-                </td>
+              <tr key={r.id} className={r.status === 'withdrawn' ? 'greyed' : undefined}>
+                <td>{r.status === 'withdrawn' ? <s>{rateLabel(r.rate)}</s> : <strong>{rateLabel(r.rate)}</strong>}</td>
                 <td>{dayText(r.from)}</td>
-                <td>{r.to ? dayText(r.to) : <span className="muted">until changed</span>}</td>
+                <td>{r.status !== 'usable' ? '' : r.to ? dayText(r.to) : <span className="muted">until changed</span>}</td>
                 <td className="small muted">
                   {r.createdBy ?? 'import'}, {when(r.createdAt)}
+                </td>
+                <td>
+                  <RateStatus r={r} />
+                </td>
+                <td>
+                  {may.approve && r.status === 'proposed' ? (
+                    <ActButton label="Approve" kind="primary" run={() => api('POST', `/hsn-codes/${c.id}/rates/${r.id}/approve`, {}).then(done(`${rateLabel(r.rate)} from ${dayText(r.from)} approved: it is used on documents from that date.`))} />
+                  ) : null}
+                  {may.withdraw && !r.usedBy && (r.status === 'proposed' || (r.status === 'usable' && !r.to)) ? (
+                    <ReasonAction
+                      label="Withdraw"
+                      confirmLabel="Withdraw rate line"
+                      placeholder="Why? e.g. wrong date entered"
+                      onConfirm={(reason) => api('POST', `/hsn-codes/${c.id}/rates/${r.id}/withdraw`, { reason }).then(done(`${rateLabel(r.rate)} from ${dayText(r.from)} withdrawn. It stays in the list with your reason.`))}
+                    />
+                  ) : null}
                 </td>
               </tr>
             ))}
             {rates.length === 0 ? (
               <tr>
-                <td colSpan={4} className="muted">
+                <td colSpan={6} className="muted">
                   No rate yet.
                 </td>
               </tr>
             ) : null}
           </tbody>
         </table>
-        {may.edit && c.isActive ? <AddRate id={c.id} onDone={done('Rate change saved.')} /> : null}
-        <RateOnDate id={c.id} />
+        {!may.edit || !c.isActive ? null : rates.some((r) => r.status === 'proposed') ? (
+          <p className="small muted">A rate change is waiting for approval: one proposal at a time.</p>
+        ) : (
+          <AddRate id={c.id} onDone={(usable) => done(usable ? 'Rate change saved: it is used from its date.' : 'Rate change proposed: it is used only once an Owner or the Accounts head approves it.')()} />
+        )}
+        <RateOnDate id={c.id} version={version} />
       </Card>
       {may.history ? (
         <Card title="History" wide>
@@ -378,7 +461,7 @@ function EditDescription({ id, description, onDone }: { id: number; description:
   return <ReasonAction label="Change description" confirmLabel="Save description" placeholder={description} onConfirm={(d) => api('PUT', `/hsn-codes/${id}`, { description: d }).then(onDone)} />;
 }
 
-function AddRate({ id, onDone }: { id: number; onDone: () => Promise<void> }) {
+function AddRate({ id, onDone }: { id: number; onDone: (usable: boolean) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const f = useForm({ rate: '', from: '' }, (v) => {
     const e: Record<string, string> = {};
@@ -410,10 +493,10 @@ function AddRate({ id, onDone }: { id: number; onDone: () => Promise<void> }) {
           onClick={async () => {
             setProblem(null);
             try {
-              await api('POST', `/hsn-codes/${id}/rates`, f.value);
+              const saved = await api<{ usable: boolean }>('POST', `/hsn-codes/${id}/rates`, f.value);
               setOpen(false);
               f.replace({ rate: '', from: '' });
-              await onDone();
+              await onDone(saved.usable);
             } catch (err) {
               if (err instanceof ApiError && err.fields) f.setServerErrors(err.fields);
               setProblem(problemText(err));
@@ -431,7 +514,8 @@ function AddRate({ id, onDone }: { id: number; onDone: () => Promise<void> }) {
 }
 
 /** "Rate on a date": what a document of that date would get (gst_rate_on) — nothing for a provisional code (G05, G06). */
-function RateOnDate({ id }: { id: number }) {
+/** `version` changes after each action on the page, so the answer is asked again (a rate approved or withdrawn). */
+function RateOnDate({ id, version }: { id: number; version: number }) {
   const [date, setDate] = useState(todayInIndia());
   const [answer, setAnswer] = useState<{ date: string; label: string | null; why: string | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -444,7 +528,7 @@ function RateOnDate({ id }: { id: number }) {
     return () => {
       live = false;
     };
-  }, [id, date]);
+  }, [id, date, version]);
   return (
     <div className="rate-on">
       <FormField label="Rate on a date">
@@ -456,6 +540,7 @@ function RateOnDate({ id }: { id: number }) {
           {answer.label ? (
             <>
               On {dayText(answer.date)}: <strong>{answer.label}</strong>
+              {answer.why ? <span className="small muted"> {answer.why}</span> : null}
             </>
           ) : (
             <>

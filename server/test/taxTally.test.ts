@@ -144,12 +144,17 @@ describe('G13 — Round-off ledger', () => {
 });
 
 describe('G04 / G05 / G06 — HSN / SAC codes and dated GST rates', () => {
-  it('G04 — Sales adds HSN 7228 with 18% from 1 Jul 2017; it starts provisional', async () => {
+  type Line = { id: number; rate: string; from: string; to: string | null; status: string; withdrawReason: string | null };
+  const lines = async (code: string) => (await get(sales, `/hsn-codes/${await codeId(code)}`)).json().rates as Line[];
+  const proposal = async (code: string) => (await lines(code)).find((l) => l.status === 'proposed')!;
+
+  it('G04 — Sales adds HSN 7228 with 18% from 1 Jul 2017: the code is provisional and the rate a proposal', async () => {
     const res = await post(sales, '/hsn-codes', { code: '7228', kind: 'HSN', description: 'DEMO Bars and rods of other alloy steel', rate: '18', from: '01-07-2017' });
     expect(res.statusCode, res.body).toBe(201);
     const view = (await get(sales, `/hsn-codes/${res.json().id}`)).json();
     expect(view.code).toMatchObject({ code: '7228', kind: 'HSN', status: 'provisional', createdBy: 'DEMO Sales' });
-    expect(view.rates).toEqual([expect.objectContaining({ rate: '18.00', from: '2017-07-01', to: null })]);
+    expect(view.rates).toEqual([expect.objectContaining({ rate: '18.00', from: '2017-07-01', to: null, status: 'proposed' })]);
+    expect(view.may).toMatchObject({ edit: true, approve: false, withdraw: false });
   });
 
   it('G04 — The format is checked (HSN 4, 6 or 8 digits; SAC 6), the same code twice is refused, and a rate outside the list is refused', async () => {
@@ -164,28 +169,67 @@ describe('G04 / G05 / G06 — HSN / SAC codes and dated GST rates', () => {
     expect((await post(sales, '/hsn-codes', { code: '7224', kind: 'HSN', description: 'DEMO', rate: 18, from: '2017-07-01' })).json().fields.rate).toBe('The rate must be sent as text.');
   });
 
-  it('G05 — A rate change is a new line: 12% from 22 Sep 2025; the 18% line ends the day before; rate on a date on both sides of the change', async () => {
+  it('G04 / G05 — Only tax.approve (Owners, Accounts head — owner, 26 Oct 2026) verifies a code or makes a rate usable: Sales and Accounts are refused', async () => {
     const id = await codeId('7228');
-    expect((await post(accounts, `/hsn-codes/${id}/rates`, { rate: '12', from: '2025-09-22' })).statusCode).toBe(201);
-    const view = (await get(sales, `/hsn-codes/${id}`)).json();
-    expect(view.rates.map((r: { rate: string; from: string; to: string | null }) => [r.rate, r.from, r.to])).toEqual([['12.00', '2025-09-22', null], ['18.00', '2017-07-01', '2025-09-21']]);
-    await post(owner, `/hsn-codes/${id}/verify`);
+    const p = await proposal('7228');
+    expect((await post(sales, `/hsn-codes/${id}/verify`)).statusCode).toBe(403);
+    expect((await post(accounts, `/hsn-codes/${id}/rates/${p.id}/approve`)).statusCode).toBe(403);
+    expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-01-01`)).json()).toMatchObject({ rate: null, why: 'No usable rate line covers 1 Jan 2025. A rate change from 1 Jul 2017 is waiting for approval.' });
+    expect((await post(head, `/hsn-codes/${id}/rates/${p.id}/approve`)).statusCode).toBe(200);
+    expect((await post(head, `/hsn-codes/${id}/verify`)).statusCode).toBe(200);
+    expect((await get(sales, `/hsn-codes/${id}`)).json().code).toMatchObject({ status: 'verified', verifiedBy: 'DEMO Accounts Head' });
+    expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-01-01`)).json()).toMatchObject({ rate: '18.00', why: null });
+  });
+
+  it('G05 — A rate change proposed by Accounts (12% from 22 Sep 2025) is used only once approved; then the 18% line ends the day before; rate on both sides', async () => {
+    const id = await codeId('7228');
+    const res = await post(accounts, `/hsn-codes/${id}/rates`, { rate: '12', from: '2025-09-22' });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().usable).toBe(false);
+    expect((await post(sales, `/hsn-codes/${id}/rates`, { rate: '5', from: '2026-01-01' })).json().fields.from).toBe('A rate change from 22 Sep 2025 is already waiting for approval: one proposal at a time.');
+    expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-09-22`)).json()).toMatchObject({ rate: '18.00', why: 'A rate change from 22 Sep 2025 is waiting for approval.' });
+    expect((await post(head, `/hsn-codes/${id}/rates/${(await proposal('7228')).id}/approve`)).statusCode).toBe(200);
+    expect((await lines('7228')).map((r) => [r.rate, r.from, r.to, r.status])).toEqual([['12.00', '2025-09-22', null, 'usable'], ['18.00', '2017-07-01', '2025-09-21', 'usable']]);
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-09-21`)).json()).toMatchObject({ rate: '18.00', label: '18%' });
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-09-22`)).json()).toMatchObject({ rate: '12.00', label: '12%' });
-    expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2017-06-30`)).json()).toMatchObject({ rate: null, why: 'No rate line covers 30 Jun 2017.' });
+    expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2017-06-30`)).json()).toMatchObject({ rate: null, why: 'No usable rate line covers 30 Jun 2017.' });
   });
 
   it('G05 — Overlapping or earlier dates are refused in plain words, and so is the same rate again', async () => {
     const id = await codeId('7228');
     expect((await post(sales, `/hsn-codes/${id}/rates`, { rate: '5', from: '2020-01-01' })).json().fields.from).toBe('A rate change starts after the last one (from 22 Sep 2025): earlier rate lines are never changed.');
-    expect((await post(sales, `/hsn-codes/${id}/rates`, { rate: '5', from: '2025-09-22' })).json().fields.from).toMatch(/starts after the last one/);
+    expect((await post(head, `/hsn-codes/${id}/rates`, { rate: '5', from: '2025-09-22' })).json().fields.from).toMatch(/starts after the last one/);
     expect((await post(sales, `/hsn-codes/${id}/rates`, { rate: '12', from: '2026-04-01' })).json().fields.rate).toBe('The rate is already 12% from 22 Sep 2025: a rate change needs another rate.');
     expect((await post(stores, `/hsn-codes/${id}/rates`, { rate: '5', from: '2026-04-01' })).statusCode).toBe(403);
+  });
+
+  it('G05 — An Owner withdraws a wrong rate line with a reason while no document uses it; the line before runs on again; the line is kept and logged (owner, 26 Oct 2026)', async () => {
+    const id = await codeId('7228');
+    const added = await post(owner, `/hsn-codes/${id}/rates`, { rate: '5', from: '2026-04-01' });
+    expect(added.json().usable).toBe(true);
+    expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2026-05-01`)).json().rate).toBe('5.00');
+    const wrong = (await lines('7228')).find((l) => l.rate === '5.00')!;
+    expect((await post(head, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO' })).statusCode).toBe(403);
+    expect((await post(owner, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: ' ' })).json().fields.reason).toBe('Give a reason for withdrawing a rate line.');
+    const old = (await lines('7228')).find((l) => l.rate === '18.00')!;
+    expect((await post(owner, `/hsn-codes/${id}/rates/${old.id}/withdraw`, { reason: 'DEMO' })).json().error).toBe('Only the latest rate line can be withdrawn: a later rate starts after it. Withdraw the later one first.');
+    expect((await post(owner2, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO: typed 5 for 18, never on a bill' })).statusCode).toBe(200);
+    expect((await post(owner, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO' })).json().error).toBe('This rate line is already withdrawn.');
+    expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2026-05-01`)).json().rate).toBe('12.00');
+    const after = await lines('7228');
+    expect(after.find((l) => l.id === wrong.id)).toMatchObject({ status: 'withdrawn', withdrawReason: 'DEMO: typed 5 for 18, never on a bill' });
+    expect(after.find((l) => l.rate === '12.00')).toMatchObject({ to: null, status: 'usable' });
+    // A proposal can be withdrawn too, which frees the code for the next proposal.
+    await post(sales, `/hsn-codes/${id}/rates`, { rate: '28', from: '2026-06-01' });
+    expect((await post(owner, `/hsn-codes/${id}/rates/${(await proposal('7228')).id}/withdraw`, { reason: 'DEMO: no such change' })).statusCode).toBe(200);
+    const history = (await get(owner, `/hsn-codes/${id}/history`)).json().entries as { reason: string | null; userName: string }[];
+    expect(history.some((h) => h.reason === 'DEMO: typed 5 for 18, never on a bill' && h.userName === 'DEMO Second Owner')).toBe(true);
   });
 
   it('G06 — A provisional code has no usable rate: "Rate on a date" says why', async () => {
     const res = await post(sales, '/hsn-codes', { code: '998540', kind: 'SAC', description: 'DEMO Packing services', rate: '18', from: '01-07-2017' });
     expect(res.statusCode).toBe(201);
+    await post(head, `/hsn-codes/${res.json().id}/rates/${(await proposal('998540')).id}/approve`);
     const on = (await get(sales, `/hsn-codes/${res.json().id}/rate-on?date=${today()}`)).json();
     expect(on.rate).toBeNull();
     expect(on.why).toMatch(/^The code is provisional: no usable rate until it is verified/);
@@ -194,9 +238,10 @@ describe('G04 / G05 / G06 — HSN / SAC codes and dated GST rates', () => {
   it('G04 — Verified by the person verifying; deactivated with a reason (never deleted); a deactivated code gets no new rate; made active again', async () => {
     const res = await post(sales, '/hsn-codes', { code: '996511', kind: 'SAC', description: 'DEMO Road transport of goods', rate: '5', from: '01-07-2017' });
     const id = res.json().id;
-    expect((await post(sales, `/hsn-codes/${id}/verify`)).statusCode).toBe(200);
-    expect((await get(sales, `/hsn-codes/${id}`)).json().code).toMatchObject({ status: 'verified', verifiedBy: 'DEMO Sales' });
-    expect((await post(sales, `/hsn-codes/${id}/verify`)).json().error).toBe('This code is already verified.');
+    await post(head, `/hsn-codes/${id}/rates/${(await proposal('996511')).id}/approve`);
+    expect((await post(head, `/hsn-codes/${id}/verify`)).statusCode).toBe(200);
+    expect((await get(sales, `/hsn-codes/${id}`)).json().code).toMatchObject({ status: 'verified', verifiedBy: 'DEMO Accounts Head' });
+    expect((await post(owner, `/hsn-codes/${id}/verify`)).json().error).toBe('This code is already verified.');
     const spare = (await post(sales, '/hsn-codes', { code: '7225', kind: 'HSN', description: 'DEMO Flat-rolled alloy steel' })).json().id;
     expect((await post(sales, `/hsn-codes/${spare}/deactivate`, { reason: ' ' })).json().fields.reason).toBe('Give a reason for deactivating it.');
     expect((await post(sales, `/hsn-codes/${spare}/deactivate`, { reason: 'DEMO: entered by mistake' })).statusCode).toBe(200);
@@ -280,9 +325,10 @@ describe('G09 / G12 — GST ledger mapping', () => {
     expect((await post(sales, '/gst-ledgers/confirm', { head: 'CGST_INPUT' })).statusCode).toBe(403);
   });
 
-  it('G12 — Input and output never share a ledger; a customer\'s ledger is refused (TL04)', async () => {
+  it('G12 — Input, output and reverse-charge GST never share a ledger (owner, 26 Oct 2026); a customer\'s ledger is refused (TL04)', async () => {
     const share = await put(sales, '/gst-ledgers', { head: 'SGST_OUTPUT', ledgerId: await ledgerId('DEMO Input CGST') });
-    expect(share.json().fields.ledgerId).toBe('Input and output GST never share a ledger: “DEMO Input CGST” is already picked for CGST input (G12).');
+    expect(share.json().fields.ledgerId).toBe('Input, output and reverse-charge GST never share a ledger: “DEMO Input CGST” is already picked for CGST input (G12).');
+    expect((await put(sales, '/gst-ledgers', { head: 'RCM_CGST', ledgerId: await ledgerId('DEMO Input CGST') })).json().fields.ledgerId).toBe('Input, output and reverse-charge GST never share a ledger: “DEMO Input CGST” is already picked for CGST input (G12).');
     expect((await put(sales, '/gst-ledgers', { head: 'IGST_INPUT', ledgerId: await ledgerId('DEMO Ledger Party Dies (Tally)') })).json().fields.ledgerId).toMatch(/belongs to the customer DEMO Ledger Party Dies/);
     expect((await put(sales, '/gst-ledgers', { head: 'ROUND_OFF', ledgerId: await ledgerId('DEMO Spare Ledger') })).json().fields.head).toBe('Choose a head from the list.');
   });
@@ -462,6 +508,59 @@ describe('G04 / G08 — Import HSN codes with their rates, and charges (our temp
     expect(again.rows[0].reasons).toEqual(['“DEMO Packing” (PKG) in the ERP already has this name.']);
   });
 
+  it('G08 — Import charges with "Confirmed by the CA" (owner, 26 Oct 2026): only an Owner\'s file may carry it; the note and a real date not in the future are needed; the charge is then confirmed and locked', async () => {
+    const headers = [...CHARGE_HEADERS, 'Confirmed by the CA — name or note', 'Confirmed by the CA — date'];
+    const ca = { 'Confirmed by the CA — name or note': 'DEMO CA Mehta, letter of 20 Oct', 'Confirmed by the CA — date': '20-10-2026' };
+    const row = (code: string, name: string, extra: Record<string, string> = {}) => ({ 'Charge code': code, 'Charge name': name, 'SAC code': '998540', 'Used on (Purchase / Sales / Both)': 'Sales', ...extra });
+    const byHead = (await post(head, '/imports/charges/check', { fileName: 'ca-head.xlsx', fileBase64: await xlsx('Charges', headers, [row('CA1', 'DEMO CA Charge One', ca)]) })).json();
+    expect(byHead.rows[0].status).toBe('problem');
+    expect(byHead.rows[0].reasons).toEqual(['Only an Owner records the CA’s confirmation: clear the “Confirmed by the CA” columns, and an Owner confirms the charge on screen.']);
+    const file = await xlsx('Charges', headers, [
+      row('CA1', 'DEMO CA Charge One', ca),
+      row('CA2', 'DEMO CA Charge Two', { 'Confirmed by the CA — name or note': 'DEMO CA Mehta' }),
+      row('CA3', 'DEMO CA Charge Three', { ...ca, 'Confirmed by the CA — date': '01-01-2099' }),
+      row('CA4', 'DEMO CA Charge Four', { 'Confirmed by the CA — date': '20-10-2026' }),
+      row('CA5', 'DEMO CA Charge Five'),
+    ]);
+    const { checked, commit } = await checkThenImport(owner, 'charges', 'DEMO-charges-ca.xlsx', file);
+    expect(checked.rows.map((r: { status: string }) => r.status)).toEqual(['ready', 'problem', 'problem', 'problem', 'ready']);
+    expect(checked.rows[1].reasons).toEqual(['Confirmed by the CA: give the date the CA confirmed it.']);
+    expect(checked.rows[2].reasons).toEqual(['Confirmed by the CA: the date cannot be in the future.']);
+    expect(checked.rows[3].reasons).toEqual(['Confirmed by the CA: write the CA’s name or note with the date.']);
+    expect(commit!.json().imported).toBe(2);
+    const { rows } = await t.pool.query(`SELECT code, confirmed_by::int AS by, ca_note, to_char(ca_date, 'YYYY-MM-DD') AS ca_date FROM erp.charge WHERE code IN ('CA1', 'CA5') ORDER BY code`);
+    expect(rows).toEqual([
+      { code: 'CA1', by: owner.id, ca_note: 'DEMO CA Mehta, letter of 20 Oct', ca_date: '2026-10-20' },
+      { code: 'CA5', by: null, ca_note: null, ca_date: null },
+    ]);
+    const c = (await get(viewer, '/charges?q=CA1')).json().charges[0];
+    const locked = await put(head, `/charges/${c.id}`, { name: c.name, sacId: c.sacId, appliesTo: c.appliesTo, addToLandedCost: c.addToLandedCost, itcBlocked: c.itcBlocked, reverseCharge: true });
+    expect(locked.json().error).toMatch(/confirmed by the CA: “Reverse charge” cannot change/);
+  });
+
+  it('G04 — Without tax.approve (owner, 26 Oct 2026), an import brings a code in provisional with one proposed rate: Verified = Yes and a second rate line are problem rows', async () => {
+    const grid = (await get(owner, '/roles/permissions')).json().roles.find((r: { key: string }) => r.key === 'accounts').permissions as string[];
+    expect((await put(owner, '/roles/accounts/permissions', { permissions: [...grid, 'master.import'] })).statusCode).toBe(200);
+    try {
+      const file = await xlsx('HSN codes', HSN_HEADERS, [
+        { 'HSN / SAC code': '7210', Description: 'DEMO Coated flat-rolled', 'GST rate %': '18', 'Rate from (date)': '01-07-2017' },
+        { 'HSN / SAC code': '7210', Description: 'DEMO Coated flat-rolled', 'GST rate %': '12', 'Rate from (date)': '22-09-2025' },
+        { 'HSN / SAC code': '7211', Description: 'DEMO Flat-rolled, not clad', 'GST rate %': '18', 'Rate from (date)': '01-07-2017', 'Verified (Yes/No)': 'Yes' },
+        { 'HSN / SAC code': '7212', Description: 'DEMO Clad flat-rolled', 'GST rate %': '18', 'Rate from (date)': '01-07-2017' },
+      ]);
+      const { checked, commit } = await checkThenImport(accounts, 'hsn-codes', 'DEMO-hsn-accounts.xlsx', file);
+      expect(checked.rows.map((r: { status: string }) => r.status)).toEqual(['problem', 'problem', 'problem', 'ready']);
+      expect(checked.rows[1].reasons).toEqual(['Only an Owner or the Accounts head can import more than one rate line for a code: import 7210 with its first rate, then propose the change on screen.']);
+      expect(checked.rows[0].reasons).toEqual(['Row 3 of 7210 has a problem: the rows of a code are imported together.']);
+      expect(checked.rows[2].reasons).toEqual(['Only an Owner or the Accounts head can import codes as verified: write No; they verify them on screen.']);
+      expect(commit!.json().imported).toBe(1);
+      const { rows } = await t.pool.query(`SELECT c.verified_at IS NULL AS provisional, r.approved_at IS NULL AS proposed FROM erp.hsn_code c JOIN erp.hsn_rate r ON r.hsn_id = c.id WHERE c.code = '7212'`);
+      expect(rows).toEqual([{ provisional: true, proposed: true }]);
+    } finally {
+      await put(owner, '/roles/accounts/permissions', { permissions: grid });
+    }
+  });
+
   it('TL05 — Undo an import of codes (Owner, with a reason) while nothing uses them; refused once a rate was added by hand', async () => {
     const batches = (await get(owner, '/import-batches')).json().batches as { id: number; kind: string; fileName: string }[];
     const hsn = batches.find((b) => b.fileName === 'DEMO-hsn.xlsx')!;
@@ -492,7 +591,7 @@ describe('G12 — Two people at the same moment (review, Codex P1)', () => {
       );
       await new Promise((r) => setTimeout(r, 200));
       await a.query('COMMIT');
-      expect(await second).toMatch(/Input and output GST never share a ledger: this ledger is already picked for IGST input/);
+      expect(await second).toMatch(/Input, output and reverse-charge GST never share a ledger: this ledger is already picked for IGST input/);
       await b.query('ROLLBACK');
     } finally {
       a.release();

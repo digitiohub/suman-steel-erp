@@ -43,6 +43,7 @@ import {
   loadTaxLookups,
   normaliseChargeCode,
   normaliseCode,
+  parseDay,
   rateLabel,
   UNITS,
   USE_LABELS,
@@ -58,8 +59,15 @@ export const TAX_TEMPLATES: TaxKind[] = ['hsn', 'charge'];
 
 export interface TaxCtx {
   userId: number;
-  /** HSN codes may be imported as verified only by someone who may verify them (tax.edit). */
-  mayVerify: boolean;
+  /**
+   * tax.approve (Owners, Accounts head — owner, 26 Oct 2026): codes imported as verified, and rate lines that are
+   * usable at once. Without it, a code comes in provisional with at most one rate line, as a proposal.
+   */
+  mayApprove: boolean;
+  /** company.settings (Owners): the charges file may carry the CA's confirmation (owner, 26 Oct 2026). */
+  mayConfirmCa: boolean;
+  /** Today (YYYY-MM-DD) by the server's clock: the CA's date cannot be later. */
+  today: string;
 }
 
 const yesNoHelp = 'Yes or No (empty = No).';
@@ -82,6 +90,8 @@ export const TAX_FIELDS: Record<TaxKind, FieldDef[]> = {
     { key: 'reverseCharge', label: 'Reverse charge (Yes/No)', required: false, help: `${yesNoHelp} Your CA decides which freight is under reverse charge (G10).`, example: 'No', synonyms: ['reverse charge', 'rcm'] },
     { key: 'purchaseLedger', label: 'Purchase ledger (Tally)', required: false, help: 'Optional. The Tally ledger it posts to on purchases, exactly as in Tally (import the ledger list first).', example: '', synonyms: ['purchase ledger', 'tally purchase ledger'] },
     { key: 'salesLedger', label: 'Sales ledger (Tally)', required: false, help: 'Optional. The Tally ledger it posts to on sales.', example: '', synonyms: ['sales ledger', 'tally sales ledger'] },
+    { key: 'caNote', label: 'Confirmed by the CA — name or note', required: false, help: 'Optional, Owners only: the CA’s name or note when your CA has already confirmed this charge (G08). Then the SAC and GST ticks are locked. Give the date too.', example: '', synonyms: ['ca note', 'confirmed by the ca', 'ca'] },
+    { key: 'caDate', label: 'Confirmed by the CA — date', required: false, help: 'Optional, Owners only: the date the CA confirmed it, for example 20-10-2026 (not in the future).', example: '', synonyms: ['ca date', 'date confirmed by the ca'] },
   ],
   tally_ledger: [
     { key: 'name', label: 'Ledger name', required: true, help: 'Exactly as in Tally.', example: 'Input CGST', synonyms: ['name', 'ledger name', 'ledger', 'particulars'] },
@@ -241,6 +251,7 @@ export const TAX_IMPORT_TABLES = ['hsn_code', 'hsn_rate', 'charge', 'tally_ledge
 
 /** Every unique rule on them, and how Check keeps Import from hitting it. Compared with the database by importParity.test.ts. */
 export const TAX_IMPORT_UNIQUE_RULES: Record<string, { checkedAgainstErp: string; checkedInFile: string }> = {
+  hsn_rate_one_proposal: { checkedAgainstErp: 'by construction: only new codes are imported, so none has a proposal yet', checkedInFile: 'checkHsn: without tax.approve, a code\'s second rate row is a problem row (one proposal per code)' },
   hsn_code_code_key: { checkedAgainstErp: '"already in the ERP"', checkedInFile: 'rows of one code are one code; a different description or kind is a problem row ("Row N gives another …")' },
   charge_code_key: { checkedAgainstErp: '"already in the ERP"', checkedInFile: 'problem row ("Same code as row N")' },
   charge_name_uq: { checkedAgainstErp: 'problem row ("… already has this name")', checkedInFile: 'problem row ("Same name as row N")' },
@@ -258,10 +269,12 @@ export const TAX_IMPORT_CHECK_RULES: Record<string, string> = {
   hsn_verified_by_whom: 'by construction: verified codes are recorded as verified by the person importing',
   hsn_rate_from_list: 'checkRateLine: a rate from GST_RATES (parseRate)',
   hsn_rate_has_start: 'checkRateLine: a valid start date (parseDay)',
+  hsn_rate_approved_by_whom: 'by construction: approved_by and approved_at are set together, to the person importing',
+  hsn_rate_withdrawn: 'by construction: the import never withdraws a line',
   hsn_rate_no_overlap: 'checkHsn: the lines of one code are sorted by date and each ends the day before the next (addRateLine); two lines with one date are a problem row',
-  charge_ca_details: 'by construction: imported charges wait for the CA (never confirmed)',
+  charge_ca_details: 'caOf(): the CA columns both or neither, the note at most 300 characters, a valid date (owner, 26 Oct 2026)',
   charge_code_format: 'checkCharge: 2 to 20 letters, digits or dashes',
-  charge_confirmed_by_whom: 'by construction: imported charges are never confirmed',
+  charge_confirmed_by_whom: 'by construction: confirmed_by and confirmed_at are set together, to the Owner importing',
   charge_inactive_reason: 'by construction: imported charges are active',
   charge_ledgers_match_use: 'checkCharge: no purchase ledger on a sales-only charge, no sales ledger on a purchase-only one',
   charge_name_given: 'checkCharge: name required, at most 100 characters',
@@ -276,13 +289,13 @@ export const TAX_IMPORT_CHECK_RULES: Record<string, string> = {
 
 /** Every trigger that can refuse a row on them (activity-log triggers aside), and how Check keeps a green row from tripping it. */
 export const TAX_IMPORT_TRIGGER_RULES: Record<string, string> = {
-  hsn_code_guard: 'checkHsn: verified only when the person importing may verify (tax.edit); new codes only (never changes a code or its kind)',
+  hsn_code_guard: 'checkHsn: verified only when the person importing may approve (tax.approve); new codes only (never changes a code or its kind)',
   hsn_code_no_delete: 'by construction: the import never deletes',
-  hsn_rate_guard: 'checkHsn: lines of a new code, oldest first, each open until the next (addRateLine); never edits a line',
-  hsn_rate_contiguous: 'by construction: addRateLine ends a line only when the next one starts the same day',
+  hsn_rate_guard: 'checkHsn: lines of a new code, oldest first, each open until the next (addRateLine); usable only with tax.approve, otherwise one proposal; never edits a line',
+  hsn_rate_contiguous: 'by construction: addRateLine ends a usable line only when the next usable one starts the same day',
   hsn_rate_no_delete: 'by construction: the import never deletes',
-  charge_guard: 'checkCharge: the SAC is a verified, active SAC code; ledgers are not a customer\'s or vendor\'s (TL04); never confirmed on import',
-  charge_lock: 'by construction: the import only adds new charges',
+  charge_guard: 'checkCharge: the SAC is a verified, active SAC code; ledgers are not a customer\'s or vendor\'s (TL04); inserted unconfirmed; caOf(): the CA date not in the future',
+  charge_lock: 'caOf(): the CA columns only when the person importing has company.settings; the confirmation is recorded after the insert, changing nothing else',
   charge_code_fixed: 'by construction: the import only adds new charges',
   charge_no_delete: 'by construction: the import never deletes',
   tally_ledger_no_delete: 'by construction: the import never deletes',
@@ -293,8 +306,8 @@ export const TAX_IMPORT_TRIGGER_RULES: Record<string, string> = {
 // ---------- check ----------
 
 interface Plan {
-  hsn: { code: { code: string; kind: 'HSN' | 'SAC'; description: string }; rates: { rate: string; from: string }[]; verified: boolean; rows: number[] }[];
-  charges: { row: number; charge: Charge }[];
+  hsn: { code: { code: string; kind: 'HSN' | 'SAC'; description: string }; rates: { rate: string; from: string }[]; verified: boolean; approve: boolean; rows: number[] }[];
+  charges: { row: number; charge: Charge; ca: { note: string; date: string } | null }[];
   ledgers: { row: number; name: string; group: string }[];
   items: { row: number; item: StockItem }[];
 }
@@ -318,6 +331,21 @@ function skipReason(v: Record<string, string>, row: SheetRow, kind: TaxKind): st
   if (!n && Object.values(v).every((x) => !x)) return 'An empty row.';
   if (/^(grand\s+)?total$/i.test(v.name ?? '')) return 'A total line of the Tally list.';
   return null;
+}
+
+/** The CA's confirmation columns of a charges row (owner, 26 Oct 2026): both or neither; Owners only; a real date, not in the future. */
+function caOf(v: Record<string, string>, ctx: TaxCtx): { value: { note: string; date: string } | null } | { error: string } {
+  const note = clean(v.caNote);
+  const dateText = clean(v.caDate);
+  if (!note && !dateText) return { value: null };
+  if (!ctx.mayConfirmCa) return { error: 'Only an Owner records the CA’s confirmation: clear the “Confirmed by the CA” columns, and an Owner confirms the charge on screen.' };
+  if (!note) return { error: 'Confirmed by the CA: write the CA’s name or note with the date.' };
+  if (note.length > 300) return { error: 'Confirmed by the CA: the note is too long (300 characters at most).' };
+  const date = parseDay(dateText);
+  if (!dateText) return { error: 'Confirmed by the CA: give the date the CA confirmed it.' };
+  if (!date) return { error: `Confirmed by the CA: “${dateText}” is not a date. Write it as 20-10-2026.` };
+  if (date > ctx.today) return { error: 'Confirmed by the CA: the date cannot be in the future.' };
+  return { value: { note, date } };
 }
 
 export async function checkTaxSheet(db: Db, kind: TaxKind, sheet: Sheet, mapping: Mapping, ctx: TaxCtx): Promise<TaxCheckOutcome> {
@@ -351,7 +379,7 @@ export async function checkTaxSheet(db: Db, kind: TaxKind, sheet: Sheet, mapping
       const verifiedText = (v.verified ?? '').toLowerCase();
       const verified = ['yes', 'y', 'verified', 'true'].includes(verifiedText);
       if (verifiedText && !verified && !['no', 'n', 'provisional', 'false'].includes(verifiedText)) errors.verified = 'Verified: write Yes or No.';
-      if (verified && !ctx.mayVerify) errors.verified = 'Only someone who may verify HSN codes can import them as verified: write No, and verify them on screen.';
+      if (verified && !ctx.mayApprove) errors.verified = 'Only an Owner or the Accounts head can import codes as verified: write No; they verify them on screen.';
       if (!value || Object.keys(errors).length) {
         r.status = 'problem';
         r.reasons.push(...reasonsOf(errors));
@@ -383,6 +411,14 @@ export async function checkTaxSheet(db: Db, kind: TaxKind, sheet: Sheet, mapping
           lines[i]!.r.reasons.push(`Same rate (${rateLabel(lines[i]!.line!.rate)}) as the line before it (row ${lines[i - 1]!.r.rowNumber}): a rate change needs another rate.`);
         }
       }
+      // Without tax.approve, a code's single rate line comes in as a proposal (one waits per code).
+      const withRate = list.filter((x) => x.line);
+      if (!ctx.mayApprove && withRate.length > 1) {
+        for (const x of withRate.slice(1)) {
+          x.r.status = 'problem';
+          x.r.reasons.push(`Only an Owner or the Accounts head can import more than one rate line for a code: import ${code} with its first rate, then propose the change on screen.`);
+        }
+      }
       const bads = [list.find((x) => x.r.status === 'problem')?.r.rowNumber, failedRow.get(code)].filter((n): n is number => n !== undefined);
       if (bads.length) {
         const badRow = Math.min(...bads);
@@ -397,6 +433,7 @@ export async function checkTaxSheet(db: Db, kind: TaxKind, sheet: Sheet, mapping
         code: { code, kind: list[0]!.kind as 'HSN' | 'SAC', description: list[0]!.description },
         rates: list.filter((x) => x.line).map((x) => x.line!),
         verified: list[0]!.verified,
+        approve: ctx.mayApprove,
         rows: list.map((x) => x.r.rowNumber),
       });
     }
@@ -441,7 +478,13 @@ export async function checkTaxSheet(db: Db, kind: TaxKind, sheet: Sheet, mapping
         r.status = 'problem';
         continue;
       }
-      plan.charges.push({ row: row.rowNumber, charge: value });
+      const ca = caOf(v, ctx);
+      if ('error' in ca) {
+        r.status = 'problem';
+        r.reasons.push(ca.error);
+        continue;
+      }
+      plan.charges.push({ row: row.rowNumber, charge: value, ca: ca.value });
     }
   }
 
@@ -541,11 +584,13 @@ export async function commitTaxImport(
   try {
     for (const c of outcome.plan.hsn) {
       current = c.rows[0]!;
-      await insertCode(db, c.code, c.rates, c.verified, w, at);
+      await insertCode(db, c.code, c.rates, c.verified, c.approve, w, at);
     }
     for (const c of outcome.plan.charges) {
       current = c.row;
-      await insertCharge(db, c.charge, w, at);
+      const id = await insertCharge(db, c.charge, w, at);
+      // The CA's confirmation, as on the screen: recorded after the charge is saved, by the Owner importing it.
+      if (c.ca) await db.query('UPDATE erp.charge SET confirmed_by = $2, confirmed_at = $3, ca_note = $4, ca_date = $5 WHERE id = $1', [id, ctx.userId, at, c.ca.note, c.ca.date]);
     }
     for (const l of outcome.plan.ledgers) {
       current = l.row;

@@ -49,7 +49,7 @@ async function xlsx(sheet: string, headers: string[], rows: Record<string, strin
 
 test.describe.configure({ mode: 'serial' });
 
-test('G04 / G05 / G06 — Sales adds an HSN code with a rate change: provisional gives no rate, verified gives the rate on each side of the change date', async ({ page }, testInfo) => {
+test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Accounts head verifies it and approves each rate; an Owner withdraws a wrong rate line with a reason', async ({ page }, testInfo) => {
   await startRecording(page);
   await actAs(page, 'sales', '/');
   await menu(page, 'HSN / SAC codes');
@@ -64,21 +64,48 @@ test('G04 / G05 / G06 — Sales adds an HSN code with a rate change: provisional
   await beat(page);
   await page.getByRole('button', { name: 'Save code' }).click();
   await expect(page.getByRole('heading', { name: 'HSN 722211' })).toBeVisible();
+  const codeUrl = new URL(page.url()).pathname;
+  const lines = page.getByRole('table', { name: 'GST rate lines' });
+  // Sales proposes; only an Owner or the Accounts head verifies a code or makes a rate usable (owner, 26 Oct 2026).
+  await expect(lines.getByRole('row').nth(1)).toContainText('Waiting for approval');
+  await expect(page.getByRole('button', { name: 'Verify', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Withdraw', exact: true })).toHaveCount(0);
+  await expect(page.getByText('A rate change is waiting for approval: one proposal at a time.')).toBeVisible();
   // Provisional: no usable rate on any date (G06).
   await fill(page, { rateOn: '2026-10-25' });
   await expect(page.locator('.rate-on-answer')).toContainText('No usable rate');
-  await expect(page.locator('.rate-on-answer')).toContainText('The code is provisional');
+  await expect(page.locator('.rate-on-answer')).toContainText('A rate change from 1 Jul 2017 is waiting for approval.');
+  await snap(page, '03-hsn-proposed');
+  await beat(page);
+
+  // The Accounts head verifies the code and approves the 18% line.
+  await actAs(page, 'head', codeUrl);
   await page.getByRole('button', { name: 'Verify', exact: true }).click();
   await expect(page.getByText('HSN 722211 verified: its rates are now used on documents.')).toBeVisible();
-  // A rate change: 12% from 22 Sep 2025 — a new line; the 18% line ends the day before (G05). Cancel first, then Save.
+  await lines.getByRole('row').nth(1).getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByText('18% from 1 Jul 2017 approved: it is used on documents from that date.')).toBeVisible();
+  await expect(lines.getByRole('row').nth(1)).toContainText('Usable');
+  await expect(lines.getByRole('row').nth(1)).toContainText('approved by DEMO Accounts Head');
+
+  // Sales proposes 12% from 22 Sep 2025 (Cancel first, then Save): not used until it is approved.
+  await actAs(page, 'sales', codeUrl);
   await page.getByRole('button', { name: 'Add a rate change' }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await page.getByRole('button', { name: 'Add a rate change' }).click();
   await fill(page, { rate: 'label:12%', from: '2025-09-22' });
   await page.getByRole('button', { name: 'Save rate change' }).click();
-  await expect(page.getByText('Rate change saved.')).toBeVisible();
-  const lines = page.getByRole('table', { name: 'GST rate lines' });
+  await expect(page.getByText('Rate change proposed: it is used only once an Owner or the Accounts head approves it.')).toBeVisible();
   await expect(lines.getByRole('row').nth(1)).toContainText('12%');
+  await expect(lines.getByRole('row').nth(1)).toContainText('Waiting for approval');
+  await fill(page, { rateOn: '2025-09-22' });
+  await expect(page.locator('.rate-on-answer')).toContainText('On 22 Sep 2025: 18%');
+  await expect(page.locator('.rate-on-answer')).toContainText('A rate change from 22 Sep 2025 is waiting for approval.');
+
+  // The Accounts head approves it: the 18% line ends the day before (G05).
+  await actAs(page, 'head', codeUrl);
+  await lines.getByRole('row').nth(1).getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByText('12% from 22 Sep 2025 approved: it is used on documents from that date.')).toBeVisible();
   await expect(lines.getByRole('row').nth(1)).toContainText('until changed');
   await expect(lines.getByRole('row').nth(2)).toContainText('18%1 Jul 201721 Sep 2025');
   await fill(page, { rateOn: '2025-09-21' });
@@ -92,7 +119,24 @@ test('G04 / G05 / G06 — Sales adds an HSN code with a rate change: provisional
   await fill(page, { rate: 'label:5%', from: '2020-01-01' });
   await page.getByRole('button', { name: 'Save rate change' }).click();
   await expect(page.getByText('A rate change starts after the last one (from 22 Sep 2025): earlier rate lines are never changed.').first()).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // A wrong rate entered by mistake: 5% from 1 Apr 2026 (the Accounts head's line is usable at once).
+  await fill(page, { from: '2026-04-01' });
+  await page.getByRole('button', { name: 'Save rate change' }).click();
+  await expect(page.getByText('Rate change saved: it is used from its date.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Withdraw', exact: true })).toHaveCount(0);
+
+  // An Owner withdraws it with a reason (no document uses it): the 12% line runs on again; the 5% line stays, greyed, with the reason.
+  await actAs(page, 'owner', codeUrl);
+  await withReason(page, 'Withdraw', 'DEMO: 5% entered by mistake, no notification', 'Withdraw rate line');
+  await expect(page.getByText('5% from 1 Apr 2026 withdrawn. It stays in the list with your reason.')).toBeVisible();
+  await expect(lines.getByRole('row').nth(1)).toContainText('12%');
+  await expect(lines.getByRole('row').nth(1)).toContainText('until changed');
+  await expect(lines.getByRole('row').last()).toContainText('Withdrawn');
+  await expect(lines.getByRole('row').last()).toContainText('DEMO: 5% entered by mistake, no notification');
+  await fill(page, { rateOn: '2026-10-25' });
+  await expect(page.locator('.rate-on-answer')).toHaveText('On 25 Oct 2026: 12%');
+  await snap(page, '03b-hsn-rate-withdrawn');
+  await beat(page);
   // Description changed; deactivated with a reason; made active again. History shows each step.
   await withReason(page, 'Change description', 'DEMO Bars and rods of stainless steel', 'Save description');
   await expect(page.getByText('Description saved.')).toBeVisible();
@@ -100,6 +144,7 @@ test('G04 / G05 / G06 — Sales adds an HSN code with a rate change: provisional
   await expect(page.locator('.view-head')).toContainText('Inactive');
   await page.getByRole('button', { name: 'Make active' }).click();
   await expect(page.locator('.view-head')).toContainText('Verified');
+  await expect(page.getByRole('row', { name: /entered by mistake/ }).first()).toBeVisible();
   await snap(page, '04-hsn-view');
   await beat(page, 1200);
   await saveGif(page, testInfo, 'flow-1-hsn-rate-change', OUT_2B1);
@@ -183,7 +228,7 @@ test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share
   await expect(row('CGST input')).toContainText('Waiting for confirmation');
   // Output on the input ledger is refused in plain words (G12); Cancel, then the right ledger.
   await pick('CGST output', 'DEMO Input CGST — Duties & Taxes');
-  await expect(row('CGST output')).toContainText('Input and output GST never share a ledger: “DEMO Input CGST” is already picked for CGST input (G12).');
+  await expect(row('CGST output')).toContainText('Input, output and reverse-charge GST never share a ledger: “DEMO Input CGST” is already picked for CGST input (G12).');
   await row('CGST output').getByRole('button', { name: 'Cancel' }).click();
   await pick('CGST output', 'DEMO Output CGST — Duties & Taxes');
   await pick('Freight inward (purchases)', 'DEMO Freight Inward — Purchase Accounts');

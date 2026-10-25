@@ -399,3 +399,8 @@ export const HEAD_LABELS: Record<TaxHead, string> = {
 export function headSide(h: string): 'input' | 'output' | null {
   return h.endsWith('_INPUT') ? 'input' : h.endsWith('_OUTPUT') ? 'output' : null;
 }
+
+/** Which ledgers may never be shared (as erp.tax_head_class): input, output and reverse-charge GST each keep their own. */
+export function headClass(h: string): 'input' | 'output' | 'reverse charge' | null {
+  return h.startsWith('RCM_') ? 'reverse charge' : headSide(h);
+}

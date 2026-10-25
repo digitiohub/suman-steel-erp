@@ -11,6 +11,7 @@
 // with a reason; rate lines and mappings are never removed.
 
 import type { FastifyInstance } from 'fastify';
+import type pg from 'pg';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { companyId, FieldsError, likePattern, paging, rethrowDb } from '../parties/common.js';
@@ -25,6 +26,7 @@ import {
   GST_HEADS,
   GST_RATES,
   HEAD_LABELS,
+  headClass,
   headSide,
   loadTaxLookups,
   lockedChanges,
@@ -36,7 +38,7 @@ import {
   UNITS,
   type TaxHead,
 } from '../tax/rules.js';
-import { addRateLine, insertCharge, insertCode, insertStockItem, recordHistory } from '../tax/store.js';
+import { addRateLine, approveRateLine, insertCharge, insertCode, insertStockItem, recordHistory, USABLE, withdrawRateLine } from '../tax/store.js';
 import { may } from './customers.js';
 
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
@@ -116,8 +118,9 @@ export function registerTaxRoutes(app: FastifyInstance): void {
         const [list, total] = await Promise.all([
           app.db.query(
             `SELECT h.id::int AS id, h.code, h.kind, h.description, h.status, h.is_active AS "isActive", h.status_reason AS "statusReason",
-                    (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date) AS "rateToday",
-                    (SELECT count(*)::int FROM erp.hsn_rate r WHERE r.hsn_id = h.id) AS "rateLines",
+                    (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date AND r.approved_at IS NOT NULL AND r.withdrawn_at IS NULL) AS "rateToday",
+                    (SELECT count(*)::int FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.withdrawn_at IS NULL) AS "rateLines",
+                    EXISTS (SELECT 1 FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.approved_at IS NULL AND r.withdrawn_at IS NULL) AS "rateWaiting",
                     (SELECT count(*)::int FROM erp.charge c WHERE c.sac_id = h.id) + (SELECT count(*)::int FROM erp.tally_stock_item s WHERE s.hsn_id = h.id) AS "usedBy"
                FROM erp.hsn_code h WHERE ${where}
               ORDER BY h.kind, h.code LIMIT $5 OFFSET $6`,
@@ -142,11 +145,21 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     if (!code.rows[0]) throw new FlowError(404, 'No such HSN or SAC code.');
     const rates = await app.db.query(
       `SELECT r.id::int AS id, r.gst_rate::text AS rate, to_char(lower(r.effective), 'YYYY-MM-DD') AS "from",
-              to_char(upper(r.effective) - 1, 'YYYY-MM-DD') AS "to", u.full_name AS "createdBy", r.created_at AS "createdAt"
-         FROM erp.hsn_rate r LEFT JOIN erp.app_user u ON u.id = r.created_by WHERE r.hsn_id = $1 ORDER BY lower(r.effective) DESC`,
+              to_char(upper(r.effective) - 1, 'YYYY-MM-DD') AS "to", u.full_name AS "createdBy", r.created_at AS "createdAt",
+              CASE WHEN r.withdrawn_at IS NOT NULL THEN 'withdrawn' WHEN r.approved_at IS NULL THEN 'proposed' ELSE 'usable' END AS status,
+              au.full_name AS "approvedBy", r.approved_at AS "approvedAt", wu.full_name AS "withdrawnBy", r.withdrawn_at AS "withdrawnAt", r.withdraw_reason AS "withdrawReason",
+              erp.rate_line_in_use(r.id) AS "usedBy"
+         FROM erp.hsn_rate r LEFT JOIN erp.app_user u ON u.id = r.created_by LEFT JOIN erp.app_user au ON au.id = r.approved_by
+         LEFT JOIN erp.app_user wu ON wu.id = r.withdrawn_by
+        WHERE r.hsn_id = $1 ORDER BY r.withdrawn_at IS NOT NULL, lower(r.effective) DESC, r.id DESC`,
       [request.params.id],
     );
-    return { code: code.rows[0], rates: rates.rows, rateChoices: GST_RATES, may: { edit: may(request, 'tax.edit'), history: may(request, 'activity.log.view') } };
+    return {
+      code: code.rows[0],
+      rates: rates.rows,
+      rateChoices: GST_RATES,
+      may: { edit: may(request, 'tax.edit'), approve: may(request, 'tax.approve'), withdraw: request.user!.isOwner, history: may(request, 'activity.log.view') },
+    };
   });
 
   app.get<{ Params: { id: number } }>('/hsn-codes/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: idParams } }, async (request) => ({
@@ -160,15 +173,22 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     async (request) => {
       const day = parseDay(request.query.date ?? '');
       if (!day) throw new FieldsError({ date: 'Choose a date.' });
-      const { rows } = await app.db.query<{ rate: string | null; status: string; line: string | null }>(
+      const { rows } = await app.db.query<{ rate: string | null; status: string; line: string | null; proposal: string | null }>(
         `SELECT erp.gst_rate_on(h.id, $2::date)::text AS rate, h.status,
-                (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> $2::date) AS line
+                (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> $2::date AND r.approved_at IS NOT NULL AND r.withdrawn_at IS NULL) AS line,
+                (SELECT to_char(lower(r.effective), 'YYYY-MM-DD') FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND lower(r.effective) <= $2::date AND r.approved_at IS NULL AND r.withdrawn_at IS NULL) AS proposal
            FROM erp.hsn_code h WHERE h.id = $1`,
         [request.params.id, day],
       );
       const r = rows[0];
       if (!r) throw new FlowError(404, 'No such HSN or SAC code.');
-      const why = r.rate !== null ? null : r.line !== null ? `The code is provisional: no usable rate until it is verified (a document of ${dayLabel(day)} would be refused).` : `No rate line covers ${dayLabel(day)}.`;
+      const waiting = r.proposal ? ` A rate change from ${dayLabel(r.proposal)} is waiting for approval.` : '';
+      const why =
+        r.rate !== null
+          ? waiting.trim() || null
+          : r.line !== null
+            ? `The code is provisional: no usable rate until it is verified (a document of ${dayLabel(day)} would be refused).${waiting}`
+            : `No usable rate line covers ${dayLabel(day)}.${waiting}`;
       return { date: day, rate: r.rate, label: r.rate === null ? null : rateLabel(r.rate), why };
     },
   );
@@ -178,7 +198,10 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     if (!value) throw new FieldsError(errors);
     const same = await app.db.query<{ kind: string }>('SELECT kind FROM erp.hsn_code WHERE code = $1', [value.code]);
     if (same.rows[0]) throw new FieldsError({ code: `${same.rows[0].kind} ${value.code} is already in the ERP.` });
-    const newId = await withActor(app.db, actorOf(request), (db) => insertCode(db, value, value.rate ? [value.rate] : [], false, { userId: request.user!.id }, app.clock.now())).catch(rethrowDb);
+    // The first rate is usable at once only when the person may approve rates (tax.approve); otherwise it is proposed.
+    const newId = await withActor(app.db, actorOf(request), (db) =>
+      insertCode(db, value, value.rate ? [value.rate] : [], false, may(request, 'tax.approve'), { userId: request.user!.id }, app.clock.now()),
+    ).catch(rethrowDb);
     return reply.code(201).send({ id: newId });
   });
 
@@ -197,7 +220,8 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.post<{ Params: { id: number } }>('/hsn-codes/:id/verify', { config: { permission: 'tax.edit' }, schema: { params: idParams } }, async (request) => {
+  // Verifying makes a code's usable rates count on documents: tax.approve (Owners, Accounts head — owner, 26 Oct 2026).
+  app.post<{ Params: { id: number } }>('/hsn-codes/:id/verify', { config: { permission: 'tax.approve' }, schema: { params: idParams } }, async (request) => {
     await withActor(app.db, actorOf(request), async (db) => {
       const cur = await db.query<{ status: string; is_active: boolean }>('SELECT status, is_active FROM erp.hsn_code WHERE id = $1 FOR UPDATE', [request.params.id]);
       const c = cur.rows[0];
@@ -230,7 +254,24 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     return { ok: true };
   });
 
-  // A rate change (G04, G05): a new line from its date; the line before ends the day before. Never an edit.
+  /** The code's state for a rate change, with the code locked so two changes of one code never cross. */
+  async function rateState(db: pg.PoolClient, hsnId: number) {
+    await db.query('SELECT 1 FROM erp.hsn_code WHERE id = $1 FOR UPDATE', [hsnId]);
+    const { rows } = await db.query<{ is_active: boolean; latest: string | null; latest_rate: string | null; proposal: string | null }>(
+      `SELECT h.is_active,
+              (SELECT to_char(lower(r.effective), 'YYYY-MM-DD') FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND ${USABLE} ORDER BY lower(r.effective) DESC LIMIT 1) AS latest,
+              (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND ${USABLE} ORDER BY lower(r.effective) DESC LIMIT 1) AS latest_rate,
+              (SELECT to_char(lower(r.effective), 'YYYY-MM-DD') FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.approved_at IS NULL AND r.withdrawn_at IS NULL) AS proposal
+         FROM erp.hsn_code h WHERE h.id = $1`,
+      [hsnId],
+    );
+    if (!rows[0]) throw new FlowError(404, 'No such HSN or SAC code.');
+    return rows[0];
+  }
+  const keepFields = (err: unknown) => (err instanceof FieldsError ? Promise.reject(err) : rethrowDb(err));
+
+  // A rate change (G04, G05): a new line from its date, never an edit. Proposed by tax.edit; usable at once when
+  // the person may approve rates (tax.approve), the line before then ending the day before (owner, 26 Oct 2026).
   app.post<{ Params: { id: number }; Body: { rate?: unknown; from?: unknown } }>(
     '/hsn-codes/:id/rates',
     { config: { permission: 'tax.edit' }, schema: { params: idParams, body: anyObject } },
@@ -238,32 +279,74 @@ export function registerTaxRoutes(app: FastifyInstance): void {
       const errors: FieldErrors = {};
       const line = checkRateLine(request.body.rate, request.body.from, errors);
       if (!line) throw new FieldsError(errors);
-      await withActor(app.db, actorOf(request), async (db) => {
-        // Lock the code, so two rate changes of one code are never added at the same moment.
-        await db.query('SELECT 1 FROM erp.hsn_code WHERE id = $1 FOR UPDATE', [request.params.id]);
-        const cur = await db.query<{ is_active: boolean; latest: string | null; latest_rate: string | null }>(
-          `SELECT h.is_active,
-                  (SELECT to_char(lower(r.effective), 'YYYY-MM-DD') FROM erp.hsn_rate r WHERE r.hsn_id = h.id ORDER BY lower(r.effective) DESC LIMIT 1) AS latest,
-                  (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id ORDER BY lower(r.effective) DESC LIMIT 1) AS latest_rate
-             FROM erp.hsn_code h WHERE h.id = $1`,
-          [request.params.id],
-        );
-        const c = cur.rows[0];
-        if (!c) throw new FlowError(404, 'No such HSN or SAC code.');
+      const approve = may(request, 'tax.approve');
+      const usable = await withActor(app.db, actorOf(request), async (db) => {
+        const c = await rateState(db, request.params.id);
         if (!c.is_active) throw new FieldsError({ rate: 'This code is deactivated: it gets no new rate.' });
         const order = rateOrderProblem(line.from, c.latest);
         if (order) throw new FieldsError({ from: order });
         if (c.latest_rate === line.rate) throw new FieldsError({ rate: `The rate is already ${rateLabel(line.rate)} from ${dayLabel(c.latest!)}: a rate change needs another rate.` });
-        await addRateLine(db, request.params.id, line.rate, line.from, { userId: request.user!.id });
-      }).catch((err: unknown) => (err instanceof FieldsError ? Promise.reject(err) : rethrowDb(err)));
-      return reply.code(201).send({ ok: true });
+        if (!approve && c.proposal) throw new FieldsError({ from: `A rate change from ${dayLabel(c.proposal)} is already waiting for approval: one proposal at a time.` });
+        await addRateLine(db, request.params.id, line.rate, line.from, { userId: request.user!.id }, approve, app.clock.now());
+        return approve;
+      }).catch(keepFields);
+      return reply.code(201).send({ ok: true, usable });
+    },
+  );
+
+  // A proposal made usable: Owners and the Accounts head (tax.approve); the usable line before it ends the day before.
+  app.post<{ Params: { id: number; rateId: number } }>(
+    '/hsn-codes/:id/rates/:rateId/approve',
+    { config: { permission: 'tax.approve' }, schema: { params: { type: 'object', properties: { id, rateId: id } } } },
+    async (request) => {
+      await withActor(app.db, actorOf(request), async (db) => {
+        const c = await rateState(db, request.params.id);
+        const { rows } = await db.query<{ from: string; rate: string; pending: boolean }>(
+          `SELECT to_char(lower(effective), 'YYYY-MM-DD') AS from, gst_rate::text AS rate, approved_at IS NULL AND withdrawn_at IS NULL AS pending FROM erp.hsn_rate WHERE id = $1 AND hsn_id = $2`,
+          [request.params.rateId, request.params.id],
+        );
+        const p = rows[0];
+        if (!p) throw new FlowError(404, 'No such rate line.');
+        if (!p.pending) throw new FlowError(409, 'This rate line is not waiting for approval.');
+        if (!c.is_active) throw new FlowError(409, 'This code is deactivated: it gets no new rate.');
+        const order = rateOrderProblem(p.from, c.latest);
+        if (order) throw new FlowError(409, `${order} An Owner can withdraw this proposal.`);
+        if (c.latest_rate === p.rate) throw new FlowError(409, `The rate is already ${rateLabel(p.rate)} from ${dayLabel(c.latest!)}: this proposal changes nothing. An Owner can withdraw it.`);
+        await approveRateLine(db, request.params.rateId, { userId: request.user!.id }, app.clock.now());
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
+  // Withdrawn by an Owner, with a reason, while no document uses it (owner, 26 Oct 2026). The line is kept, marked
+  // withdrawn; a usable line hands back to the one before it, which runs on until changed.
+  app.post<{ Params: { id: number; rateId: number }; Body: { reason: string } }>(
+    '/hsn-codes/:id/rates/:rateId/withdraw',
+    { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id, rateId: id } }, body: reasonBody } },
+    async (request) => {
+      const reason = needReason(request.body.reason, 'withdrawing a rate line');
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        await rateState(db, request.params.id);
+        const { rows } = await db.query<{ withdrawn: boolean; usable: boolean; open: boolean; used: string | null }>(
+          `SELECT r.withdrawn_at IS NOT NULL AS withdrawn, ${USABLE} AS usable, upper_inf(r.effective) AS open, erp.rate_line_in_use(r.id) AS used
+             FROM erp.hsn_rate r WHERE r.id = $1 AND r.hsn_id = $2`,
+          [request.params.rateId, request.params.id],
+        );
+        const l = rows[0];
+        if (!l) throw new FlowError(404, 'No such rate line.');
+        if (l.withdrawn) throw new FlowError(409, 'This rate line is already withdrawn.');
+        if (l.used) throw new FlowError(409, `This rate line is used by a document (${l.used}): it cannot be withdrawn.`);
+        if (l.usable && !l.open) throw new FlowError(409, 'Only the latest rate line can be withdrawn: a later rate starts after it. Withdraw the later one first.');
+        await withdrawRateLine(db, request.params.rateId, { userId: request.user!.id }, reason, app.clock.now());
+      }).catch(rethrowDb);
+      return { ok: true };
     },
   );
 
   // ---------- charges (G07, G08, G10, G11, Purchase F01) ----------
 
   const CHARGE_COLUMNS = `ch.id::int AS id, ch.code, ch.name, ch.sac_id::int AS "sacId", h.code AS "sacCode", h.description AS "sacDescription",
-         (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date) AS "rateToday",
+         (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date AND r.approved_at IS NOT NULL AND r.withdrawn_at IS NULL) AS "rateToday",
          ch.applies_to AS "appliesTo", ch.add_to_landed_cost AS "addToLandedCost", ch.itc_blocked AS "itcBlocked", ch.reverse_charge AS "reverseCharge",
          ch.purchase_ledger_id::int AS "purchaseLedgerId", pl.name AS "purchaseLedger", ch.sales_ledger_id::int AS "salesLedgerId", sl.name AS "salesLedger",
          ch.is_active AS "isActive", ch.status_reason AS "statusReason",
@@ -550,14 +633,15 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     const l = Number.isSafeInteger(request.body.ledgerId) ? (await loadTaxLookups(app.db)).ledgers.get(request.body.ledgerId as number) : undefined;
     if (!l) throw new FieldsError({ ledgerId: 'Choose the Tally ledger.' });
     if (l.party) throw new FieldsError({ ledgerId: `“${l.name}” belongs to the ${l.party}: pick a GST ledger (TL04).` });
-    const side = headSide(head);
-    if (side) {
+    // Input, output and reverse-charge GST each keep their own ledgers (G12; owner, 26 Oct 2026).
+    const kind = headClass(head);
+    if (kind) {
       const other = await app.db.query<{ head: TaxHead; rate: string | null }>(
-        `SELECT tax_head AS head, gst_rate::text AS rate FROM erp.tax_ledger_map WHERE ledger_id = $1 AND erp.tax_head_side(tax_head) IS NOT NULL AND erp.tax_head_side(tax_head) <> $2 LIMIT 1`,
-        [l.id, side],
+        `SELECT tax_head AS head, gst_rate::text AS rate FROM erp.tax_ledger_map WHERE ledger_id = $1 AND erp.tax_head_class(tax_head) IS NOT NULL AND erp.tax_head_class(tax_head) <> $2 LIMIT 1`,
+        [l.id, kind],
       );
       const o = other.rows[0];
-      if (o) throw new FieldsError({ ledgerId: `Input and output GST never share a ledger: “${l.name}” is already picked for ${HEAD_LABELS[o.head]}${o.rate ? ` at ${rateLabel(o.rate)}` : ''} (G12).` });
+      if (o) throw new FieldsError({ ledgerId: `Input, output and reverse-charge GST never share a ledger: “${l.name}” is already picked for ${HEAD_LABELS[o.head]}${o.rate ? ` at ${rateLabel(o.rate)}` : ''} (G12).` });
     }
     await withActor(app.db, actorOf(request), async (db) => {
       const cur = await db.query<{ id: number; ledger_id: number }>(
@@ -591,7 +675,7 @@ export function registerTaxRoutes(app: FastifyInstance): void {
   // ---------- Tally stock items (P14, TL06) ----------
 
   const ITEM_COLUMNS = `s.id::int AS id, s.name, s.unit, s.hsn_id::int AS "hsnId", h.code AS "hsnCode", h.description AS "hsnDescription",
-         (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date AND h.status = 'verified') AS "rateToday",
+         (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date AND r.approved_at IS NOT NULL AND r.withdrawn_at IS NULL AND h.status = 'verified') AS "rateToday",
          s.is_active AS "isActive", s.status_reason AS "statusReason",
          (SELECT count(*)::int FROM erp.product_tally_item p WHERE p.stock_item_id = s.id) AS "products"`;
 
@@ -684,7 +768,7 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     async (request) => {
       const { rows } = await app.db.query(
         `SELECT h.id::int AS id, h.code, h.description,
-                (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date) AS "rateToday"
+                (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date AND r.approved_at IS NOT NULL AND r.withdrawn_at IS NULL) AS "rateToday"
            FROM erp.hsn_code h WHERE h.kind = $1 AND h.status = 'verified' AND h.is_active ORDER BY h.code`,
         [request.query.kind ?? 'HSN'],
       );

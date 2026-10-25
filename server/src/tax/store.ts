@@ -12,30 +12,68 @@ export interface WriteCtx {
   batchId?: number | null;
 }
 
-/** A rate change: the open line ends the day before `from`, and the new line runs from `from` (G04, G05). */
-export async function addRateLine(db: Db, hsnId: number, rate: string, from: string, ctx: WriteCtx): Promise<void> {
+/** A usable rate line: approved by tax.approve and not withdrawn (owner's answers, 26 Oct 2026). */
+export const USABLE = 'r.approved_at IS NOT NULL AND r.withdrawn_at IS NULL';
+
+/** The open usable line ends the day before `from` (it is the next line's predecessor). */
+async function endOpenLine(db: Db, hsnId: number, from: string): Promise<void> {
   await db.query(
-    `UPDATE erp.hsn_rate SET effective = daterange(lower(effective), $2::date) WHERE hsn_id = $1 AND upper_inf(effective) AND lower(effective) < $2::date`,
+    `UPDATE erp.hsn_rate r SET effective = daterange(lower(effective), $2::date)
+      WHERE r.hsn_id = $1 AND ${USABLE} AND upper_inf(r.effective) AND lower(r.effective) < $2::date`,
     [hsnId, from],
   );
-  await db.query(`INSERT INTO erp.hsn_rate (hsn_id, gst_rate, effective, created_by, import_batch_id) VALUES ($1, $2::numeric, daterange($3::date, NULL), $4, $5)`, [
-    hsnId,
-    rate,
-    from,
-    ctx.userId,
-    ctx.batchId ?? null,
-  ]);
 }
 
-/** A new code (provisional unless `verified`) and its rate lines, oldest first. */
-export async function insertCode(db: Db, code: Omit<Code, 'rate'>, rates: { rate: string; from: string }[], verified: boolean, ctx: WriteCtx, at: Date): Promise<number> {
+/**
+ * A rate change (G04, G05): a new line from `from`. With `approve` (the person holds tax.approve) it is usable at
+ * once and the open usable line ends the day before; otherwise it is a proposal that waits for approval.
+ */
+export async function addRateLine(db: Db, hsnId: number, rate: string, from: string, ctx: WriteCtx, approve: boolean, at: Date): Promise<number> {
+  if (approve) await endOpenLine(db, hsnId, from);
+  const { rows } = await db.query<{ id: number }>(
+    `INSERT INTO erp.hsn_rate (hsn_id, gst_rate, effective, created_by, import_batch_id, approved_by, approved_at)
+     VALUES ($1, $2::numeric, daterange($3::date, NULL), $4, $5, $6, $7) RETURNING id::int`,
+    [hsnId, rate, from, ctx.userId, ctx.batchId ?? null, approve ? ctx.userId : null, approve ? at : null],
+  );
+  return rows[0]!.id;
+}
+
+/** A proposal made usable (tax.approve): the open usable line ends the day before it starts. */
+export async function approveRateLine(db: Db, rateId: number, ctx: WriteCtx, at: Date): Promise<void> {
+  const { rows } = await db.query<{ hsn_id: number; from: string }>(`SELECT hsn_id::int, to_char(lower(effective), 'YYYY-MM-DD') AS from FROM erp.hsn_rate WHERE id = $1`, [rateId]);
+  const line = rows[0]!;
+  await endOpenLine(db, line.hsn_id, line.from);
+  await db.query('UPDATE erp.hsn_rate SET approved_by = $2, approved_at = $3 WHERE id = $1', [rateId, ctx.userId, at]);
+}
+
+/**
+ * Withdrawn by an Owner, with a reason, while no document uses it (the database checks that). A usable line that
+ * is withdrawn hands back to the line before it, which runs on until changed. The line itself is kept.
+ */
+export async function withdrawRateLine(db: Db, rateId: number, ctx: WriteCtx, reason: string, at: Date): Promise<void> {
+  const { rows } = await db.query<{ hsn_id: number; from: string; usable: boolean }>(
+    `SELECT hsn_id::int, to_char(lower(effective), 'YYYY-MM-DD') AS from, ${USABLE} AS usable FROM erp.hsn_rate r WHERE id = $1`,
+    [rateId],
+  );
+  const line = rows[0]!;
+  await db.query('UPDATE erp.hsn_rate SET withdrawn_by = $2, withdrawn_at = $3, withdraw_reason = $4 WHERE id = $1', [rateId, ctx.userId, at, reason]);
+  if (line.usable) {
+    await db.query(
+      `UPDATE erp.hsn_rate r SET effective = daterange(lower(effective), NULL) WHERE r.hsn_id = $1 AND ${USABLE} AND upper(r.effective) = $2::date`,
+      [line.hsn_id, line.from],
+    );
+  }
+}
+
+/** A new code (provisional unless `verified`) and its rate lines, oldest first; usable when `approve`. */
+export async function insertCode(db: Db, code: Omit<Code, 'rate'>, rates: { rate: string; from: string }[], verified: boolean, approve: boolean, ctx: WriteCtx, at: Date): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
     `INSERT INTO erp.hsn_code (code, kind, description, status, verified_by, verified_at, created_by, created_at, import_batch_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id::int`,
     [code.code, code.kind, code.description, verified ? 'verified' : 'provisional', verified ? ctx.userId : null, verified ? at : null, ctx.userId, at, ctx.batchId ?? null],
   );
   const id = rows[0]!.id;
-  for (const r of [...rates].sort((a, b) => a.from.localeCompare(b.from))) await addRateLine(db, id, r.rate, r.from, ctx);
+  for (const r of [...rates].sort((a, b) => a.from.localeCompare(b.from))) await addRateLine(db, id, r.rate, r.from, ctx, approve, at);
   return id;
 }
 

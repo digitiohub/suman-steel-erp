@@ -2,7 +2,7 @@
 
 Written record of the Masters rules for the new SUMAN ERP, from the owner's review on the *ERP Blueprint Review* page.
 
-**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Built in step 2b1 (25 Oct 2026):** G01, G04–G06, G07–G13 (masters only; posting comes in Phases 3–4), C14 (ledger list), P14 (stock items; products are linked in 2b2) — see [`docs/data-model/tax_tally.md`](../data-model/tax_tally.md). **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule). **Owner's answers of 25 Oct 2026:** overseas vendors (V03), consignee in India (C04, C12), international phone numbers (C13), vehicle types from a list (T03), the country in duplicate checks (C04, V04).
+**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Built in step 2b1 (25 Oct 2026):** G01, G04–G06, G07–G13 (masters only; posting comes in Phases 3–4), C14 (ledger list), P14 (stock items; products are linked in 2b2) — see [`docs/data-model/tax_tally.md`](../data-model/tax_tally.md). **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule). **Owner's answers of 25 Oct 2026:** overseas vendors (V03), consignee in India (C04, C12), international phone numbers (C13), vehicle types from a list (T03), the country in duplicate checks (C04, V04). **Owner's answers of 26 Oct 2026:** G04/G05 (verifying and rate approval for Owners and the Accounts head; withdrawing a wrong rate line), G08 (CA columns in the charges import), G12 (reverse charge on its own ledgers).
 
 References: C customers · V vendors · T transporters · P products · G tax.
 
@@ -370,6 +370,8 @@ Prototype today: One master. Only the owner creates codes. The format is checked
 
 **Owner's answer, 25 Oct 2026 (step 2b1):** codes are created and verified, and rates added, by the Owners, the Accounts head, Accounts and Sales (`tax.edit`; "we can assign role permission later also"), not only by the Owner as in the prototype. A code is never deleted (deactivated with a reason); its code and kind never change; a verified code never goes back to provisional. A rate change is a new line from its date, after the last line; the line before ends the day before, so lines never overlap or leave a gap.
 
+**Owner's answers, 26 Oct 2026:** verifying a code, and making a rate line usable, is only for the Owners and the Accounts head (`tax.approve`) — a wrong verified rate goes onto invoices. Sales and Accounts add codes and *propose* rates; a proposed rate is not used until approved, one proposal per code at a time. An Owner may **withdraw** a wrong rate line with a reason, only while no document uses it; the line before runs on again, and the withdrawn line stays visible with the reason (logged).
+
 ### G05 — GST rate on purchases  
 Status: Agreed · Flag: keep  
 **Rule:** Same — keep.  
@@ -391,6 +393,8 @@ Status: Agreed · Flag: decide
 Prototype today: 32 charges exist — freight 996511, packing 998540, loading 996719, insurance 997134, testing 998346, job work 998873 / 998898 and others — all set at 18%. Eight have two possible SACs.  
 
 **Built 25 Oct 2026 (step 2b1):** "Confirmed by the CA" is recorded by an Owner (`company.settings`) with the CA's name or note and the date; it locks the SAC, "GST not claimable", "Reverse charge" and where the charge is used. The name, "add to landed cost" and the Tally ledgers stay editable. An Owner reopens a confirmed charge with a reason (in the History). The charges list shows which ones are still waiting for the CA. A charge's SAC must be a verified SAC code.
+
+**Owner's answer, 26 Oct 2026:** the charges import has optional "Confirmed by the CA" columns (note, date). They are accepted only when the person importing is an Owner (`company.settings`); for anyone else the row is a problem row ("Only an Owner records the CA’s confirmation").
 
 ### G09 — Freight ledger on purchases  
 Status: Agreed · Flag: problem  
@@ -416,6 +420,8 @@ Status: Agreed · Flag: problem
 Prototype today: Six heads — CGST, SGST and IGST, input and output. Input and output cannot share a ledger. Posting only checks that the names exist, and the names fill in automatically.  
 
 **Built 25 Oct 2026 (step 2b1):** heads CGST/SGST/IGST input and output (one line per rate when the company keeps rate-wise GST ledgers), reverse-charge CGST/SGST/IGST, TDS payable, TCS payable and freight inward (G09). `tax.edit` holders pick the ledger; an Owner or the Accounts head confirms it (`tax.approve`); a ledger picked again waits for a new confirmation. Input and output never share a ledger. A customer's or vendor's ledger is never a GST head (TL04). Posting in later phases asks the database for the head's ledger and is refused until it is confirmed.
+
+**Owner's answers, 26 Oct 2026:** reverse-charge CGST/SGST/IGST payable have their own ledgers, never shared with output or input GST, until the CA says otherwise (on the CA list). The round-off ledger stays in Company settings, shown here. Whether the GST ledgers are rate-wise is the Company settings tick, set by the owner after checking Tally. TDS and TCS wait for the CA (Phase 3).
 
 ### G13 — Round-off  
 Status: Updated from owner's note · Flag: problem  
