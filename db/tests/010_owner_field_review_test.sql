@@ -74,9 +74,9 @@ BEGIN
 END $$;
 
 -- ---------- 2A2-LIST: editable lists ----------
-SELECT pg_temp.eq('2A2-LIST', 'The seeded lists: 7 customer categories, 7 designations, 6 vendor types',
+SELECT pg_temp.eq('2A2-LIST', 'The seeded lists: 7 customer categories, 7 designations, 6 vendor types (and, since 011, 6 vehicle types)',
   (SELECT string_agg(list || ':' || n, ' ' ORDER BY list) FROM (SELECT list, count(*) AS n FROM list_entry GROUP BY list) x),
-  'contact_designation:7 customer_category:7 vendor_type:6');
+  'contact_designation:7 customer_category:7 vehicle_type:6 vendor_type:6');
 SELECT pg_temp.eq('2A2-LIST', 'Each vendor type says where it may be used (Supplier: material purchase; Transporter: freight; Office supplies: expense)',
   (SELECT string_agg(name || '=' || array_to_string(uses, ','), ' ' ORDER BY sort_order) FROM list_entry WHERE list = 'vendor_type'),
   'Supplier=material_purchase Machining & Grinding=job_work Transporter=freight Broker=broker Office supplies=expense Maintenance=expense');
@@ -147,9 +147,9 @@ SELECT pg_temp.fails('2A2-OVERSEAS', 'An overseas customer is in state 96 (forei
   $q$INSERT INTO customer (legal_name, is_overseas, state_code, country_code) VALUES ('X', true, '27', 'AE')$q$);
 SELECT pg_temp.fails('2A2-OVERSEAS', 'An Indian unregistered customer is never in state 96',
   $q$INSERT INTO customer (legal_name, is_unregistered, state_code) VALUES ('X', true, '96')$q$);
-SELECT pg_temp.fails('2A2-OVERSEAS', 'An overseas customer''s address in India is refused',
+SELECT pg_temp.fails('2A2-OVERSEAS', 'An overseas customer''s billing address in India is refused (a delivery address may be, since 011)',
   $q$INSERT INTO address (customer_site_id, kind, line1, city, state_code, pincode)
-     SELECT s.id, 'delivery', 'Gala 1', 'Mumbai', '27', '400001' FROM customer_site s JOIN customer c ON c.id = s.customer_id WHERE c.legal_name = 'DEMO Gulf Tooling LLC'$q$);
+     SELECT s.id, 'billing', 'Gala 1', 'Mumbai', '27', '400001' FROM customer_site s JOIN customer c ON c.id = s.customer_id WHERE c.legal_name = 'DEMO Gulf Tooling LLC'$q$);
 SELECT pg_temp.fails('2A2-OVERSEAS', 'An Indian customer''s address abroad is refused',
   $q$INSERT INTO address (customer_site_id, kind, line1, city, state_code, country_code)
      SELECT s.id, 'delivery', 'Somewhere', 'Dubai', '96', 'AE' FROM customer_site s JOIN customer c ON c.id = s.customer_id WHERE c.legal_name = 'DEMO Category Dies Pvt Ltd'$q$);
@@ -166,7 +166,7 @@ SELECT pg_temp.fails('2A2-OVERSEAS', 'The country of an overseas customer is not
   $q$UPDATE customer SET country_code = 'OM' WHERE legal_name = 'DEMO Gulf Tooling LLC'$q$);
 SELECT pg_temp.fails('2A2-OVERSEAS', 'An overseas customer is never "same PAN" linked: it has no PAN',
   $q$UPDATE customer SET pan = 'AAXCO7004A' WHERE legal_name = 'DEMO Gulf Tooling LLC'$q$);
-SELECT pg_temp.fails('2A2-OVERSEAS', 'A vendor is never in state 96',
+SELECT pg_temp.fails('2A2-OVERSEAS', 'An Indian vendor is never in state 96 (only an overseas one, since 011)',
   $q$INSERT INTO vendor (legal_name, type_ids, is_unregistered, state_code) VALUES ('X', ARRAY[pg_temp.t('Supplier')], true, '96')$q$);
 SELECT pg_temp.eq('2A2-OVERSEAS', 'The country list holds the United Arab Emirates, and India for addresses at home',
   (SELECT string_agg(name, ', ' ORDER BY code) FROM country WHERE code IN ('AE', 'IN')), 'United Arab Emirates, India');
@@ -216,22 +216,22 @@ SELECT pg_temp.eq('2A2-T03', 'Transporter insurance and permit dates are removed
 SELECT pg_temp.act('DEMO Sales');
 INSERT INTO vendor (legal_name, type_ids, gstin, pan, state_code) VALUES ('DEMO Vehicle Roadways', ARRAY[pg_temp.t('Transporter')], pg_temp.mk_gstin('27AAVFR7006A1Z'), 'AAVFR7006A', '27');
 SELECT pg_temp.ok('2A2-VEHICLE', 'A transporter''s vehicle in Indian format saves (MH04AB1234, DL1CAB1234, 22BH1234AB)',
-  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type) SELECT id, n, '407 tempo' FROM vendor, unnest(ARRAY['MH04AB1234', 'DL1CAB1234', '22BH1234AB']) AS n WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
+  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id) SELECT id, n, list_entry_id('vehicle_type', '407 tempo') FROM vendor, unnest(ARRAY['MH04AB1234', 'DL1CAB1234', '22BH1234AB']) AS n WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
 SELECT pg_temp.fails('2A2-VEHICLE', 'A vehicle number in another format is refused',
-  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type) SELECT id, 'MH-04-AB-1234', 'Truck' FROM vendor WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
+  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id) SELECT id, 'MH-04-AB-1234', list_entry_id('vehicle_type', 'Truck') FROM vendor WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
 SELECT pg_temp.fails('2A2-VEHICLE', 'The same vehicle twice (active) is refused',
-  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type) SELECT id, 'MH04AB1234', 'Truck' FROM vendor WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
+  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id) SELECT id, 'MH04AB1234', list_entry_id('vehicle_type', 'Truck') FROM vendor WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
 SELECT pg_temp.fails('2A2-VEHICLE', 'A vehicle needs its type',
-  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type) SELECT id, 'MH04AB9999', ' ' FROM vendor WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
+  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id) SELECT id, 'MH04AB9999', NULL FROM vendor WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
 SELECT pg_temp.fails('2A2-VEHICLE', 'Vehicles are only for transporters',
-  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type) SELECT id, 'MH04AB5555', 'Truck' FROM vendor WHERE legal_name = 'DEMO Type Works'$q$);
+  $q$INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id) SELECT id, 'MH04AB5555', list_entry_id('vehicle_type', 'Truck') FROM vendor WHERE legal_name = 'DEMO Type Works'$q$);
 SELECT pg_temp.fails('2A2-VEHICLE', 'Deactivating a vehicle needs a reason',
   $q$UPDATE vendor_vehicle SET is_active = false WHERE vehicle_no = 'MH04AB1234'$q$);
 SELECT pg_temp.ok('2A2-VEHICLE', 'A vehicle deactivated with a reason may be added again (sold and bought back)',
   $q$UPDATE vendor_vehicle SET is_active = false, deactivated_reason = 'DEMO: sold' WHERE vehicle_no = 'MH04AB1234';
-     INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type) SELECT id, 'MH04AB1234', 'Truck' FROM vendor WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
+     INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id) SELECT id, 'MH04AB1234', list_entry_id('vehicle_type', 'Truck') FROM vendor WHERE legal_name = 'DEMO Vehicle Roadways'$q$);
 SELECT pg_temp.fails('2A2-VEHICLE', 'A vehicle is never edited',
-  $q$UPDATE vendor_vehicle SET vehicle_type = 'Trailer' WHERE vehicle_no = 'DL1CAB1234'$q$);
+  $q$UPDATE vendor_vehicle SET vehicle_type_id = list_entry_id('vehicle_type', 'Trailer') WHERE vehicle_no = 'DL1CAB1234'$q$);
 SELECT pg_temp.fails('2A2-VEHICLE', 'A vehicle is never deleted',
   $q$DELETE FROM vendor_vehicle WHERE vehicle_no = 'DL1CAB1234'$q$);
 SELECT pg_temp.eq('2A2-VEHICLE', 'A vehicle does not count as "used on a document" for a GSTIN correction',
