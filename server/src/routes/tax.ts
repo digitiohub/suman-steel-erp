@@ -14,6 +14,7 @@ import type { FastifyInstance } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { companyId, FieldsError, likePattern, paging, rethrowDb } from '../parties/common.js';
+import { sendWorkbook } from '../parties/excel.js';
 import { clean, type FieldErrors } from '../parties/rules.js';
 import {
   checkCharge,
@@ -99,32 +100,36 @@ export function registerTaxRoutes(app: FastifyInstance): void {
 
   // ---------- HSN / SAC codes and their GST rates (G04–G06) ----------
 
-  app.get<{ Querystring: { q?: string; kind?: string; status?: string; page?: number; pageSize?: number } }>(
-    '/hsn-codes',
-    { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
-    async (request) => {
-      const { page, pageSize } = paging(request.query);
-      const q = clean(request.query.q);
-      const kind = request.query.kind === 'HSN' || request.query.kind === 'SAC' ? request.query.kind : null;
-      const status = ['provisional', 'verified', 'inactive'].includes(request.query.status ?? '') ? request.query.status! : null;
-      const where = `($1 = '' OR h.code LIKE $2 OR h.description ILIKE $2) AND ($3::text IS NULL OR h.kind = $3)
-                     AND ($4::text IS NULL OR ($4 = 'inactive' AND NOT h.is_active) OR (h.is_active AND h.status = $4))`;
-      const args = [q, likePattern(q), kind, status];
-      const [list, total] = await Promise.all([
-        app.db.query(
-          `SELECT h.id::int AS id, h.code, h.kind, h.description, h.status, h.is_active AS "isActive", h.status_reason AS "statusReason",
-                  (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date) AS "rateToday",
-                  (SELECT count(*)::int FROM erp.hsn_rate r WHERE r.hsn_id = h.id) AS "rateLines",
-                  (SELECT count(*)::int FROM erp.charge c WHERE c.sac_id = h.id) + (SELECT count(*)::int FROM erp.tally_stock_item s WHERE s.hsn_id = h.id) AS "usedBy"
-             FROM erp.hsn_code h WHERE ${where}
-            ORDER BY h.kind, h.code LIMIT $5 OFFSET $6`,
-          [...args, pageSize, (page - 1) * pageSize],
-        ),
-        app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM erp.hsn_code h WHERE ${where}`, args),
-      ]);
-      return { codes: list.rows, total: total.rows[0]!.n, page, pageSize, may: { edit: may(request, 'tax.edit'), import: may(request, 'master.import') } };
-    },
-  );
+  // The list, and the same list in Excel ("Export to Excel": every matching row).
+  for (const all of [false, true]) {
+    app.get<{ Querystring: { q?: string; kind?: string; status?: string; page?: number; pageSize?: number } }>(
+      all ? '/hsn-codes/export.xlsx' : '/hsn-codes',
+      { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
+      async (request, reply) => {
+        const { page, pageSize } = paging(request.query);
+        const q = clean(request.query.q);
+        const kind = request.query.kind === 'HSN' || request.query.kind === 'SAC' ? request.query.kind : null;
+        const status = ['provisional', 'verified', 'inactive'].includes(request.query.status ?? '') ? request.query.status! : null;
+        const where = `($1 = '' OR h.code LIKE $2 OR h.description ILIKE $2) AND ($3::text IS NULL OR h.kind = $3)
+                       AND ($4::text IS NULL OR ($4 = 'inactive' AND NOT h.is_active) OR (h.is_active AND h.status = $4))`;
+        const args = [q, likePattern(q), kind, status];
+        const [list, total] = await Promise.all([
+          app.db.query(
+            `SELECT h.id::int AS id, h.code, h.kind, h.description, h.status, h.is_active AS "isActive", h.status_reason AS "statusReason",
+                    (SELECT r.gst_rate::text FROM erp.hsn_rate r WHERE r.hsn_id = h.id AND r.effective @> current_date) AS "rateToday",
+                    (SELECT count(*)::int FROM erp.hsn_rate r WHERE r.hsn_id = h.id) AS "rateLines",
+                    (SELECT count(*)::int FROM erp.charge c WHERE c.sac_id = h.id) + (SELECT count(*)::int FROM erp.tally_stock_item s WHERE s.hsn_id = h.id) AS "usedBy"
+               FROM erp.hsn_code h WHERE ${where}
+              ORDER BY h.kind, h.code LIMIT $5 OFFSET $6`,
+            [...args, all ? null : pageSize, all ? 0 : (page - 1) * pageSize],
+          ),
+          app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM erp.hsn_code h WHERE ${where}`, args),
+        ]);
+        if (all) return sendWorkbook(reply, 'hsn-sac-codes.xlsx', 'HSN SAC codes', [['Code', 'code'], ['HSN or SAC', 'kind'], ['Description', 'description'], ['GST rate today %', 'rateToday'], ['Status', 'status'], ['Active', 'isActive'], ['Reason', 'statusReason'], ['Rate lines', 'rateLines']], list.rows);
+        return { codes: list.rows, total: total.rows[0]!.n, page, pageSize, may: { edit: may(request, 'tax.edit'), import: may(request, 'master.import') } };
+      },
+    );
+  }
 
   app.get<{ Params: { id: number } }>('/hsn-codes/:id', { config: { permission: 'signed_in' }, schema: { params: idParams } }, async (request) => {
     const code = await app.db.query(
@@ -266,30 +271,34 @@ export function registerTaxRoutes(app: FastifyInstance): void {
   const CHARGE_FROM = `erp.charge ch JOIN erp.hsn_code h ON h.id = ch.sac_id LEFT JOIN erp.tally_ledger pl ON pl.id = ch.purchase_ledger_id
          LEFT JOIN erp.tally_ledger sl ON sl.id = ch.sales_ledger_id LEFT JOIN erp.app_user cu ON cu.id = ch.confirmed_by`;
 
-  app.get<{ Querystring: { q?: string; waiting?: string; page?: number; pageSize?: number } }>(
-    '/charges',
-    { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
-    async (request) => {
-      const { page, pageSize } = paging(request.query);
-      const q = clean(request.query.q);
-      const waiting = request.query.waiting === 'yes' ? true : request.query.waiting === 'no' ? false : null;
-      const where = `($1 = '' OR ch.code ILIKE $2 OR ch.name ILIKE $2 OR h.code LIKE $2) AND ($3::boolean IS NULL OR (ch.confirmed_at IS NULL) = $3)`;
-      const args = [q, likePattern(q), waiting];
-      const [list, total, counts] = await Promise.all([
-        app.db.query(`SELECT ${CHARGE_COLUMNS} FROM ${CHARGE_FROM} WHERE ${where} ORDER BY ch.confirmed_at IS NOT NULL, ch.code LIMIT $4 OFFSET $5`, [...args, pageSize, (page - 1) * pageSize]),
-        app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${CHARGE_FROM} WHERE ${where}`, args),
-        app.db.query<{ waiting: number }>(`SELECT count(*) FILTER (WHERE confirmed_at IS NULL AND is_active)::int AS waiting FROM erp.charge`),
-      ]);
-      return {
-        charges: list.rows,
-        total: total.rows[0]!.n,
-        waitingForCa: counts.rows[0]!.waiting,
-        page,
-        pageSize,
-        may: { edit: may(request, 'tax.edit'), confirm: may(request, 'company.settings'), import: may(request, 'master.import') },
-      };
-    },
-  );
+  // The list, and the same list in Excel ("Export to Excel": every matching row).
+  for (const all of [false, true]) {
+    app.get<{ Querystring: { q?: string; waiting?: string; page?: number; pageSize?: number } }>(
+      all ? '/charges/export.xlsx' : '/charges',
+      { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
+      async (request, reply) => {
+        const { page, pageSize } = paging(request.query);
+        const q = clean(request.query.q);
+        const waiting = request.query.waiting === 'yes' ? true : request.query.waiting === 'no' ? false : null;
+        const where = `($1 = '' OR ch.code ILIKE $2 OR ch.name ILIKE $2 OR h.code LIKE $2) AND ($3::boolean IS NULL OR (ch.confirmed_at IS NULL) = $3)`;
+        const args = [q, likePattern(q), waiting];
+        const [list, total, counts] = await Promise.all([
+          app.db.query(`SELECT ${CHARGE_COLUMNS} FROM ${CHARGE_FROM} WHERE ${where} ORDER BY ch.confirmed_at IS NOT NULL, ch.code LIMIT $4 OFFSET $5`, [...args, all ? null : pageSize, all ? 0 : (page - 1) * pageSize]),
+          app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${CHARGE_FROM} WHERE ${where}`, args),
+          app.db.query<{ waiting: number }>(`SELECT count(*) FILTER (WHERE confirmed_at IS NULL AND is_active)::int AS waiting FROM erp.charge`),
+        ]);
+        if (all) return sendWorkbook(reply, 'charges.xlsx', 'Charges', [['Code', 'code'], ['Name', 'name'], ['SAC', 'sacCode'], ['GST rate today %', 'rateToday'], ['Used on', 'appliesTo'], ['Add to landed cost', 'addToLandedCost'], ['GST not claimable', 'itcBlocked'], ['Reverse charge', 'reverseCharge'], ['Purchase ledger', 'purchaseLedger'], ['Sales ledger', 'salesLedger'], ['Active', 'isActive'], ['Confirmed by', 'confirmedBy'], ['CA note', 'caNote'], ['CA date', 'caDate']], list.rows);
+        return {
+          charges: list.rows,
+          total: total.rows[0]!.n,
+          waitingForCa: counts.rows[0]!.waiting,
+          page,
+          pageSize,
+          may: { edit: may(request, 'tax.edit'), confirm: may(request, 'company.settings'), import: may(request, 'master.import') },
+        };
+      },
+    );
+  }
 
   app.get<{ Params: { id: number } }>('/charges/:id', { config: { permission: 'signed_in' }, schema: { params: idParams } }, async (request) => {
     const { rows } = await app.db.query(`SELECT ${CHARGE_COLUMNS} FROM ${CHARGE_FROM} WHERE ch.id = $1`, [request.params.id]);
@@ -415,35 +424,39 @@ export function registerTaxRoutes(app: FastifyInstance): void {
   // ---------- Tally ledgers (C14, TL04, TL05) ----------
 
   // Every ledger with what it is linked to: customers, vendors, GST heads, round-off, charges — or "not linked".
-  app.get<{ Querystring: { q?: string; group?: string; linked?: string; page?: number; pageSize?: number } }>(
-    '/tally-ledgers',
-    { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
-    async (request) => {
-      const { page, pageSize } = paging(request.query);
-      const q = clean(request.query.q);
-      const group = clean(request.query.group) || null;
-      const linked = request.query.linked === 'yes' ? true : request.query.linked === 'no' ? false : null;
-      const base = `WITH links AS (
-          SELECT t.id, t.name, t.tally_group,
-                 array_remove(ARRAY(
-                   SELECT 'Customer ' || c.code || ' ' || c.legal_name || coalesce(' — ' || s.plant_name, '')
-                     FROM erp.customer_ledger cl JOIN erp.customer c ON c.id = cl.customer_id LEFT JOIN erp.customer_site s ON s.id = cl.customer_site_id WHERE cl.ledger_id = t.id
-                   UNION ALL SELECT 'Vendor ' || v.code || ' ' || v.legal_name FROM erp.vendor_ledger vl JOIN erp.vendor v ON v.id = vl.vendor_id WHERE vl.ledger_id = t.id
-                   UNION ALL SELECT 'GST head: ' || erp.tax_head_label(m.tax_head) || coalesce(' at ' || trim_scale(m.gst_rate) || '%', '') FROM erp.tax_ledger_map m WHERE m.ledger_id = t.id
-                   UNION ALL SELECT 'Round-off' FROM erp.company co WHERE co.round_off_ledger_id = t.id
-                   UNION ALL SELECT 'Charge ' || ch.code || ' (purchase)' FROM erp.charge ch WHERE ch.purchase_ledger_id = t.id
-                   UNION ALL SELECT 'Charge ' || ch.code || ' (sales)' FROM erp.charge ch WHERE ch.sales_ledger_id = t.id), NULL) AS links
-            FROM erp.tally_ledger t)
-        SELECT * FROM links WHERE ($1 = '' OR name ILIKE $2) AND ($3::text IS NULL OR tally_group = $3) AND ($4::boolean IS NULL OR (cardinality(links) > 0) = $4)`;
-      const args = [q, likePattern(q), group, linked];
-      const [list, total, groups] = await Promise.all([
-        app.db.query(`SELECT id::int AS id, name, tally_group AS "group", links FROM (${base}) x ORDER BY lower(name) LIMIT $5 OFFSET $6`, [...args, pageSize, (page - 1) * pageSize]),
-        app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${base}) x`, args),
-        app.db.query<{ g: string; n: number }>(`SELECT tally_group AS g, count(*)::int AS n FROM erp.tally_ledger GROUP BY tally_group ORDER BY lower(tally_group)`),
-      ]);
-      return { ledgers: list.rows, total: total.rows[0]!.n, groups: groups.rows.map((g) => ({ name: g.g, count: g.n })), page, pageSize, may: { import: may(request, 'master.import') } };
-    },
-  );
+  // The list, and the same list in Excel ("Export to Excel": every matching row).
+  for (const all of [false, true]) {
+    app.get<{ Querystring: { q?: string; group?: string; linked?: string; page?: number; pageSize?: number } }>(
+      all ? '/tally-ledgers/export.xlsx' : '/tally-ledgers',
+      { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
+      async (request, reply) => {
+        const { page, pageSize } = paging(request.query);
+        const q = clean(request.query.q);
+        const group = clean(request.query.group) || null;
+        const linked = request.query.linked === 'yes' ? true : request.query.linked === 'no' ? false : null;
+        const base = `WITH links AS (
+            SELECT t.id, t.name, t.tally_group,
+                   array_remove(ARRAY(
+                     SELECT 'Customer ' || c.code || ' ' || c.legal_name || coalesce(' — ' || s.plant_name, '')
+                       FROM erp.customer_ledger cl JOIN erp.customer c ON c.id = cl.customer_id LEFT JOIN erp.customer_site s ON s.id = cl.customer_site_id WHERE cl.ledger_id = t.id
+                     UNION ALL SELECT 'Vendor ' || v.code || ' ' || v.legal_name FROM erp.vendor_ledger vl JOIN erp.vendor v ON v.id = vl.vendor_id WHERE vl.ledger_id = t.id
+                     UNION ALL SELECT 'GST head: ' || erp.tax_head_label(m.tax_head) || coalesce(' at ' || trim_scale(m.gst_rate) || '%', '') FROM erp.tax_ledger_map m WHERE m.ledger_id = t.id
+                     UNION ALL SELECT 'Round-off' FROM erp.company co WHERE co.round_off_ledger_id = t.id
+                     UNION ALL SELECT 'Charge ' || ch.code || ' (purchase)' FROM erp.charge ch WHERE ch.purchase_ledger_id = t.id
+                     UNION ALL SELECT 'Charge ' || ch.code || ' (sales)' FROM erp.charge ch WHERE ch.sales_ledger_id = t.id), NULL) AS links
+              FROM erp.tally_ledger t)
+          SELECT * FROM links WHERE ($1 = '' OR name ILIKE $2) AND ($3::text IS NULL OR tally_group = $3) AND ($4::boolean IS NULL OR (cardinality(links) > 0) = $4)`;
+        const args = [q, likePattern(q), group, linked];
+        const [list, total, groups] = await Promise.all([
+          app.db.query(`SELECT id::int AS id, name, tally_group AS "group", links FROM (${base}) x ORDER BY lower(name) LIMIT $5 OFFSET $6`, [...args, all ? null : pageSize, all ? 0 : (page - 1) * pageSize]),
+          app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM (${base}) x`, args),
+          app.db.query<{ g: string; n: number }>(`SELECT tally_group AS g, count(*)::int AS n FROM erp.tally_ledger GROUP BY tally_group ORDER BY lower(tally_group)`),
+        ]);
+        if (all) return sendWorkbook(reply, 'tally-ledgers.xlsx', 'Tally ledgers', [['Ledger', 'name'], ['Group', 'group'], ['Linked to', 'links']], list.rows);
+        return { ledgers: list.rows, total: total.rows[0]!.n, groups: groups.rows.map((g) => ({ name: g.g, count: g.n })), page, pageSize, may: { import: may(request, 'master.import') } };
+      },
+    );
+  }
 
   // Ledgers a GST head, round-off or charge may pick: every ledger that is not a customer's or vendor's (TL04).
   app.get('/tally-ledgers/choices', { config: { permission: 'signed_in' } }, async () => {
@@ -582,20 +595,30 @@ export function registerTaxRoutes(app: FastifyInstance): void {
          s.is_active AS "isActive", s.status_reason AS "statusReason",
          (SELECT count(*)::int FROM erp.product_tally_item p WHERE p.stock_item_id = s.id) AS "products"`;
 
-  app.get<{ Querystring: { q?: string; page?: number; pageSize?: number } }>(
-    '/stock-items',
-    { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
-    async (request) => {
-      const { page, pageSize } = paging(request.query);
-      const q = clean(request.query.q);
-      const where = `($1 = '' OR s.name ILIKE $2 OR h.code LIKE $2)`;
-      const [list, total] = await Promise.all([
-        app.db.query(`SELECT ${ITEM_COLUMNS} FROM erp.tally_stock_item s JOIN erp.hsn_code h ON h.id = s.hsn_id WHERE ${where} ORDER BY lower(s.name) LIMIT $3 OFFSET $4`, [q, likePattern(q), pageSize, (page - 1) * pageSize]),
-        app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM erp.tally_stock_item s JOIN erp.hsn_code h ON h.id = s.hsn_id WHERE ${where}`, [q, likePattern(q)]),
-      ]);
-      return { items: list.rows, total: total.rows[0]!.n, units: UNITS, page, pageSize, may: { edit: may(request, 'tax.edit'), import: may(request, 'master.import'), history: may(request, 'activity.log.view') } };
-    },
-  );
+  // The list, and the same list in Excel ("Export to Excel": every matching row).
+  for (const all of [false, true]) {
+    app.get<{ Querystring: { q?: string; page?: number; pageSize?: number } }>(
+      all ? '/stock-items/export.xlsx' : '/stock-items',
+      { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
+      async (request, reply) => {
+        const { page, pageSize } = paging(request.query);
+        const q = clean(request.query.q);
+        const where = `($1 = '' OR s.name ILIKE $2 OR h.code LIKE $2)`;
+        const [list, total] = await Promise.all([
+          app.db.query(`SELECT ${ITEM_COLUMNS} FROM erp.tally_stock_item s JOIN erp.hsn_code h ON h.id = s.hsn_id WHERE ${where} ORDER BY lower(s.name) LIMIT $3 OFFSET $4`, [q, likePattern(q), all ? null : pageSize, all ? 0 : (page - 1) * pageSize]),
+          app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM erp.tally_stock_item s JOIN erp.hsn_code h ON h.id = s.hsn_id WHERE ${where}`, [q, likePattern(q)]),
+        ]);
+        if (all) return sendWorkbook(reply, 'tally-stock-items.xlsx', 'Stock items', [['Stock item', 'name'], ['HSN', 'hsnCode'], ['Unit', 'unit'], ['GST rate today %', 'rateToday'], ['Active', 'isActive'], ['Reason', 'statusReason'], ['Products linked', 'products']], list.rows);
+        return { items: list.rows, total: total.rows[0]!.n, units: UNITS, page, pageSize, may: { edit: may(request, 'tax.edit'), import: may(request, 'master.import'), history: may(request, 'activity.log.view') } };
+      },
+    );
+  }
+
+  app.get<{ Params: { id: number } }>('/stock-items/:id', { config: { permission: 'signed_in' }, schema: { params: idParams } }, async (request) => {
+    const { rows } = await app.db.query(`SELECT ${ITEM_COLUMNS} FROM erp.tally_stock_item s JOIN erp.hsn_code h ON h.id = s.hsn_id WHERE s.id = $1`, [request.params.id]);
+    if (!rows[0]) throw new FlowError(404, 'No such stock item.');
+    return { item: rows[0], may: { edit: may(request, 'tax.edit'), history: may(request, 'activity.log.view') } };
+  });
 
   app.get<{ Params: { id: number } }>('/stock-items/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: idParams } }, async (request) => ({
     entries: await recordHistory(app.db, 'tally_stock_item', request.params.id),

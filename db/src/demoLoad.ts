@@ -12,7 +12,8 @@ import path from 'node:path';
 import type pg from 'pg';
 import { migrate } from './migrate.js';
 
-export const DEMO_FIXTURE = path.resolve(import.meta.dirname, '../tests/fixtures/demo_parties.sql');
+/** Loaded in this order, in one transaction: the parties, then (Phase 2b1) HSN codes, charges, Tally ledgers and stock items. */
+export const DEMO_FIXTURES = ['demo_parties.sql', 'demo_tax.sql'].map((f) => path.resolve(import.meta.dirname, '../tests/fixtures', f));
 
 export class DemoRefused extends Error {}
 
@@ -22,6 +23,10 @@ export interface DemoLoadResult {
   plants: number;
   vendors: number;
   freightContracts: number;
+  hsnCodes: number;
+  charges: number;
+  tallyLedgers: number;
+  stockItems: number;
 }
 
 export async function loadDemo(client: pg.Client, env: NodeJS.ProcessEnv = process.env): Promise<DemoLoadResult> {
@@ -40,19 +45,31 @@ export async function loadDemo(client: pg.Client, env: NodeJS.ProcessEnv = proce
     throw new DemoRefused(`Refused: "${database}" already holds demo data. Use a fresh _demo database.`);
   }
 
-  const sql = await readFile(DEMO_FIXTURE, 'utf8');
+  const sqls = await Promise.all(DEMO_FIXTURES.map((f) => readFile(f, 'utf8')));
   await client.query('BEGIN');
   try {
-    await client.query(sql);
+    for (const sql of sqls) await client.query(sql);
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
   }
-  const counts = await client.query<{ customers: number; plants: number; vendors: number; contracts: number }>(
+  const counts = await client.query<{ customers: number; plants: number; vendors: number; contracts: number; codes: number; charges: number; ledgers: number; items: number }>(
     `SELECT (SELECT count(*)::int FROM erp.customer) AS customers, (SELECT count(*)::int FROM erp.customer_site) AS plants,
-            (SELECT count(*)::int FROM erp.vendor) AS vendors, (SELECT count(*)::int FROM erp.freight_contract) AS contracts`,
+            (SELECT count(*)::int FROM erp.vendor) AS vendors, (SELECT count(*)::int FROM erp.freight_contract) AS contracts,
+            (SELECT count(*)::int FROM erp.hsn_code) AS codes, (SELECT count(*)::int FROM erp.charge) AS charges,
+            (SELECT count(*)::int FROM erp.tally_ledger) AS ledgers, (SELECT count(*)::int FROM erp.tally_stock_item) AS items`,
   );
   const c = counts.rows[0]!;
-  return { database, customers: c.customers, plants: c.plants, vendors: c.vendors, freightContracts: c.contracts };
+  return {
+    database,
+    customers: c.customers,
+    plants: c.plants,
+    vendors: c.vendors,
+    freightContracts: c.contracts,
+    hsnCodes: c.codes,
+    charges: c.charges,
+    tallyLedgers: c.ledgers,
+    stockItems: c.items,
+  };
 }

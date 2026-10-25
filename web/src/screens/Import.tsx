@@ -8,7 +8,18 @@ import { api, downloadPost, message } from '../api';
 import { ActButton, Badge, ReasonAction, when } from '../masters/kit';
 import { Card, Notice, Problem } from '../ui';
 
-type Kind = 'customers' | 'vendors';
+export type ImportKind = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items';
+type Kind = ImportKind;
+
+/** What each import is about (Phase 2b1 added HSN codes, charges, Tally ledgers and stock items: G04, G08, TL05, TL06). */
+const KINDS: Record<Kind, { noun: string; batchKind: string; rowLabel: string; showGstin: boolean; template: boolean; source: string }> = {
+  customers: { noun: 'customers', batchKind: 'customer', rowLabel: 'Customer — plant', showGstin: true, template: true, source: 'or export the ledger list from Tally (Sundry Debtors) to Excel or XML.' },
+  vendors: { noun: 'vendors', batchKind: 'vendor', rowLabel: 'Vendor', showGstin: true, template: true, source: 'or export the ledger list from Tally (Sundry Creditors) to Excel or XML.' },
+  'hsn-codes': { noun: 'HSN / SAC codes', batchKind: 'hsn', rowLabel: 'Code', showGstin: false, template: true, source: 'one row per rate line: a code whose rate changed has one row per rate, each with the date it starts.' },
+  charges: { noun: 'charges', batchKind: 'charge', rowLabel: 'Charge', showGstin: false, template: true, source: 'the SAC codes must already be in the ERP and verified; ledgers are named exactly as in Tally.' },
+  'tally-ledgers': { noun: 'Tally ledgers', batchKind: 'tally_ledger', rowLabel: 'Ledger', showGstin: false, template: false, source: '' },
+  'stock-items': { noun: 'Tally stock items', batchKind: 'tally_stock_item', rowLabel: 'Stock item', showGstin: false, template: false, source: '' },
+};
 type MappingEntry = { column: string } | { value: string } | null;
 interface ImportBody {
   fileName: string;
@@ -46,7 +57,7 @@ interface CheckResult {
 }
 interface Batch {
   id: number;
-  kind: 'customer' | 'vendor';
+  kind: string;
   source: string;
   fileName: string;
   rowsInFile: number;
@@ -80,7 +91,8 @@ function toBase64(file: File): Promise<string> {
 }
 
 export function ImportScreen({ kind }: { kind: Kind }) {
-  const noun = kind === 'customers' ? 'customers' : 'vendors';
+  const info = KINDS[kind];
+  const noun = info.noun;
   const [file, setFile] = useState<{ name: string; base64: string } | null>(null);
   const [read, setRead] = useState<ReadResult | null>(null);
   const [mapping, setMapping] = useState<Record<string, MappingEntry>>({});
@@ -180,12 +192,18 @@ export function ImportScreen({ kind }: { kind: Kind }) {
     <>
       <Card title={`Import ${noun}`} wide>
         <ol className="steps">
-          <li>
-            <a className="button-link" href={`/imports/${kind}/template.xlsx`}>
-              Download blank template
-            </a>{' '}
-            and fill it in Excel — or export the ledger list from Tally ({kind === 'customers' ? 'Sundry Debtors' : 'Sundry Creditors'}) to Excel or XML.
-          </li>
+          {info.template ? (
+            <li>
+              <a className="button-link" href={`/imports/${kind}/template.xlsx`}>
+                Download blank template
+              </a>{' '}
+              and fill it in Excel — {info.source}
+            </li>
+          ) : kind === 'tally-ledgers' ? (
+            <li>In Tally, open the list of ledgers (Gateway → Display More Reports → List of Accounts) and export it as XML or Excel. Every ledger comes with its group (Sundry Debtors, Duties &amp; Taxes, Indirect Expenses …).</li>
+          ) : (
+            <li>In Tally, open the list of stock items and export it as XML or Excel, with the HSN code and the unit. Every HSN code must already be in the ERP and verified (P14).</li>
+          )}
           <li>Choose the file. Check that each field takes the right column. Then press “Check the file”: every row is checked with exactly the same rules as the form. Nothing is saved yet.</li>
           <li>Import the green rows — all of them, or none if anything goes wrong. Download the red rows, fix them in Excel and upload that file again. Rows already in the ERP are never added twice.</li>
         </ol>
@@ -282,8 +300,8 @@ export function ImportScreen({ kind }: { kind: Kind }) {
               <tr>
                 <th>Row</th>
                 <th>Status</th>
-                <th>{kind === 'customers' ? 'Customer — plant' : 'Vendor'}</th>
-                <th>GSTIN</th>
+                <th>{info.rowLabel}</th>
+                {info.showGstin ? <th>GSTIN</th> : null}
                 <th>Reason or note</th>
               </tr>
             </thead>
@@ -295,9 +313,11 @@ export function ImportScreen({ kind }: { kind: Kind }) {
                     <Badge kind={STATUS[r.status].kind}>{STATUS[r.status].label}</Badge>
                   </td>
                   <td>{r.label}</td>
-                  <td>
-                    <code>{r.gstin}</code>
-                  </td>
+                  {info.showGstin ? (
+                    <td>
+                      <code>{r.gstin}</code>
+                    </td>
+                  ) : null}
                   <td className="small">
                     {r.reasons.join(' ')}
                     {r.note ? <div className="muted">{r.note}</div> : null}
@@ -310,7 +330,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
       ) : null}
 
       <Card title="Past imports" wide>
-        {batches && batches.batches.filter((b) => b.kind === (kind === 'customers' ? 'customer' : 'vendor')).length ? (
+        {batches && batches.batches.filter((b) => b.kind === info.batchKind).length ? (
           <table>
             <thead>
               <tr>
@@ -323,7 +343,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
             </thead>
             <tbody>
               {batches.batches
-                .filter((b) => b.kind === (kind === 'customers' ? 'customer' : 'vendor'))
+                .filter((b) => b.kind === info.batchKind)
                 .map((b) => (
                   <tr key={b.id} className={b.undoneAt ? 'greyed' : ''}>
                     <td>#{b.id}</td>

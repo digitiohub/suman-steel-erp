@@ -15,6 +15,8 @@ import { VendorFormScreen, VendorsScreen, VendorViewScreen } from './screens/Ven
 import { ApprovalsScreen } from './screens/Approvals';
 import { ImportScreen } from './screens/Import';
 import { ListsScreen } from './screens/Lists';
+import { ChargeFormScreen, ChargesScreen, ChargeViewScreen, CompanyScreen, HsnCodesScreen, HsnNewScreen, HsnViewScreen } from './screens/Tax';
+import { GstLedgersScreen, StockItemScreen, StockItemsScreen, TallyLedgersScreen } from './screens/Tally';
 import { Card, Centred, Problem } from './ui';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
@@ -105,6 +107,16 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     { path: '/approvals', label: 'Approvals', show: can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'), group: 'Masters' },
     { path: '/import/customers', label: 'Import customers', show: can('master.import'), group: 'Masters' },
     { path: '/import/vendors', label: 'Import vendors', show: can('master.import'), group: 'Masters' },
+    { path: '/hsn-codes', label: 'HSN / SAC codes', show: true, group: 'Tax & Tally' },
+    { path: '/charges', label: 'Charges', show: true, group: 'Tax & Tally' },
+    { path: '/tally-ledgers', label: 'Tally ledgers', show: true, group: 'Tax & Tally' },
+    { path: '/gst-ledgers', label: 'GST ledgers', show: true, group: 'Tax & Tally' },
+    { path: '/stock-items', label: 'Tally stock items', show: true, group: 'Tax & Tally' },
+    { path: '/import/hsn-codes', label: 'Import HSN codes', show: can('master.import'), group: 'Tax & Tally' },
+    { path: '/import/charges', label: 'Import charges', show: can('master.import'), group: 'Tax & Tally' },
+    { path: '/import/tally-ledgers', label: 'Import Tally ledgers', show: can('master.import'), group: 'Tax & Tally' },
+    { path: '/import/stock-items', label: 'Import stock items', show: can('master.import'), group: 'Tax & Tally' },
+    { path: '/company', label: 'Company settings', show: true, group: 'Administration' },
     { path: '/users', label: 'Users & roles', show: can('user.view'), group: 'Administration' },
     { path: '/roles', label: 'What each role may do', show: can('role.manage'), group: 'Administration' },
     { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Administration' },
@@ -135,6 +147,23 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/approvals' && (can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'))) return { page: <ApprovalsScreen /> };
     if (path === '/import/customers' && can('master.import')) return { page: <ImportScreen key="customers" kind="customers" /> };
     if (path === '/import/vendors' && can('master.import')) return { page: <ImportScreen key="vendors" kind="vendors" /> };
+    if (path === '/hsn-codes') return { page: <HsnCodesScreen canEdit={can('tax.edit')} canImport={can('master.import')} /> };
+    if (path === '/hsn-codes/new' && can('tax.edit')) return { page: <HsnNewScreen />, title: 'Add an HSN / SAC code' };
+    if ((m = match('/hsn-codes/:id', path))) return { page: <HsnViewScreen key={m.id} id={Number(m.id)} />, title: 'HSN / SAC code' };
+    if (path === '/charges') return { page: <ChargesScreen canEdit={can('tax.edit')} canImport={can('master.import')} /> };
+    if (path === '/charges/new' && can('tax.edit')) return { page: <ChargeFormScreen key="charge-new" />, title: 'Add a charge' };
+    if ((m = match('/charges/:id/edit', path)) && can('tax.edit')) return { page: <ChargeFormScreen key={`ce${m.id}`} id={Number(m.id)} />, title: 'Edit charge' };
+    if ((m = match('/charges/:id', path))) return { page: <ChargeViewScreen key={m.id} id={Number(m.id)} />, title: 'Charge' };
+    if (path === '/tally-ledgers') return { page: <TallyLedgersScreen canImport={can('master.import')} /> };
+    if (path === '/gst-ledgers') return { page: <GstLedgersScreen /> };
+    if (path === '/stock-items') return { page: <StockItemsScreen canEdit={can('tax.edit')} canImport={can('master.import')} /> };
+    if (path === '/stock-items/new' && can('tax.edit')) return { page: <StockItemScreen key="item-new" canEdit canHistory={false} />, title: 'Add a Tally stock item' };
+    if ((m = match('/stock-items/:id', path))) return { page: <StockItemScreen key={m.id} id={Number(m.id)} canEdit={can('tax.edit')} canHistory={can('activity.log.view')} />, title: 'Tally stock item' };
+    if (path === '/import/hsn-codes' && can('master.import')) return { page: <ImportScreen key="hsn" kind="hsn-codes" /> };
+    if (path === '/import/charges' && can('master.import')) return { page: <ImportScreen key="charges" kind="charges" /> };
+    if (path === '/import/tally-ledgers' && can('master.import')) return { page: <ImportScreen key="ledgers" kind="tally-ledgers" /> };
+    if (path === '/import/stock-items' && can('master.import')) return { page: <ImportScreen key="items" kind="stock-items" /> };
+    if (path === '/company') return { page: <CompanyScreen />, title: 'Company settings' };
     if (path === '/users' && can('user.view')) return { page: <UsersRolesScreen myId={me.user.id} /> };
     if (path === '/roles' && can('role.manage')) return { page: <RolePermissionsScreen /> };
     if (path === '/alerts' && can('alerts.view')) return { page: <AlertsScreen /> };

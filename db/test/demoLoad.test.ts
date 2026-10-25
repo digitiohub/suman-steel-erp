@@ -50,7 +50,7 @@ describe('Demo data — loaded only where it belongs', () => {
 
   it('Demo data — demo:load fills a _demo database with the small, tidy demo set', async () => {
     const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
-    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 6, freightContracts: 2 });
+    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 6, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3 });
     const c = clients.demo!;
     const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
     expect(twoPlants.rows[0].n).toBe(2);
@@ -66,6 +66,17 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT array_agg(DISTINCT e.name ORDER BY e.name) FROM erp.vendor v, unnest(v.type_ids) t JOIN erp.list_entry e ON e.id = t) AS types`);
     expect(kinds.rows[0]).toMatchObject({ unregistered: 1, blocked: 1, msme_micro: 1, overseas: 1, overseas_vendors: 1, consignee_in_india: 1, vehicles: 2 });
     expect(kinds.rows[0].types).toEqual(['Broker', 'Machining & Grinding', 'Supplier', 'Transporter']);
+  });
+
+  it('Demo data — 2b1: HSN codes with rates, one provisional; charges, one confirmed by the CA; no GST head mapped yet', async () => {
+    const c = clients.demo!;
+    const { rows } = await c.query(`SELECT
+        (SELECT count(*)::int FROM erp.hsn_code WHERE status = 'provisional') AS provisional,
+        (SELECT erp.gst_rate_on(id, DATE '2026-10-25')::text FROM erp.hsn_code WHERE code = '7228') AS rate_7228,
+        (SELECT string_agg(code, ',' ORDER BY code) FROM erp.charge WHERE confirmed_at IS NOT NULL) AS confirmed,
+        (SELECT count(*)::int FROM erp.tax_ledger_map) AS mapped,
+        (SELECT count(*)::int FROM erp.demo_rows() WHERE kind IN ('HSN/SAC code', 'charge', 'Tally ledger', 'Tally stock item')) AS locked`);
+    expect(rows[0]).toEqual({ provisional: 1, rate_7228: '18.00', confirmed: 'FRT', mapped: 0, locked: 9 + 3 + 17 + 3 });
   });
 
   it('Demo data — every demo name starts with "DEMO " and every phone is 90000 0000x (+ a country code abroad)', async () => {
