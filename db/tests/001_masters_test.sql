@@ -57,6 +57,16 @@ END $$;
 
 SET CONSTRAINTS ALL DEFERRED;
 
+-- As the screens do (013): an approval says which version was reviewed. Here every record of the kind is
+-- marked as reviewed at its current version, so each test below is refused (or not) for its own reason.
+CREATE FUNCTION pg_temp.seen_all(k text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE i bigint;
+BEGIN
+  FOR i IN EXECUTE format('SELECT id FROM erp.%I', CASE k WHEN 'gst_ledger' THEN 'tax_ledger_map' WHEN 'bank_account' THEN 'vendor_bank_account' ELSE k END) LOOP
+    PERFORM erp.require_reviewed(k, i, erp.review_version(k, i));
+  END LOOP;
+END $$;
+
 -- ---------- fixtures (demo) ----------
 INSERT INTO app_user (full_name, role) VALUES
   ('Demo Owner','owner'),('Demo Accounts Head','accounts_head'),('Demo Purchase','purchase');
@@ -283,7 +293,7 @@ SELECT pg_temp.ok('P14','Linking the matching stock item saves',
 
 -- ---------- Charges and approvals ----------
 SELECT pg_temp.ok('G08','Freight charge confirmed by the CA (its SAC verified first: 012)',
-  $q$UPDATE hsn_code SET status = 'verified', verified_by = 2, verified_at = now() WHERE code = '996511';
+  $q$SELECT pg_temp.seen_all('hsn_code'); UPDATE hsn_code SET status = 'verified', verified_by = 2, verified_at = now() WHERE code = '996511';
      INSERT INTO charge (code, name, sac_id, applies_to, confirmed_by, confirmed_at, ca_note, ca_date)
      SELECT 'FRT','Freight inward', id, 'purchase', 2, now(), 'DEMO CA', current_date FROM hsn_code WHERE code='996511'$q$);
 SELECT pg_temp.fails('G08','A confirmed charge cannot be changed',

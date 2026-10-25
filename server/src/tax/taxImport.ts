@@ -301,6 +301,14 @@ export const TAX_IMPORT_TRIGGER_RULES: Record<string, string> = {
   tally_ledger_no_delete: 'by construction: the import never deletes',
   tally_stock_item_guard: 'checkStockItem: a verified, active HSN code',
   tally_stock_item_no_delete: 'by construction: the import never deletes',
+  zz_charge_review_guard: 'refuses only an approval that does not say which version was reviewed (013); the import inserts, and records the CA’s confirmation of a charge it has just created with require_reviewed',
+  zz_charge_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_hsn_code_review_guard: 'refuses only an approval that does not say which version was reviewed (013); the import inserts, and records the CA’s confirmation of a charge it has just created with require_reviewed',
+  zz_hsn_code_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_hsn_rate_review_guard: 'refuses only an approval that does not say which version was reviewed (013); the import inserts, and records the CA’s confirmation of a charge it has just created with require_reviewed',
+  zz_hsn_rate_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_tally_ledger_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_tally_stock_item_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
 };
 
 // ---------- check ----------
@@ -590,7 +598,11 @@ export async function commitTaxImport(
       current = c.row;
       const id = await insertCharge(db, c.charge, w, at);
       // The CA's confirmation, as on the screen: recorded after the charge is saved, by the Owner importing it.
-      if (c.ca) await db.query('UPDATE erp.charge SET confirmed_by = $2, confirmed_at = $3, ca_note = $4, ca_date = $5 WHERE id = $1', [id, ctx.userId, at, c.ca.note, c.ca.date]);
+      if (c.ca) {
+        // What the Owner reviewed is the file row that was checked; the charge was created from it just now (013).
+        await db.query(`SELECT erp.require_reviewed('charge', $1, erp.review_version('charge', $1))`, [id]);
+        await db.query('UPDATE erp.charge SET confirmed_by = $2, confirmed_at = $3, ca_note = $4, ca_date = $5 WHERE id = $1', [id, ctx.userId, at, c.ca.note, c.ca.date]);
+      }
     }
     for (const l of outcome.plan.ledgers) {
       current = l.row;

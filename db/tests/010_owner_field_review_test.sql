@@ -54,6 +54,16 @@ END $$;
 
 SET CONSTRAINTS ALL DEFERRED;
 
+-- As the screens do (013): an approval says which version was reviewed. Here every record of the kind is
+-- marked as reviewed at its current version, so each test below is refused (or not) for its own reason.
+CREATE FUNCTION pg_temp.seen_all(k text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE i bigint;
+BEGIN
+  FOR i IN EXECUTE format('SELECT id FROM erp.%I', CASE k WHEN 'gst_ledger' THEN 'tax_ledger_map' WHEN 'bank_account' THEN 'vendor_bank_account' ELSE k END) LOOP
+    PERFORM erp.require_reviewed(k, i, erp.review_version(k, i));
+  END LOOP;
+END $$;
+
 -- ---------- fixtures (demo) ----------
 INSERT INTO app_user (full_name) VALUES ('DEMO Owner'), ('DEMO Accounts Head'), ('DEMO Sales');
 INSERT INTO app_user (full_name, is_active, disabled_reason) VALUES ('DEMO Former Sales', false, 'DEMO: left');
@@ -274,7 +284,7 @@ INSERT INTO vendor_bank_account (vendor_id, bank_name, branch, account_name, acc
 SELECT id, 'DEMO Bank', 'Andheri', 'DEMO Type Works', '555566667777', 'SBIN0004321', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Type Works';
 SELECT pg_temp.act('DEMO Owner');
 SELECT pg_temp.ok('2A2-BANK', 'An account with no cheque copy is approved by an Owner (the copy is optional, owner 25 Oct 2026)',
-  format($q$UPDATE vendor_bank_account SET status = 'approved', decided_by = %s, decided_at = now()
+  format($q$SELECT pg_temp.seen_all('bank_account'); UPDATE vendor_bank_account SET status = 'approved', decided_by = %s, decided_at = now()
              WHERE account_number = '555566667777'$q$, pg_temp.uid('DEMO Owner')));
 SELECT pg_temp.ok('2A2-BANK', 'Opening a cheque copy can be written to the activity log ("view")',
   $q$INSERT INTO activity_log (table_name, record_id, action, changes) VALUES ('vendor_bank_document', '1', 'view', '{}')$q$);

@@ -20,6 +20,8 @@
 | G09, G12, G14 GST ledgers | Heads: CGST/SGST/IGST input and output (one line per rate in force when the company keeps rate-wise ledgers), reverse-charge CGST/SGST/IGST, TDS payable, TCS payable, freight inward. `tax.edit` picks the ledger; an Owner or the Accounts head confirms it (`tax.approve`). A ledger picked again clears the confirmation. Input, output and reverse-charge GST never share a ledger (owner, 26 Oct 2026: reverse charge has its own ledgers until the CA says otherwise; `tax_head_class`). The round-off ledger is kept once, in Company settings, and shown on this screen (owner agreed). Never deleted. `tax_heads_unconfirmed()` lists what is still waiting; `tax_ledger_for()` (for posting in later phases) refuses a head that is not confirmed. | `012` §7 |
 | P14, TL06 Stock items | Name, HSN (verified, active, goods) and unit (kg, pcs, nos, mtr, set; Tally's "Kgs", "Nos" … understood). Imported from Tally or added on screen. Deactivated with a reason. Once products are linked (2b2), the HSN and unit stay as they are. | `012` §8, `checkStockItem` |
 
+**Approvals confirm what was seen (26 Oct 2026):** verifying a code, approving or withdrawing a rate line, confirming a GST ledger and recording or reopening "Confirmed by the CA" all send the version that was on screen; a record changed since is refused ("This was changed after you opened it — please review again"). See [`reviewed_version.md`](reviewed_version.md).
+
 ## Permissions (owner's answers, 25 Oct 2026)
 
 | Permission | Who | Used for |

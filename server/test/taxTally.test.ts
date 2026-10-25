@@ -172,11 +172,11 @@ describe('G04 / G05 / G06 — HSN / SAC codes and dated GST rates', () => {
   it('G04 / G05 — Only tax.approve (Owners, Accounts head — owner, 26 Oct 2026) verifies a code or makes a rate usable: Sales and Accounts are refused', async () => {
     const id = await codeId('7228');
     const p = await proposal('7228');
-    expect((await post(sales, `/hsn-codes/${id}/verify`)).statusCode).toBe(403);
-    expect((await post(accounts, `/hsn-codes/${id}/rates/${p.id}/approve`)).statusCode).toBe(403);
+    expect((await post(sales, `/hsn-codes/${id}/verify`, { version: await t.version('hsn_code', id) })).statusCode).toBe(403);
+    expect((await post(accounts, `/hsn-codes/${id}/rates/${p.id}/approve`, { version: await t.version('hsn_code', id) })).statusCode).toBe(403);
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-01-01`)).json()).toMatchObject({ rate: null, why: 'No usable rate line covers 1 Jan 2025. A rate change from 1 Jul 2017 is waiting for approval.' });
-    expect((await post(head, `/hsn-codes/${id}/rates/${p.id}/approve`)).statusCode).toBe(200);
-    expect((await post(head, `/hsn-codes/${id}/verify`)).statusCode).toBe(200);
+    expect((await post(head, `/hsn-codes/${id}/rates/${p.id}/approve`, { version: await t.version('hsn_code', id) })).statusCode).toBe(200);
+    expect((await post(head, `/hsn-codes/${id}/verify`, { version: await t.version('hsn_code', id) })).statusCode).toBe(200);
     expect((await get(sales, `/hsn-codes/${id}`)).json().code).toMatchObject({ status: 'verified', verifiedBy: 'DEMO Accounts Head' });
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-01-01`)).json()).toMatchObject({ rate: '18.00', why: null });
   });
@@ -188,7 +188,7 @@ describe('G04 / G05 / G06 — HSN / SAC codes and dated GST rates', () => {
     expect(res.json().usable).toBe(false);
     expect((await post(sales, `/hsn-codes/${id}/rates`, { rate: '5', from: '2026-01-01' })).json().fields.from).toBe('A rate change from 22 Sep 2025 is already waiting for approval: one proposal at a time.');
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-09-22`)).json()).toMatchObject({ rate: '18.00', why: 'A rate change from 22 Sep 2025 is waiting for approval.' });
-    expect((await post(head, `/hsn-codes/${id}/rates/${(await proposal('7228')).id}/approve`)).statusCode).toBe(200);
+    expect((await post(head, `/hsn-codes/${id}/rates/${(await proposal('7228')).id}/approve`, { version: await t.version('hsn_code', id) })).statusCode).toBe(200);
     expect((await lines('7228')).map((r) => [r.rate, r.from, r.to, r.status])).toEqual([['12.00', '2025-09-22', null, 'usable'], ['18.00', '2017-07-01', '2025-09-21', 'usable']]);
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-09-21`)).json()).toMatchObject({ rate: '18.00', label: '18%' });
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-09-22`)).json()).toMatchObject({ rate: '12.00', label: '12%' });
@@ -209,19 +209,19 @@ describe('G04 / G05 / G06 — HSN / SAC codes and dated GST rates', () => {
     expect(added.json().usable).toBe(true);
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2026-05-01`)).json().rate).toBe('5.00');
     const wrong = (await lines('7228')).find((l) => l.rate === '5.00')!;
-    expect((await post(head, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO' })).statusCode).toBe(403);
-    expect((await post(owner, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: ' ' })).json().fields.reason).toBe('Give a reason for withdrawing a rate line.');
+    expect((await post(head, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO', version: await t.version('hsn_code', id) })).statusCode).toBe(403);
+    expect((await post(owner, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: ' ', version: await t.version('hsn_code', id) })).json().fields.reason).toBe('Give a reason for withdrawing a rate line.');
     const old = (await lines('7228')).find((l) => l.rate === '18.00')!;
-    expect((await post(owner, `/hsn-codes/${id}/rates/${old.id}/withdraw`, { reason: 'DEMO' })).json().error).toBe('Only the latest rate line can be withdrawn: a later rate starts after it. Withdraw the later one first.');
-    expect((await post(owner2, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO: typed 5 for 18, never on a bill' })).statusCode).toBe(200);
-    expect((await post(owner, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO' })).json().error).toBe('This rate line is already withdrawn.');
+    expect((await post(owner, `/hsn-codes/${id}/rates/${old.id}/withdraw`, { reason: 'DEMO', version: await t.version('hsn_code', id) })).json().error).toBe('Only the latest rate line can be withdrawn: a later rate starts after it. Withdraw the later one first.');
+    expect((await post(owner2, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO: typed 5 for 18, never on a bill', version: await t.version('hsn_code', id) })).statusCode).toBe(200);
+    expect((await post(owner, `/hsn-codes/${id}/rates/${wrong.id}/withdraw`, { reason: 'DEMO', version: await t.version('hsn_code', id) })).json().error).toBe('This rate line is already withdrawn.');
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2026-05-01`)).json().rate).toBe('12.00');
     const after = await lines('7228');
     expect(after.find((l) => l.id === wrong.id)).toMatchObject({ status: 'withdrawn', withdrawReason: 'DEMO: typed 5 for 18, never on a bill' });
     expect(after.find((l) => l.rate === '12.00')).toMatchObject({ to: null, status: 'usable' });
     // A proposal can be withdrawn too, which frees the code for the next proposal.
     await post(sales, `/hsn-codes/${id}/rates`, { rate: '28', from: '2026-06-01' });
-    expect((await post(owner, `/hsn-codes/${id}/rates/${(await proposal('7228')).id}/withdraw`, { reason: 'DEMO: no such change' })).statusCode).toBe(200);
+    expect((await post(owner, `/hsn-codes/${id}/rates/${(await proposal('7228')).id}/withdraw`, { reason: 'DEMO: no such change', version: await t.version('hsn_code', id) })).statusCode).toBe(200);
     const history = (await get(owner, `/hsn-codes/${id}/history`)).json().entries as { reason: string | null; userName: string }[];
     expect(history.some((h) => h.reason === 'DEMO: typed 5 for 18, never on a bill' && h.userName === 'DEMO Second Owner')).toBe(true);
   });
@@ -229,7 +229,7 @@ describe('G04 / G05 / G06 — HSN / SAC codes and dated GST rates', () => {
   it('G06 — A provisional code has no usable rate: "Rate on a date" says why', async () => {
     const res = await post(sales, '/hsn-codes', { code: '998540', kind: 'SAC', description: 'DEMO Packing services', rate: '18', from: '01-07-2017' });
     expect(res.statusCode).toBe(201);
-    await post(head, `/hsn-codes/${res.json().id}/rates/${(await proposal('998540')).id}/approve`);
+    await post(head, `/hsn-codes/${res.json().id}/rates/${(await proposal('998540')).id}/approve`, { version: await t.version('hsn_code', res.json().id) });
     const on = (await get(sales, `/hsn-codes/${res.json().id}/rate-on?date=${today()}`)).json();
     expect(on.rate).toBeNull();
     expect(on.why).toMatch(/^The code is provisional: no usable rate until it is verified/);
@@ -238,10 +238,10 @@ describe('G04 / G05 / G06 — HSN / SAC codes and dated GST rates', () => {
   it('G04 — Verified by the person verifying; deactivated with a reason (never deleted); a deactivated code gets no new rate; made active again', async () => {
     const res = await post(sales, '/hsn-codes', { code: '996511', kind: 'SAC', description: 'DEMO Road transport of goods', rate: '5', from: '01-07-2017' });
     const id = res.json().id;
-    await post(head, `/hsn-codes/${id}/rates/${(await proposal('996511')).id}/approve`);
-    expect((await post(head, `/hsn-codes/${id}/verify`)).statusCode).toBe(200);
+    await post(head, `/hsn-codes/${id}/rates/${(await proposal('996511')).id}/approve`, { version: await t.version('hsn_code', id) });
+    expect((await post(head, `/hsn-codes/${id}/verify`, { version: await t.version('hsn_code', id) })).statusCode).toBe(200);
     expect((await get(sales, `/hsn-codes/${id}`)).json().code).toMatchObject({ status: 'verified', verifiedBy: 'DEMO Accounts Head' });
-    expect((await post(owner, `/hsn-codes/${id}/verify`)).json().error).toBe('This code is already verified.');
+    expect((await post(owner, `/hsn-codes/${id}/verify`, { version: await t.version('hsn_code', id) })).json().error).toBe('This code is already verified.');
     const spare = (await post(sales, '/hsn-codes', { code: '7225', kind: 'HSN', description: 'DEMO Flat-rolled alloy steel' })).json().id;
     expect((await post(sales, `/hsn-codes/${spare}/deactivate`, { reason: ' ' })).json().fields.reason).toBe('Give a reason for deactivating it.');
     expect((await post(sales, `/hsn-codes/${spare}/deactivate`, { reason: 'DEMO: entered by mistake' })).statusCode).toBe(200);
@@ -275,12 +275,12 @@ describe('G07 / G08 / G10 / G11 / F01 — Charges and the CA\'s confirmation', (
 
   it('G08 — "Confirmed by the CA" is the Owner\'s: Sales and the Accounts head are refused; the CA\'s note and a date not in the future are required', async () => {
     const id = (await get(sales, '/charges')).json().charges[0].id;
-    expect((await post(sales, `/charges/${id}/confirm`, { caNote: 'DEMO CA', caDate: today() })).statusCode).toBe(403);
-    expect((await post(head, `/charges/${id}/confirm`, { caNote: 'DEMO CA', caDate: today() })).statusCode).toBe(403);
-    const missing = (await post(owner, `/charges/${id}/confirm`, { caNote: '', caDate: '' })).json().fields;
+    expect((await post(sales, `/charges/${id}/confirm`, { caNote: 'DEMO CA', caDate: today(), version: await t.version('charge', id) })).statusCode).toBe(403);
+    expect((await post(head, `/charges/${id}/confirm`, { caNote: 'DEMO CA', caDate: today(), version: await t.version('charge', id) })).statusCode).toBe(403);
+    const missing = (await post(owner, `/charges/${id}/confirm`, { caNote: '', caDate: '', version: await t.version('charge', id) })).json().fields;
     expect(missing).toMatchObject({ caNote: expect.stringMatching(/CA’s name or a note/), caDate: 'Enter the date the CA confirmed it.' });
-    expect((await post(owner, `/charges/${id}/confirm`, { caNote: 'DEMO CA', caDate: '2099-01-01' })).json().fields.caDate).toBe('The CA’s date cannot be in the future.');
-    expect((await post(owner, `/charges/${id}/confirm`, { caNote: 'DEMO CA R. Mehta, mail of 20 Oct', caDate: today() })).statusCode).toBe(200);
+    expect((await post(owner, `/charges/${id}/confirm`, { caNote: 'DEMO CA', caDate: '2099-01-01', version: await t.version('charge', id) })).json().fields.caDate).toBe('The CA’s date cannot be in the future.');
+    expect((await post(owner, `/charges/${id}/confirm`, { caNote: 'DEMO CA R. Mehta, mail of 20 Oct', caDate: today(), version: await t.version('charge', id) })).statusCode).toBe(200);
     expect((await get(sales, '/charges')).json()).toMatchObject({ waitingForCa: 0, charges: [expect.objectContaining({ confirmedBy: 'DEMO Owner', caNote: 'DEMO CA R. Mehta, mail of 20 Oct', caDate: today() })] });
   });
 
@@ -297,9 +297,9 @@ describe('G07 / G08 / G10 / G11 / F01 — Charges and the CA\'s confirmation', (
 
   it('G08 — Reopening needs an Owner and a reason; the reason is in the History; the charge can then change and waits for the CA again', async () => {
     const c = (await get(sales, '/charges')).json().charges[0];
-    expect((await post(head, `/charges/${c.id}/reopen`, { reason: 'DEMO' })).statusCode).toBe(403);
-    expect((await post(owner, `/charges/${c.id}/reopen`, { reason: '' })).json().fields.reason).toBe('Give a reason for reopening a charge confirmed by the CA.');
-    expect((await post(owner, `/charges/${c.id}/reopen`, { reason: 'DEMO: the CA revised reverse charge on road freight' })).statusCode).toBe(200);
+    expect((await post(head, `/charges/${c.id}/reopen`, { reason: 'DEMO', version: await t.version('charge', c.id) })).statusCode).toBe(403);
+    expect((await post(owner, `/charges/${c.id}/reopen`, { reason: '', version: await t.version('charge', c.id) })).json().fields.reason).toBe('Give a reason for reopening a charge confirmed by the CA.');
+    expect((await post(owner, `/charges/${c.id}/reopen`, { reason: 'DEMO: the CA revised reverse charge on road freight', version: await t.version('charge', c.id) })).statusCode).toBe(200);
     const base = { name: c.name, sacId: c.sacId, appliesTo: c.appliesTo, addToLandedCost: c.addToLandedCost, itcBlocked: c.itcBlocked, purchaseLedgerId: c.purchaseLedgerId };
     expect((await put(sales, `/charges/${c.id}`, { ...base, reverseCharge: false })).statusCode).toBe(200);
     expect((await get(sales, '/charges')).json().waitingForCa).toBe(1);
@@ -314,17 +314,31 @@ describe('G07 / G08 / G10 / G11 / F01 — Charges and the CA\'s confirmation', (
     expect((await post(sales, `/charges/${id}/activate`)).statusCode).toBe(200);
   });
 
-  it('G08 / F01 — A charge keeps its SAC after that SAC is deactivated: its name still changes; a new charge on that SAC is refused (review, Codex)', async () => {
-    const c = (await get(sales, '/charges')).json().charges[0];
+  it('G08 / F01 — A CA-confirmed charge keeps its SAC after that SAC is deactivated: renamed and given another Tally ledger; another inactive SAC is refused (review, Codex)', async () => {
+    // Another verified SAC, then deactivated: choosing it is refused.
+    const other = await post(head, '/hsn-codes', { code: '996813', kind: 'SAC', description: 'DEMO Courier services', rate: '18', from: '01-07-2017' });
+    expect(other.statusCode, other.body).toBe(201);
+    const otherId = other.json().id;
+    expect((await post(head, `/hsn-codes/${otherId}/verify`, { version: await t.version('hsn_code', otherId) })).statusCode).toBe(200);
+    expect((await post(head, `/hsn-codes/${otherId}/deactivate`, { reason: 'DEMO: not used' })).statusCode).toBe(200);
+    // FRT confirmed by the CA, then its own SAC deactivated.
+    let c = (await get(sales, '/charges?q=FRT')).json().charges[0];
+    expect((await post(owner, `/charges/${c.id}/confirm`, { caNote: 'DEMO CA R. Mehta', caDate: today(), version: c.version })).statusCode).toBe(200);
+    c = (await get(sales, '/charges?q=FRT')).json().charges[0];
+    expect(c.confirmedAt).not.toBeNull();
     expect((await post(sales, `/hsn-codes/${c.sacId}/deactivate`, { reason: 'DEMO: replaced by another SAC' })).statusCode).toBe(200);
     try {
       const base = { name: c.name, sacId: c.sacId, appliesTo: c.appliesTo, addToLandedCost: c.addToLandedCost, itcBlocked: c.itcBlocked, reverseCharge: c.reverseCharge, purchaseLedgerId: c.purchaseLedgerId };
-      const renamed = await put(sales, `/charges/${c.id}`, { ...base, name: `${c.name} — kept` });
-      expect(renamed.statusCode, renamed.body).toBe(200);
+      const changed = await put(sales, `/charges/${c.id}`, { ...base, name: `${c.name} (road)`, purchaseLedgerId: await ledgerId('DEMO Packing Charges') });
+      expect(changed.statusCode, changed.body).toBe(200);
+      expect((await get(sales, `/charges/${c.id}`)).json().charge).toMatchObject({ name: `${c.name} (road)`, purchaseLedger: 'DEMO Packing Charges', sacId: c.sacId });
+      expect((await put(sales, `/charges/${c.id}`, { ...base, sacId: otherId })).json().fields.sacId).toMatch(/deactivated/);
       expect((await post(sales, '/charges', { code: 'FRT9', name: 'DEMO Freight 9', sacId: c.sacId, appliesTo: 'purchase' })).json().fields.sacId).toMatch(/deactivated/);
-      await put(sales, `/charges/${c.id}`, base);
+      expect((await put(sales, `/charges/${c.id}`, base)).statusCode).toBe(200);
     } finally {
       await post(sales, `/hsn-codes/${c.sacId}/activate`);
+      c = (await get(owner, `/charges/${c.id}`)).json().charge;
+      await post(owner, `/charges/${c.id}/reopen`, { reason: 'DEMO: back to waiting for the CA', version: c.version });
     }
   });
 });
@@ -336,7 +350,7 @@ describe('G09 / G12 — GST ledger mapping', () => {
     expect(before.waiting).toBe(12);
     expect(before.may).toMatchObject({ pick: true, confirm: false });
     expect((await put(sales, '/gst-ledgers', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input CGST') })).statusCode).toBe(200);
-    expect((await post(sales, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input CGST') })).statusCode).toBe(403);
+    expect((await post(sales, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input CGST'), version: await t.version('gst_ledger', 'CGST_INPUT') })).statusCode).toBe(403);
   });
 
   it('G12 — Input, output and reverse-charge GST never share a ledger (owner, 26 Oct 2026); a customer\'s ledger is refused (TL04)', async () => {
@@ -349,9 +363,9 @@ describe('G09 / G12 — GST ledger mapping', () => {
 
   it('G12 — The Accounts head confirms; a new ledger picked later waits for confirmation again; G09 — freight inward is mapped and confirmed', async () => {
     const cgst = await ledgerId('DEMO Input CGST');
-    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT' })).json().fields.ledgerId).toBe('Say which ledger you are confirming.');
-    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst })).statusCode).toBe(200);
-    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst })).json().error).toMatch(/already confirmed/);
+    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT', version: await t.version('gst_ledger', 'CGST_INPUT') })).json().fields.ledgerId).toBe('Say which ledger you are confirming.');
+    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst, version: await t.version('gst_ledger', 'CGST_INPUT') })).statusCode).toBe(200);
+    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst, version: await t.version('gst_ledger', 'CGST_INPUT') })).json().error).toMatch(/already confirmed/);
     let row = (await get(sales, '/gst-ledgers')).json().heads.find((h: { head: string }) => h.head === 'CGST_INPUT');
     expect(row).toMatchObject({ ledger: 'DEMO Input CGST', mappedBy: 'DEMO Sales', confirmedBy: 'DEMO Accounts Head' });
     await put(sales, '/gst-ledgers', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input SGST') });
@@ -360,10 +374,10 @@ describe('G09 / G12 — GST ledger mapping', () => {
     // The Owner opened the screen while it showed DEMO Input SGST; Sales then picks DEMO Input CGST again.
     // Confirming what the Owner saw is refused: a ledger is never confirmed unseen (review, Codex).
     await put(sales, '/gst-ledgers', { head: 'CGST_INPUT', ledgerId: cgst });
-    expect((await post(owner, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input SGST') })).json().error).toBe('Someone has since picked “DEMO Input CGST” for this head: look at it again, then confirm.');
-    expect((await post(owner, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst })).statusCode).toBe(200);
+    expect((await post(owner, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input SGST'), version: await t.version('gst_ledger', 'CGST_INPUT') })).json().error).toBe('This was changed after you opened it — please review again.');
+    expect((await post(owner, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst, version: await t.version('gst_ledger', 'CGST_INPUT') })).statusCode).toBe(200);
     await put(head, '/gst-ledgers', { head: 'FREIGHT_INWARD', ledgerId: await ledgerId('DEMO Freight Inward') });
-    await post(head, '/gst-ledgers/confirm', { head: 'FREIGHT_INWARD', ledgerId: await ledgerId('DEMO Freight Inward') });
+    await post(head, '/gst-ledgers/confirm', { head: 'FREIGHT_INWARD', ledgerId: await ledgerId('DEMO Freight Inward'), version: await t.version('gst_ledger', 'FREIGHT_INWARD') });
     const after = (await get(sales, '/gst-ledgers')).json();
     expect(after.waiting).toBe(10);
     const { rows } = await t.pool.query(`SELECT erp.tax_ledger_for(1::smallint, 'FREIGHT_INWARD')::int AS id`);
@@ -507,7 +521,7 @@ describe('G04 / G08 — Import HSN codes with their rates, and charges (our temp
   });
 
   it('G08 — Import charges: the SAC must be verified; ledgers by name; a code in the ERP "already exists"; same code or name twice is a problem row; imported charges wait for the CA', async () => {
-    await post(owner, `/hsn-codes/${await codeId('998540')}/verify`);
+    await post(owner, `/hsn-codes/${await codeId('998540')}/verify`, { version: await t.version('hsn_code', await codeId('998540')) });
     const file = await xlsx('Charges', CHARGE_HEADERS, [
       { 'Charge code': 'pkg', 'Charge name': 'DEMO Packing', 'SAC code': '998540', 'Used on (Purchase / Sales / Both)': 'Both', 'Purchase ledger (Tally)': 'demo packing charges' },
       { 'Charge code': 'FRT', 'Charge name': 'DEMO Freight again', 'SAC code': '996511', 'Used on (Purchase / Sales / Both)': 'Purchase' },
@@ -585,9 +599,9 @@ describe('G04 / G08 — Import HSN codes with their rates, and charges (our temp
     const hsn = batches.find((b) => b.fileName === 'DEMO-hsn.xlsx')!;
     expect(hsn.kind).toBe('hsn');
     await post(sales, `/hsn-codes/${await codeId('7219')}/rates`, { rate: '5', from: '2026-04-01' });
-    expect((await post(owner, `/import-batches/${hsn.id}/undo`, { reason: 'DEMO: wrong file' })).json().error).toMatch(/a GST rate was added to 7219 after the import/);
+    expect((await post(owner, `/import-batches/${hsn.id}/undo`, { reason: 'DEMO: wrong file', version: await t.version('import_batch', hsn.id) })).json().error).toMatch(/a GST rate was added to 7219 after the import/);
     const ledgers = batches.find((b) => b.fileName === 'ledgers.xlsx')!;
-    const undo = await post(owner2, `/import-batches/${ledgers.id}/undo`, { reason: 'DEMO: wrong company' });
+    const undo = await post(owner2, `/import-batches/${ledgers.id}/undo`, { reason: 'DEMO: wrong company', version: await t.version('import_batch', ledgers.id) });
     expect(undo.statusCode, undo.body).toBe(200);
     expect(undo.json().removed.ledgers).toBe(3);
   });

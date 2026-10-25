@@ -57,6 +57,8 @@ interface CheckResult {
 }
 interface Batch {
   id: number;
+  /** The version on screen, sent back with the decision: a record changed since is refused (013). */
+  version: string | null;
   kind: string;
   source: string;
   fileName: string;
@@ -369,7 +371,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
                           kind="danger"
                           placeholder="Why? e.g. wrong file"
                           onConfirm={async (reason) => {
-                            await api('POST', `/import-batches/${b.id}/undo`, { reason });
+                            await api('POST', `/import-batches/${b.id}/undo`, { reason, version: b.version });
                             setNotice(`Import #${b.id} undone: its records were removed and the undo is in the activity log.`);
                             await loadBatches();
                           }}

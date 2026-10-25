@@ -425,3 +425,24 @@ test('2B1 — The remaining buttons: Import and Export on each list, Cancel on e
   await expect(row).toContainText('Confirmed');
   await expect(page.getByRole('row', { name: /GST ledger: freight inward/ }).first()).toBeVisible();
 });
+
+test('2B1-REVIEW — Confirm on a GST head changed after the screen was opened is refused in plain words; "Show the latest" shows the new ledger, which is then confirmed', async ({ page }) => {
+  const ORIGIN = 'http://localhost:5180';
+  await actAs(page, 'head', '/gst-ledgers');
+  const ledgers = (await (await page.request.get('/tally-ledgers/choices')).json()).ledgers as { id: number; name: string }[];
+  const idOf = (name: string) => ledgers.find((l) => l.name === name)!.id;
+  const pick = (ledger: string) => page.request.put('/gst-ledgers', { headers: { origin: ORIGIN }, data: { head: 'SGST_INPUT', ledgerId: idOf(ledger) } });
+  expect((await pick('DEMO Input SGST')).status()).toBe(200);
+  await page.reload();
+  const row = page.getByRole('row', { name: 'SGST input', exact: true });
+  await expect(row).toContainText('DEMO Input SGST');
+  // Someone picks another ledger while this screen is open.
+  expect((await pick('DEMO Input IGST')).status()).toBe(200);
+  await row.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(row).toContainText('This was changed after you opened it — please review again.');
+  await snap(page, '24-review-changed-since-opened');
+  await row.getByRole('button', { name: 'Show the latest' }).click();
+  await expect(row).toContainText('DEMO Input IGST');
+  await row.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(row).toContainText('Confirmed');
+});

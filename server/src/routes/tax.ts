@@ -40,11 +40,14 @@ import {
 } from '../tax/rules.js';
 import { addRateLine, approveRateLine, insertCharge, insertCode, insertStockItem, recordHistory, USABLE, withdrawRateLine } from '../tax/store.js';
 import { may } from './customers.js';
+import { changedSinceOpened, decisionBody, requireReviewed } from '../review.js';
 
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const idParams = { type: 'object', properties: { id } };
 const anyObject = { type: 'object' };
 const reasonBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', maxLength: 500 } } };
+// A decision with a reason, on what the person saw (owner, 26 Oct 2026).
+const reasonVersionBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', maxLength: 500 }, version: { type: 'string', maxLength: 100 } } };
 const listQuery = {
   type: 'object',
   properties: { q: { type: 'string', maxLength: 100 }, page: { type: 'integer', minimum: 1, maximum: 100000 }, pageSize: { type: 'integer', minimum: 5, maximum: 200 } },
@@ -137,7 +140,8 @@ export function registerTaxRoutes(app: FastifyInstance): void {
   app.get<{ Params: { id: number } }>('/hsn-codes/:id', { config: { permission: 'signed_in' }, schema: { params: idParams } }, async (request) => {
     const code = await app.db.query(
       `SELECT h.id::int AS id, h.code, h.kind, h.description, h.status, h.is_active AS "isActive", h.status_reason AS "statusReason",
-              vu.full_name AS "verifiedBy", h.verified_at AS "verifiedAt", cu.full_name AS "createdBy", h.created_at AS "createdAt", h.import_batch_id::int AS "importBatchId"
+              vu.full_name AS "verifiedBy", h.verified_at AS "verifiedAt", cu.full_name AS "createdBy", h.created_at AS "createdAt", h.import_batch_id::int AS "importBatchId",
+              erp.review_version('hsn_code', h.id) AS version
          FROM erp.hsn_code h LEFT JOIN erp.app_user vu ON vu.id = h.verified_by LEFT JOIN erp.app_user cu ON cu.id = h.created_by
         WHERE h.id = $1`,
       [request.params.id],
@@ -221,13 +225,15 @@ export function registerTaxRoutes(app: FastifyInstance): void {
   );
 
   // Verifying makes a code's usable rates count on documents: tax.approve (Owners, Accounts head — owner, 26 Oct 2026).
-  app.post<{ Params: { id: number } }>('/hsn-codes/:id/verify', { config: { permission: 'tax.approve' }, schema: { params: idParams } }, async (request) => {
+  // Verified as the person saw it: the code and its rate lines (owner, 26 Oct 2026).
+  app.post<{ Params: { id: number }; Body: { version?: string } }>('/hsn-codes/:id/verify', { config: { permission: 'tax.approve' }, schema: { params: idParams, body: decisionBody } }, async (request) => {
     await withActor(app.db, actorOf(request), async (db) => {
       const cur = await db.query<{ status: string; is_active: boolean }>('SELECT status, is_active FROM erp.hsn_code WHERE id = $1 FOR UPDATE', [request.params.id]);
       const c = cur.rows[0];
       if (!c) throw new FlowError(404, 'No such HSN or SAC code.');
       if (c.status === 'verified') throw new FlowError(409, 'This code is already verified.');
       if (!c.is_active) throw new FlowError(409, 'A deactivated code cannot be verified.');
+      await requireReviewed(db, 'hsn_code', request.params.id, request.body?.version);
       await db.query(`UPDATE erp.hsn_code SET status = 'verified', verified_by = $2, verified_at = $3 WHERE id = $1`, [request.params.id, request.user!.id, app.clock.now()]);
     }).catch(rethrowDb);
     return { ok: true };
@@ -295,9 +301,9 @@ export function registerTaxRoutes(app: FastifyInstance): void {
   );
 
   // A proposal made usable: Owners and the Accounts head (tax.approve); the usable line before it ends the day before.
-  app.post<{ Params: { id: number; rateId: number } }>(
+  app.post<{ Params: { id: number; rateId: number }; Body: { version?: string } }>(
     '/hsn-codes/:id/rates/:rateId/approve',
-    { config: { permission: 'tax.approve' }, schema: { params: { type: 'object', properties: { id, rateId: id } } } },
+    { config: { permission: 'tax.approve' }, schema: { params: { type: 'object', properties: { id, rateId: id } }, body: decisionBody } },
     async (request) => {
       await withActor(app.db, actorOf(request), async (db) => {
         const c = await rateState(db, request.params.id);
@@ -312,6 +318,7 @@ export function registerTaxRoutes(app: FastifyInstance): void {
         const order = rateOrderProblem(p.from, c.latest);
         if (order) throw new FlowError(409, `${order} An Owner can withdraw this proposal.`);
         if (c.latest_rate === p.rate) throw new FlowError(409, `The rate is already ${rateLabel(p.rate)} from ${dayLabel(c.latest!)}: this proposal changes nothing. An Owner can withdraw it.`);
+        await requireReviewed(db, 'hsn_code', request.params.id, request.body?.version);
         await approveRateLine(db, request.params.rateId, { userId: request.user!.id }, app.clock.now());
       }).catch(rethrowDb);
       return { ok: true };
@@ -320,9 +327,9 @@ export function registerTaxRoutes(app: FastifyInstance): void {
 
   // Withdrawn by an Owner, with a reason, while no document uses it (owner, 26 Oct 2026). The line is kept, marked
   // withdrawn; a usable line hands back to the one before it, which runs on until changed.
-  app.post<{ Params: { id: number; rateId: number }; Body: { reason: string } }>(
+  app.post<{ Params: { id: number; rateId: number }; Body: { reason: string; version?: string } }>(
     '/hsn-codes/:id/rates/:rateId/withdraw',
-    { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id, rateId: id } }, body: reasonBody } },
+    { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id, rateId: id } }, body: reasonVersionBody } },
     async (request) => {
       const reason = needReason(request.body.reason, 'withdrawing a rate line');
       await withActor(app.db, actorOf(request, reason), async (db) => {
@@ -337,6 +344,7 @@ export function registerTaxRoutes(app: FastifyInstance): void {
         if (l.withdrawn) throw new FlowError(409, 'This rate line is already withdrawn.');
         if (l.used) throw new FlowError(409, `This rate line is used by a document (${l.used}): it cannot be withdrawn.`);
         if (l.usable && !l.open) throw new FlowError(409, 'Only the latest rate line can be withdrawn: a later rate starts after it. Withdraw the later one first.');
+        await requireReviewed(db, 'hsn_code', request.params.id, request.body.version);
         await withdrawRateLine(db, request.params.rateId, { userId: request.user!.id }, reason, app.clock.now());
       }).catch(rethrowDb);
       return { ok: true };
@@ -350,7 +358,8 @@ export function registerTaxRoutes(app: FastifyInstance): void {
          ch.applies_to AS "appliesTo", ch.add_to_landed_cost AS "addToLandedCost", ch.itc_blocked AS "itcBlocked", ch.reverse_charge AS "reverseCharge",
          ch.purchase_ledger_id::int AS "purchaseLedgerId", pl.name AS "purchaseLedger", ch.sales_ledger_id::int AS "salesLedgerId", sl.name AS "salesLedger",
          ch.is_active AS "isActive", ch.status_reason AS "statusReason",
-         ch.confirmed_at AS "confirmedAt", cu.full_name AS "confirmedBy", ch.ca_note AS "caNote", to_char(ch.ca_date, 'YYYY-MM-DD') AS "caDate"`;
+         ch.confirmed_at AS "confirmedAt", cu.full_name AS "confirmedBy", ch.ca_note AS "caNote", to_char(ch.ca_date, 'YYYY-MM-DD') AS "caDate",
+         erp.review_version('charge', ch.id) AS version`;
   const CHARGE_FROM = `erp.charge ch JOIN erp.hsn_code h ON h.id = ch.sac_id LEFT JOIN erp.tally_ledger pl ON pl.id = ch.purchase_ledger_id
          LEFT JOIN erp.tally_ledger sl ON sl.id = ch.sales_ledger_id LEFT JOIN erp.app_user cu ON cu.id = ch.confirmed_by`;
 
@@ -446,7 +455,7 @@ export function registerTaxRoutes(app: FastifyInstance): void {
   );
 
   // "Confirmed by the CA" (G08): an Owner records the CA's name or note and the date; the tax settings lock.
-  app.post<{ Params: { id: number }; Body: { caNote?: unknown; caDate?: unknown } }>(
+  app.post<{ Params: { id: number }; Body: { caNote?: unknown; caDate?: unknown; version?: unknown } }>(
     '/charges/:id/confirm',
     { config: { permission: 'company.settings' }, schema: { params: idParams, body: anyObject } },
     async (request) => {
@@ -460,24 +469,31 @@ export function registerTaxRoutes(app: FastifyInstance): void {
       else if (caDate > today) errors.caDate = 'The CA’s date cannot be in the future.';
       if (Object.keys(errors).length) throw new FieldsError(errors);
       await withActor(app.db, actorOf(request), async (db) => {
-        const r = await db.query(
-          `UPDATE erp.charge SET confirmed_by = $2, confirmed_at = $3, ca_note = $4, ca_date = $5 WHERE id = $1 AND confirmed_at IS NULL`,
-          [request.params.id, request.user!.id, app.clock.now(), caNote, caDate],
-        );
-        if (r.rowCount === 0) throw new FlowError(409, 'This charge is already confirmed, or does not exist.');
+        const cur = await db.query<{ confirmed: boolean }>('SELECT confirmed_at IS NOT NULL AS confirmed FROM erp.charge WHERE id = $1 FOR UPDATE', [request.params.id]);
+        if (!cur.rows[0] || cur.rows[0].confirmed) throw new FlowError(409, 'This charge is already confirmed, or does not exist.');
+        await requireReviewed(db, 'charge', request.params.id, request.body.version);
+        await db.query(`UPDATE erp.charge SET confirmed_by = $2, confirmed_at = $3, ca_note = $4, ca_date = $5 WHERE id = $1`, [
+          request.params.id,
+          request.user!.id,
+          app.clock.now(),
+          caNote,
+          caDate,
+        ]);
       }).catch(rethrowDb);
       return { ok: true };
     },
   );
 
-  app.post<{ Params: { id: number }; Body: { reason: string } }>(
+  app.post<{ Params: { id: number }; Body: { reason: string; version?: string } }>(
     '/charges/:id/reopen',
-    { config: { permission: 'company.settings' }, schema: { params: idParams, body: reasonBody } },
+    { config: { permission: 'company.settings' }, schema: { params: idParams, body: reasonVersionBody } },
     async (request) => {
       const reason = needReason(request.body.reason, 'reopening a charge confirmed by the CA');
       await withActor(app.db, actorOf(request, reason), async (db) => {
-        const r = await db.query(`UPDATE erp.charge SET confirmed_by = NULL, confirmed_at = NULL, ca_note = NULL, ca_date = NULL WHERE id = $1 AND confirmed_at IS NOT NULL`, [request.params.id]);
-        if (r.rowCount === 0) throw new FlowError(409, 'This charge is not confirmed, or does not exist.');
+        const cur = await db.query<{ confirmed: boolean }>('SELECT confirmed_at IS NOT NULL AS confirmed FROM erp.charge WHERE id = $1 FOR UPDATE', [request.params.id]);
+        if (!cur.rows[0]?.confirmed) throw new FlowError(409, 'This charge is not confirmed, or does not exist.');
+        await requireReviewed(db, 'charge', request.params.id, request.body.version);
+        await db.query(`UPDATE erp.charge SET confirmed_by = NULL, confirmed_at = NULL, ca_note = NULL, ca_date = NULL WHERE id = $1`, [request.params.id]);
       }).catch(rethrowDb);
       return { ok: true };
     },
@@ -555,9 +571,10 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     const company = await companyId(app.db);
     const [co, existing, rates] = await Promise.all([
       app.db.query<{ rate_wise: boolean }>('SELECT gst_ledgers_rate_wise AS rate_wise FROM erp.company WHERE id = $1', [company]),
-      app.db.query<{ head: TaxHead; rate: string | null; ledgerId: number; ledger: string; group: string; mappedBy: string | null; mappedAt: string | null; confirmedBy: string | null; confirmedAt: string | null }>(
+      app.db.query<{ head: TaxHead; rate: string | null; ledgerId: number; ledger: string; group: string; mappedBy: string | null; mappedAt: string | null; confirmedBy: string | null; confirmedAt: string | null; version: string }>(
         `SELECT m.tax_head AS head, m.gst_rate::text AS rate, m.ledger_id::int AS "ledgerId", t.name AS ledger, t.tally_group AS "group",
-                mu.full_name AS "mappedBy", m.mapped_at AS "mappedAt", cu.full_name AS "confirmedBy", m.confirmed_at AS "confirmedAt"
+                mu.full_name AS "mappedBy", m.mapped_at AS "mappedAt", cu.full_name AS "confirmedBy", m.confirmed_at AS "confirmedAt",
+                erp.review_version('gst_ledger', m.id) AS version
            FROM erp.tax_ledger_map m JOIN erp.tally_ledger t ON t.id = m.ledger_id
            LEFT JOIN erp.app_user mu ON mu.id = m.mapped_by LEFT JOIN erp.app_user cu ON cu.id = m.confirmed_by
           WHERE m.company_id = $1`,
@@ -593,6 +610,7 @@ export function registerTaxRoutes(app: FastifyInstance): void {
           mappedAt: m?.mappedAt ?? null,
           confirmedBy: m?.confirmedBy ?? null,
           confirmedAt: m?.confirmedAt ?? null,
+          version: m?.version ?? null,
         };
       }),
     };
@@ -658,28 +676,26 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     return { ok: true };
   });
 
-  // The confirmation names the ledger the approver saw: if someone picked another ledger meanwhile, it is refused
-  // (G12; review, Codex), so a ledger is never confirmed unseen.
-  app.post<{ Body: { head?: unknown; rate?: unknown; ledgerId?: unknown } }>('/gst-ledgers/confirm', { config: { permission: 'tax.approve' }, schema: { body: anyObject } }, async (request) => {
+  // The confirmation names the ledger the approver saw and the mapping's version: if the head was picked again
+  // after the screen was opened, it is refused (G12; review, Codex; owner, 26 Oct 2026). Never confirmed unseen.
+  app.post<{ Body: { head?: unknown; rate?: unknown; ledgerId?: unknown; version?: unknown } }>('/gst-ledgers/confirm', { config: { permission: 'tax.approve' }, schema: { body: anyObject } }, async (request) => {
     const company = await companyId(app.db);
     const rw = await app.db.query<{ rw: boolean }>('SELECT gst_ledgers_rate_wise AS rw FROM erp.company WHERE id = $1', [company]);
     const { head, rate } = headOf(request.body, rw.rows[0]!.rw);
     const seen = request.body.ledgerId;
     if (!Number.isSafeInteger(seen)) throw new FieldsError({ ledgerId: 'Say which ledger you are confirming.' });
     await withActor(app.db, actorOf(request), async (db) => {
-      const cur = await db.query<{ ledger_id: number; name: string; confirmed: boolean }>(
-        `SELECT m.ledger_id::int, l.name, m.confirmed_at IS NOT NULL AS confirmed FROM erp.tax_ledger_map m JOIN erp.tally_ledger l ON l.id = m.ledger_id
-          WHERE m.company_id = $1 AND m.tax_head = $2 AND m.gst_rate IS NOT DISTINCT FROM $3::numeric FOR UPDATE OF m`,
+      const cur = await db.query<{ id: number; ledger_id: number; confirmed: boolean }>(
+        `SELECT id::int, ledger_id::int, confirmed_at IS NOT NULL AS confirmed FROM erp.tax_ledger_map
+          WHERE company_id = $1 AND tax_head = $2 AND gst_rate IS NOT DISTINCT FROM $3::numeric FOR UPDATE`,
         [company, head, rate],
       );
       const m = cur.rows[0];
       if (!m) throw new FlowError(409, 'Pick a ledger for this head first.');
-      if (m.ledger_id !== seen) throw new FlowError(409, `Someone has since picked “${m.name}” for this head: look at it again, then confirm.`);
       if (m.confirmed) throw new FlowError(409, 'This head is already confirmed.');
-      await db.query(
-        `UPDATE erp.tax_ledger_map SET confirmed_by = $4, confirmed_at = $5 WHERE company_id = $1 AND tax_head = $2 AND gst_rate IS NOT DISTINCT FROM $3::numeric`,
-        [company, head, rate, request.user!.id, app.clock.now()],
-      );
+      if (m.ledger_id !== seen) throw changedSinceOpened();
+      await requireReviewed(db, 'gst_ledger', m.id, request.body.version);
+      await db.query('UPDATE erp.tax_ledger_map SET confirmed_by = $2, confirmed_at = $3 WHERE id = $1', [m.id, request.user!.id, app.clock.now()]);
     }).catch(rethrowDb);
     return { ok: true };
   });

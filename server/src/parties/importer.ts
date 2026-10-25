@@ -685,6 +685,13 @@ export const IMPORT_TRIGGER_RULES: Record<string, string> = {
   vendor_no_delete: 'by construction: the import never deletes',
   vendor_types_guard: 'checkVendorTypes: types from the list, each once, active',
   vendor_unregistered_twin: 'unregisteredClashes(): never joins or duplicates an unregistered vendor',
+  zz_address_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_contact_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_customer_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_customer_ledger_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_customer_site_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_tally_ledger_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_vendor_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
 };
 
 interface CustomerPlanItem {

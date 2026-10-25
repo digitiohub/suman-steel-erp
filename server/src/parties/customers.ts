@@ -312,7 +312,8 @@ export async function getCustomer(db: Db, id: number): Promise<Record<string, un
   );
   const requests = await db.query(
     `SELECT r.id, r.entity, r.entity_id AS "entityId", r.kind, r.proposed, r.reason, r.status, r.requested_at AS "requestedAt",
-            ru.full_name AS "requestedBy", r.requested_by AS "requestedById", r.decided_at AS "decidedAt", du.full_name AS "decidedBy", r.decision_note AS "decisionNote"
+            ru.full_name AS "requestedBy", r.requested_by AS "requestedById", r.decided_at AS "decidedAt", du.full_name AS "decidedBy", r.decision_note AS "decisionNote",
+            erp.review_version('change_request', r.id) AS version
        FROM erp.change_request r JOIN erp.app_user ru ON ru.id = r.requested_by LEFT JOIN erp.app_user du ON du.id = r.decided_by
       WHERE (r.entity = 'customer' AND r.entity_id = $1) OR (r.entity = 'customer_site' AND r.entity_id = ANY ($2))
       ORDER BY r.id DESC LIMIT 50`,

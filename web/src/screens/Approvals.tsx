@@ -14,6 +14,8 @@ import { CopyLinks, type BankDocument } from './Vendors';
 
 interface CustomerRequest {
   id: number;
+  /** The version on screen, sent back with the decision: a record changed since is refused (013). */
+  version: string;
   kind: 'reactivate' | 'credit_terms';
   proposed: { creditBasis: string; creditDays: number | null; creditLimit: string | number | null; noLimit: boolean };
   reason: string;
@@ -34,6 +36,8 @@ interface CustomerRequest {
 
 interface VendorRequest {
   id: number;
+  /** The version on screen, sent back with the decision: a record changed since is refused (013). */
+  version: string;
   kind: 'reactivate';
   reason: string;
   requestedAt: string;
@@ -48,6 +52,8 @@ interface VendorRequest {
 
 interface BankRequest {
   id: number;
+  /** The version on screen, sent back with the decision: a record changed since is refused (013). */
+  version: string;
   bankName: string;
   branch: string;
   documents: BankDocument[];
@@ -138,8 +144,8 @@ export function ApprovalsScreen() {
                         <span className="small muted">Your own request: someone else approves it.</span>
                       ) : (
                         <span className="row">
-                          <ActButton label="Approve" kind="primary" run={() => api('POST', `/change-requests/${r.id}/approve`, {}).then(done(`Approved: ${r.legalName}.`))} />
-                          <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/change-requests/${r.id}/reject`, { note }).then(done(`Rejected: ${r.legalName}.`))} />
+                          <ActButton label="Approve" kind="primary" run={() => api('POST', `/change-requests/${r.id}/approve`, { version: r.version }).then(done(`Approved: ${r.legalName}.`))} />
+                          <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/change-requests/${r.id}/reject`, { note, version: r.version }).then(done(`Rejected: ${r.legalName}.`))} />
                         </span>
                       )}
                     </td>
@@ -190,8 +196,8 @@ export function ApprovalsScreen() {
                         <span className="small muted">Your own request: someone else approves it.</span>
                       ) : (
                         <span className="row">
-                          <ActButton label="Approve" kind="primary" run={() => api('POST', `/vendor-requests/${r.id}/approve`, {}).then(done(`Approved: ${r.legalName} is active again.`))} />
-                          <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/vendor-requests/${r.id}/reject`, { note }).then(done(`Rejected: ${r.legalName}.`))} />
+                          <ActButton label="Approve" kind="primary" run={() => api('POST', `/vendor-requests/${r.id}/approve`, { version: r.version }).then(done(`Approved: ${r.legalName} is active again.`))} />
+                          <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/vendor-requests/${r.id}/reject`, { note, version: r.version }).then(done(`Rejected: ${r.legalName}.`))} />
                         </span>
                       )}
                     </td>
@@ -251,8 +257,8 @@ export function ApprovalsScreen() {
                         <span className="small muted">You entered it: another Owner approves it.</span>
                       ) : (
                         <span className="row">
-                          <ActButton label="Approve" kind="primary" run={() => api('POST', `/bank-accounts/${b.id}/approve`, {}).then(done(`Bank account of ${b.legalName} approved.`))} />
-                          <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/bank-accounts/${b.id}/reject`, { note }).then(done(`Bank account of ${b.legalName} rejected.`))} />
+                          <ActButton label="Approve" kind="primary" run={() => api('POST', `/bank-accounts/${b.id}/approve`, { version: b.version }).then(done(`Bank account of ${b.legalName} approved.`))} />
+                          <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/bank-accounts/${b.id}/reject`, { note, version: b.version }).then(done(`Bank account of ${b.legalName} rejected.`))} />
                         </span>
                       )}
                     </td>

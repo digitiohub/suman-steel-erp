@@ -80,6 +80,8 @@ export function TallyLedgersScreen({ canImport }: { canImport: boolean }) {
 
 interface HeadRow {
   head: string;
+  /** The version on screen, sent back with the decision: a mapping changed since is refused (013). */
+  version: string | null;
   label: string;
   side: 'input' | 'output' | null;
   rate: string | null;
@@ -254,7 +256,7 @@ function HeadLine({ h, may, ledgers, onDone }: { h: HeadRow; may: Mapping['may']
               {h.ledger ? 'Change' : 'Pick ledger'}
             </button>
           ) : null}
-          {may.confirm && h.ledger && !h.confirmedAt ? <ActButton label="Confirm" kind="primary" run={() => api('POST', '/gst-ledgers/confirm', { head: h.head, rate: h.rate, ledgerId: h.ledgerId }).then(onDone(`${label} confirmed.`))} /> : null}
+          {may.confirm && h.ledger && !h.confirmedAt ? <ActButton label="Confirm" kind="primary" run={() => api('POST', '/gst-ledgers/confirm', { head: h.head, rate: h.rate, ledgerId: h.ledgerId, version: h.version }).then(onDone(`${label} confirmed.`))} /> : null}
         </span>
       </td>
     </tr>

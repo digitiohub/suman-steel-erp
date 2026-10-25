@@ -66,6 +66,11 @@ export interface TestApp {
   nextCode(user: DemoUser): string;
   /** Logs a user fully in (password + 2-step) and returns the session cookie. */
   login(user: DemoUser, ip?: string): Promise<string>;
+  /**
+   * The version of a record as a screen showing it now would get (db/schema/013): every approval sends it back.
+   * For a GST head, `id` is the head (with its rate when rate-wise).
+   */
+  version(kind: string, id: number | string, rate?: string | null): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -114,6 +119,16 @@ export async function makeTestApp(): Promise<TestApp> {
     clock,
     databaseUrl,
     encryptionKey,
+    async version(kind, id, rate = null) {
+      const { rows } =
+        kind === 'gst_ledger' && typeof id === 'string'
+          ? await pool.query<{ v: string }>(
+              `SELECT erp.review_version('gst_ledger', id) AS v FROM erp.tax_ledger_map WHERE tax_head = $1 AND gst_rate IS NOT DISTINCT FROM $2::numeric`,
+              [id, rate],
+            )
+          : await pool.query<{ v: string }>('SELECT erp.review_version($1, $2) AS v', [kind, id]);
+      return rows[0]?.v ?? '';
+    },
     request({ cookie, ip, origin, headers, ...options }) {
       const method = (options.method ?? 'GET').toString().toUpperCase();
       const all: Record<string, string> = { 'user-agent': USER_AGENT, ...(headers as Record<string, string>) };

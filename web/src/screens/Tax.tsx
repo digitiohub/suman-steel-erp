@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
 import { CheckIn, SelectIn, TextIn } from '../masters/inputs';
-import { ActButton, Badge, FormField, Fields, History, ListPage, problemText, ReasonAction, Section, Tabs, when } from '../masters/kit';
+import { ActButton, Badge, changedSinceOpened, FormField, Fields, History, ListPage, problemText, ProblemNote, ReasonAction, Section, Tabs, when } from '../masters/kit';
 import { dayText, GST_RATES, ledgerOptions, rateLabel, todayInIndia, useCodeChoices, useLedgerChoices } from '../masters/tax';
 import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
@@ -269,7 +269,7 @@ export function HsnNewScreen() {
 }
 
 interface CodeView {
-  code: CodeRow & { verifiedBy: string | null; verifiedAt: string | null; createdBy: string | null; createdAt: string; importBatchId: number | null };
+  code: CodeRow & { verifiedBy: string | null; verifiedAt: string | null; createdBy: string | null; createdAt: string; importBatchId: number | null; version: string };
   rates: RateLine[];
   may: { edit: boolean; approve: boolean; withdraw: boolean; history: boolean };
 }
@@ -376,7 +376,7 @@ export function HsnViewScreen({ id }: { id: number }) {
         </div>
         {may.edit || may.approve ? (
           <div className="view-actions">
-            {may.approve && c.status === 'provisional' && c.isActive ? <ActButton label="Verify" kind="primary" run={() => api('POST', `/hsn-codes/${c.id}/verify`, {}).then(done(`${c.kind} ${c.code} verified: its rates are now used on documents.`))} /> : null}
+            {may.approve && c.status === 'provisional' && c.isActive ? <ActButton label="Verify" kind="primary" run={() => api('POST', `/hsn-codes/${c.id}/verify`, { version: c.version }).then(done(`${c.kind} ${c.code} verified: its rates are now used on documents.`))} /> : null}
             {!may.edit ? null : c.isActive ? (
               <ReasonAction label="Deactivate" placeholder="Why? e.g. entered by mistake" onConfirm={(reason) => api('POST', `/hsn-codes/${c.id}/deactivate`, { reason }).then(done(`${c.kind} ${c.code} deactivated.`))} />
             ) : (
@@ -416,14 +416,14 @@ export function HsnViewScreen({ id }: { id: number }) {
                 </td>
                 <td>
                   {may.approve && r.status === 'proposed' ? (
-                    <ActButton label="Approve" kind="primary" run={() => api('POST', `/hsn-codes/${c.id}/rates/${r.id}/approve`, {}).then(done(`${rateLabel(r.rate)} from ${dayText(r.from)} approved: it is used on documents from that date.`))} />
+                    <ActButton label="Approve" kind="primary" run={() => api('POST', `/hsn-codes/${c.id}/rates/${r.id}/approve`, { version: c.version }).then(done(`${rateLabel(r.rate)} from ${dayText(r.from)} approved: it is used on documents from that date.`))} />
                   ) : null}
                   {may.withdraw && !r.usedBy && (r.status === 'proposed' || (r.status === 'usable' && !r.to)) ? (
                     <ReasonAction
                       label="Withdraw"
                       confirmLabel="Withdraw rate line"
                       placeholder="Why? e.g. wrong date entered"
-                      onConfirm={(reason) => api('POST', `/hsn-codes/${c.id}/rates/${r.id}/withdraw`, { reason }).then(done(`${rateLabel(r.rate)} from ${dayText(r.from)} withdrawn. It stays in the list with your reason.`))}
+                      onConfirm={(reason) => api('POST', `/hsn-codes/${c.id}/rates/${r.id}/withdraw`, { reason, version: c.version }).then(done(`${rateLabel(r.rate)} from ${dayText(r.from)} withdrawn. It stays in the list with your reason.`))}
                     />
                   ) : null}
                 </td>
@@ -557,6 +557,8 @@ function RateOnDate({ id, version }: { id: number; version: number }) {
 
 interface ChargeRow {
   id: number;
+  /** The version on screen, sent back with the decision: a record changed since is refused (013). */
+  version: string;
   code: string;
   name: string;
   sacId: number;
@@ -811,7 +813,7 @@ export function ChargeViewScreen({ id }: { id: number }) {
             </button>
           ) : null}
           {may.confirm && c.confirmedAt ? (
-            <ReasonAction label="Reopen" confirmLabel="Reopen charge" placeholder="Why? e.g. the CA changed the SAC" onConfirm={(reason) => api('POST', `/charges/${c.id}/reopen`, { reason }).then(done('Reopened: the charge can be changed, and waits for the CA again.'))} />
+            <ReasonAction label="Reopen" confirmLabel="Reopen charge" placeholder="Why? e.g. the CA changed the SAC" onConfirm={(reason) => api('POST', `/charges/${c.id}/reopen`, { reason, version: c.version }).then(done('Reopened: the charge can be changed, and waits for the CA again.'))} />
           ) : null}
           {may.edit ? (
             c.isActive ? (
@@ -823,7 +825,7 @@ export function ChargeViewScreen({ id }: { id: number }) {
         </div>
       </div>
       {notice ? <Notice>{notice}</Notice> : null}
-      {confirming ? <ConfirmByCa id={c.id} onCancel={() => setConfirming(false)} onDone={async () => (setConfirming(false), await done('Recorded as confirmed by the CA: the SAC and the GST settings are locked.')())} /> : null}
+      {confirming ? <ConfirmByCa id={c.id} version={c.version} onCancel={() => setConfirming(false)} onDone={async () => (setConfirming(false), await done('Recorded as confirmed by the CA: the SAC and the GST settings are locked.')())} /> : null}
       <Card title="Details" wide>
         <dl className="facts">
           <dt>Code</dt>
@@ -857,7 +859,7 @@ export function ChargeViewScreen({ id }: { id: number }) {
   );
 }
 
-function ConfirmByCa({ id, onDone, onCancel }: { id: number; onDone: () => Promise<void>; onCancel: () => void }) {
+function ConfirmByCa({ id, version, onDone, onCancel }: { id: number; version: string; onDone: () => Promise<void>; onCancel: () => void }) {
   const f = useForm({ caNote: '', caDate: todayInIndia() }, (v) => {
     const e: Record<string, string> = {};
     if (!v.caNote.trim()) e.caNote = 'Write the CA’s name or a note.';
@@ -865,6 +867,7 @@ function ConfirmByCa({ id, onDone, onCancel }: { id: number; onDone: () => Promi
     return e;
   });
   const [problem, setProblem] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
   return (
     <div className="card card-wide add-box">
       <h3>Confirmed by the CA</h3>
@@ -875,7 +878,7 @@ function ConfirmByCa({ id, onDone, onCancel }: { id: number; onDone: () => Promi
           <input type="date" name="caDate" value={f.value.caDate} max={todayInIndia()} onChange={(e) => f.set('caDate', e.target.value)} />
         </FormField>
       </Fields>
-      <Problem message={problem} />
+      {problem ? <ProblemNote text={problem} changed={changed} /> : null}
       <div className="form-actions">
         <button
           type="button"
@@ -884,11 +887,12 @@ function ConfirmByCa({ id, onDone, onCancel }: { id: number; onDone: () => Promi
           onClick={async () => {
             setProblem(null);
             try {
-              await api('POST', `/charges/${id}/confirm`, f.value);
+              await api('POST', `/charges/${id}/confirm`, { ...f.value, version });
               await onDone();
             } catch (err) {
               if (err instanceof ApiError && err.fields) f.setServerErrors(err.fields);
               setProblem(problemText(err));
+              setChanged(changedSinceOpened(err));
             }
           }}
         >

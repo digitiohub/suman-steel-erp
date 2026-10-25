@@ -30,6 +30,7 @@ import {
   type TaxKind,
 } from '../tax/taxImport.js';
 import { may } from './customers.js';
+import { requireReviewed } from '../review.js';
 
 type KindPath = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items';
 const kindParam = { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['customers', 'vendors', ...Object.keys(TAX_KIND_PATHS)] } } };
@@ -178,7 +179,8 @@ export function registerImportRoutes(app: FastifyInstance): void {
     const { rows } = await app.db.query(
       `SELECT b.id, b.kind, b.source, b.file_name AS "fileName", b.rows_in_file AS "rowsInFile", b.imported, b.already_existed AS "alreadyExisted", b.problems,
               b.created_at AS "createdAt", u.full_name AS "createdBy", b.undone_at AS "undoneAt", du.full_name AS "undoneBy", b.undo_reason AS "undoReason",
-              CASE WHEN b.undone_at IS NULL THEN erp.import_batch_in_use(b.id) END AS "inUse"
+              CASE WHEN b.undone_at IS NULL THEN erp.import_batch_in_use(b.id) END AS "inUse",
+              CASE WHEN b.undone_at IS NULL THEN erp.review_version('import_batch', b.id) END AS version
          FROM erp.import_batch b JOIN erp.app_user u ON u.id = b.created_by LEFT JOIN erp.app_user du ON du.id = b.undone_by
         ORDER BY b.id DESC LIMIT 100`,
     );
@@ -186,17 +188,22 @@ export function registerImportRoutes(app: FastifyInstance): void {
   });
 
   // "Undo this import": Owner only, while none of its records is used. The only removal the system allows.
-  app.post<{ Params: { id: number }; Body: { reason: string } }>(
+  // Undone as the Owner saw it: a record of the import changed after the list was opened is refused (owner, 26 Oct 2026).
+  app.post<{ Params: { id: number }; Body: { reason: string; version?: string } }>(
     '/import-batches/:id/undo',
     {
       config: { permission: 'owner' },
-      schema: { params: { type: 'object', properties: { id: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER } } }, body: { type: 'object', required: ['reason'], properties: { reason: { type: 'string', maxLength: 500 } } } },
+      schema: { params: { type: 'object', properties: { id: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER } } }, body: { type: 'object', required: ['reason'], properties: { reason: { type: 'string', maxLength: 500 }, version: { type: 'string', maxLength: 100 } } } },
     },
     async (request) => {
       const reason = clean(request.body.reason);
       if (!reason) throw new FlowError(400, 'Give a reason for undoing the import.');
       const user = request.user!;
       const removed = await withActor(app.db, actorOf(request, `Import #${request.params.id} undone: ${reason}`), async (db) => {
+        const b = await db.query<{ undone: boolean }>('SELECT undone_at IS NOT NULL AS undone FROM erp.import_batch WHERE id = $1 FOR UPDATE', [request.params.id]);
+        if (!b.rows[0]) throw new FlowError(404, 'No such import.');
+        if (b.rows[0].undone) throw new FlowError(409, 'This import was already undone.');
+        await requireReviewed(db, 'import_batch', request.params.id, request.body.version);
         const r = await db.query<{ result: Record<string, number> }>('SELECT erp.undo_import_batch($1, $2, $3) AS result', [request.params.id, user.id, reason]);
         return r.rows[0]!.result;
       }).catch(rethrowDb);

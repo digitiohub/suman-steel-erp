@@ -124,16 +124,16 @@ describe('Vendors — status and holds (V06, V09)', () => {
     expect((await vendor(millsId)).status).toBe('blocked');
     expect((await vendor(millsId)).requests[0]).toMatchObject({ kind: 'reactivate', status: 'pending', requestedBy: 'DEMO Purchase' });
     expect((await post(purchase, `/vendors/${millsId}/status`, { status: 'active', reason: 'again' })).statusCode).toBe(409);
-    expect((await post(purchase, `/vendor-requests/${ask.json().requestId}/approve`)).statusCode).toBe(403);
+    expect((await post(purchase, `/vendor-requests/${ask.json().requestId}/approve`, { version: await t.version('change_request', ask.json().requestId) })).statusCode).toBe(403);
     expect((await get(head, '/approvals')).json().vendorRequests.map((r: { id: number }) => r.id)).toContain(ask.json().requestId);
-    expect((await post(head, `/vendor-requests/${ask.json().requestId}/approve`, { note: 'checked' })).statusCode).toBe(200);
+    expect((await post(head, `/vendor-requests/${ask.json().requestId}/approve`, { note: 'checked', version: await t.version('change_request', ask.json().requestId) })).statusCode).toBe(200);
     expect((await vendor(millsId)).status).toBe('active');
     // The Accounts head's own request goes to someone else; an Owner's own change applies at once.
     await post(head, `/vendors/${millsId}/status`, { status: 'inactive', reason: 'pause' });
     const own = await post(head, `/vendors/${millsId}/status`, { status: 'active', reason: 'resume' });
     expect(own.statusCode).toBe(202);
-    expect((await post(head, `/vendor-requests/${own.json().requestId}/approve`)).json().error).toMatch(/cannot approve your own/);
-    expect((await post(owner, `/vendor-requests/${own.json().requestId}/reject`, { note: 'keep paused' })).statusCode).toBe(200);
+    expect((await post(head, `/vendor-requests/${own.json().requestId}/approve`, { version: await t.version('change_request', own.json().requestId) })).json().error).toMatch(/cannot approve your own/);
+    expect((await post(owner, `/vendor-requests/${own.json().requestId}/reject`, { note: 'keep paused', version: await t.version('change_request', own.json().requestId) })).statusCode).toBe(200);
     expect((await post(owner, `/vendors/${millsId}/status`, { status: 'active', reason: 'Owner decision' })).statusCode).toBe(200);
     expect((await vendor(millsId)).status).toBe('active');
   });
@@ -162,12 +162,12 @@ describe('Vendors — bank accounts (V08)', () => {
   });
 
   it('V08 — Sales and Purchase cannot approve a bank account', async () => {
-    expect((await post(sales, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(403);
-    expect((await post(purchase, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(403);
+    expect((await post(sales, `/bank-accounts/${accountId}/approve`, { version: await t.version('bank_account', accountId) })).statusCode).toBe(403);
+    expect((await post(purchase, `/bank-accounts/${accountId}/approve`, { version: await t.version('bank_account', accountId) })).statusCode).toBe(403);
   });
 
   it('V08 — Only Owners approve bank accounts (24 Oct 2026); the Accounts head cannot and does not see them waiting', async () => {
-    expect((await post(head, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(403);
+    expect((await post(head, `/bank-accounts/${accountId}/approve`, { version: await t.version('bank_account', accountId) })).statusCode).toBe(403);
     expect((await get(head, '/approvals')).json().bankAccounts).toBeUndefined();
   });
 
@@ -175,11 +175,11 @@ describe('Vendors — bank accounts (V08)', () => {
     const approvals = (await get(owner, '/approvals')).json().bankAccounts;
     expect(approvals.find((b: { id: number }) => b.id === accountId).accountNumber).toBe('000123456789');
     const own = await post(owner, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
-    const refused = await post(owner, `/bank-accounts/${own.json().id}/approve`);
+    const refused = await post(owner, `/bank-accounts/${own.json().id}/approve`, { version: await t.version('bank_account', own.json().id) });
     expect(refused.statusCode).toBe(403);
     expect(refused.json().error).toMatch(/cannot approve your own/);
-    expect((await post(owner2, `/bank-accounts/${own.json().id}/reject`, { note: '' })).statusCode).toBe(400);
-    expect((await post(owner2, `/bank-accounts/${own.json().id}/reject`, { note: 'cheque does not match' })).statusCode).toBe(200);
+    expect((await post(owner2, `/bank-accounts/${own.json().id}/reject`, { note: '', version: await t.version('bank_account', own.json().id) })).statusCode).toBe(400);
+    expect((await post(owner2, `/bank-accounts/${own.json().id}/reject`, { note: 'cheque does not match', version: await t.version('bank_account', own.json().id) })).statusCode).toBe(200);
   });
 
   it('V08 — A rejected account is entered again with the holder’s name corrected: a new record, pending a fresh Owner approval; the rejected one stays in the history', async () => {
@@ -191,8 +191,8 @@ describe('Vendors — bank accounts (V08)', () => {
     const same = (await vendor(millsId)).bankAccounts.filter((b: { accountNumber: string }) => b.accountNumber.endsWith('4321'));
     expect(same.map((b: { status: string }) => b.status).sort()).toEqual(['pending', 'rejected']);
     // …approved by an Owner under the usual V08 rules; then it cannot be entered a third time while approved.
-    expect((await post(head, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(403);
-    expect((await post(owner, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(200);
+    expect((await post(head, `/bank-accounts/${again.json().id}/approve`, { version: await t.version('bank_account', again.json().id) })).statusCode).toBe(403);
+    expect((await post(owner, `/bank-accounts/${again.json().id}/approve`, { version: await t.version('bank_account', again.json().id) })).statusCode).toBe(200);
     const third = await post(purchase, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills Pvt Ltd', accountNumber: '000987654321', ifsc: 'ICIC0000999' });
     expect(third.json().fields.accountNumber).toMatch(/already recorded for this vendor \(approved\)/);
     const after = (await vendor(millsId)).bankAccounts.filter((b: { accountNumber: string }) => b.accountNumber.endsWith('4321'));
@@ -209,17 +209,17 @@ describe('Vendors — bank accounts (V08)', () => {
 
   it('V08 — A resubmitted account an Owner entered is approved by another Owner, never by that Owner', async () => {
     const first = await post(owner2, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujrat Steel Mills', accountNumber: '000444555666', ifsc: 'SBIN0000444' });
-    expect((await post(owner, `/bank-accounts/${first.json().id}/reject`, { note: 'name misspelt' })).statusCode).toBe(200);
+    expect((await post(owner, `/bank-accounts/${first.json().id}/reject`, { note: 'name misspelt', version: await t.version('bank_account', first.json().id) })).statusCode).toBe(200);
     const again = await post(owner2, `/vendors/${millsId}/bank-accounts`, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000444555666', ifsc: 'SBIN0000444' });
     expect(again.statusCode).toBe(201);
-    expect((await post(owner2, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(403);
-    expect((await post(owner, `/bank-accounts/${again.json().id}/approve`)).statusCode).toBe(200);
+    expect((await post(owner2, `/bank-accounts/${again.json().id}/approve`, { version: await t.version('bank_account', again.json().id) })).statusCode).toBe(403);
+    expect((await post(owner, `/bank-accounts/${again.json().id}/approve`, { version: await t.version('bank_account', again.json().id) })).statusCode).toBe(200);
     expect((await post(purchase, `/bank-accounts/${again.json().id}/retire`, { reason: 'DEMO: test account no longer used' })).statusCode).toBe(200);
   });
 
   it('V08 — An Owner approves; the list shows the approved account’s last 4 digits; it can be retired with a reason', async () => {
-    expect((await post(owner, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(200);
-    expect((await post(owner, `/bank-accounts/${accountId}/approve`)).statusCode).toBe(409);
+    expect((await post(owner, `/bank-accounts/${accountId}/approve`, { version: await t.version('bank_account', accountId) })).statusCode).toBe(200);
+    expect((await post(owner, `/bank-accounts/${accountId}/approve`, { version: await t.version('bank_account', accountId) })).statusCode).toBe(409);
     const row = (await get(sales, '/vendors?q=Gujarat')).json().vendors.find((v: { id: number }) => v.id === millsId);
     expect(row.bankAccount).toBe('•••• 6789');
     expect(JSON.stringify((await get(sales, '/vendors?q=Gujarat')).json())).not.toContain('000123456789');
@@ -297,8 +297,8 @@ describe('Transporters and freight contracts (T01–T06)', () => {
   });
 
   it('T06 — Only an Owner finalizes; a finalized contract can be changed only after an Owner reopens it', async () => {
-    expect((await post(head, `/freight-contracts/${contractId}/finalize`)).statusCode).toBe(403);
-    expect((await post(owner, `/freight-contracts/${contractId}/finalize`)).statusCode).toBe(200);
+    expect((await post(head, `/freight-contracts/${contractId}/finalize`, { version: await t.version('freight_contract', contractId) })).statusCode).toBe(403);
+    expect((await post(owner, `/freight-contracts/${contractId}/finalize`, { version: await t.version('freight_contract', contractId) })).statusCode).toBe(200);
     const change = { fromCity: 'Mumbai', toCity: 'Pune', rateBasis: 'per_kg', rate: '2.6', effectiveFrom: '2026-04-01', effectiveTo: '2027-03-31' };
     const refused = await put(purchase, `/freight-contracts/${contractId}`, change);
     expect(refused.statusCode).toBe(409);

@@ -192,6 +192,8 @@ export interface BankDocument {
 
 interface BankAccount {
   id: number;
+  /** The version on screen, sent back with the decision: a record changed since is refused (013). */
+  version: string;
   bankName: string;
   branch: string;
   accountName: string;
@@ -223,7 +225,7 @@ interface VendorFull extends Omit<VendorRow, 'vehicles'> {
   contacts: { id: number; name: string; designation: string | null; mobile: string | null; whatsapp: string | null; email: string | null; isPrimary: boolean; isActive: boolean }[];
   bankAccounts: BankAccount[];
   vehicles: { id: number; vehicleNo: string; vehicleType: string; isActive: boolean; deactivatedReason: string | null; createdBy: string | null; createdAt: string }[];
-  freightContracts: { id: number; fromCity: string; toCity: string; vehicleType: string; rateBasis: string; rate: string; minimumCharge: string | null; effectiveFrom: string; effectiveTo: string | null; status: string; finalizedBy: string | null; finalizedAt: string | null }[];
+  freightContracts: { id: number; fromCity: string; toCity: string; vehicleType: string; rateBasis: string; rate: string; minimumCharge: string | null; effectiveFrom: string; effectiveTo: string | null; status: string; finalizedBy: string | null; finalizedAt: string | null; version: string }[];
   linked: { id: number; code: string; legalName: string; gstin: string | null; stateName: string }[];
   replaces: PartyRef[];
   inUse: string | null;
@@ -834,8 +836,8 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
               <td>
                 {b.status === 'pending' && may.approveBank && b.requestedById !== me ? (
                   <span className="row">
-                    <ActButton label="Approve" kind="primary" run={() => api('POST', `/bank-accounts/${b.id}/approve`, {}).then(() => (setNotice('Bank account approved.'), onChanged()))} />
-                    <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/bank-accounts/${b.id}/reject`, { note }).then(onChanged)} />
+                    <ActButton label="Approve" kind="primary" run={() => api('POST', `/bank-accounts/${b.id}/approve`, { version: b.version }).then(() => (setNotice('Bank account approved.'), onChanged()))} />
+                    <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/bank-accounts/${b.id}/reject`, { note, version: b.version }).then(onChanged)} />
                   </span>
                 ) : b.status === 'pending' && b.requestedById === me ? (
                   <span className="small muted">Another Owner approves it (V08).</span>
@@ -1047,7 +1049,7 @@ function FreightContracts({ v, may, onChanged, setNotice }: { v: VendorFull; may
                       Change
                     </button>
                   ) : null}
-                  {c.status === 'draft' && may.finalize ? <ActButton label="Finalize" kind="primary" run={() => api('POST', `/freight-contracts/${c.id}/finalize`, {}).then(() => (setNotice('Contract finalized.'), onChanged()))} /> : null}
+                  {c.status === 'draft' && may.finalize ? <ActButton label="Finalize" kind="primary" run={() => api('POST', `/freight-contracts/${c.id}/finalize`, { version: c.version }).then(() => (setNotice('Contract finalized.'), onChanged()))} /> : null}
                   {c.status === 'finalized' && may.finalize ? <ReasonAction label="Reopen" placeholder="Why?" onConfirm={(reason) => api('POST', `/freight-contracts/${c.id}/reopen`, { reason }).then(onChanged)} /> : null}
                 </span>
               </td>
