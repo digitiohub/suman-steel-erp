@@ -342,3 +342,41 @@ test('G04 / G08 — The Accounts head imports HSN codes with their rate lines an
   await actAs(page, 'sales', '/charges');
   await expect(page.getByRole('row', { name: /CRR DEMO Courier/ })).toContainText('Waiting for the CA');
 });
+
+test('2B1 — The remaining buttons: Import and Export on each list, Cancel on each new form, Change on a confirmed GST head (it waits for confirmation again)', async ({ page }) => {
+  await actAs(page, 'head', '/hsn-codes');
+  for (const [list, importButton, importPath, file] of [
+    ['/hsn-codes', 'Import codes', '/import/hsn-codes', 'hsn-sac-codes.xlsx'],
+    ['/charges', 'Import charges', '/import/charges', 'charges.xlsx'],
+    ['/tally-ledgers', 'Import ledger list', '/import/tally-ledgers', 'tally-ledgers.xlsx'],
+    ['/stock-items', 'Import stock items', '/import/stock-items', 'tally-stock-items.xlsx'],
+  ] as const) {
+    await page.goto(list);
+    const download = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'Export to Excel' }).click();
+    expect((await download).suggestedFilename()).toBe(file);
+    await page.locator('.list-tools').getByRole('button', { name: importButton }).click();
+    await expect(page).toHaveURL(new RegExp(`${importPath}$`));
+    await expect(page.getByLabel('File to import')).toBeVisible();
+  }
+  for (const [list, add, back] of [
+    ['/hsn-codes', 'Add a code', '/hsn-codes'],
+    ['/charges', 'Add a charge', '/charges'],
+    ['/stock-items', 'Add a stock item', '/stock-items'],
+  ] as const) {
+    await page.goto(list);
+    await page.getByRole('button', { name: add }).click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${back}$`));
+  }
+  // Change the ledger of a confirmed head: it waits for confirmation again; then confirmed again.
+  await page.goto('/gst-ledgers');
+  const row = page.getByRole('row', { name: 'Freight inward (purchases)', exact: true });
+  await row.getByRole('button', { name: 'Change' }).click();
+  await row.getByRole('combobox').selectOption({ label: 'DEMO Purchase Steel — Purchase Accounts' });
+  await row.getByRole('button', { name: 'Save ledger' }).click();
+  await expect(row).toContainText('Waiting for confirmation');
+  await row.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(row).toContainText('Confirmed');
+  await expect(page.getByRole('row', { name: /GST ledger: freight inward/ }).first()).toBeVisible();
+});

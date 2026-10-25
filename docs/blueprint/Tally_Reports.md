@@ -41,6 +41,8 @@ Status: Agreed · Flag: problem
 **Rule:** Your ledger list and stock items are imported from a Tally export file to set up the links (Masters C16, V12).  
 Prototype today: The import screens for customers, vendors and stock items read demo data, not a real Tally file.  
 
+**Built 25 Oct 2026 (step 2b1):** the ledger list (every group) and the stock items are imported from Tally's XML export or its list exported to Excel, with the same Check → Import screen as customers and vendors. A ledger name already in the ERP (compared as Tally does, without case) is "already exists"; the same name twice in a file is a problem row. The *Tally ledgers* screen shows each ledger's group and what it is linked to (customer, vendor, GST head, round-off, charge) or "not linked" (TL04).
+
 ### TL06 — Stock in Tally  
 Status: Updated from owner's note · Flag: decide  
 **Rule:** Tally keeps stock as you do today: by HSN code, with quantity (kg) and value. The ERP keeps the full detail — grade, size and every bar. Each ERP product is linked to its HSN stock item in Tally (Masters P14), so many products share one Tally stock item.  
