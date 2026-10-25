@@ -57,9 +57,14 @@ export function clean(v: unknown): string {
   return String(v).replaceAll('\u0000', '').replace(/\s+/g, ' ').trim(); // NUL can never be stored (a file may carry one)
 }
 
-/** 10-digit Indian mobile, without +91, spaces or a leading 0. */
+/**
+ * 10-digit Indian mobile, without +91, spaces or a leading 0. Any other number with + and a country code
+ * (or 00 and a country code) is kept as +<digits> (E.164); only an overseas party's contact may have one.
+ */
 export function normaliseMobile(raw: string): string {
   let d = raw.replace(/[\s\-().]/g, '');
+  if (d.startsWith('00')) d = `+${d.slice(2)}`;
+  if (d.startsWith('+') && !d.startsWith('+91')) return d;
   if (d.startsWith('+91')) d = d.slice(3);
   else if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
   else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
@@ -67,6 +72,8 @@ export function normaliseMobile(raw: string): string {
 }
 
 const MOBILE = /^[6-9][0-9]{9}$/;
+/** E.164: + then the country code and number, 8 to 15 digits in all (owner, 25 Oct 2026: overseas contacts). */
+const INTERNATIONAL = /^\+[1-9][0-9]{6,14}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const PIN = /^[1-9][0-9]{5}$/;
 const PAN = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -104,10 +111,23 @@ export interface Address {
  * an address with its country and a free postal code, in GST state 96. `abroad` is the party's own country
  * then (the default when the address names none), and null for every Indian party.
  */
-export function checkAddress(a: AddressInput | null | undefined, at: string, errors: FieldErrors, ctx: RuleContext, fallbackState: string | null, abroad: string | null = null): Address | null {
+export function checkAddress(
+  a: AddressInput | null | undefined,
+  at: string,
+  errors: FieldErrors,
+  ctx: RuleContext,
+  fallbackState: string | null,
+  abroad: string | null = null,
+  /** An overseas customer's delivery address may be in India: "Consignee in India" (owner, 25 Oct 2026). */
+  consigneeInIndia = false,
+): Address | null {
   const line1 = clean(a?.line1);
   const line2 = clean(a?.line2);
   const city = clean(a?.city);
+  if (abroad !== null && consigneeInIndia && clean(a?.countryCode).toUpperCase() === 'IN') {
+    // In India: the state is given on the address itself (the customer's own "state" is 96).
+    return checkAddress({ ...a, countryCode: null }, at, errors, ctx, null, null);
+  }
   if (!line1) errors[`${at}.line1`] = 'Enter the address (building, street or plot).';
   if (!city) errors[`${at}.city`] = 'Enter the city.';
   if (abroad !== null) {
@@ -117,7 +137,9 @@ export function checkAddress(a: AddressInput | null | undefined, at: string, err
     let ok = Boolean(line1 && city);
     if (!ctx.lookups.countries.has(countryCode) || countryCode === 'IN') {
       // With no country of its own, the customer's missing country is reported once, on the customer.
-      if (own || ctx.lookups.countries.has(abroad)) errors[`${at}.countryCode`] = 'An overseas customer’s address is abroad: choose its country.';
+      if (own || ctx.lookups.countries.has(abroad)) {
+        errors[`${at}.countryCode`] = own === 'IN' ? 'This address is abroad: only an overseas customer’s delivery address may be in India.' : 'This address is abroad: choose its country.';
+      }
       ok = false;
     }
     if (postalCode.length > 20) {
@@ -129,7 +151,7 @@ export function checkAddress(a: AddressInput | null | undefined, at: string, err
   const pincode = clean(a?.pincode).replace(/\s/g, '');
   const stateCode = clean(a?.stateCode) || fallbackState || '';
   const countryCode = clean(a?.countryCode).toUpperCase();
-  if (countryCode && countryCode !== 'IN') errors[`${at}.countryCode`] = 'This address is in India: only an overseas customer has addresses abroad.';
+  if (countryCode && countryCode !== 'IN') errors[`${at}.countryCode`] = 'This address is in India: only an overseas customer or vendor has addresses abroad.';
   if (!pincode) errors[`${at}.pincode`] = 'Enter the PIN code.';
   else if (!PIN.test(pincode)) errors[`${at}.pincode`] = 'A PIN code has 6 digits and does not start with 0.';
   if (!ctx.states.has(stateCode)) errors[`${at}.stateCode`] = 'Choose the state of this address.';
@@ -173,7 +195,8 @@ export function contactIsBlank(c: ContactInput | null | undefined): boolean {
   return !clean(c?.name) && !clean(c?.mobile) && !clean(c?.whatsapp) && !clean(c?.email) && (c?.designationId === null || c?.designationId === undefined);
 }
 
-export function checkContact(c: ContactInput | null | undefined, at: string, errors: FieldErrors, lookups: Lookups): Contact | null {
+/** `international`: the contact of an overseas customer or vendor, whose numbers may be +country code (E.164). */
+export function checkContact(c: ContactInput | null | undefined, at: string, errors: FieldErrors, lookups: Lookups, international = false): Contact | null {
   const name = clean(c?.name);
   const mobile = c?.mobile ? normaliseMobile(clean(c.mobile)) : '';
   const same = c?.whatsappSameAsMobile !== false;
@@ -187,12 +210,20 @@ export function checkContact(c: ContactInput | null | undefined, at: string, err
   const before = Object.keys(errors).length;
   const designationId = checkChoice(c?.designationId, 'contact_designation', `${at}.designationId`, errors, lookups);
   if (Object.keys(errors).length > before) ok = false;
-  if (mobile && !MOBILE.test(mobile)) {
-    errors[`${at}.mobile`] = 'A mobile number has 10 digits and starts with 6, 7, 8 or 9.';
+  const phoneProblem = (n: string, what: string): string | null => {
+    if (MOBILE.test(n) || (international && INTERNATIONAL.test(n))) return null;
+    if (international) return `A ${what} number has 10 digits (India), or + and the country code, for example +971501234567.`;
+    if (n.startsWith('+')) return `A ${what} number with a country code is only for a contact of an overseas customer or vendor. In India it has 10 digits and starts with 6, 7, 8 or 9.`;
+    return `A ${what} number has 10 digits and starts with 6, 7, 8 or 9.`;
+  };
+  const mobileProblem = mobile ? phoneProblem(mobile, 'mobile') : null;
+  if (mobileProblem) {
+    errors[`${at}.mobile`] = mobileProblem;
     ok = false;
   }
-  if (!same && whatsapp && !MOBILE.test(whatsapp)) {
-    errors[`${at}.whatsapp`] = 'A WhatsApp number has 10 digits and starts with 6, 7, 8 or 9.';
+  const whatsappProblem = !same && whatsapp ? phoneProblem(whatsapp, 'WhatsApp') : null;
+  if (whatsappProblem) {
+    errors[`${at}.whatsapp`] = whatsappProblem;
     ok = false;
   }
   if (email && !EMAIL.test(email)) {
@@ -227,6 +258,7 @@ export function checkRegistration(
   ctx: RuleContext,
   allowPanWhenUnregistered: boolean,
   allowOverseas = false,
+  noun: 'customer' | 'vendor' = 'customer',
 ): Registration | null {
   const unregistered = Boolean(input.unregistered);
   const overseas = allowOverseas && Boolean(input.overseas);
@@ -239,11 +271,11 @@ export function checkRegistration(
       ok = false;
     }
     if (gstin) {
-      errors.gstin = 'An overseas customer has no GSTIN. Clear the GSTIN, or choose Registered.';
+      errors.gstin = `An overseas ${noun} has no GSTIN. Clear the GSTIN, or choose Registered.`;
       ok = false;
     }
     if (!ctx.lookups.countries.has(countryCode) || countryCode === 'IN') {
-      errors.countryCode = 'Choose the customer’s country (not India).';
+      errors.countryCode = `Choose the ${noun}’s country (not India).`;
       ok = false;
     }
     return ok ? { unregistered: false, overseas: true, gstin: null, pan: null, stateCode: FOREIGN_STATE, countryCode } : null;
@@ -391,8 +423,8 @@ export function checkPlant(p: PlantInput, at: string, errors: FieldErrors, ctx: 
   const credit = checkCredit(p, at, errors);
   const billing = checkAddress(p.billing, `${at}.billing`, errors, ctx, stateCode, abroad);
   const sameAsBilling = p.deliverySameAsBilling !== false && addressIsBlank(p.delivery);
-  const delivery = sameAsBilling ? billing : checkAddress(p.delivery, `${at}.delivery`, errors, ctx, stateCode, abroad);
-  const contact = contactIsBlank(p.contact) ? null : checkContact(p.contact, `${at}.contact`, errors, ctx.lookups);
+  const delivery = sameAsBilling ? billing : checkAddress(p.delivery, `${at}.delivery`, errors, ctx, stateCode, abroad, true);
+  const contact = contactIsBlank(p.contact) ? null : checkContact(p.contact, `${at}.contact`, errors, ctx.lookups, abroad !== null);
   const contactOk = contactIsBlank(p.contact) || contact !== null;
   const tallyLedger = clean(p.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors[`${at}.tallyLedger`] = 'The Tally ledger name is too long (200 characters at most).';
@@ -450,6 +482,9 @@ export interface VendorInput {
   /** Ids of entries of the vendor-type list. */
   typeIds?: unknown[] | null;
   unregistered?: boolean | null;
+  /** Overseas (import) vendor: no GSTIN, no PAN, a country (owner, 25 Oct 2026). */
+  overseas?: boolean | null;
+  countryCode?: string | null;
   gstin?: string | null;
   stateCode?: string | null;
   pan?: string | null;
@@ -507,7 +542,8 @@ export function checkVendor(input: VendorInput, ctx: RuleContext, keepTypeIds: r
   else if (legalName.length > 200) errors.legalName = 'The name is too long (200 characters at most).';
 
   const typeIds = checkVendorTypes(input.typeIds, errors, ctx.lookups, keepTypeIds);
-  const reg = checkRegistration(input, errors, ctx, true);
+  const reg = checkRegistration(input, errors, ctx, true, true, 'vendor');
+  const abroad = input.overseas ? (reg?.countryCode ?? clean(input.countryCode).toUpperCase()) : null;
 
   const daysRaw = input.creditDays === null || input.creditDays === undefined || input.creditDays === '' ? 0 : Number(input.creditDays);
   if (!Number.isInteger(daysRaw) || daysRaw < 0 || daysRaw > 365) errors.creditDays = 'Credit days must be a whole number from 0 to 365.';
@@ -523,9 +559,9 @@ export function checkVendor(input: VendorInput, ctx: RuleContext, keepTypeIds: r
     if (activity && !['manufacturing', 'services', 'trading'].includes(activity)) errors.msmeActivity = 'MSME activity is Manufacturing, Services or Trading.';
   }
 
-  // A vendor's address is optional, and always in India.
-  const address = addressIsBlank(input.address) ? null : checkAddress(input.address, 'address', errors, ctx, reg?.stateCode ?? null);
-  const contact = contactIsBlank(input.contact) ? null : checkContact(input.contact, 'contact', errors, ctx.lookups);
+  // A vendor's address is optional: in India, or abroad for an overseas vendor.
+  const address = addressIsBlank(input.address) ? null : checkAddress(input.address, 'address', errors, ctx, reg?.stateCode ?? null, abroad);
+  const contact = contactIsBlank(input.contact) ? null : checkContact(input.contact, 'contact', errors, ctx.lookups, abroad !== null);
   const tallyLedger = clean(input.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors.tallyLedger = 'The Tally ledger name is too long (200 characters at most).';
 
@@ -623,16 +659,15 @@ export function checkDocument(input: { fileName?: unknown; fileBase64?: unknown 
 
 const VEHICLE = /^([A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}|[0-9]{2}BH[0-9]{4}[A-Z]{1,2})$/;
 
-/** A transporter's vehicle: number in Indian format (MH04AB1234; Bharat series 22BH1234AB), and its type. */
-export function checkVehicle(input: { vehicleNo?: string | null; vehicleType?: string | null }): { errors: FieldErrors; value: { vehicleNo: string; vehicleType: string } | null } {
+/** A transporter's vehicle: number in Indian format (MH04AB1234; Bharat series 22BH1234AB), and its type from the list (owner, 25 Oct 2026). */
+export function checkVehicle(input: { vehicleNo?: string | null; vehicleTypeId?: unknown }, lookups: Lookups): { errors: FieldErrors; value: { vehicleNo: string; vehicleTypeId: number } | null } {
   const errors: FieldErrors = {};
   const vehicleNo = clean(input.vehicleNo).toUpperCase().replace(/[\s\-.]/g, '');
-  const vehicleType = clean(input.vehicleType);
   if (!vehicleNo) errors.vehicleNo = 'Enter the vehicle number, for example MH04AB1234.';
   else if (!VEHICLE.test(vehicleNo)) errors.vehicleNo = 'A vehicle number looks like MH04AB1234 (state, district, series, 4 digits) or 22BH1234AB.';
-  if (!vehicleType) errors.vehicleType = 'Enter the vehicle type, for example 407 tempo, truck or trailer.';
-  else if (vehicleType.length > 60) errors.vehicleType = 'The vehicle type is too long (60 characters at most).';
-  return Object.keys(errors).length ? { errors, value: null } : { errors, value: { vehicleNo, vehicleType } };
+  const vehicleTypeId = checkChoice(input.vehicleTypeId, 'vehicle_type', 'vehicleTypeId', errors, lookups);
+  if (vehicleTypeId === null && !errors.vehicleTypeId) errors.vehicleTypeId = 'Choose the vehicle type, for example 407 tempo, truck or trailer.';
+  return Object.keys(errors).length || vehicleTypeId === null ? { errors, value: null } : { errors, value: { vehicleNo, vehicleTypeId } };
 }
 
 export const RATE_BASES = ['per_kg', 'per_tonne', 'per_trip'] as const;

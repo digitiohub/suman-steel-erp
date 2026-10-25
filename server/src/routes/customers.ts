@@ -360,7 +360,8 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const site = await loadSite(app, request.params.id, request.params.siteId);
       const errors: FieldErrors = {};
-      const a = checkAddress(request.body.address, 'address', errors, await ruleContext(app.db), site.state_code, site.abroad);
+      // An overseas customer's delivery address may be in India: "Consignee in India" (owner, 25 Oct 2026).
+      const a = checkAddress(request.body.address, 'address', errors, await ruleContext(app.db), site.state_code, site.abroad, request.body.kind === 'delivery');
       if (!a) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         if (request.body.isDefault) await db.query('UPDATE erp.address SET is_default = false WHERE customer_site_id = $1 AND kind = $2 AND is_default', [site.id, request.body.kind]);
@@ -418,7 +419,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const site = await loadSite(app, request.params.id, request.params.siteId);
       const errors: FieldErrors = {};
-      const contact = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups);
+      const contact = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, site.abroad !== null);
       if (!contact) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const hasPrimary = await db.query('SELECT 1 FROM erp.contact WHERE customer_site_id = $1 AND is_primary AND is_active', [site.id]);

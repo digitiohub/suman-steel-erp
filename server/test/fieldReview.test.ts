@@ -62,6 +62,8 @@ async function entry(list: string, name: string): Promise<Entry> {
 const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(200, 0x20), Buffer.from('%%EOF\n')]);
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const EXE = Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00]);
+/** The id of a vehicle type in the list (owner, 25 Oct 2026: a list, no longer typed). */
+const vt = async (name: string) => (await entry('vehicle_type', name)).id;
 const file = (name: string, b: Buffer) => ({ fileName: name, fileBase64: b.toString('base64') });
 
 describe('2A2-LIST — Editable lists (Lists screen, owner 25 Oct 2026)', () => {
@@ -253,13 +255,13 @@ describe('2A2-OVERSEAS — Overseas (export) customers', () => {
     expect(long.json().fields['plants.0.billing.postalCode']).toMatch(/too long/);
   });
 
-  it('2A2-OVERSEAS — Its later addresses are abroad too; an Indian customer cannot add one abroad', async () => {
+  it('2A2-OVERSEAS — Its later billing addresses are abroad too (a delivery address may be in India: 2A2-CONSIGNEE); an Indian customer cannot add one abroad', async () => {
     const c = await customer(gulfId);
     const site = c.plants[0].id;
     const abroad = await post(sales, `/customers/${gulfId}/plants/${site}/addresses`, { kind: 'delivery', address: { line1: 'Jebel Ali Free Zone, Gate 4', city: 'Dubai', countryCode: 'AE' } });
     expect(abroad.statusCode).toBe(201);
-    const india = await post(sales, `/customers/${gulfId}/plants/${site}/addresses`, { kind: 'delivery', address: { line1: 'Gala 1', city: 'Mumbai', countryCode: 'IN' } });
-    expect(india.json().fields['address.countryCode']).toMatch(/abroad/);
+    const india = await post(sales, `/customers/${gulfId}/plants/${site}/addresses`, { kind: 'billing', address: { line1: 'Gala 1', city: 'Mumbai', countryCode: 'IN' } });
+    expect(india.json().fields['address.countryCode']).toMatch(/only an overseas customer’s delivery address may be in India/);
     const indian = (await post(sales, '/customers', customerBody('DEMO Home Dies', gstin('27', 'AAACL3021A')))).json().id;
     const homeSite = (await customer(indian)).plants[0].id;
     const refused = await post(sales, `/customers/${indian}/plants/${homeSite}/addresses`, { kind: 'delivery', address: { ...address(), countryCode: 'AE' } });
@@ -429,22 +431,22 @@ describe('2A2-VEHICLE — A transporter’s vehicles', () => {
   });
 
   it('2A2-VEHICLE — A vehicle number in Indian format (spaces and dashes taken out) and its type', async () => {
-    const res = await post(sales, `/vendors/${roadId}/vehicles`, { vehicleNo: 'mh-04 ab 1234', vehicleType: '407 tempo' });
+    const res = await post(sales, `/vendors/${roadId}/vehicles`, { vehicleNo: 'mh-04 ab 1234', vehicleTypeId: await vt('407 tempo') });
     expect(res.statusCode).toBe(201);
     vehicleId = res.json().id;
-    expect((await vendor(roadId)).vehicles[0]).toMatchObject({ vehicleNo: 'MH04AB1234', vehicleType: '407 tempo', isActive: true });
+    expect((await vendor(roadId)).vehicles[0]).toMatchObject({ vehicleNo: 'MH04AB1234', vehicleTypeId: await vt('407 tempo'), isActive: true });
     expect((await get(sales, '/vendors?type=transporter&q=DEMO%20Vehicle')).json().vendors[0].vehicles).toBe(1);
-    const bad = await post(sales, `/vendors/${roadId}/vehicles`, { vehicleNo: 'MH4', vehicleType: '' });
-    expect(bad.json().fields).toMatchObject({ vehicleNo: expect.stringMatching(/looks like MH04AB1234/), vehicleType: expect.stringMatching(/Enter the vehicle type/) });
-    expect((await post(sales, `/vendors/${roadId}/vehicles`, { vehicleNo: '22BH1234AB', vehicleType: 'Truck' })).statusCode).toBe(201);
+    const bad = await post(sales, `/vendors/${roadId}/vehicles`, { vehicleNo: 'MH4', vehicleTypeId: null });
+    expect(bad.json().fields).toMatchObject({ vehicleNo: expect.stringMatching(/looks like MH04AB1234/), vehicleTypeId: expect.stringMatching(/Choose the vehicle type/) });
+    expect((await post(sales, `/vendors/${roadId}/vehicles`, { vehicleNo: '22BH1234AB', vehicleTypeId: await vt('Truck') })).statusCode).toBe(201);
   });
 
   it('2A2-VEHICLE — The same vehicle on two transporters is refused, naming the other; only transporters have vehicles', async () => {
     const other = (await post(purchase, '/vendors', vendorBody('DEMO Other Roadways', gstin('27', 'AAACL3061A'), ['transporter']))).json().id;
-    const dup = await post(sales, `/vendors/${other}/vehicles`, { vehicleNo: 'MH04AB1234', vehicleType: 'Truck' });
+    const dup = await post(sales, `/vendors/${other}/vehicles`, { vehicleNo: 'MH04AB1234', vehicleTypeId: await vt('Truck') });
     expect(dup.json().fields.vehicleNo).toMatch(/already recorded for DEMO Vehicle Roadways/);
     const mills = (await post(purchase, '/vendors', vendorBody('DEMO No Lorry Mills', gstin('27', 'AAACL3062A')))).json().id;
-    expect((await post(sales, `/vendors/${mills}/vehicles`, { vehicleNo: 'MH04AB9999', vehicleType: 'Truck' })).statusCode).toBe(409);
+    expect((await post(sales, `/vendors/${mills}/vehicles`, { vehicleNo: 'MH04AB9999', vehicleTypeId: await vt('Truck') })).statusCode).toBe(409);
   });
 
   it('2A2-VEHICLE — Deactivated with a reason (never deleted); it may then be added to the transporter that bought it; Stores cannot add one', async () => {
@@ -452,14 +454,14 @@ describe('2A2-VEHICLE — A transporter’s vehicles', () => {
     expect((await post(sales, `/vehicles/${vehicleId}/deactivate`, { reason: 'DEMO: sold' })).statusCode).toBe(200);
     expect((await vendor(roadId)).vehicles.find((v: { id: number }) => v.id === vehicleId)).toMatchObject({ isActive: false, deactivatedReason: 'DEMO: sold' });
     const { vendors } = (await get(sales, '/vendors?q=DEMO%20Other%20Roadways')).json();
-    expect((await post(sales, `/vendors/${vendors[0].id}/vehicles`, { vehicleNo: 'MH04AB1234', vehicleType: 'Truck' })).statusCode).toBe(201);
+    expect((await post(sales, `/vendors/${vendors[0].id}/vehicles`, { vehicleNo: 'MH04AB1234', vehicleTypeId: await vt('Truck') })).statusCode).toBe(201);
     const stores = await t.createUser({ fullName: 'DEMO Stores', email: null, username: 'stores2a2', roles: ['stores_dispatch'] });
     const sc = await t.login(stores);
     // Stores may change vendors (owner's table: vendor.edit) — vehicles are part of the transporter.
-    expect((await t.request({ method: 'POST', url: `/vendors/${roadId}/vehicles`, cookie: sc, payload: { vehicleNo: 'MH12CD3456', vehicleType: 'Truck' } })).statusCode).toBe(201);
+    expect((await t.request({ method: 'POST', url: `/vendors/${roadId}/vehicles`, cookie: sc, payload: { vehicleNo: 'MH12CD3456', vehicleTypeId: await vt('Truck') } })).statusCode).toBe(201);
     const view = await t.createUser({ fullName: 'DEMO Viewer', email: null, username: 'viewer2a2', roles: ['view_only'] });
     const vc = await t.login(view);
-    expect((await t.request({ method: 'POST', url: `/vendors/${roadId}/vehicles`, cookie: vc, payload: { vehicleNo: 'MH12CD3457', vehicleType: 'Truck' } })).statusCode).toBe(403);
+    expect((await t.request({ method: 'POST', url: `/vendors/${roadId}/vehicles`, cookie: vc, payload: { vehicleNo: 'MH12CD3457', vehicleTypeId: await vt('Truck') } })).statusCode).toBe(403);
   });
 
   it('2A2-T03 — The transporter list and export have no insurance or permit dates any more', async () => {
@@ -509,7 +511,9 @@ describe('2A2-IMPORT — The template and the import follow the same rules as th
     await v.xlsx.load((await get(head, '/imports/vendors/template.xlsx')).rawPayload as unknown as ArrayBuffer);
     const vHead = (v.getWorksheet('Vendors')!.getRow(1).values as string[]).slice(1);
     expect(vHead.filter((h) => /agreed|insurance|permit/i.test(h))).toEqual([]);
-    expect(String(v.getWorksheet('Lists')!.getRow(2).getCell(1).value)).toBe('Supplier — Material purchase (PO, GRN, purchase bill)');
+    const vLists = v.getWorksheet('Lists')!;
+    expect((vLists.getRow(1).values as string[]).slice(1)).toEqual(['Country (overseas only)', 'Types', 'Contact designation']);
+    expect(String(vLists.getRow(2).getCell(2).value)).toBe('Supplier — Material purchase (PO, GRN, purchase bill)');
   });
 
   it('2A2-IMPORT — Category, sales person, designation and WhatsApp are imported by name; an empty WhatsApp is the mobile', async () => {

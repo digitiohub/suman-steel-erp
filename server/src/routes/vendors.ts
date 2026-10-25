@@ -56,9 +56,9 @@ async function insertDocument(db: Db, bankAccountId: number, doc: DocumentFile, 
   return rows[0]!.id;
 }
 
-async function vendorExists(app: FastifyInstance, vendorId: number): Promise<{ isTransporter: boolean; state_code: string }> {
-  const { rows } = await app.db.query<{ isTransporter: boolean; state_code: string }>(
-    'SELECT erp.transporter_type_id() = ANY (type_ids) AS "isTransporter", state_code FROM erp.vendor WHERE id = $1',
+async function vendorExists(app: FastifyInstance, vendorId: number): Promise<{ isTransporter: boolean; state_code: string; abroad: string | null }> {
+  const { rows } = await app.db.query<{ isTransporter: boolean; state_code: string; abroad: string | null }>(
+    'SELECT erp.transporter_type_id() = ANY (type_ids) AS "isTransporter", state_code, country_code AS abroad FROM erp.vendor WHERE id = $1',
     [vendorId],
   );
   if (!rows[0]) throw new FlowError(404, 'No such vendor.');
@@ -140,13 +140,13 @@ export function registerVendorRoutes(app: FastifyInstance): void {
 
   // Everything except the GSTIN, which identifies the vendor (V04).
   app.put<{ Params: { id: number }; Body: VendorInput }>('/vendors/:id', { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } }, async (request) => {
-    const current = await app.db.query<{ is_unregistered: boolean; gstin: string | null; state_code: string; pan: string | null; type_ids: number[] }>(
-      'SELECT is_unregistered, gstin, state_code, pan, type_ids::int[] AS type_ids FROM erp.vendor WHERE id = $1',
+    const current = await app.db.query<{ is_unregistered: boolean; is_overseas: boolean; country_code: string | null; gstin: string | null; state_code: string; pan: string | null; type_ids: number[] }>(
+      'SELECT is_unregistered, is_overseas, country_code, gstin, state_code, pan, type_ids::int[] AS type_ids FROM erp.vendor WHERE id = $1',
       [request.params.id],
     );
     const cur = current.rows[0];
     if (!cur) throw new FlowError(404, 'No such vendor.');
-    const input: VendorInput = { ...request.body, unregistered: cur.is_unregistered, gstin: cur.gstin, stateCode: cur.state_code, pan: cur.is_unregistered ? request.body.pan : null, address: null, contact: null };
+    const input: VendorInput = { ...request.body, unregistered: cur.is_unregistered, overseas: cur.is_overseas, countryCode: cur.country_code, gstin: cur.gstin, stateCode: cur.state_code, pan: cur.is_unregistered ? request.body.pan : null, address: null, contact: null };
     const { errors, value } = checkVendor(input, await ruleContext(app.db), cur.type_ids);
     if (!value) throw new FieldsError(errors);
     if (value.tallyLedger) {
@@ -240,7 +240,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const v = await vendorExists(app, request.params.id);
       const errors: FieldErrors = {};
-      const a = checkAddress(request.body.address, 'address', errors, await ruleContext(app.db), v.state_code);
+      const a = checkAddress(request.body.address, 'address', errors, await ruleContext(app.db), v.state_code, v.abroad);
       if (!a) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const has = await db.query(`SELECT 1 FROM erp.address WHERE vendor_id = $1 AND kind = 'billing' AND is_default AND is_active`, [request.params.id]);
@@ -271,9 +271,9 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     '/vendors/:id/contacts',
     { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['contact'], properties: { contact: anyObject, isPrimary: { type: 'boolean' } } } } },
     async (request, reply) => {
-      await vendorExists(app, request.params.id);
+      const v = await vendorExists(app, request.params.id);
       const errors: FieldErrors = {};
-      const c = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups);
+      const c = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, v.abroad !== null);
       if (!c) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const has = await db.query('SELECT 1 FROM erp.contact WHERE vendor_id = $1 AND is_primary AND is_active', [request.params.id]);
@@ -429,13 +429,13 @@ export function registerVendorRoutes(app: FastifyInstance): void {
 
   // ---------- vehicles of a transporter (owner, 25 Oct 2026) ----------
 
-  app.post<{ Params: { id: number }; Body: { vehicleNo: string; vehicleType: string } }>(
+  app.post<{ Params: { id: number }; Body: { vehicleNo: string; vehicleTypeId: number } }>(
     '/vendors/:id/vehicles',
     { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
     async (request, reply) => {
       const v = await vendorExists(app, request.params.id);
       if (!v.isTransporter) throw new FlowError(409, 'Vehicles are only for a vendor with the Transporter type.');
-      const { errors, value } = checkVehicle(request.body);
+      const { errors, value } = checkVehicle(request.body, (await ruleContext(app.db)).lookups);
       if (!value) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const taken = await db.query<{ code: string; legal_name: string }>(
@@ -444,8 +444,8 @@ export function registerVendorRoutes(app: FastifyInstance): void {
         );
         if (taken.rows[0]) throw new FieldsError({ vehicleNo: `${value.vehicleNo} is already recorded for ${taken.rows[0].legal_name} (${taken.rows[0].code}). If it was sold, deactivate it there first.` });
         const r = await db.query<{ id: number }>(
-          'INSERT INTO erp.vendor_vehicle (vendor_id, vehicle_no, vehicle_type, created_by, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-          [request.params.id, value.vehicleNo, value.vehicleType, request.user!.id, app.clock.now()],
+          'INSERT INTO erp.vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id, created_by, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+          [request.params.id, value.vehicleNo, value.vehicleTypeId, request.user!.id, app.clock.now()],
         );
         return r.rows[0]!.id;
       }).catch(rethrowDb);

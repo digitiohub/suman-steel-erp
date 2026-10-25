@@ -44,7 +44,8 @@ export async function newCustomerClashes(db: Db, c: Customer, ctx: Ctx): Promise
   } else {
     // Owner 24 Oct 2026: the same unregistered party only when name + state + city (or PIN) match.
     // An overseas customer has no GSTIN either: the same name in the same country's city is the same party.
-    const other = await sameUnregistered(db, 'customer', c.legalName, c.stateCode, c.plants.map((p) => p.billing));
+    // Overseas: the country decides as well — London (UK) and London (Canada) are two parties (review, 25 Oct 2026).
+    const other = await sameUnregistered(db, 'customer', c.legalName, c.stateCode, c.plants.flatMap((p) => [p.billing, p.delivery]), null, c.countryCode);
     if (other) errors.legalName = `This ${c.overseas ? 'overseas' : 'unregistered'} customer already exists in the same ${c.overseas ? 'country' : 'state'} and city: ${other.legalName} (${other.code}). To add a plant, open that customer.`;
   }
   if (c.preferredTransporterId !== null && !(await isActiveTransporter(db, c.preferredTransporterId))) {
@@ -182,6 +183,8 @@ function customerWhere(f: CustomerListFilter): { where: string; params: unknown[
 const CUSTOMER_ROW = `
   c.id, c.code, c.legal_name AS "legalName", c.gstin, c.pan, c.state_code AS "stateCode", s.name AS "stateName",
   c.is_overseas AS overseas, c.country_code AS "countryCode", (SELECT k.name FROM erp.country k WHERE k.code = c.country_code) AS "countryName",
+  (c.is_overseas AND EXISTS (SELECT 1 FROM erp.customer_site cs JOIN erp.address a ON a.customer_site_id = cs.id
+                              WHERE cs.customer_id = c.id AND a.is_active AND a.country_code IS NULL)) AS "consigneeInIndia",
   c.category_id AS "categoryId", (SELECT e.name FROM erp.list_entry e WHERE e.id = c.category_id) AS "categoryName",
   c.sales_person_id AS "salesPersonId", (SELECT u.full_name FROM erp.app_user u WHERE u.id = c.sales_person_id) AS "salesPersonName",
   c.status, c.status_reason AS "statusReason", c.credit_hold AS "creditHold", c.credit_hold_reason AS "creditHoldReason",
@@ -294,8 +297,10 @@ export async function getCustomer(db: Db, id: number): Promise<Record<string, un
   const addresses = await db.query(
     `SELECT a.id, a.customer_site_id AS "siteId", a.kind, a.is_default AS "isDefault", a.line1, a.line2, a.city, a.state_code AS "stateCode",
             CASE WHEN a.country_code IS NULL THEN s.name END AS "stateName", a.pincode, a.country_code AS "countryCode", k.name AS "countryName",
-            a.postal_code AS "postalCode", a.is_active AS "isActive"
+            a.postal_code AS "postalCode", a.is_active AS "isActive",
+            (c.is_overseas AND a.country_code IS NULL) AS "consigneeInIndia"
        FROM erp.address a JOIN erp.gst_state s ON s.code = a.state_code LEFT JOIN erp.country k ON k.code = a.country_code
+       JOIN erp.customer_site cs ON cs.id = a.customer_site_id JOIN erp.customer c ON c.id = cs.customer_id
       WHERE a.customer_site_id = ANY ($1) ORDER BY a.kind, a.is_default DESC, a.id`,
     [siteIds],
   );

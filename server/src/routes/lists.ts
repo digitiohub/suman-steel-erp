@@ -53,6 +53,7 @@ export function registerListRoutes(app: FastifyInstance): void {
               CASE e.list
                 WHEN 'customer_category' THEN (SELECT count(*)::int FROM erp.customer c WHERE c.category_id = e.id)
                 WHEN 'contact_designation' THEN (SELECT count(*)::int FROM erp.contact c WHERE c.designation_id = e.id)
+                WHEN 'vehicle_type' THEN (SELECT count(*)::int FROM erp.vendor_vehicle v WHERE v.vehicle_type_id = e.id)
                 ELSE (SELECT count(*)::int FROM erp.vendor v WHERE e.id = ANY (v.type_ids)) END AS "usedBy"
          FROM erp.list_entry e ORDER BY e.list, e.sort_order, lower(e.name)`,
     );

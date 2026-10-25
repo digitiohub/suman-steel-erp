@@ -19,7 +19,7 @@ afterAll(() => t.close());
 
 const send = (method: 'POST' | 'PUT' | 'GET', url: string, payload?: unknown) => t.request({ method, url, cookie, ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }) });
 const unregCustomer = (name: string, city: string, pin: string) => customerBody(name, null, [plant(`${name} — ${city}`, { billing: address(city, pin) })]);
-const twin = /^This would make it the same party as C-\d{5} DEMO Rename One: an unregistered customer with the same name and state in the same city or PIN\./;
+const twin = /^This would make it the same party as C-\d{5} DEMO Rename One: an unregistered or overseas customer with the same name, state and country in the same city or PIN\./;
 
 describe('C04 / V04 — Editing never makes two masters of one unregistered party', () => {
   it('C04 — Renaming an unregistered customer to the name of another in the same city is refused; another name is saved', async () => {
@@ -59,7 +59,7 @@ describe('C04 / V04 — Editing never makes two masters of one unregistered part
     const id = other.json().id;
     const refused = await send('PUT', `/vendors/${id}`, vendorBody('DEMO Rename Works', null, ['grinding']));
     expect(refused.statusCode).toBe(400);
-    expect(refused.json().fields.legalName).toMatch(/^This would make it the same party as V-\d{5} DEMO Rename Works: an unregistered vendor/);
+    expect(refused.json().fields.legalName).toMatch(/^This would make it the same party as V-\d{5} DEMO Rename Works: an unregistered or overseas vendor/);
     expect((await send('GET', `/vendors/${id}`)).json().vendor.legalName).toBe('DEMO Other Works');
     const nashik = await send('POST', '/vendors', vendorBody('DEMO Rename Works', null, ['grinding'], at('Nashik', '422010')));
     expect(nashik.statusCode).toBe(201);

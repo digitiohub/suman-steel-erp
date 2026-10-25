@@ -5,13 +5,14 @@
 
 import type { Db } from '../db.js';
 
-export const LISTS = ['customer_category', 'contact_designation', 'vendor_type'] as const;
+export const LISTS = ['customer_category', 'contact_designation', 'vendor_type', 'vehicle_type'] as const;
 export type ListKind = (typeof LISTS)[number];
 
 export const LIST_WORDS: Record<ListKind, { title: string; one: string }> = {
   customer_category: { title: 'Customer categories', one: 'customer category' },
   contact_designation: { title: 'Contact designations', one: 'designation' },
   vendor_type: { title: 'Vendor types', one: 'vendor type' },
+  vehicle_type: { title: 'Vehicle types', one: 'vehicle type' },
 };
 
 /** Where a vendor type may be used once those documents exist (Phases 3–5). */

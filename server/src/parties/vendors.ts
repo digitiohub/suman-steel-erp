@@ -37,8 +37,8 @@ export async function newVendorClashes(db: Db, v: Vendor): Promise<FieldErrors> 
     if (other) errors.gstin = `This GSTIN already belongs to ${other.legalName} (${other.code}).`;
   } else {
     // Owner 24 Oct 2026: the same unregistered party only when name + state + city (or PIN) match.
-    const other = await sameUnregistered(db, 'vendor', v.legalName, v.stateCode, v.address ? [v.address] : []);
-    if (other) errors.legalName = `This unregistered vendor already exists in the same state and city: ${other.legalName} (${other.code}).`;
+    const other = await sameUnregistered(db, 'vendor', v.legalName, v.stateCode, v.address ? [v.address] : [], null, v.countryCode);
+    if (other) errors.legalName = `This ${v.overseas ? 'overseas' : 'unregistered'} vendor already exists in the same ${v.overseas ? 'country' : 'state'} and city: ${other.legalName} (${other.code}).`;
     if (v.pan) {
       const samePan = await db.query<ExistingVendor>(`SELECT id, code, legal_name AS "legalName" FROM erp.vendor WHERE gstin IS NULL AND pan = $1`, [v.pan]);
       if (samePan.rows[0]) errors.pan = `This PAN already belongs to ${samePan.rows[0].legalName} (${samePan.rows[0].code}).`;
@@ -53,10 +53,10 @@ export async function newVendorClashes(db: Db, v: Vendor): Promise<FieldErrors> 
 
 export async function insertVendor(db: Db, v: Vendor, ctx: Ctx): Promise<{ id: number; code: string }> {
   const { rows } = await db.query<{ id: number; code: string }>(
-    `INSERT INTO erp.vendor (legal_name, type_ids, is_unregistered, gstin, pan, state_code, credit_days,
+    `INSERT INTO erp.vendor (legal_name, type_ids, is_unregistered, is_overseas, gstin, pan, state_code, country_code, credit_days,
                              msme_udyam, msme_size, msme_activity, created_by, import_batch_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, code`,
-    [v.legalName, v.typeIds, v.unregistered, v.gstin, v.pan, v.stateCode, v.creditDays, v.msmeUdyam, v.msmeSize, v.msmeActivity, ctx.userId, ctx.batchId ?? null],
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id, code`,
+    [v.legalName, v.typeIds, v.unregistered, v.overseas, v.gstin, v.pan, v.stateCode, v.countryCode, v.creditDays, v.msmeUdyam, v.msmeSize, v.msmeActivity, ctx.userId, ctx.batchId ?? null],
   );
   const vendor = rows[0]!;
   if (v.address) await insertAddress(db, { vendorId: vendor.id }, 'billing', v.address, true, ctx.batchId ?? null);
@@ -120,7 +120,8 @@ function vendorWhere(f: VendorListFilter): { where: string; params: unknown[] } 
 const VENDOR_ROW = `
   v.id, v.code, v.legal_name AS "legalName", v.type_ids::int[] AS "typeIds",
   ARRAY(SELECT e.name FROM erp.list_entry e WHERE e.id = ANY (v.type_ids) ORDER BY e.sort_order, e.name) AS types,
-  erp.transporter_type_id() = ANY (v.type_ids) AS "isTransporter", v.gstin, v.pan, v.state_code AS "stateCode", s.name AS "stateName",
+  erp.transporter_type_id() = ANY (v.type_ids) AS "isTransporter", v.gstin,
+  v.is_overseas AS overseas, v.country_code AS "countryCode", (SELECT k.name FROM erp.country k WHERE k.code = v.country_code) AS "countryName", v.pan, v.state_code AS "stateCode", s.name AS "stateName",
   v.status, v.status_reason AS "statusReason", v.credit_days AS "creditDays",
   v.purchase_hold AS "purchaseHold", v.purchase_hold_reason AS "purchaseHoldReason", v.payment_hold AS "paymentHold", v.payment_hold_reason AS "paymentHoldReason",
   v.msme_udyam AS "msmeUdyam", v.msme_size AS "msmeSize", v.msme_activity AS "msmeActivity",
@@ -168,8 +169,11 @@ export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, 
   const vendor = rows[0];
   if (!vendor) return null;
   const addresses = await db.query(
-    `SELECT a.id, a.kind, a.is_default AS "isDefault", a.line1, a.line2, a.city, a.state_code AS "stateCode", s.name AS "stateName", a.pincode, a.is_active AS "isActive"
-       FROM erp.address a JOIN erp.gst_state s ON s.code = a.state_code WHERE a.vendor_id = $1 ORDER BY a.is_default DESC, a.id`,
+    `SELECT a.id, a.kind, a.is_default AS "isDefault", a.line1, a.line2, a.city, a.state_code AS "stateCode",
+            CASE WHEN a.country_code IS NULL THEN s.name END AS "stateName", a.pincode, a.country_code AS "countryCode", k.name AS "countryName",
+            a.postal_code AS "postalCode", a.is_active AS "isActive"
+       FROM erp.address a JOIN erp.gst_state s ON s.code = a.state_code LEFT JOIN erp.country k ON k.code = a.country_code
+      WHERE a.vendor_id = $1 ORDER BY a.is_default DESC, a.id`,
     [id],
   );
   const contacts = await db.query(
@@ -199,9 +203,9 @@ export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, 
   );
   const documents = await bankDocuments(db, banks.rows.map((b) => b.id as number), canSeeFullAccount, me);
   const vehicles = await db.query(
-    `SELECT vv.id, vv.vehicle_no AS "vehicleNo", vv.vehicle_type AS "vehicleType", vv.is_active AS "isActive", vv.deactivated_reason AS "deactivatedReason",
-            u.full_name AS "createdBy", vv.created_at AS "createdAt"
-       FROM erp.vendor_vehicle vv LEFT JOIN erp.app_user u ON u.id = vv.created_by WHERE vv.vendor_id = $1 ORDER BY vv.is_active DESC, vv.vehicle_no`,
+    `SELECT vv.id, vv.vehicle_no AS "vehicleNo", vv.vehicle_type_id AS "vehicleTypeId", t.name AS "vehicleType", vv.is_active AS "isActive",
+            vv.deactivated_reason AS "deactivatedReason", u.full_name AS "createdBy", vv.created_at AS "createdAt"
+       FROM erp.vendor_vehicle vv JOIN erp.list_entry t ON t.id = vv.vehicle_type_id LEFT JOIN erp.app_user u ON u.id = vv.created_by WHERE vv.vendor_id = $1 ORDER BY vv.is_active DESC, vv.vehicle_no`,
     [id],
   );
   return {

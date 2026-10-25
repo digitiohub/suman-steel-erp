@@ -101,6 +101,7 @@ const FIELD_WORDS: Record<string, string> = {
   postal_code: 'postal code',
   is_overseas: 'overseas',
   vehicle_no: 'vehicle number',
+  vehicle_type_id: 'vehicle type',
   bank_name: 'bank',
   bank_account_id: 'bank account',
   file_name: 'file',
@@ -129,7 +130,7 @@ function isUserKey(k: string): boolean {
 }
 
 /** Columns that hold ids of the editable lists (one id, or an array of ids). */
-const LIST_KEYS = new Set(['category_id', 'designation_id', 'type_ids']);
+const LIST_KEYS = new Set(['category_id', 'designation_id', 'type_ids', 'vehicle_type_id']);
 
 function partyKindOf(item: LogItem, key: string): 'customer' | 'site' | 'vendor' | null {
   if (PARTY_KEYS[key]) return PARTY_KEYS[key]!;
