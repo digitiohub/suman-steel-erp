@@ -313,6 +313,20 @@ describe('G07 / G08 / G10 / G11 / F01 — Charges and the CA\'s confirmation', (
     expect((await post(sales, `/charges/${id}/deactivate`, { reason: 'DEMO: not used now' })).statusCode).toBe(200);
     expect((await post(sales, `/charges/${id}/activate`)).statusCode).toBe(200);
   });
+
+  it('G08 / F01 — A charge keeps its SAC after that SAC is deactivated: its name still changes; a new charge on that SAC is refused (review, Codex)', async () => {
+    const c = (await get(sales, '/charges')).json().charges[0];
+    expect((await post(sales, `/hsn-codes/${c.sacId}/deactivate`, { reason: 'DEMO: replaced by another SAC' })).statusCode).toBe(200);
+    try {
+      const base = { name: c.name, sacId: c.sacId, appliesTo: c.appliesTo, addToLandedCost: c.addToLandedCost, itcBlocked: c.itcBlocked, reverseCharge: c.reverseCharge, purchaseLedgerId: c.purchaseLedgerId };
+      const renamed = await put(sales, `/charges/${c.id}`, { ...base, name: `${c.name} — kept` });
+      expect(renamed.statusCode, renamed.body).toBe(200);
+      expect((await post(sales, '/charges', { code: 'FRT9', name: 'DEMO Freight 9', sacId: c.sacId, appliesTo: 'purchase' })).json().fields.sacId).toMatch(/deactivated/);
+      await put(sales, `/charges/${c.id}`, base);
+    } finally {
+      await post(sales, `/hsn-codes/${c.sacId}/activate`);
+    }
+  });
 });
 
 describe('G09 / G12 — GST ledger mapping', () => {
@@ -322,7 +336,7 @@ describe('G09 / G12 — GST ledger mapping', () => {
     expect(before.waiting).toBe(12);
     expect(before.may).toMatchObject({ pick: true, confirm: false });
     expect((await put(sales, '/gst-ledgers', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input CGST') })).statusCode).toBe(200);
-    expect((await post(sales, '/gst-ledgers/confirm', { head: 'CGST_INPUT' })).statusCode).toBe(403);
+    expect((await post(sales, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input CGST') })).statusCode).toBe(403);
   });
 
   it('G12 — Input, output and reverse-charge GST never share a ledger (owner, 26 Oct 2026); a customer\'s ledger is refused (TL04)', async () => {
@@ -334,17 +348,22 @@ describe('G09 / G12 — GST ledger mapping', () => {
   });
 
   it('G12 — The Accounts head confirms; a new ledger picked later waits for confirmation again; G09 — freight inward is mapped and confirmed', async () => {
-    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT' })).statusCode).toBe(200);
-    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT' })).json().error).toMatch(/already confirmed/);
+    const cgst = await ledgerId('DEMO Input CGST');
+    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT' })).json().fields.ledgerId).toBe('Say which ledger you are confirming.');
+    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst })).statusCode).toBe(200);
+    expect((await post(head, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst })).json().error).toMatch(/already confirmed/);
     let row = (await get(sales, '/gst-ledgers')).json().heads.find((h: { head: string }) => h.head === 'CGST_INPUT');
     expect(row).toMatchObject({ ledger: 'DEMO Input CGST', mappedBy: 'DEMO Sales', confirmedBy: 'DEMO Accounts Head' });
     await put(sales, '/gst-ledgers', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input SGST') });
     row = (await get(sales, '/gst-ledgers')).json().heads.find((h: { head: string }) => h.head === 'CGST_INPUT');
     expect(row).toMatchObject({ ledger: 'DEMO Input SGST', confirmedBy: null });
-    await put(sales, '/gst-ledgers', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input CGST') });
-    await post(owner, '/gst-ledgers/confirm', { head: 'CGST_INPUT' });
+    // The Owner opened the screen while it showed DEMO Input SGST; Sales then picks DEMO Input CGST again.
+    // Confirming what the Owner saw is refused: a ledger is never confirmed unseen (review, Codex).
+    await put(sales, '/gst-ledgers', { head: 'CGST_INPUT', ledgerId: cgst });
+    expect((await post(owner, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: await ledgerId('DEMO Input SGST') })).json().error).toBe('Someone has since picked “DEMO Input CGST” for this head: look at it again, then confirm.');
+    expect((await post(owner, '/gst-ledgers/confirm', { head: 'CGST_INPUT', ledgerId: cgst })).statusCode).toBe(200);
     await put(head, '/gst-ledgers', { head: 'FREIGHT_INWARD', ledgerId: await ledgerId('DEMO Freight Inward') });
-    await post(head, '/gst-ledgers/confirm', { head: 'FREIGHT_INWARD' });
+    await post(head, '/gst-ledgers/confirm', { head: 'FREIGHT_INWARD', ledgerId: await ledgerId('DEMO Freight Inward') });
     const after = (await get(sales, '/gst-ledgers')).json();
     expect(after.waiting).toBe(10);
     const { rows } = await t.pool.query(`SELECT erp.tax_ledger_for(1::smallint, 'FREIGHT_INWARD')::int AS id`);

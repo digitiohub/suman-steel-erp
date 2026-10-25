@@ -260,9 +260,15 @@ function ledgerOf(l: TaxLookups, idIn: unknown, nameIn: unknown, field: string, 
 
 /**
  * A charge, new or changed. `low` lower-cases a ledger name exactly as the database does (see the importer's
- * dbLower); the form passes ids, so it never needs it.
+ * dbLower); the form passes ids, so it never needs it. A changed charge may keep its own SAC (`currentSacId`) even
+ * after that SAC was deactivated, as the database allows; only a new or different SAC must be usable (review, Codex).
  */
-export function checkCharge(input: ChargeInput, l: TaxLookups, low: (s: string) => string = (s) => s.toLowerCase()): { errors: FieldErrors; value: Charge | null } {
+export function checkCharge(
+  input: ChargeInput,
+  l: TaxLookups,
+  low: (s: string) => string = (s) => s.toLowerCase(),
+  currentSacId: number | null = null,
+): { errors: FieldErrors; value: Charge | null } {
   const errors: FieldErrors = {};
   const code = normaliseChargeCode(input.code);
   if (!code) errors.code = 'Enter a short code, for example FRT.';
@@ -277,6 +283,8 @@ export function checkCharge(input: ChargeInput, l: TaxLookups, low: (s: string) 
     const p = usableProblem(l.codes.get(sacCode), 'SAC', sacCode, 'a charge');
     if (p) errors.sacId = p;
     else sacId = l.codes.get(sacCode)!.id;
+  } else if (currentSacId !== null && input.sacId === currentSacId) {
+    sacId = currentSacId;
   } else if (Number.isSafeInteger(input.sacId)) {
     const c = l.codesById.get(input.sacId as number);
     const p = usableProblem(c, 'SAC', c?.code ?? 'chosen', 'a charge');

@@ -426,7 +426,7 @@ export function registerTaxRoutes(app: FastifyInstance): void {
       );
       const c = cur.rows[0];
       if (!c) throw new FlowError(404, 'No such charge.');
-      const { errors, value } = checkCharge({ ...request.body, code: c.code }, await loadTaxLookups(app.db));
+      const { errors, value } = checkCharge({ ...request.body, code: c.code }, await loadTaxLookups(app.db), undefined, c.sac_id);
       if (!value) throw new FieldsError(errors);
       if (c.confirmed) {
         const locked = lockedChanges({ sacId: c.sac_id, appliesTo: c.applies_to, itcBlocked: c.itc_blocked, reverseCharge: c.reverse_charge }, value);
@@ -658,16 +658,28 @@ export function registerTaxRoutes(app: FastifyInstance): void {
     return { ok: true };
   });
 
-  app.post<{ Body: { head?: unknown; rate?: unknown } }>('/gst-ledgers/confirm', { config: { permission: 'tax.approve' }, schema: { body: anyObject } }, async (request) => {
+  // The confirmation names the ledger the approver saw: if someone picked another ledger meanwhile, it is refused
+  // (G12; review, Codex), so a ledger is never confirmed unseen.
+  app.post<{ Body: { head?: unknown; rate?: unknown; ledgerId?: unknown } }>('/gst-ledgers/confirm', { config: { permission: 'tax.approve' }, schema: { body: anyObject } }, async (request) => {
     const company = await companyId(app.db);
     const rw = await app.db.query<{ rw: boolean }>('SELECT gst_ledgers_rate_wise AS rw FROM erp.company WHERE id = $1', [company]);
     const { head, rate } = headOf(request.body, rw.rows[0]!.rw);
+    const seen = request.body.ledgerId;
+    if (!Number.isSafeInteger(seen)) throw new FieldsError({ ledgerId: 'Say which ledger you are confirming.' });
     await withActor(app.db, actorOf(request), async (db) => {
-      const r = await db.query(
-        `UPDATE erp.tax_ledger_map SET confirmed_by = $4, confirmed_at = $5 WHERE company_id = $1 AND tax_head = $2 AND gst_rate IS NOT DISTINCT FROM $3::numeric AND confirmed_at IS NULL`,
+      const cur = await db.query<{ ledger_id: number; name: string; confirmed: boolean }>(
+        `SELECT m.ledger_id::int, l.name, m.confirmed_at IS NOT NULL AS confirmed FROM erp.tax_ledger_map m JOIN erp.tally_ledger l ON l.id = m.ledger_id
+          WHERE m.company_id = $1 AND m.tax_head = $2 AND m.gst_rate IS NOT DISTINCT FROM $3::numeric FOR UPDATE OF m`,
+        [company, head, rate],
+      );
+      const m = cur.rows[0];
+      if (!m) throw new FlowError(409, 'Pick a ledger for this head first.');
+      if (m.ledger_id !== seen) throw new FlowError(409, `Someone has since picked “${m.name}” for this head: look at it again, then confirm.`);
+      if (m.confirmed) throw new FlowError(409, 'This head is already confirmed.');
+      await db.query(
+        `UPDATE erp.tax_ledger_map SET confirmed_by = $4, confirmed_at = $5 WHERE company_id = $1 AND tax_head = $2 AND gst_rate IS NOT DISTINCT FROM $3::numeric`,
         [company, head, rate, request.user!.id, app.clock.now()],
       );
-      if (r.rowCount === 0) throw new FlowError(409, 'Pick a ledger for this head first — or it is already confirmed.');
     }).catch(rethrowDb);
     return { ok: true };
   });

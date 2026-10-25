@@ -254,7 +254,7 @@ function HeadLine({ h, may, ledgers, onDone }: { h: HeadRow; may: Mapping['may']
               {h.ledger ? 'Change' : 'Pick ledger'}
             </button>
           ) : null}
-          {may.confirm && h.ledger && !h.confirmedAt ? <ActButton label="Confirm" kind="primary" run={() => api('POST', '/gst-ledgers/confirm', { head: h.head, rate: h.rate }).then(onDone(`${label} confirmed.`))} /> : null}
+          {may.confirm && h.ledger && !h.confirmedAt ? <ActButton label="Confirm" kind="primary" run={() => api('POST', '/gst-ledgers/confirm', { head: h.head, rate: h.rate, ledgerId: h.ledgerId }).then(onDone(`${label} confirmed.`))} /> : null}
         </span>
       </td>
     </tr>
