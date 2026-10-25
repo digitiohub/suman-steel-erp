@@ -2,26 +2,28 @@
 -- SUMAN STEELS ERP — Phase 2b1: HSN/SAC and GST rates, charges, Tally ledgers,
 -- the GST ledger mapping, Tally stock items and company settings
 --
---   0. Permissions (owner's answers, 25 Oct 2026): tax.edit also for Accounts
---      and Sales; new tax.approve (Owners, Accounts head) confirms the GST
+--   0. Permissions (owner's answers, 25 and 26 Oct 2026): tax.edit also for
+--      Accounts and Sales (add codes, propose rates); new tax.approve (Owners,
+--      Accounts head) verifies codes, makes rates usable and confirms the GST
 --      ledger mapping; new company.settings (Owners) for the company settings
 --      and for recording the CA's confirmation of a charge (or reopening it).
 --   1. Company settings (G01, G13): our GSTIN is set at setup and never typed
 --      by staff; the round-off ledger is one of our Tally ledgers.
---   2. HSN/SAC codes (G04–G06): created and verified by tax.edit holders;
+--   2. HSN/SAC codes (G04–G06): created by tax.edit, verified by tax.approve;
 --      deactivated with a reason, never deleted; code and kind never change;
 --      a verified code never goes back to provisional.
 --   3. GST rate lines (G04, G05): a rate change is a new dated line, never an
---      edit of the old one. Lines of one code follow each other without a gap
---      or an overlap; the latest is open-ended. A provisional code has no
---      usable rate (gst_rate_on, 001).
+--      edit of the old one; proposed by tax.edit, made usable by tax.approve,
+--      withdrawn by an Owner (with a reason) while no document uses it. Usable
+--      lines of one code follow each other without a gap or an overlap; the
+--      latest is open-ended. A provisional code has no usable rate (gst_rate_on).
 --   4. Charges (G07, G08, G10, G11, Purchase F01): the SAC is a verified SAC
 --      code; the CA's confirmation (name or note, date) locks the SAC, the
 --      GST ticks and the use; an Owner reopens with a reason.
 --   5. Tally ledgers (C14, G09, G12, TL04, TL05): a party's ledger is never a
 --      GST head, round-off or charge ledger, and the other way round.
 --   6. GST ledger mapping (G12): each head picks a Tally ledger and is then
---      confirmed; input and output never share a ledger; a changed ledger
+--      confirmed; input, output and reverse-charge GST never share a ledger; a changed ledger
 --      must be confirmed again; posting (later phases) asks tax_ledger_for(),
 --      which refuses a head that is not confirmed.
 --   7. Tally stock items (P14, TL06): each carries a verified HSN code.
@@ -38,14 +40,14 @@ SET search_path = erp, public;
 -- 0. Permissions (docs/security/role_permissions.md)
 -- -----------------------------------------------------------------------------
 UPDATE permission
-   SET description = 'Add and verify HSN/SAC codes and GST rates with a date; charges (until the CA confirms them); Tally stock items; pick the Tally ledger of each GST head'
+   SET description = 'Add HSN/SAC codes and propose GST rates with a date; charges (until the CA confirms them); Tally stock items; pick the Tally ledger of each GST head'
  WHERE key = 'tax.edit';
 INSERT INTO role_permission (role_id, permission_key)
 SELECT id, 'tax.edit' FROM role WHERE key IN ('accounts', 'sales');
 
 UPDATE permission SET sort_order = sort_order + 1 WHERE sort_order > (SELECT sort_order FROM permission WHERE key = 'tax.edit');
 INSERT INTO permission (key, description, "group", sort_order)
-SELECT 'tax.approve', 'Confirm the Tally ledger picked for each GST, TDS and TCS head (posting waits until it is confirmed)', 'Masters', sort_order + 1
+SELECT 'tax.approve', 'Verify HSN/SAC codes and make proposed GST rates usable; confirm the Tally ledger picked for each GST, TDS and TCS head (posting waits until it is confirmed)', 'Masters', sort_order + 1
   FROM permission WHERE key = 'tax.edit';
 INSERT INTO role_permission (role_id, permission_key)
 SELECT id, 'tax.approve' FROM role WHERE key IN ('owner', 'accounts_head');
@@ -174,6 +176,8 @@ BEGIN
     END IF;
   END IF;
   IF NEW.status = 'verified' AND (TG_OP = 'INSERT' OR OLD.status = 'provisional') THEN
+    -- Owner's answer, 26 Oct 2026: a verified code's rate goes onto invoices, so verifying is tax.approve.
+    PERFORM erp.require_actor('tax.approve', 'verify an HSN or SAC code');
     IF NOT NEW.is_active THEN
       RAISE EXCEPTION 'A deactivated code cannot be verified' USING ERRCODE = 'restrict_violation';
     END IF;
@@ -186,61 +190,169 @@ END $$;
 CREATE TRIGGER hsn_code_guard BEFORE INSERT OR UPDATE ON hsn_code FOR EACH ROW EXECUTE FUNCTION hsn_code_guard();
 
 -- -----------------------------------------------------------------------------
--- 4. GST rate lines (G04, G05): one after the other, never edited
+-- 4. GST rate lines (G04, G05): proposed, made usable, never edited
 -- -----------------------------------------------------------------------------
+-- Owner's answers, 26 Oct 2026: anyone with tax.edit adds a code and PROPOSES a
+-- rate line; only tax.approve (Owners, Accounts head) makes a line usable (a
+-- wrong usable rate goes onto invoices). An Owner may WITHDRAW a line, with a
+-- reason, while no document uses it; it is kept, marked withdrawn, and logged.
+-- Usable lines of one code follow each other without a gap or an overlap; the
+-- latest usable line is open-ended. At most one proposal waits per code.
 ALTER TABLE hsn_rate
   ADD COLUMN created_by      bigint REFERENCES app_user,
   ADD COLUMN created_at      timestamptz NOT NULL DEFAULT now(),
-  ADD COLUMN import_batch_id bigint REFERENCES import_batch;
+  ADD COLUMN import_batch_id bigint REFERENCES import_batch,
+  ADD COLUMN approved_by     bigint REFERENCES app_user,
+  ADD COLUMN approved_at     timestamptz,
+  ADD COLUMN withdrawn_by    bigint REFERENCES app_user,
+  ADD COLUMN withdrawn_at    timestamptz,
+  ADD COLUMN withdraw_reason text,
+  ADD CONSTRAINT hsn_rate_approved_by_whom CHECK ((approved_by IS NULL) = (approved_at IS NULL)),
+  ADD CONSTRAINT hsn_rate_withdrawn CHECK ((withdrawn_by IS NULL) = (withdrawn_at IS NULL)
+    AND (withdrawn_at IS NULL OR (btrim(coalesce(withdraw_reason, '')) <> '' AND length(withdraw_reason) <= 500)));
 ALTER TABLE hsn_rate RENAME CONSTRAINT hsn_rate_gst_rate_check TO hsn_rate_from_list;
 ALTER TABLE hsn_rate RENAME CONSTRAINT hsn_rate_effective_check TO hsn_rate_has_start;
-ALTER TABLE hsn_rate RENAME CONSTRAINT hsn_rate_hsn_id_effective_excl TO hsn_rate_no_overlap;
+-- Only usable lines (approved, not withdrawn) take part in "never overlap".
+ALTER TABLE hsn_rate DROP CONSTRAINT hsn_rate_hsn_id_effective_excl;
+ALTER TABLE hsn_rate ADD CONSTRAINT hsn_rate_no_overlap
+  EXCLUDE USING gist (hsn_id WITH =, effective WITH &&) WHERE (approved_at IS NOT NULL AND withdrawn_at IS NULL);
+CREATE UNIQUE INDEX hsn_rate_one_proposal ON hsn_rate (hsn_id) WHERE approved_at IS NULL AND withdrawn_at IS NULL;
+
+-- Is a rate line used by a document? Any foreign key from any table (every
+-- future document) to it counts — found from the catalogue, so a document table
+-- added in Phase 3 is covered without changing this function.
+CREATE FUNCTION rate_line_in_use(p_rate bigint) RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE r record; found int;
+BEGIN
+  FOR r IN
+    SELECT src.relname AS src_table, a.attname AS col, format('%I.%I', ns.nspname, src.relname) AS qualified
+      FROM pg_constraint c
+      JOIN pg_class src ON src.oid = c.conrelid JOIN pg_namespace ns ON ns.oid = src.relnamespace
+      JOIN pg_class tgt ON tgt.oid = c.confrelid JOIN pg_namespace tns ON tns.oid = tgt.relnamespace AND tns.nspname = 'erp'
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+     WHERE c.contype = 'f' AND tgt.relname = 'hsn_rate'
+  LOOP
+    EXECUTE format('SELECT 1 FROM %s WHERE %I = $1 LIMIT 1', r.qualified, r.col) INTO found USING p_rate;
+    IF found IS NOT NULL THEN RETURN replace(r.src_table, '_', ' '); END IF;
+  END LOOP;
+  RETURN NULL;
+END $$;
 
 CREATE FUNCTION hsn_rate_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE latest erp.hsn_rate;
+DECLARE latest erp.hsn_rate; used text;
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    PERFORM erp.require_actor('tax.edit', 'add a GST rate');
+    PERFORM erp.require_actor('tax.edit', 'propose a GST rate');
+    IF NEW.withdrawn_at IS NOT NULL THEN
+      RAISE EXCEPTION 'A new rate line is not withdrawn' USING ERRCODE = 'restrict_violation';
+    END IF;
     IF NOT upper_inf(NEW.effective) THEN
       RAISE EXCEPTION 'A new rate line runs until the next rate change: give only the date it starts' USING ERRCODE = 'restrict_violation';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM erp.hsn_code WHERE id = NEW.hsn_id AND is_active) THEN
       RAISE EXCEPTION 'This code is deactivated: it gets no new rate' USING ERRCODE = 'restrict_violation';
     END IF;
-    SELECT * INTO latest FROM erp.hsn_rate WHERE hsn_id = NEW.hsn_id ORDER BY lower(effective) DESC LIMIT 1;
+    SELECT * INTO latest FROM erp.hsn_rate
+     WHERE hsn_id = NEW.hsn_id AND approved_at IS NOT NULL AND withdrawn_at IS NULL ORDER BY lower(effective) DESC LIMIT 1;
     IF latest.id IS NOT NULL AND lower(NEW.effective) <= lower(latest.effective) THEN
       RAISE EXCEPTION 'A rate change starts after the last one (from %): earlier rate lines are never changed', to_char(lower(latest.effective), 'DD Mon YYYY')
+        USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF NEW.approved_at IS NOT NULL THEN
+      PERFORM erp.require_actor('tax.approve', 'make a GST rate usable');
+      IF erp.actor_id() IS NOT NULL AND NEW.approved_by IS DISTINCT FROM erp.actor_id() THEN
+        RAISE EXCEPTION 'The person approving must be the one recorded' USING ERRCODE = 'restrict_violation';
+      END IF;
+      IF latest.id IS NOT NULL AND upper(latest.effective) IS DISTINCT FROM lower(NEW.effective) THEN
+        RAISE EXCEPTION 'The rate before must end the day before this one starts (no gap, no overlap)' USING ERRCODE = 'restrict_violation';
+      END IF;
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF OLD.withdrawn_at IS NOT NULL THEN
+    RAISE EXCEPTION 'A withdrawn rate line is never changed' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF (NEW.hsn_id, NEW.gst_rate, lower(NEW.effective), NEW.created_by, NEW.created_at, NEW.import_batch_id)
+     IS DISTINCT FROM (OLD.hsn_id, OLD.gst_rate, lower(OLD.effective), OLD.created_by, OLD.created_at, OLD.import_batch_id) THEN
+    RAISE EXCEPTION 'A GST rate line is never edited: a rate change is a new line from its date' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF OLD.approved_at IS NOT NULL AND NEW.approved_at IS DISTINCT FROM OLD.approved_at THEN
+    RAISE EXCEPTION 'A usable rate line stays approved: an Owner may withdraw it instead' USING ERRCODE = 'restrict_violation';
+  END IF;
+
+  IF NEW.withdrawn_at IS NOT NULL THEN
+    -- Withdrawn: an Owner, with a reason, only while no document uses the line; only the latest usable line.
+    PERFORM erp.require_actor('owner', 'withdraw a GST rate line');
+    IF erp.actor_id() IS NOT NULL AND NEW.withdrawn_by IS DISTINCT FROM erp.actor_id() THEN
+      RAISE EXCEPTION 'The person withdrawing must be the one recorded' USING ERRCODE = 'restrict_violation';
+    END IF;
+    used := erp.rate_line_in_use(OLD.id);
+    IF used IS NOT NULL THEN
+      RAISE EXCEPTION 'This rate line is used by a document (%): it cannot be withdrawn', used USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF OLD.approved_at IS NOT NULL AND NOT upper_inf(OLD.effective) THEN
+      RAISE EXCEPTION 'Only the latest rate line can be withdrawn: a later rate starts after it' USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF NEW.approved_at IS DISTINCT FROM OLD.approved_at OR upper(NEW.effective) IS DISTINCT FROM upper(OLD.effective) THEN
+      RAISE EXCEPTION 'Withdraw the line on its own' USING ERRCODE = 'restrict_violation';
+    END IF;
+  ELSIF NEW.approved_at IS NOT NULL AND OLD.approved_at IS NULL THEN
+    -- Made usable: tax.approve; it must follow the latest usable line, which ends the day before.
+    PERFORM erp.require_actor('tax.approve', 'make a GST rate usable');
+    IF erp.actor_id() IS NOT NULL AND NEW.approved_by IS DISTINCT FROM erp.actor_id() THEN
+      RAISE EXCEPTION 'The person approving must be the one recorded' USING ERRCODE = 'restrict_violation';
+    END IF;
+    SELECT * INTO latest FROM erp.hsn_rate
+     WHERE hsn_id = NEW.hsn_id AND approved_at IS NOT NULL AND withdrawn_at IS NULL AND id <> NEW.id ORDER BY lower(effective) DESC LIMIT 1;
+    IF latest.id IS NOT NULL AND lower(NEW.effective) <= lower(latest.effective) THEN
+      RAISE EXCEPTION 'A usable rate from % is later than this proposal: withdraw this proposal and propose again', to_char(lower(latest.effective), 'DD Mon YYYY')
         USING ERRCODE = 'restrict_violation';
     END IF;
     IF latest.id IS NOT NULL AND upper(latest.effective) IS DISTINCT FROM lower(NEW.effective) THEN
       RAISE EXCEPTION 'The rate before must end the day before this one starts (no gap, no overlap)' USING ERRCODE = 'restrict_violation';
     END IF;
-  ELSE
-    IF (NEW.hsn_id, NEW.gst_rate, lower(NEW.effective)) IS DISTINCT FROM (OLD.hsn_id, OLD.gst_rate, lower(OLD.effective)) THEN
-      RAISE EXCEPTION 'A GST rate line is never edited: a rate change is a new line from its date' USING ERRCODE = 'restrict_violation';
+  ELSIF upper(NEW.effective) IS DISTINCT FROM upper(OLD.effective) THEN
+    IF OLD.approved_at IS NULL THEN
+      RAISE EXCEPTION 'A proposed rate line is not ended: it waits for approval' USING ERRCODE = 'restrict_violation';
     END IF;
-    IF upper(NEW.effective) IS DISTINCT FROM upper(OLD.effective) THEN
-      IF NOT upper_inf(OLD.effective) THEN
-        RAISE EXCEPTION 'A closed rate line is never changed' USING ERRCODE = 'restrict_violation';
-      END IF;
-      PERFORM erp.require_actor('tax.edit', 'add a GST rate');
+    IF upper_inf(OLD.effective) THEN
+      -- Ended by the next usable line, in the same transaction.
+      PERFORM erp.require_actor('tax.approve', 'make a GST rate usable');
+    ELSIF upper_inf(NEW.effective) AND NOT EXISTS (
+        SELECT 1 FROM erp.hsn_rate WHERE hsn_id = NEW.hsn_id AND approved_at IS NOT NULL AND withdrawn_at IS NULL AND lower(effective) = upper(OLD.effective)) THEN
+      -- Running on again because the line after it was withdrawn (an Owner).
+      PERFORM erp.require_actor('owner', 'withdraw a GST rate line');
+    ELSE
+      RAISE EXCEPTION 'A closed rate line is never changed' USING ERRCODE = 'restrict_violation';
     END IF;
   END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER hsn_rate_guard BEFORE INSERT OR UPDATE ON hsn_rate FOR EACH ROW EXECUTE FUNCTION hsn_rate_guard();
 
--- A line is closed only by the next one, in the same transaction: no gap.
+-- At the end of the transaction the usable lines of the code follow each other: every ended line has a
+-- usable line from the next day, and the latest usable line runs until changed.
 CREATE FUNCTION hsn_rate_contiguous() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NOT upper_inf(NEW.effective) AND NOT EXISTS (
-       SELECT 1 FROM erp.hsn_rate WHERE hsn_id = NEW.hsn_id AND lower(effective) = upper(NEW.effective)) THEN
-    RAISE EXCEPTION 'A rate line was ended without a new rate from the next day' USING ERRCODE = 'restrict_violation';
+  IF EXISTS (SELECT 1 FROM erp.hsn_rate u
+              WHERE u.hsn_id = NEW.hsn_id AND u.approved_at IS NOT NULL AND u.withdrawn_at IS NULL AND NOT upper_inf(u.effective)
+                AND NOT EXISTS (SELECT 1 FROM erp.hsn_rate s WHERE s.hsn_id = u.hsn_id AND s.approved_at IS NOT NULL AND s.withdrawn_at IS NULL
+                                   AND lower(s.effective) = upper(u.effective))) THEN
+    RAISE EXCEPTION 'A rate line was ended without a usable rate from the next day' USING ERRCODE = 'restrict_violation';
   END IF;
   RETURN NULL;
 END $$;
-CREATE CONSTRAINT TRIGGER hsn_rate_contiguous AFTER UPDATE ON hsn_rate
+CREATE CONSTRAINT TRIGGER hsn_rate_contiguous AFTER INSERT OR UPDATE ON hsn_rate
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION hsn_rate_contiguous();
+
+-- GST rate on a date (G05, G06): only a usable line of a verified code; NULL means "unresolved" → posting refused.
+CREATE OR REPLACE FUNCTION gst_rate_on(p_hsn bigint, p_date date) RETURNS numeric
+LANGUAGE sql STABLE AS $$
+  SELECT r.gst_rate FROM erp.hsn_rate r JOIN erp.hsn_code h ON h.id = r.hsn_id
+   WHERE r.hsn_id = p_hsn AND r.effective @> p_date AND h.status = 'verified'
+     AND r.approved_at IS NOT NULL AND r.withdrawn_at IS NULL
+$$;
 
 -- -----------------------------------------------------------------------------
 -- 5. Charges (G07, G08, G10, G11, Purchase F01)
@@ -355,6 +467,12 @@ CREATE FUNCTION tax_head_side(p_head text) RETURNS text LANGUAGE sql IMMUTABLE A
   SELECT CASE WHEN p_head LIKE '%\_INPUT' THEN 'input' WHEN p_head LIKE '%\_OUTPUT' THEN 'output' END
 $$;
 
+-- Which GST ledgers may never be shared (owner, 26 Oct 2026): input, output and reverse-charge GST each
+-- keep their own ledgers, until the CA says otherwise.
+CREATE FUNCTION tax_head_class(p_head text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN p_head LIKE 'RCM\_%' THEN 'reverse charge' ELSE erp.tax_head_side(p_head) END
+$$;
+
 CREATE FUNCTION tax_ledger_map_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE other text;
 BEGIN
@@ -369,11 +487,11 @@ BEGIN
     PERFORM erp.tax_ledger_not_party(NEW.ledger_id);
     SELECT erp.tax_head_label(m.tax_head) INTO other FROM erp.tax_ledger_map m
      WHERE m.ledger_id = NEW.ledger_id AND m.id IS DISTINCT FROM NEW.id
-       AND erp.tax_head_side(m.tax_head) IS NOT NULL AND erp.tax_head_side(NEW.tax_head) IS NOT NULL
-       AND erp.tax_head_side(m.tax_head) <> erp.tax_head_side(NEW.tax_head)
+       AND erp.tax_head_class(m.tax_head) IS NOT NULL AND erp.tax_head_class(NEW.tax_head) IS NOT NULL
+       AND erp.tax_head_class(m.tax_head) <> erp.tax_head_class(NEW.tax_head)
      LIMIT 1;
     IF other IS NOT NULL THEN
-      RAISE EXCEPTION 'Input and output GST never share a ledger: this ledger is already picked for % (G12)', other USING ERRCODE = 'restrict_violation';
+      RAISE EXCEPTION 'Input, output and reverse-charge GST never share a ledger: this ledger is already picked for % (G12)', other USING ERRCODE = 'restrict_violation';
     END IF;
   ELSIF NEW.confirmed_at IS NULL AND OLD.confirmed_at IS NOT NULL THEN
     RAISE EXCEPTION 'A confirmed head stays confirmed until another ledger is picked for it' USING ERRCODE = 'restrict_violation';
@@ -396,7 +514,7 @@ CREATE TRIGGER tax_ledger_map_no_delete BEFORE DELETE ON tax_ledger_map FOR EACH
 -- active code that is in force today or later.
 CREATE FUNCTION gst_rates_in_use() RETURNS SETOF numeric LANGUAGE sql STABLE AS $$
   SELECT DISTINCT r.gst_rate FROM erp.hsn_rate r JOIN erp.hsn_code h ON h.id = r.hsn_id
-   WHERE h.is_active AND r.gst_rate > 0 AND (upper_inf(r.effective) OR upper(r.effective) > current_date)
+   WHERE h.is_active AND r.gst_rate > 0 AND r.withdrawn_at IS NULL AND (upper_inf(r.effective) OR upper(r.effective) > current_date)
    ORDER BY 1
 $$;
 

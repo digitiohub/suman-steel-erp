@@ -36,8 +36,9 @@ SELECT c.code, c.kind, c.description, c.status,
   ) AS c(code, kind, description, status)
  CROSS JOIN app_user u WHERE u.full_name = 'DEMO Data Loader';
 
-INSERT INTO hsn_rate (hsn_id, gst_rate, effective)
-SELECT h.id, r.rate, daterange(DATE '2017-07-01', NULL)
+-- Usable lines: made usable by the (demo) approver (owner's answer, 26 Oct 2026).
+INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at)
+SELECT h.id, r.rate, daterange(DATE '2017-07-01', NULL), (SELECT id FROM app_user WHERE full_name = 'DEMO Data Loader'), now()
   FROM hsn_code h JOIN (VALUES
     ('7224', 18), ('7228', 18), ('7225', 18), ('7219', 18), ('7208', 18), ('7226', 18),
     ('996511', 5), ('998540', 18), ('996331', 5)) r(code, rate) ON r.code = h.code;

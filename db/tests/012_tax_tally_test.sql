@@ -67,7 +67,8 @@ CREATE FUNCTION pg_temp.led(n text) RETURNS bigint LANGUAGE sql AS $$ SELECT id 
 
 INSERT INTO tally_ledger (company_id, name, tally_group) VALUES
   (1, 'DEMO Input CGST', 'Duties & Taxes'), (1, 'DEMO Output CGST', 'Duties & Taxes'), (1, 'DEMO Round Off', 'Indirect Expenses'),
-  (1, 'DEMO Freight Inward', 'Purchase Accounts'), (1, 'DEMO Party Dies', 'Sundry Debtors'), (1, 'DEMO Spare', 'Indirect Expenses');
+  (1, 'DEMO Freight Inward', 'Purchase Accounts'), (1, 'DEMO Party Dies', 'Sundry Debtors'), (1, 'DEMO Spare', 'Indirect Expenses'),
+  (1, 'DEMO RCM CGST', 'Duties & Taxes');
 INSERT INTO customer (legal_name, gstin, pan, state_code) VALUES ('DEMO Party Dies', pg_temp.mk_gstin('27AAPCD7001K1Z'), 'AAPCD7001K', '27');
 INSERT INTO customer_site (customer_id, site_no, plant_name, credit_basis, credit_days) SELECT id, 1, 'DEMO Party Dies', 'credit', 30 FROM customer WHERE legal_name = 'DEMO Party Dies';
 INSERT INTO address (customer_site_id, kind, is_default, line1, city, state_code, pincode) SELECT id, 'billing', true, 'Plot 1', 'Pune', '27', '411026' FROM customer_site WHERE plant_name = 'DEMO Party Dies';
@@ -111,35 +112,76 @@ SELECT pg_temp.fails('G04', 'A SAC of 4 digits is refused (6)', $q$INSERT INTO h
 SELECT pg_temp.fails('G04', 'The same code twice is refused', $q$INSERT INTO hsn_code (code, kind, description) VALUES ('7228', 'HSN', 'DEMO again')$q$);
 SELECT pg_temp.fails('G04', 'An empty description is refused', $q$INSERT INTO hsn_code (code, kind, description) VALUES ('7219', 'HSN', ' ')$q$);
 SELECT pg_temp.fails('G04', 'A code never changes', $q$UPDATE hsn_code SET code = '7229' WHERE code = '7228'$q$);
+SELECT pg_temp.fails('G04', 'Sales cannot verify a code: verifying is tax.approve (owner, 26 Oct 2026)', $q$UPDATE hsn_code SET status = 'verified', verified_by = pg_temp.uid('DEMO Sales'), verified_at = now() WHERE code = '7228'$q$);
+SELECT pg_temp.fails('G04', 'Sales cannot add a code already verified', $q$INSERT INTO hsn_code (code, kind, description, status, verified_by, verified_at) VALUES ('7225', 'HSN', 'DEMO x', 'verified', pg_temp.uid('DEMO Sales'), now())$q$);
+SELECT pg_temp.act('DEMO Head');
 SELECT pg_temp.fails('G04', 'Verified in the name of someone else is refused', $q$UPDATE hsn_code SET status = 'verified', verified_by = pg_temp.uid('DEMO Owner'), verified_at = now() WHERE code = '7228'$q$);
-SELECT pg_temp.ok('G04', 'Sales verifies 7228, 7224 and 996511 in their own name',
-  $q$UPDATE hsn_code SET status = 'verified', verified_by = pg_temp.uid('DEMO Sales'), verified_at = now() WHERE code IN ('7228', '7224', '996511')$q$);
+SELECT pg_temp.ok('G04', 'The Accounts head (tax.approve) verifies 7228, 7224 and 996511 in their own name',
+  $q$UPDATE hsn_code SET status = 'verified', verified_by = pg_temp.uid('DEMO Head'), verified_at = now() WHERE code IN ('7228', '7224', '996511')$q$);
 SELECT pg_temp.fails('G04', 'A verified code never goes back to provisional', $q$UPDATE hsn_code SET status = 'provisional', verified_by = NULL, verified_at = NULL WHERE code = '7228'$q$);
+SELECT pg_temp.act('DEMO Sales');
 SELECT pg_temp.fails('G04', 'Deactivating without a reason is refused', $q$UPDATE hsn_code SET is_active = false WHERE code = '7224'$q$);
 SELECT pg_temp.fails('G04', 'A code is never deleted', $q$DELETE FROM hsn_code WHERE code = '7224'$q$);
 
--- ---------- G05: GST rate lines ----------
-SELECT pg_temp.ok('G05', '18% on 7228 from 1 Jul 2017 (open-ended)', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7228'), 18, '[2017-07-01,)')$q$);
+-- ---------- G05: GST rate lines — proposed by tax.edit, made usable by tax.approve (owner, 26 Oct 2026) ----------
+SELECT pg_temp.ok('G05', 'Sales proposes 18% on 7228 from 1 Jul 2017', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective, created_by) VALUES (pg_temp.hsn('7228'), 18, '[2017-07-01,)', pg_temp.uid('DEMO Sales'))$q$);
+SELECT pg_temp.eq('G05', 'A proposed rate is not usable, even on a verified code', gst_rate_on(pg_temp.hsn('7228'), '2025-01-01'), NULL::numeric);
+SELECT pg_temp.fails('G05', 'Sales cannot add a usable rate', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) VALUES (pg_temp.hsn('7224'), 18, '[2017-07-01,)', pg_temp.uid('DEMO Sales'), now())$q$);
+SELECT pg_temp.fails('G05', 'Only one proposal waits per code', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7228'), 12, '[2025-09-22,)')$q$);
+SELECT pg_temp.fails('G05', 'Sales cannot make a proposal usable', $q$UPDATE hsn_rate SET approved_by = pg_temp.uid('DEMO Sales'), approved_at = now() WHERE hsn_id = pg_temp.hsn('7228')$q$);
 SELECT pg_temp.fails('G05', 'A rate outside the fixed list (17%) is refused', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7224'), 17, '[2017-07-01,)')$q$);
-SELECT pg_temp.fails('G05', 'Overlapping rate dates are refused (a second open line while the first is still running)', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7228'), 12, '[2025-01-01,)')$q$);
-SELECT pg_temp.fails('G05', 'A line that starts before the last one is refused (earlier lines never change)', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7228'), 12, '[2010-01-01,)')$q$);
 SELECT pg_temp.fails('G05', 'A new line with its own end date is refused (it runs until the next change)', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7224'), 18, '[2017-07-01,2026-01-01)')$q$);
-SELECT pg_temp.fails('G05', 'Ending a line without a new rate from that day is refused (no gap)', $q$UPDATE hsn_rate SET effective = daterange(lower(effective), '2026-01-01') WHERE hsn_id = pg_temp.hsn('7228')$q$);
-SELECT pg_temp.ok('G05', 'A rate change is a new line: 18% ends and 12% starts on 22 Sep 2025',
-  $q$UPDATE hsn_rate SET effective = daterange(lower(effective), '2025-09-22') WHERE hsn_id = pg_temp.hsn('7228') AND upper_inf(effective);
-     INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7228'), 12, '[2025-09-22,)')$q$);
+SELECT pg_temp.act('DEMO Head');
+SELECT pg_temp.fails('G05', 'Approved in the name of someone else is refused', $q$UPDATE hsn_rate SET approved_by = pg_temp.uid('DEMO Owner'), approved_at = now() WHERE hsn_id = pg_temp.hsn('7228')$q$);
+SELECT pg_temp.ok('G05', 'The Accounts head makes the 18% line usable', $q$UPDATE hsn_rate SET approved_by = pg_temp.uid('DEMO Head'), approved_at = now() WHERE hsn_id = pg_temp.hsn('7228')$q$);
+SELECT pg_temp.eq('G05', 'gst_rate_on 1 Jan 2025: 18%', gst_rate_on(pg_temp.hsn('7228'), '2025-01-01'), 18.00);
+SELECT pg_temp.fails('G05', 'Overlapping rate dates are refused (a second usable open line while the first is still running)', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) VALUES (pg_temp.hsn('7228'), 12, '[2025-01-01,)', pg_temp.uid('DEMO Head'), now())$q$);
+SELECT pg_temp.fails('G05', 'A line that starts before the last usable one is refused (earlier lines never change)', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7228'), 12, '[2010-01-01,)')$q$);
+SELECT pg_temp.fails('G05', 'Ending a line without a usable rate from that day is refused (no gap)', $q$UPDATE hsn_rate SET effective = daterange(lower(effective), '2026-01-01') WHERE hsn_id = pg_temp.hsn('7228')$q$);
+SELECT pg_temp.act('DEMO Sales');
+SELECT pg_temp.ok('G05', 'Sales proposes a rate change: 12% from 22 Sep 2025', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective, created_by) VALUES (pg_temp.hsn('7228'), 12, '[2025-09-22,)', pg_temp.uid('DEMO Sales'))$q$);
+SELECT pg_temp.eq('G05', 'Until it is approved, 18% still applies on 22 Sep 2025', gst_rate_on(pg_temp.hsn('7228'), '2025-09-22'), 18.00);
+SELECT pg_temp.fails('G05', 'Sales cannot end the 18% line', $q$UPDATE hsn_rate SET effective = daterange(lower(effective), '2025-09-22') WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 18$q$);
+SELECT pg_temp.act('DEMO Head');
+SELECT pg_temp.ok('G05', 'The Accounts head approves: 18% ends and 12% starts on 22 Sep 2025',
+  $q$UPDATE hsn_rate SET effective = daterange(lower(effective), '2025-09-22') WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 18;
+     UPDATE hsn_rate SET approved_by = pg_temp.uid('DEMO Head'), approved_at = now() WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12$q$);
 SELECT pg_temp.eq('G05', 'gst_rate_on the day before the change: 18%', gst_rate_on(pg_temp.hsn('7228'), '2025-09-21'), 18.00);
 SELECT pg_temp.eq('G05', 'gst_rate_on the day of the change: 12%', gst_rate_on(pg_temp.hsn('7228'), '2025-09-22'), 12.00);
 SELECT pg_temp.eq('G05', 'gst_rate_on before the first line: no rate', gst_rate_on(pg_temp.hsn('7228'), '2017-06-30'), NULL::numeric);
 SELECT pg_temp.fails('G05', 'The rate of an old line is never edited', $q$UPDATE hsn_rate SET gst_rate = 5 WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 18$q$);
 SELECT pg_temp.fails('G05', 'The end of a closed line is never moved', $q$UPDATE hsn_rate SET effective = daterange(lower(effective), '2025-10-01') WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 18$q$);
+SELECT pg_temp.fails('G05', 'A usable line never goes back to proposed', $q$UPDATE hsn_rate SET approved_by = NULL, approved_at = NULL WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12$q$);
 SELECT pg_temp.fails('G05', 'A rate line is never deleted', $q$DELETE FROM hsn_rate WHERE hsn_id = pg_temp.hsn('7228')$q$);
+
+-- ---------- G05: withdrawing a wrong rate line (owner, 26 Oct 2026) ----------
+SELECT pg_temp.fails('G05', 'The Accounts head cannot withdraw a rate line (Owner only)', $q$UPDATE hsn_rate SET withdrawn_by = pg_temp.uid('DEMO Head'), withdrawn_at = now(), withdraw_reason = 'DEMO' WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12$q$);
+SELECT pg_temp.act('DEMO Owner');
+SELECT pg_temp.fails('G05', 'A withdrawal needs a reason', $q$UPDATE hsn_rate SET withdrawn_by = pg_temp.uid('DEMO Owner'), withdrawn_at = now() WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12$q$);
+SELECT pg_temp.fails('G05', 'Only the latest usable line can be withdrawn (18% has a later rate)', $q$UPDATE hsn_rate SET withdrawn_by = pg_temp.uid('DEMO Owner'), withdrawn_at = now(), withdraw_reason = 'DEMO' WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 18$q$);
+SELECT pg_temp.fails('G05', 'Withdrawing the 12% line without the 18% line running on again is refused (no gap)', $q$UPDATE hsn_rate SET withdrawn_by = pg_temp.uid('DEMO Owner'), withdrawn_at = now(), withdraw_reason = 'DEMO: typed 12 for 18' WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12$q$);
+CREATE TABLE erp.demo_document (id int PRIMARY KEY, rate_id bigint REFERENCES erp.hsn_rate);
+INSERT INTO erp.demo_document VALUES (1, (SELECT id FROM erp.hsn_rate WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12));
+SELECT pg_temp.fails('G05', 'A rate line used by a document cannot be withdrawn', $q$UPDATE hsn_rate SET withdrawn_by = pg_temp.uid('DEMO Owner'), withdrawn_at = now(), withdraw_reason = 'DEMO' WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12$q$);
+DROP TABLE erp.demo_document;
+SELECT pg_temp.ok('G05', 'An Owner withdraws the wrong 12% line with a reason; the 18% line runs on again',
+  $q$SELECT pg_temp.why('DEMO: typed 12 for 18');
+     UPDATE hsn_rate SET withdrawn_by = pg_temp.uid('DEMO Owner'), withdrawn_at = now(), withdraw_reason = 'DEMO: typed 12 for 18' WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12;
+     UPDATE hsn_rate SET effective = daterange(lower(effective), NULL) WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 18$q$);
+SELECT pg_temp.eq('G05', 'After the withdrawal, 22 Sep 2025 is 18% again', gst_rate_on(pg_temp.hsn('7228'), '2025-09-22'), 18.00);
+SELECT pg_temp.eq('G05', 'The withdrawn line is kept, with who, when and why', (SELECT withdraw_reason FROM hsn_rate WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12), 'DEMO: typed 12 for 18');
+SELECT pg_temp.fails('G05', 'A withdrawn line is never changed', $q$UPDATE hsn_rate SET withdraw_reason = 'DEMO other' WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 12$q$);
+SELECT pg_temp.ok('G05', 'The Owner adds the right change directly as usable: 12% from 1 Apr 2026',
+  $q$UPDATE hsn_rate SET effective = daterange(lower(effective), '2026-04-01') WHERE hsn_id = pg_temp.hsn('7228') AND gst_rate = 18;
+     INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) VALUES (pg_temp.hsn('7228'), 12, '[2026-04-01,)', pg_temp.uid('DEMO Owner'), now())$q$);
+SELECT pg_temp.eq('G05', 'gst_rate_on 1 Apr 2026: 12%', gst_rate_on(pg_temp.hsn('7228'), '2026-04-01'), 12.00);
 SELECT pg_temp.act('DEMO Stores');
-SELECT pg_temp.fails('G05', 'Stores (no tax.edit) cannot add a rate', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7224'), 18, '[2017-07-01,)')$q$);
+SELECT pg_temp.fails('G05', 'Stores (no tax.edit) cannot propose a rate', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7224'), 18, '[2017-07-01,)')$q$);
 SELECT pg_temp.act('DEMO Sales');
 
 -- ---------- G06: a provisional code has no usable rate ----------
-SELECT pg_temp.ok('G06', '18% entered on the provisional SAC 998540', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('998540'), 18, '[2017-07-01,)')$q$);
+SELECT pg_temp.ok('G06', '18% entered and made usable on the provisional SAC 998540',
+  $q$SELECT pg_temp.act('DEMO Head'); INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) VALUES (pg_temp.hsn('998540'), 18, '[2017-07-01,)', pg_temp.uid('DEMO Head'), now()); SELECT pg_temp.act('DEMO Sales')$q$);
 SELECT pg_temp.eq('G06', 'A provisional code gives no rate (posting is refused)', gst_rate_on(pg_temp.hsn('998540'), '2026-10-25'), NULL::numeric);
 SELECT pg_temp.ok('G04', 'Deactivated with a reason', $q$SELECT pg_temp.why('DEMO: duplicate'); UPDATE hsn_code SET is_active = false, status_reason = 'DEMO: duplicate' WHERE code = '7224'$q$);
 SELECT pg_temp.fails('G04', 'A deactivated code gets no new rate', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7224'), 18, '[2017-07-01,)')$q$);
@@ -175,7 +217,7 @@ SELECT pg_temp.ok('G08', 'An Owner records the CA''s confirmation with the CA''s
 SELECT pg_temp.act('DEMO Sales');
 SELECT pg_temp.fails('G10', 'Confirmed: the reverse-charge tick is locked', $q$UPDATE charge SET reverse_charge = false WHERE code = 'FRT'$q$);
 SELECT pg_temp.fails('G11', 'Confirmed: "GST not claimable" is locked', $q$UPDATE charge SET itc_blocked = true WHERE code = 'FRT'$q$);
-SELECT pg_temp.fails('G08', 'Confirmed: the SAC is locked (even to another verified SAC)', $q$UPDATE hsn_code SET status = 'verified', verified_by = pg_temp.uid('DEMO Sales'), verified_at = now() WHERE code = '998540';
+SELECT pg_temp.fails('G08', 'Confirmed: the SAC is locked (even to another verified SAC)', $q$SELECT pg_temp.act('DEMO Head'); UPDATE hsn_code SET status = 'verified', verified_by = pg_temp.uid('DEMO Head'), verified_at = now() WHERE code = '998540'; SELECT pg_temp.act('DEMO Sales');
   UPDATE charge SET sac_id = pg_temp.hsn('998540') WHERE code = 'FRT'$q$);
 SELECT pg_temp.fails('G08', 'Confirmed: the use (purchase / sales / both) is locked', $q$UPDATE charge SET applies_to = 'both' WHERE code = 'FRT'$q$);
 SELECT pg_temp.ok('F01', 'Confirmed: "add to landed cost" and the name stay editable (not a tax setting)', $q$UPDATE charge SET add_to_landed_cost = false, name = 'DEMO Freight inward (road)' WHERE code = 'FRT'$q$);
@@ -195,6 +237,10 @@ SELECT pg_temp.act('DEMO Sales');
 SELECT pg_temp.ok('G12', 'Sales (tax.edit) picks the ledger for CGST input and CGST output',
   $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'CGST_INPUT', pg_temp.led('DEMO Input CGST')), (1, 'CGST_OUTPUT', pg_temp.led('DEMO Output CGST'))$q$);
 SELECT pg_temp.fails('G12', 'Input and output never share a ledger (SGST output on the CGST input ledger)', $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'SGST_OUTPUT', pg_temp.led('DEMO Input CGST'))$q$);
+SELECT pg_temp.ok('G12', 'Reverse-charge CGST payable gets its own ledger', $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'RCM_CGST', pg_temp.led('DEMO RCM CGST'))$q$);
+SELECT pg_temp.fails('G12', 'Reverse-charge GST never shares a ledger with output GST (owner, 26 Oct 2026)', $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'RCM_SGST', pg_temp.led('DEMO Output CGST'))$q$);
+SELECT pg_temp.fails('G12', 'Output GST never takes the reverse-charge ledger', $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'IGST_OUTPUT', pg_temp.led('DEMO RCM CGST'))$q$);
+SELECT pg_temp.fails('G12', 'Reverse-charge GST never shares a ledger with input GST', $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'RCM_IGST', pg_temp.led('DEMO Input CGST'))$q$);
 SELECT pg_temp.fails('G12', 'A customer''s ledger cannot be a GST head (TL04)', $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'IGST_INPUT', pg_temp.led('DEMO Party Dies'))$q$);
 SELECT pg_temp.fails('G12', 'The same head twice is refused', $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'CGST_INPUT', pg_temp.led('DEMO Spare'))$q$);
 SELECT pg_temp.fails('G12', 'Round-off is not a GST head (it is in Company settings)', $q$INSERT INTO tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'ROUND_OFF', pg_temp.led('DEMO Spare'))$q$);
@@ -231,15 +277,14 @@ VALUES ('tally_ledger', 'tally_xml', 'DEMO-ledgers.xml', 1, 1, 0, 0, pg_temp.uid
        ('hsn', 'excel', 'DEMO-hsn.xlsx', 1, 1, 0, 0, pg_temp.uid('DEMO Head'));
 INSERT INTO tally_ledger (company_id, name, tally_group, import_batch_id) VALUES (1, 'DEMO Imported Sales 18%', 'Sales Accounts', (SELECT id FROM import_batch WHERE file_name = 'DEMO-ledgers.xml'));
 INSERT INTO hsn_code (code, kind, description, import_batch_id) VALUES ('7219', 'HSN', 'DEMO Flat-rolled stainless steel', (SELECT id FROM import_batch WHERE file_name = 'DEMO-hsn.xlsx'));
-INSERT INTO hsn_rate (hsn_id, gst_rate, effective, import_batch_id) VALUES (pg_temp.hsn('7219'), 18, '[2017-07-01,)', (SELECT id FROM import_batch WHERE file_name = 'DEMO-hsn.xlsx'));
+INSERT INTO hsn_rate (hsn_id, gst_rate, effective, import_batch_id, approved_by, approved_at) VALUES (pg_temp.hsn('7219'), 18, '[2017-07-01,)', (SELECT id FROM import_batch WHERE file_name = 'DEMO-hsn.xlsx'), pg_temp.uid('DEMO Head'), now());
 SELECT pg_temp.eq('TL05', 'An imported ledger list can be undone while unused', import_batch_in_use((SELECT id FROM import_batch WHERE file_name = 'DEMO-ledgers.xml')), NULL::text);
 SELECT pg_temp.act('DEMO Owner');
 SELECT pg_temp.ok('TL05', 'An Owner undoes the ledger import: the ledger is removed',
   $q$SELECT erp.undo_import_batch((SELECT id FROM import_batch WHERE file_name = 'DEMO-ledgers.xml'), pg_temp.uid('DEMO Owner'), 'DEMO: wrong company file')$q$);
 SELECT pg_temp.eq('TL05', '… and it is gone', (SELECT count(*) FROM tally_ledger WHERE name = 'DEMO Imported Sales 18%'), 0::bigint);
 SELECT pg_temp.act('DEMO Sales');
-SELECT pg_temp.ok('G04', 'A rate added by hand to the imported 7219', $q$UPDATE hsn_rate SET effective = daterange(lower(effective), '2026-01-01') WHERE hsn_id = pg_temp.hsn('7219');
-  INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7219'), 12, '[2026-01-01,)')$q$);
+SELECT pg_temp.ok('G04', 'A rate proposed by hand for the imported 7219', $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) VALUES (pg_temp.hsn('7219'), 12, '[2026-01-01,)')$q$);
 SELECT pg_temp.eq('G04', 'An HSN import whose code got a rate by hand cannot be undone',
   import_batch_in_use((SELECT id FROM import_batch WHERE file_name = 'DEMO-hsn.xlsx')), 'a GST rate was added to 7219 after the import');
 

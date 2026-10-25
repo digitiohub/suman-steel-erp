@@ -78,9 +78,9 @@ SELECT pg_temp.fails('G04','A 3-digit HSN is refused',
 SELECT pg_temp.fails('G04','A rate outside the fixed list is refused',
   $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) SELECT id, 17, '[2017-07-01,)' FROM hsn_code WHERE code='7228'$q$);
 SELECT pg_temp.ok('G04','18% from 1 Jul 2017',
-  $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) SELECT id, 18, '[2017-07-01,)' FROM hsn_code WHERE code='7228'$q$);
+  $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) SELECT id, 18, '[2017-07-01,)', 1, now() FROM hsn_code WHERE code='7228'$q$);
 SELECT pg_temp.fails('G04','An overlapping rate period is refused',
-  $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) SELECT id, 12, '[2025-01-01,)' FROM hsn_code WHERE code='7228'$q$);
+  $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) SELECT id, 12, '[2025-01-01,)', 1, now() FROM hsn_code WHERE code='7228'$q$);
 SELECT pg_temp.eq('G05','Rate on a bill date is found', gst_rate_on((SELECT id FROM hsn_code WHERE code='7228'), '2026-10-03'), 18.00);
 SELECT pg_temp.ok('G05','Provisional SAC gets a rate row',
   $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) SELECT id, 5, '[2017-07-01,)' FROM hsn_code WHERE code='996511'$q$);
