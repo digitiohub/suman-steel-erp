@@ -282,9 +282,10 @@ SELECT pg_temp.ok('P14','Linking the matching stock item saves',
   $q$INSERT INTO product_tally_item SELECT 1, (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50), id FROM tally_stock_item WHERE name='EN31 Round 50'$q$);
 
 -- ---------- Charges and approvals ----------
-SELECT pg_temp.ok('G08','Freight charge confirmed by the CA',
-  $q$INSERT INTO charge (code, name, sac_id, applies_to, confirmed_by, confirmed_at)
-     SELECT 'FRT','Freight inward', id, 'purchase', 2, now() FROM hsn_code WHERE code='996511'$q$);
+SELECT pg_temp.ok('G08','Freight charge confirmed by the CA (its SAC verified first: 012)',
+  $q$UPDATE hsn_code SET status = 'verified', verified_by = 2, verified_at = now() WHERE code = '996511';
+     INSERT INTO charge (code, name, sac_id, applies_to, confirmed_by, confirmed_at, ca_note, ca_date)
+     SELECT 'FRT','Freight inward', id, 'purchase', 2, now(), 'DEMO CA', current_date FROM hsn_code WHERE code='996511'$q$);
 SELECT pg_temp.fails('G08','A confirmed charge cannot be changed',
   $q$UPDATE charge SET itc_blocked = true WHERE code = 'FRT'$q$);
 SELECT pg_temp.ok('G08','Its display name can still be corrected',
