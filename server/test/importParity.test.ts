@@ -9,6 +9,7 @@ import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSTRAINT_MESSAGES } from '../src/parties/common.js';
 import { IMPORT_CHECK_RULES, IMPORT_TABLES, IMPORT_TRIGGER_RULES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
+import { TAX_IMPORT_CHECK_RULES, TAX_IMPORT_TABLES, TAX_IMPORT_TRIGGER_RULES, TAX_IMPORT_UNIQUE_RULES } from '../src/tax/taxImport.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 import { address, customerBody, gstin, plant as plantBody } from './partyFixtures.js';
 
@@ -247,5 +248,75 @@ describe('Database refusals in plain words', () => {
         WHERE n.nspname = 'erp' AND x.indisunique AND NOT x.indisprimary AND c.relname IN ('customer', 'customer_site', 'vendor', 'vendor_bank_account', 'tally_ledger', 'customer_ledger', 'vendor_ledger')`,
     );
     expect(rows.map((r) => r.name).filter((n) => !CONSTRAINT_MESSAGES[n]).sort()).toEqual([]);
+  });
+});
+
+describe('TL05 / G04 / G08 — A green Check never fails at Import (HSN codes, charges, Tally ledgers, stock items)', () => {
+  it('TL05 — Every unique rule on the tables the tax import writes is checked by Check (the list matches the database)', async () => {
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class c ON c.oid = x.indrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+       WHERE n.nspname = 'erp' AND x.indisunique AND NOT x.indisprimary AND c.relname = ANY ($1) ORDER BY 1`,
+      [TAX_IMPORT_TABLES],
+    );
+    expect(rows.map((r) => r.name)).toEqual(Object.keys(TAX_IMPORT_UNIQUE_RULES).sort());
+  });
+
+  it('TL05 — Every CHECK and exclusion constraint on those tables is covered by a shared rule (the list matches the database)', async () => {
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT o.conname AS name FROM pg_constraint o JOIN pg_class c ON c.oid = o.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'erp' AND o.contype IN ('c', 'x') AND c.relname = ANY ($1) ORDER BY 1`,
+      [TAX_IMPORT_TABLES],
+    );
+    expect(rows.map((r) => r.name)).toEqual(Object.keys(TAX_IMPORT_CHECK_RULES).sort());
+  });
+
+  it('TL05 — Every trigger that can refuse a row on those tables is covered by Check (the list matches the database)', async () => {
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT t.tgname AS name FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'erp' AND NOT t.tgisinternal AND c.relname = ANY ($1) AND t.tgname NOT LIKE '%\\_audit' ORDER BY 1`,
+      [TAX_IMPORT_TABLES],
+    );
+    expect(rows.map((r) => r.name)).toEqual(Object.keys(TAX_IMPORT_TRIGGER_RULES).sort());
+  });
+
+  async function taxFile(sheet: string, headers: string[], rows: Record<string, string>[]): Promise<string> {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(sheet);
+    ws.addRow(headers);
+    for (const r of rows) ws.addRow(headers.map((h) => r[h] ?? null));
+    return Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+  }
+  async function taxCheckThenImport(kind: string, fileBase64: string, badRow: number, reason: RegExp, fileName: string, expectGreen = true): Promise<void> {
+    const check = (await post(`/imports/${kind}/check`, { fileName, fileBase64 })).json();
+    const bad = check.rows.find((r: { rowNumber: number }) => r.rowNumber === badRow);
+    expect(bad.status, JSON.stringify(bad)).not.toBe('ready');
+    expect([...bad.reasons, bad.note ?? ''].join(' ')).toMatch(reason);
+    if (!expectGreen) return;
+    const commit = await post(`/imports/${kind}/commit`, { fileName, fileBase64 });
+    expect(commit.statusCode, JSON.stringify(commit.json())).toBe(201);
+    expect(commit.json().imported).toBe(check.counts.ready);
+  }
+  const LEDGER = ['Ledger name', 'Group (Under)'];
+  const HSN = ['HSN / SAC code', 'HSN or SAC', 'Description', 'GST rate %', 'Rate from (date)', 'Verified (Yes/No)'];
+  const ITEM = ['Stock item name', 'HSN code', 'Unit'];
+
+  it('TL05 — tally_ledger_name_uq within the file and against the ERP (the database\'s lower(): “İ” and “I”)', async () => {
+    await taxCheckThenImport('tally-ledgers', await taxFile('Ledgers', LEDGER, [{ 'Ledger name': 'DEMO PARITY LEDGER İ', 'Group (Under)': 'Duties & Taxes' }, { 'Ledger name': 'DEMO PARITY LEDGER I', 'Group (Under)': 'Duties & Taxes' }]), 3, /Same ledger name as row 2/, 'p-ledgers.xlsx');
+    await taxCheckThenImport('tally-ledgers', await taxFile('Ledgers', LEDGER, [{ 'Ledger name': 'demo parity ledger i', 'Group (Under)': 'Indirect Expenses' }, { 'Ledger name': 'DEMO Parity Other', 'Group (Under)': 'Indirect Expenses' }]), 2, /In the ERP under “Duties & Taxes”/, 'e-ledgers.xlsx');
+  });
+
+  it('G04 — hsn_code_code_key within the file and against the ERP; hsn_rate_no_overlap: two lines with one date', async () => {
+    await taxCheckThenImport('hsn-codes', await taxFile('HSN codes', HSN, [
+      { 'HSN / SAC code': '7301', Description: 'DEMO Sheet piling', 'GST rate %': '18', 'Rate from (date)': '01-07-2017', 'Verified (Yes/No)': 'Yes' },
+      { 'HSN / SAC code': '7302', Description: 'DEMO Rails', 'GST rate %': '18', 'Rate from (date)': '01-07-2017' },
+      { 'HSN / SAC code': '7302', Description: 'DEMO Rails', 'GST rate %': '12', 'Rate from (date)': '01-07-2017' },
+    ]), 4, /Same code and rate date as row 3/, 'p-hsn.xlsx');
+    await taxCheckThenImport('hsn-codes', await taxFile('HSN codes', HSN, [{ 'HSN / SAC code': '7301', Description: 'DEMO Sheet piling', 'GST rate %': '18', 'Rate from (date)': '01-07-2017' }, { 'HSN / SAC code': '7303', Description: 'DEMO Tubes', 'GST rate %': '18', 'Rate from (date)': '01-07-2017' }]), 2, /already in the ERP/, 'e-hsn.xlsx');
+  });
+
+  it('P14 — tally_stock_item_name_uq within the file and against the ERP', async () => {
+    await taxCheckThenImport('stock-items', await taxFile('Stock items', ITEM, [{ 'Stock item name': 'DEMO Parity Item', 'HSN code': '7301', Unit: 'kg' }, { 'Stock item name': 'demo parity ITEM', 'HSN code': '7301', Unit: 'kg' }]), 3, /Same stock item as row 2/, 'p-items.xlsx');
+    await taxCheckThenImport('stock-items', await taxFile('Stock items', ITEM, [{ 'Stock item name': 'DEMO PARITY ITEM', 'HSN code': '7301', Unit: 'kg' }]), 2, /already in the ERP/, 'e-items.xlsx', false);
   });
 });

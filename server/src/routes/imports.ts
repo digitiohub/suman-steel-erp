@@ -1,5 +1,6 @@
-// Import customers and vendors (C16, V12): Owners and the Accounts head
-// (master.import). Undo of an import: Owners only.
+// Import customers and vendors (C16, V12), and since Phase 2b1 HSN/SAC codes,
+// charges, Tally ledgers and Tally stock items (G04, G08, TL05, TL06): Owners
+// and the Accounts head (master.import). Undo of an import: Owners only.
 //
 // The file travels in the request body (base64 inside JSON), is read in
 // memory, and is never written to disk. The browser keeps it between the
@@ -14,8 +15,24 @@ import { sendBuffer } from '../parties/excel.js';
 import { checkSheet, cleanMapping, commitImport, fieldsFor, MAX_FILE_BYTES, problemsWorkbook, proposeMapping, readFile, templateFields, templateWorkbook, type Kind, type Sheet } from '../parties/importer.js';
 import { loadLookups } from '../parties/lists.js';
 import { clean } from '../parties/rules.js';
+import {
+  checkTaxSheet,
+  cleanTaxMapping,
+  commitTaxImport,
+  proposeTaxMapping,
+  readTaxFile,
+  TAX_FIELDS,
+  TAX_KIND_PATHS,
+  TAX_TEMPLATES,
+  taxProblemsWorkbook,
+  taxTemplateFields,
+  taxTemplateWorkbook,
+  type TaxKind,
+} from '../tax/taxImport.js';
+import { may } from './customers.js';
 
-const kindParam = { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['customers', 'vendors'] } } };
+type KindPath = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items';
+const kindParam = { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['customers', 'vendors', ...Object.keys(TAX_KIND_PATHS)] } } };
 // 5 MB of file is about 6.7 MB of base64.
 const BODY_LIMIT = Math.ceil((MAX_FILE_BYTES * 4) / 3) + 64 * 1024;
 const fileBody = {
@@ -41,61 +58,81 @@ interface FileBody {
  * file itself and the cleaned column choices (shared values included), and Import is refused unless the
  * token it brings is the one its own inputs give.
  */
-function checkToken(kind: Kind, fileName: string, fileBase64: string, mapping: unknown): string {
+function checkToken(kind: Kind | TaxKind, fileName: string, fileBase64: string, mapping: unknown): string {
   const file = createHash('sha256').update(fileBase64).digest('hex');
   return createHash('sha256').update(JSON.stringify([kind, fileName, file, mapping])).digest('hex');
 }
 
 export const CHANGED_AFTER_CHECK = 'The file or the choices changed after Check — press Check the file again.';
 
-function kindOf(p: { kind: 'customers' | 'vendors' }): Kind {
-  return p.kind === 'customers' ? 'customer' : 'vendor';
+/** A party import (customers, vendors) or a tax / Tally import (Phase 2b1). */
+type Which = { party: Kind; tax?: never } | { tax: TaxKind; party?: never };
+function whichOf(p: { kind: KindPath }): Which {
+  if (p.kind === 'customers') return { party: 'customer' };
+  if (p.kind === 'vendors') return { party: 'vendor' };
+  return { tax: TAX_KIND_PATHS[p.kind]! };
 }
+const kindKey = (w: Which): Kind | TaxKind => (w.party ?? w.tax)!;
 
-async function sheetOf(request: FastifyRequest<{ Body: FileBody }>, kind: Kind): Promise<{ sheet: Sheet; fileName: string }> {
+async function sheetOf(request: FastifyRequest<{ Body: FileBody }>, w: Which): Promise<{ sheet: Sheet; fileName: string }> {
   const fileName = clean(request.body.fileName).replace(/[\\/]/g, '_');
   if (!/^[A-Za-z0-9+/=\s]*$/.test(request.body.fileBase64)) throw new FlowError(400, 'The file did not arrive in one piece. Choose it again.');
   const data = Buffer.from(request.body.fileBase64, 'base64');
-  return { sheet: await readFile(fileName, data, kind), fileName };
+  return { sheet: w.party ? await readFile(fileName, data, w.party) : await readTaxFile(fileName, data, w.tax!), fileName };
+}
+
+function mappingOf(w: Which, sheet: Sheet, raw: unknown): ReturnType<typeof cleanMapping> {
+  if (w.party) return cleanMapping(w.party, sheet, raw ?? proposeMapping(w.party, sheet));
+  return cleanTaxMapping(w.tax!, sheet, raw ?? proposeTaxMapping(w.tax!, sheet));
+}
+
+async function checkOf(app: FastifyInstance, request: FastifyRequest, w: Which, sheet: Sheet, mapping: ReturnType<typeof cleanMapping>) {
+  const user = request.user!;
+  if (w.party) return checkSheet(app.db, w.party, sheet, mapping, { userId: user.id, isOwner: user.isOwner });
+  return checkTaxSheet(app.db, w.tax!, sheet, mapping, { userId: user.id, mayVerify: may(request, 'tax.edit') });
 }
 
 export function registerImportRoutes(app: FastifyInstance): void {
-  app.get<{ Params: { kind: 'customers' | 'vendors' } }>(
+  app.get<{ Params: { kind: KindPath } }>(
     '/imports/:kind/template.xlsx',
     { config: { permission: 'master.import' }, schema: { params: kindParam } },
-    async (request, reply) => sendBuffer(reply, `${request.params.kind}-template.xlsx`, await templateWorkbook(kindOf(request.params), await loadLookups(app.db))),
+    async (request, reply) => {
+      const w = whichOf(request.params);
+      const buffer = w.party ? await templateWorkbook(w.party, await loadLookups(app.db)) : await taxTemplateWorkbook(w.tax!, app.db);
+      return sendBuffer(reply, `${request.params.kind}-template.xlsx`, buffer);
+    },
   );
 
   // Step 0: what is in the file, and which column we think feeds which field.
-  app.post<{ Params: { kind: 'customers' | 'vendors' }; Body: FileBody }>(
+  app.post<{ Params: { kind: KindPath }; Body: FileBody }>(
     '/imports/:kind/read',
     { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request) => {
-      const kind = kindOf(request.params);
-      const { sheet } = await sheetOf(request, kind);
+      const w = whichOf(request.params);
+      const { sheet } = await sheetOf(request, w);
+      const fields = w.party ? fieldsFor(w.party) : TAX_FIELDS[w.tax!];
       return {
         source: sheet.source,
         headers: sheet.headers,
         rowCount: sheet.rows.length,
         sample: sheet.rows.slice(0, 5).map((r) => r.cells),
-        fields: fieldsFor(kind).map((f) => ({ key: f.key, label: f.label, required: f.required, help: f.help, tallyOnly: Boolean(f.tallyOnly) })),
-        mapping: proposeMapping(kind, sheet),
+        fields: fields.map((f) => ({ key: f.key, label: f.label, required: f.required, help: f.help, tallyOnly: Boolean(f.tallyOnly) })),
+        mapping: w.party ? proposeMapping(w.party, sheet) : proposeTaxMapping(w.tax!, sheet),
       };
     },
   );
 
   // Step 1: check every row with the same rules as the form. Nothing is saved.
-  app.post<{ Params: { kind: 'customers' | 'vendors' }; Body: FileBody }>(
+  app.post<{ Params: { kind: KindPath }; Body: FileBody }>(
     '/imports/:kind/check',
     { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request) => {
-      const kind = kindOf(request.params);
-      const { sheet } = await sheetOf(request, kind);
-      const mapping = cleanMapping(kind, sheet, request.body.mapping ?? proposeMapping(kind, sheet));
-      const user = request.user!;
-      const outcome = await checkSheet(app.db, kind, sheet, mapping, { userId: user.id, isOwner: user.isOwner });
+      const w = whichOf(request.params);
+      const { sheet } = await sheetOf(request, w);
+      const mapping = mappingOf(w, sheet, request.body.mapping);
+      const outcome = await checkOf(app, request, w, sheet, mapping);
       return {
-        checkToken: checkToken(kind, clean(request.body.fileName), request.body.fileBase64, mapping),
+        checkToken: checkToken(kindKey(w), clean(request.body.fileName), request.body.fileBase64, mapping),
         source: sheet.source,
         counts: outcome.counts,
         rows: outcome.results.map((r) => ({ rowNumber: r.rowNumber, status: r.status, label: r.label, gstin: r.gstin, reasons: r.reasons, note: r.note })),
@@ -104,31 +141,35 @@ export function registerImportRoutes(app: FastifyInstance): void {
   );
 
   // The red rows, in the template's columns with a Reason column, to fix and upload again.
-  app.post<{ Params: { kind: 'customers' | 'vendors' }; Body: FileBody }>(
+  app.post<{ Params: { kind: KindPath }; Body: FileBody }>(
     '/imports/:kind/problems.xlsx',
     { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request, reply) => {
-      const kind = kindOf(request.params);
-      const { sheet, fileName } = await sheetOf(request, kind);
-      const mapping = cleanMapping(kind, sheet, request.body.mapping ?? proposeMapping(kind, sheet));
-      const user = request.user!;
-      const outcome = await checkSheet(app.db, kind, sheet, mapping, { userId: user.id, isOwner: user.isOwner });
+      const w = whichOf(request.params);
+      const { sheet, fileName } = await sheetOf(request, w);
+      const mapping = mappingOf(w, sheet, request.body.mapping);
+      const outcome = await checkOf(app, request, w, sheet, mapping);
       const base = fileName.replace(/\.(xlsx|xml)$/i, '');
-      return sendBuffer(reply, `${base}-problem-rows.xlsx`, await problemsWorkbook(kind, outcome.results));
+      const buffer = w.party ? await problemsWorkbook(w.party, outcome.results) : await taxProblemsWorkbook(w.tax!, outcome.results);
+      return sendBuffer(reply, `${base}-problem-rows.xlsx`, buffer);
     },
   );
 
   // Step 2: the ready rows in one transaction — all or none — as one import batch.
-  app.post<{ Params: { kind: 'customers' | 'vendors' }; Body: FileBody }>(
+  app.post<{ Params: { kind: KindPath }; Body: FileBody }>(
     '/imports/:kind/commit',
     { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request, reply) => {
-      const kind = kindOf(request.params);
-      const { sheet, fileName } = await sheetOf(request, kind);
-      const mapping = cleanMapping(kind, sheet, request.body.mapping ?? proposeMapping(kind, sheet));
-      if (request.body.checkToken !== checkToken(kind, clean(request.body.fileName), request.body.fileBase64, mapping)) throw new FlowError(409, CHANGED_AFTER_CHECK);
+      const w = whichOf(request.params);
+      const { sheet, fileName } = await sheetOf(request, w);
+      const mapping = mappingOf(w, sheet, request.body.mapping);
+      if (request.body.checkToken !== checkToken(kindKey(w), clean(request.body.fileName), request.body.fileBase64, mapping)) throw new FlowError(409, CHANGED_AFTER_CHECK);
       const user = request.user!;
-      const result = await withActor(app.db, actorOf(request), (db) => commitImport(db, kind, sheet, mapping, { userId: user.id, isOwner: user.isOwner }, fileName)).catch(rethrowDb);
+      const result = await withActor(app.db, actorOf(request), (db) =>
+        w.party
+          ? commitImport(db, w.party, sheet, mapping, { userId: user.id, isOwner: user.isOwner }, fileName)
+          : commitTaxImport(db, w.tax!, sheet, mapping, { userId: user.id, mayVerify: may(request, 'tax.edit') }, fileName, app.clock.now()),
+      ).catch(rethrowDb);
       return reply.code(201).send(result);
     },
   );
@@ -164,7 +205,12 @@ export function registerImportRoutes(app: FastifyInstance): void {
   );
 
   // The template's columns, in order, for the guide on the import screen.
-  app.get<{ Params: { kind: 'customers' | 'vendors' } }>('/imports/:kind/fields', { config: { permission: 'master.import' }, schema: { params: kindParam } }, async (request) => ({
-    fields: templateFields(kindOf(request.params)).map((f) => ({ key: f.key, label: f.label, required: f.required, help: f.help })),
-  }));
+  app.get<{ Params: { kind: KindPath } }>('/imports/:kind/fields', { config: { permission: 'master.import' }, schema: { params: kindParam } }, async (request) => {
+    const w = whichOf(request.params);
+    const fields = w.party ? templateFields(w.party) : taxTemplateFields(w.tax!);
+    return {
+      fields: fields.map((f) => ({ key: f.key, label: f.label, required: f.required, help: f.help })),
+      template: w.party ? true : TAX_TEMPLATES.includes(w.tax!),
+    };
+  });
 }

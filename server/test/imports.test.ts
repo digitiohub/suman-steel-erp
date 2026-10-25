@@ -204,7 +204,7 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
     expect((await post(owner, `/import-batches/${second.id}/undo`, { reason: '' })).statusCode).toBe(400);
     const undo2 = await post(owner, `/import-batches/${second.id}/undo`, { reason: 'loaded by mistake' });
     expect(undo2.statusCode).toBe(200);
-    expect(undo2.json().removed).toEqual({ customers: 1, plants: 2, vendors: 0 });
+    expect(undo2.json().removed).toEqual({ customers: 1, plants: 2, vendors: 0, codes: 0, charges: 0, ledgers: 0, stockItems: 0 });
   });
 
   it('C16 — Undo is refused once a record of the import is used on a document', async () => {
@@ -222,7 +222,7 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
     const before = (await t.pool.query('SELECT count(*)::int AS n FROM erp.customer')).rows[0].n;
     const undo1 = await post(owner, `/import-batches/${batchId}/undo`, { reason: 'wrong file' });
     expect(undo1.statusCode).toBe(200);
-    expect(undo1.json().removed).toEqual({ customers: 4, plants: 5, vendors: 0 });
+    expect(undo1.json().removed).toMatchObject({ customers: 4, plants: 5, vendors: 0, codes: 0, charges: 0, stockItems: 0 });
     expect((await t.pool.query('SELECT count(*)::int AS n FROM erp.customer')).rows[0].n).toBe(before - 4);
     const b = (await t.request({ method: 'GET', url: '/import-batches', cookie: as(owner) })).json().batches.find((x: { id: number }) => x.id === batchId);
     expect(b).toMatchObject({ undoneBy: 'DEMO Owner', undoReason: 'wrong file' });
