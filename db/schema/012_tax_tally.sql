@@ -89,9 +89,17 @@ CREATE FUNCTION ledger_tax_use(p_ledger bigint) RETURNS text LANGUAGE sql STABLE
     (SELECT 'the charge ' || ch.name FROM erp.charge ch WHERE p_ledger IN (ch.purchase_ledger_id, ch.sales_ledger_id) LIMIT 1))
 $$;
 
+-- Every check of a ledger's other uses first locks the ledger row, so two people linking one ledger at the
+-- same moment are taken one after the other and the second sees the first (review, Codex P1).
+CREATE FUNCTION lock_ledger(p_ledger bigint) RETURNS void LANGUAGE sql AS $$
+  SELECT 1 FROM erp.tally_ledger WHERE id = p_ledger FOR UPDATE
+$$;
+
 CREATE FUNCTION party_ledger_not_tax() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE used text := erp.ledger_tax_use(NEW.ledger_id);
+DECLARE used text;
 BEGIN
+  PERFORM erp.lock_ledger(NEW.ledger_id);
+  used := erp.ledger_tax_use(NEW.ledger_id);
   IF used IS NOT NULL THEN
     RAISE EXCEPTION 'This Tally ledger is linked to % — a customer''s or vendor''s ledger must be its own (TL04)', used;
   END IF;
@@ -101,8 +109,10 @@ CREATE TRIGGER customer_ledger_not_tax BEFORE INSERT OR UPDATE OF ledger_id ON c
 CREATE TRIGGER vendor_ledger_not_tax BEFORE INSERT OR UPDATE OF ledger_id ON vendor_ledger FOR EACH ROW EXECUTE FUNCTION party_ledger_not_tax();
 
 CREATE FUNCTION tax_ledger_not_party(p_ledger bigint) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE used text := erp.ledger_party(p_ledger);
+DECLARE used text;
 BEGIN
+  PERFORM erp.lock_ledger(p_ledger);
+  used := erp.ledger_party(p_ledger);
   IF used IS NOT NULL THEN
     RAISE EXCEPTION 'This Tally ledger belongs to the % — pick a GST, round-off or expense ledger instead (TL04)', used;
   END IF;

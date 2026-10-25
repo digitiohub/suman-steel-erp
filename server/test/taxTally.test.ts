@@ -415,6 +415,18 @@ describe('G04 / G08 — Import HSN codes with their rates, and charges (our temp
     expect((await get(sales, `/hsn-codes/${id}/rate-on?date=2025-09-22`)).json().rate).toBe('12.00');
   });
 
+  it('G04 — A rate row that fails its own checks stops every other row of its code (review, Codex P1): no partial rate history is imported', async () => {
+    const file = await xlsx('HSN codes', HSN_HEADERS, [
+      { 'HSN / SAC code': '7218', Description: 'DEMO Stainless semi-finished', 'GST rate %': '18', 'Rate from (date)': '01-07-2017', 'Verified (Yes/No)': 'Yes' },
+      { 'HSN / SAC code': '7218', Description: 'DEMO Stainless semi-finished', 'GST rate %': '17', 'Rate from (date)': '22-09-2025', 'Verified (Yes/No)': 'Yes' },
+      { 'HSN / SAC code': '7217', Description: 'DEMO Wire of iron', 'GST rate %': '18', 'Rate from (date)': '01-07-2017' },
+    ]);
+    const checked = (await post(head, '/imports/hsn-codes/check', { fileName: 'partial.xlsx', fileBase64: file })).json();
+    expect(checked.rows[0].reasons).toEqual(['Row 3 of 7218 has a problem: the rows of a code are imported together.']);
+    expect(checked.rows[1].reasons[0]).toMatch(/^17% is not a GST rate/);
+    expect(checked.rows.map((r: { status: string }) => r.status)).toEqual(['problem', 'problem', 'ready']);
+  });
+
   it('G04 — Rows of one code must agree: another description or two rows with one date are problem rows naming the first row', async () => {
     const file = await xlsx('HSN codes', HSN_HEADERS, [
       { 'HSN / SAC code': '7227', Description: 'DEMO Wire rod', 'GST rate %': '18', 'Rate from (date)': '01-07-2017' },
@@ -460,5 +472,31 @@ describe('G04 / G08 — Import HSN codes with their rates, and charges (our temp
     const undo = await post(owner2, `/import-batches/${ledgers.id}/undo`, { reason: 'DEMO: wrong company' });
     expect(undo.statusCode, undo.body).toBe(200);
     expect(undo.json().removed.ledgers).toBe(3);
+  });
+});
+
+describe('G12 — Two people at the same moment (review, Codex P1)', () => {
+  it('G12 — One ledger picked for an input head and an output head at the same moment: the second waits for the first and is refused', async () => {
+    await t.pool.query(`INSERT INTO erp.tally_ledger (company_id, name, tally_group) VALUES (1, 'DEMO Race Ledger', 'Duties & Taxes')`);
+    const id = await ledgerId('DEMO Race Ledger');
+    const a = await t.pool.connect();
+    const b = await t.pool.connect();
+    try {
+      await a.query('BEGIN');
+      await b.query('BEGIN');
+      await a.query(`INSERT INTO erp.tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'IGST_INPUT', $1)`, [id]);
+      // B checks the same ledger while A has not committed: it must wait for A, not pass on what it saw before.
+      const second = b.query(`INSERT INTO erp.tax_ledger_map (company_id, tax_head, ledger_id) VALUES (1, 'IGST_OUTPUT', $1)`, [id]).then(
+        () => 'saved',
+        (err: Error) => err.message,
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      await a.query('COMMIT');
+      expect(await second).toMatch(/Input and output GST never share a ledger: this ledger is already picked for IGST input/);
+      await b.query('ROLLBACK');
+    } finally {
+      a.release();
+      b.release();
+    }
   });
 });

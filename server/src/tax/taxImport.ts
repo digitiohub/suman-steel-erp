@@ -336,6 +336,8 @@ export async function checkTaxSheet(db: Db, kind: TaxKind, sheet: Sheet, mapping
   if (kind === 'hsn') {
     // One code may have several rows: one per rate line. They are imported together, or not at all.
     const byCode = new Map<string, { r: RowResult; line: { rate: string; from: string } | null; kind: string; description: string; verified: boolean }[]>();
+    // A row that fails its own checks still belongs to its code: the code's other rows are then not imported either.
+    const failedRow = new Map<string, number>();
     for (const { row, v } of rows) {
       const code = normaliseCode(v.code);
       const r = result(row, v, `${code || '—'} ${v.description}`.trim());
@@ -353,6 +355,7 @@ export async function checkTaxSheet(db: Db, kind: TaxKind, sheet: Sheet, mapping
       if (!value || Object.keys(errors).length) {
         r.status = 'problem';
         r.reasons.push(...reasonsOf(errors));
+        if (code && !failedRow.has(code)) failedRow.set(code, row.rowNumber);
         continue;
       }
       if (lookups.codes.has(value.code)) {
@@ -380,12 +383,13 @@ export async function checkTaxSheet(db: Db, kind: TaxKind, sheet: Sheet, mapping
           lines[i]!.r.reasons.push(`Same rate (${rateLabel(lines[i]!.line!.rate)}) as the line before it (row ${lines[i - 1]!.r.rowNumber}): a rate change needs another rate.`);
         }
       }
-      const bad = list.find((x) => x.r.status === 'problem');
-      if (bad) {
+      const bads = [list.find((x) => x.r.status === 'problem')?.r.rowNumber, failedRow.get(code)].filter((n): n is number => n !== undefined);
+      if (bads.length) {
+        const badRow = Math.min(...bads);
         for (const x of list) {
           if (x.r.status !== 'ready') continue;
           x.r.status = 'problem';
-          x.r.reasons.push(`Row ${bad.r.rowNumber} of ${code} has a problem: the rows of a code are imported together.`);
+          x.r.reasons.push(`Row ${badRow} of ${code} has a problem: the rows of a code are imported together.`);
         }
         continue;
       }
