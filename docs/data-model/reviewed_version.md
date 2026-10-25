@@ -27,7 +27,8 @@ Every approval or confirmation carries the version of the record that was on the
 1. Each of these records has a `row_version` that goes up by one on every change (trigger `zz_<table>_row_version`). The History never shows it.
 2. `erp.review_version(kind, id)` gives the version of what the approver sees. The lists and screens return it as `version`.
 3. The screen sends it back. Inside the approval's transaction, after locking the record, the server calls `requireReviewed()`, which runs `erp.require_reviewed(kind, id, version)`. That function refuses an old or missing version, and notes that this record was reviewed.
-4. Second line of defence: `erp.review_guard()` (trigger `zz_<table>_review_guard`) refuses the approval itself unless `require_reviewed` was called for that record in the same transaction. As with `require_actor`, it applies whenever someone is acting.
+4. The order is always: **lock, then check the version, then change.** Each approval locks its record first (a request also locks the customer, plant or vendor it changes; Undo locks the batch and then every one of its records, table by table and by id, with `erp.lock_import_batch`). A change saved at that moment is therefore waited for and then seen, so an approval and a change never both go through on different versions. Undo's refusal says "This import was changed after you opened it — please review again."
+5. Second line of defence: `erp.review_guard()` (trigger `zz_<table>_review_guard`) refuses the approval itself unless `require_reviewed` was called for that record in the same transaction. As with `require_actor`, it applies whenever someone is acting.
 
 A new kind of approval adds its kind to `erp.review_version()` and to `erp.review_guard()`, and gets a test that changes the record after loading it and shows the approval refused (`AGENTS.md`, P1).
 

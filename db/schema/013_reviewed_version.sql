@@ -231,26 +231,28 @@ END $$;
 -- -----------------------------------------------------------------------------
 -- 5. Undo locks every record of the import before its version is compared
 --    (review, Codex P1): an edit of one of them waits for the Undo, or the Undo
---    waits for the edit and then sees the new version and is refused.
+--    waits for the edit and then sees the new version and is refused. An edit
+--    and an Undo never both succeed. Always the same order (the batch, then
+--    table by table as below, each by id), so two of these never deadlock.
 -- -----------------------------------------------------------------------------
 CREATE FUNCTION lock_import_batch(p_batch bigint) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM 1 FROM erp.import_batch WHERE id = p_batch FOR UPDATE;
-  PERFORM 1 FROM erp.customer WHERE import_batch_id = p_batch FOR UPDATE;
-  PERFORM 1 FROM erp.customer_site WHERE import_batch_id = p_batch FOR UPDATE;
-  PERFORM 1 FROM erp.vendor WHERE import_batch_id = p_batch FOR UPDATE;
+  PERFORM 1 FROM erp.customer WHERE import_batch_id = p_batch ORDER BY id FOR UPDATE;
+  PERFORM 1 FROM erp.customer_site WHERE import_batch_id = p_batch ORDER BY id FOR UPDATE;
+  PERFORM 1 FROM erp.vendor WHERE import_batch_id = p_batch ORDER BY id FOR UPDATE;
   PERFORM 1 FROM erp.address a
    WHERE a.customer_site_id IN (SELECT id FROM erp.customer_site WHERE import_batch_id = p_batch)
-      OR a.vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) FOR UPDATE;
+      OR a.vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) ORDER BY a.id FOR UPDATE;
   PERFORM 1 FROM erp.contact k
    WHERE k.customer_site_id IN (SELECT id FROM erp.customer_site WHERE import_batch_id = p_batch)
-      OR k.vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) FOR UPDATE;
-  PERFORM 1 FROM erp.customer_ledger WHERE customer_id IN (SELECT id FROM erp.customer WHERE import_batch_id = p_batch) FOR UPDATE;
-  PERFORM 1 FROM erp.vendor_ledger WHERE vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) FOR UPDATE;
-  PERFORM 1 FROM erp.tally_ledger WHERE import_batch_id = p_batch FOR UPDATE;
-  PERFORM 1 FROM erp.hsn_code WHERE import_batch_id = p_batch FOR UPDATE;
+      OR k.vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) ORDER BY k.id FOR UPDATE;
+  PERFORM 1 FROM erp.customer_ledger WHERE customer_id IN (SELECT id FROM erp.customer WHERE import_batch_id = p_batch) ORDER BY id FOR UPDATE;
+  PERFORM 1 FROM erp.vendor_ledger WHERE vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) ORDER BY vendor_id, ledger_id FOR UPDATE;
+  PERFORM 1 FROM erp.tally_ledger WHERE import_batch_id = p_batch ORDER BY id FOR UPDATE;
+  PERFORM 1 FROM erp.hsn_code WHERE import_batch_id = p_batch ORDER BY id FOR UPDATE;
   PERFORM 1 FROM erp.hsn_rate r
-   WHERE r.import_batch_id = p_batch OR r.hsn_id IN (SELECT id FROM erp.hsn_code WHERE import_batch_id = p_batch) FOR UPDATE;
-  PERFORM 1 FROM erp.charge WHERE import_batch_id = p_batch FOR UPDATE;
-  PERFORM 1 FROM erp.tally_stock_item WHERE import_batch_id = p_batch FOR UPDATE;
+   WHERE r.import_batch_id = p_batch OR r.hsn_id IN (SELECT id FROM erp.hsn_code WHERE import_batch_id = p_batch) ORDER BY r.id FOR UPDATE;
+  PERFORM 1 FROM erp.charge WHERE import_batch_id = p_batch ORDER BY id FOR UPDATE;
+  PERFORM 1 FROM erp.tally_stock_item WHERE import_batch_id = p_batch ORDER BY id FOR UPDATE;
 END $$;

@@ -29,6 +29,12 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     launchOptions: { executablePath: localChromium, slowMo: record ? 120 : 0 },
     acceptDownloads: true,
+    // A failed test keeps what is needed to see the failure: the trace (every step, network call and page
+    // snapshot), a screenshot and, in CI, the video. CI uploads them (.github/workflows/ci.yml). Passing tests keep
+    // nothing. Video needs Playwright's ffmpeg, which CI installs with the browser; locally the trace shows the same.
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+    video: process.env.CI ? 'retain-on-failure' : 'off',
   },
   outputDir: '../../node_modules/.e2e-results',
 });

@@ -97,6 +97,16 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Every Phase 2a flow end to end on a throwaway _demo database
         run: npm run e2e
+      # Only when a browser test failed: its trace, screenshot and video, so the failure can be seen
+      # (open the trace with `npx playwright show-trace trace.zip`). Demo data only.
+      - name: Keep the evidence of a failed browser test
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-failures
+          path: node_modules/.e2e-results/
+          retention-days: 14
+          if-no-files-found: ignore
 
   secret-scan:
     name: Secret scan (gitleaks)

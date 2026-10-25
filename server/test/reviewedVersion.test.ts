@@ -16,6 +16,7 @@ let sales: DemoUser;
 let purchase: DemoUser;
 const cookies: Record<string, string> = {};
 const CHANGED = 'This was changed after you opened it — please review again.';
+const IMPORT_CHANGED = 'This import was changed after you opened it — please review again.';
 
 beforeAll(async () => {
   t = await makeTestApp();
@@ -50,9 +51,9 @@ const get = async (u: DemoUser, url: string) => (await t.request({ method: 'GET'
 const idOf = async (sql: string, args: unknown[] = []) => (await t.pool.query<{ id: number }>(sql, args)).rows[0]!.id;
 
 /** The refusal: 409, the plain sentence, and the code the screens use to offer "Show the latest". */
-function expectChanged(res: { statusCode: number; json(): { error?: string; code?: string } }) {
+function expectChanged(res: { statusCode: number; json(): { error?: string; code?: string } }, error = CHANGED) {
   expect(res.statusCode).toBe(409);
-  expect(res.json()).toMatchObject({ error: CHANGED, code: 'changed_since_opened' });
+  expect(res.json()).toMatchObject({ error, code: 'changed_since_opened' });
 }
 
 describe('2B1-REVIEW — Every approval carries the version that was reviewed (owner, 26 Oct 2026)', () => {
@@ -210,7 +211,7 @@ describe('2B1-REVIEW — Every approval carries the version that was reviewed (o
     const seen = (await get(owner, '/import-batches')).batches.find((b: { fileName: string }) => b.fileName === 'DEMO-review-items.xml');
     const item = await idOf(`SELECT id FROM erp.tally_stock_item WHERE name = 'DEMO Review Bars 7228'`);
     expect((await put(sales, `/stock-items/${item}`, { name: 'DEMO Review Bars 7228', hsnId: hsn, unit: 'pcs' })).statusCode).toBe(200);
-    expectChanged(await post(owner2, `/import-batches/${seen.id}/undo`, { reason: 'DEMO: wrong file', version: seen.version }));
+    expectChanged(await post(owner2, `/import-batches/${seen.id}/undo`, { reason: 'DEMO: wrong file', version: seen.version }), IMPORT_CHANGED);
     const fresh = (await get(owner, '/import-batches')).batches.find((b: { id: number }) => b.id === seen.id);
     expect((await post(owner2, `/import-batches/${seen.id}/undo`, { reason: 'DEMO: wrong file', version: fresh.version })).statusCode).toBe(200);
   });
@@ -231,11 +232,42 @@ describe('2B1-REVIEW — Every approval carries the version that was reviewed (o
       const undo = post(owner, `/import-batches/${seen.id}/undo`, { reason: 'DEMO: wrong file', version: seen.version });
       await new Promise((r) => setTimeout(r, 300));
       await editor.query('COMMIT');
-      expectChanged(await undo);
+      expectChanged(await undo, IMPORT_CHANGED);
     } finally {
       editor.release();
     }
     expect((await t.pool.query(`SELECT unit FROM erp.tally_stock_item WHERE name = 'DEMO Race Bars 7228'`)).rows[0]?.unit).toBe('set');
+  });
+
+  it('2B1-REVIEW / C16 — Import undo first, an edit of one of its records at that moment (Codex P1): the edit waits, then finds nothing to change — never both', async () => {
+    const file = Buffer.from(
+      `<?xml version="1.0"?><ENVELOPE><BODY><DATA><TALLYMESSAGE><STOCKITEM NAME="DEMO Race Rounds 7228"><BASEUNITS>Kgs</BASEUNITS><HSNDETAILS.LIST><HSNCODE>7228</HSNCODE></HSNDETAILS.LIST></STOCKITEM></TALLYMESSAGE></DATA></BODY></ENVELOPE>`,
+      'utf8',
+    ).toString('base64');
+    const check = await post(head, '/imports/stock-items/check', { fileName: 'DEMO-race-rounds.xml', fileBase64: file });
+    expect((await post(head, '/imports/stock-items/commit', { fileName: 'DEMO-race-rounds.xml', fileBase64: file, checkToken: check.json().checkToken })).statusCode).toBe(201);
+    const batch = (await get(owner, '/import-batches')).batches.find((b: { fileName: string }) => b.fileName === 'DEMO-race-rounds.xml');
+    const ownerId = await idOf(`SELECT id FROM erp.app_user WHERE full_name = 'DEMO Owner'`);
+    const undoer = await t.pool.connect();
+    const editor = await t.pool.connect();
+    try {
+      // The Undo, as the server runs it: lock, check the version, remove — held open while an edit arrives.
+      await undoer.query('BEGIN');
+      await undoer.query(`SELECT set_config('erp.user_id', $1, true), set_config('erp.reason', 'DEMO: wrong file', true)`, [String(ownerId)]);
+      await undoer.query('SELECT erp.lock_import_batch($1)', [batch.id]);
+      await undoer.query('SELECT erp.require_reviewed($1, $2, $3)', ['import_batch', batch.id, batch.version]);
+      await editor.query('BEGIN');
+      const edit = editor.query(`UPDATE erp.tally_stock_item SET unit = 'set' WHERE name = 'DEMO Race Rounds 7228'`).then((r) => r.rowCount);
+      await new Promise((r) => setTimeout(r, 300));
+      await undoer.query('SELECT erp.undo_import_batch($1, $2, $3)', [batch.id, ownerId, 'DEMO: wrong file']);
+      await undoer.query('COMMIT');
+      expect(await edit).toBe(0); // it waited for the Undo; the item is gone, nothing was changed
+      await editor.query('COMMIT');
+    } finally {
+      undoer.release();
+      editor.release();
+    }
+    expect((await t.pool.query(`SELECT count(*)::int AS n FROM erp.tally_stock_item WHERE name = 'DEMO Race Rounds 7228'`)).rows[0].n).toBe(0);
   });
 
   it('2B1-REVIEW — An approval without any version is refused the same way (nothing is approved unseen)', async () => {

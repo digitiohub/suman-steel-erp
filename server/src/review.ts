@@ -10,21 +10,24 @@ import { FlowError } from './auth/flows.js';
 export type ReviewKind = 'gst_ledger' | 'bank_account' | 'change_request' | 'charge' | 'hsn_code' | 'freight_contract' | 'import_batch';
 
 export const CHANGED_SINCE_OPENED = 'This was changed after you opened it — please review again.';
+/** For Undo, the owner's words (26 Oct 2026): what changed is one of the import's records. */
+export const IMPORT_CHANGED_SINCE_OPENED = 'This import was changed after you opened it — please review again.';
 /** The error code the screens use to offer "Show the latest". */
 export const CHANGED_CODE = 'changed_since_opened';
 
-export const changedSinceOpened = (): FlowError => new FlowError(409, CHANGED_SINCE_OPENED, CHANGED_CODE);
+export const changedSinceOpened = (kind?: ReviewKind): FlowError =>
+  new FlowError(409, kind === 'import_batch' ? IMPORT_CHANGED_SINCE_OPENED : CHANGED_SINCE_OPENED, CHANGED_CODE);
 
 /**
  * Inside the approval's transaction, after locking the record and before changing anything: refuses unless
  * `version` is the record's current version, and tells the database this record was reviewed.
  */
 export async function requireReviewed(db: pg.PoolClient, kind: ReviewKind, id: number, version: unknown): Promise<void> {
-  if (typeof version !== 'string' || version === '') throw changedSinceOpened();
+  if (typeof version !== 'string' || version === '') throw changedSinceOpened(kind);
   try {
     await db.query('SELECT erp.require_reviewed($1, $2, $3)', [kind, id, version]);
   } catch (err) {
-    if (err instanceof pg.DatabaseError && err.message === CHANGED_SINCE_OPENED) throw changedSinceOpened();
+    if (err instanceof pg.DatabaseError && err.message === CHANGED_SINCE_OPENED) throw changedSinceOpened(kind);
     throw err;
   }
 }
