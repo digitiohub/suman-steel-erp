@@ -524,14 +524,24 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.post<{ Params: { id: number }; Body: { reason: string } }>('/freight-contracts/:id/reopen', { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } }, async (request) => {
-    const reason = reasonOf(request.body);
-    await withActor(app.db, actorOf(request, `Contract reopened: ${reason}`), async (db) => {
-      const r = await db.query(`UPDATE erp.freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE id = $1 AND status = 'finalized'`, [request.params.id]);
-      if (r.rowCount === 0) throw new FlowError(409, 'No such finalized contract.');
-    }).catch(rethrowDb);
-    return { ok: true };
-  });
+  // Reopened as the Owner saw it, like Finalize (Codex P1): a contract reopened and finalized again since is refused.
+  app.post<{ Params: { id: number }; Body: { reason: string; version?: string } }>(
+    '/freight-contracts/:id/reopen',
+    {
+      config: { permission: 'owner' },
+      schema: { params: { type: 'object', properties: { id } }, body: { ...reasonBody, properties: { ...reasonBody.properties, version: { type: 'string', maxLength: 100 } } } },
+    },
+    async (request) => {
+      const reason = reasonOf(request.body);
+      await withActor(app.db, actorOf(request, `Contract reopened: ${reason}`), async (db) => {
+        const cur = await db.query<{ status: string }>('SELECT status FROM erp.freight_contract WHERE id = $1 FOR UPDATE', [request.params.id]);
+        if (cur.rows[0]?.status !== 'finalized') throw new FlowError(409, 'No such finalized contract.');
+        await requireReviewed(db, 'freight_contract', request.params.id, request.body.version);
+        await db.query(`UPDATE erp.freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE id = $1`, [request.params.id]);
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
 
   // ---------- one place for everything waiting for approval ----------
 

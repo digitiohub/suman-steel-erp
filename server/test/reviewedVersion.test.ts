@@ -181,6 +181,22 @@ describe('2B1-REVIEW — Every approval carries the version that was reviewed (o
     expect((await post(owner, `/freight-contracts/${seen.id}/finalize`, { version: fresh.version })).statusCode).toBe(200);
   });
 
+  it('2B1-REVIEW / T06 — Freight contract Reopen (Codex P1): another Owner reopened, changed and finalized it again after it was opened, then Reopen → refused', async () => {
+    const vendorId2 = await idOf(`SELECT id FROM erp.vendor WHERE legal_name = 'DEMO Review Roadways'`);
+    const seen = (await get(owner, `/vendors/${vendorId2}`)).vendor.freightContracts[0];
+    expect(seen.status).toBe('finalized');
+    expect((await post(owner2, `/freight-contracts/${seen.id}/reopen`, { reason: 'DEMO: diesel price', version: seen.version })).statusCode).toBe(200);
+    expect((await put(purchase, `/freight-contracts/${seen.id}`, { fromCity: 'Bhiwandi', toCity: 'Nashik', rateBasis: 'per_kg', rate: '3', effectiveFrom: '2026-04-01' })).statusCode).toBe(200);
+    const mid = (await get(owner2, `/vendors/${vendorId2}`)).vendor.freightContracts[0];
+    expect((await post(owner2, `/freight-contracts/${seen.id}/finalize`, { version: mid.version })).statusCode).toBe(200);
+    // The first Owner's screen still shows the 2.75 contract: reopening what it shows is refused.
+    expectChanged(await post(owner, `/freight-contracts/${seen.id}/reopen`, { reason: 'DEMO: diesel price', version: seen.version }));
+    expectChanged(await post(owner, `/freight-contracts/${seen.id}/reopen`, { reason: 'DEMO: diesel price' }));
+    const fresh = (await get(owner, `/vendors/${vendorId2}`)).vendor.freightContracts[0];
+    expect(fresh.rate).toBe('3.00');
+    expect((await post(owner, `/freight-contracts/${seen.id}/reopen`, { reason: 'DEMO: diesel price', version: fresh.version })).statusCode).toBe(200);
+  });
+
   it('2B1-REVIEW / C16 — Import undo: one of its records changed after the list was opened, then Undo → refused', async () => {
     const hsn = await idOf(`SELECT id FROM erp.hsn_code WHERE code = '7228'`);
     const file = Buffer.from(
@@ -197,6 +213,29 @@ describe('2B1-REVIEW — Every approval carries the version that was reviewed (o
     expectChanged(await post(owner2, `/import-batches/${seen.id}/undo`, { reason: 'DEMO: wrong file', version: seen.version }));
     const fresh = (await get(owner, '/import-batches')).batches.find((b: { id: number }) => b.id === seen.id);
     expect((await post(owner2, `/import-batches/${seen.id}/undo`, { reason: 'DEMO: wrong file', version: fresh.version })).statusCode).toBe(200);
+  });
+
+  it('2B1-REVIEW / C16 — Import undo while one of its records is being changed at that moment (Codex P1): Undo waits for the change, then is refused', async () => {
+    const file = Buffer.from(
+      `<?xml version="1.0"?><ENVELOPE><BODY><DATA><TALLYMESSAGE><STOCKITEM NAME="DEMO Race Bars 7228"><BASEUNITS>Kgs</BASEUNITS><HSNDETAILS.LIST><HSNCODE>7228</HSNCODE></HSNDETAILS.LIST></STOCKITEM></TALLYMESSAGE></DATA></BODY></ENVELOPE>`,
+      'utf8',
+    ).toString('base64');
+    const check = await post(head, '/imports/stock-items/check', { fileName: 'DEMO-race-items.xml', fileBase64: file });
+    expect((await post(head, '/imports/stock-items/commit', { fileName: 'DEMO-race-items.xml', fileBase64: file, checkToken: check.json().checkToken })).statusCode).toBe(201);
+    const seen = (await get(owner, '/import-batches')).batches.find((b: { fileName: string }) => b.fileName === 'DEMO-race-items.xml');
+    const editor = await t.pool.connect();
+    try {
+      // Someone is saving a change to the imported item, not committed yet, when the Owner presses Undo.
+      await editor.query('BEGIN');
+      await editor.query(`UPDATE erp.tally_stock_item SET unit = 'set' WHERE name = 'DEMO Race Bars 7228'`);
+      const undo = post(owner, `/import-batches/${seen.id}/undo`, { reason: 'DEMO: wrong file', version: seen.version });
+      await new Promise((r) => setTimeout(r, 300));
+      await editor.query('COMMIT');
+      expectChanged(await undo);
+    } finally {
+      editor.release();
+    }
+    expect((await t.pool.query(`SELECT unit FROM erp.tally_stock_item WHERE name = 'DEMO Race Bars 7228'`)).rows[0]?.unit).toBe('set');
   });
 
   it('2B1-REVIEW — An approval without any version is refused the same way (nothing is approved unseen)', async () => {

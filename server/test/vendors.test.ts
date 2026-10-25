@@ -303,8 +303,8 @@ describe('Transporters and freight contracts (T01–T06)', () => {
     const refused = await put(purchase, `/freight-contracts/${contractId}`, change);
     expect(refused.statusCode).toBe(409);
     expect(refused.json().error).toMatch(/finalized/);
-    expect((await post(purchase, `/freight-contracts/${contractId}/reopen`, { reason: 'diesel price' })).statusCode).toBe(403);
-    expect((await post(owner, `/freight-contracts/${contractId}/reopen`, { reason: 'diesel price' })).statusCode).toBe(200);
+    expect((await post(purchase, `/freight-contracts/${contractId}/reopen`, { reason: 'diesel price', version: await t.version('freight_contract', contractId) })).statusCode).toBe(403);
+    expect((await post(owner, `/freight-contracts/${contractId}/reopen`, { reason: 'diesel price', version: await t.version('freight_contract', contractId) })).statusCode).toBe(200);
     expect((await put(purchase, `/freight-contracts/${contractId}`, change)).statusCode).toBe(200);
     expect((await vendor(roadwaysId)).freightContracts.find((c: { id: number }) => c.id === contractId).rate).toBe('2.60');
   });

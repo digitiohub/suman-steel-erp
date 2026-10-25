@@ -19,8 +19,8 @@ Every approval or confirmation carries the version of the record that was on the
 | Vendor made active again: Approve / Reject | the request and the vendor | V06 |
 | "Confirmed by the CA", Reopen | the charge | G08 |
 | HSN Verify, rate line Approve or Withdraw | the code and all its rate lines | G04, G05 |
-| Freight contract Finalize | the contract | T05, T06 |
-| Undo an import | the batch and every record Undo would remove | C16 |
+| Freight contract Finalize, Reopen | the contract | T05, T06 |
+| Undo an import | the batch and every record Undo would remove; all of them are locked first (`erp.lock_import_batch`), so an edit in progress is waited for and then seen | C16 |
 
 ## How it works
 
@@ -34,4 +34,4 @@ A new kind of approval adds its kind to `erp.review_version()` and to `erp.revie
 ## Not covered on purpose
 
 - **Owner's own direct changes** (an Owner's credit-terms change or reactivation that applies at once; an Owner or the Accounts head marking "replaced by" or correcting a GSTIN). These are edits by the person deciding, not approvals of someone else's entry.
-- **Freight contract Reopen** and **company settings**: Owner edits with a reason, not approvals.
+- **Company settings**: an Owner's own edit, not an approval.

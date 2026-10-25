@@ -207,7 +207,7 @@ SELECT pg_temp.ok('T06', 'An Owner finalizes it',
   $q$SELECT pg_temp.seen_all('freight_contract'); UPDATE freight_contract SET status = 'finalized', finalized_by = pg_temp.uid('DEMO Owner'), finalized_at = now() WHERE from_city = 'Mumbai'$q$);
 SELECT pg_temp.act('DEMO Accounts Head');
 SELECT pg_temp.fails('T06', 'Only an Owner reopens a finalized contract',
-  $q$UPDATE freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE from_city = 'Mumbai'$q$);
+  $q$SELECT pg_temp.seen_all('freight_contract'); UPDATE freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE from_city = 'Mumbai'$q$);
 
 -- ---------- Unregistered parties: one per name and state [PENDING Q-2a-1] ----------
 SELECT pg_temp.ok('C04', 'An unregistered customer saves with its state',

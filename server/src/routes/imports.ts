@@ -203,6 +203,8 @@ export function registerImportRoutes(app: FastifyInstance): void {
         const b = await db.query<{ undone: boolean }>('SELECT undone_at IS NOT NULL AS undone FROM erp.import_batch WHERE id = $1 FOR UPDATE', [request.params.id]);
         if (!b.rows[0]) throw new FlowError(404, 'No such import.');
         if (b.rows[0].undone) throw new FlowError(409, 'This import was already undone.');
+        // Every record of the import, locked before its version is compared: an edit in progress is waited for (Codex P1).
+        await db.query('SELECT erp.lock_import_batch($1)', [request.params.id]);
         await requireReviewed(db, 'import_batch', request.params.id, request.body.version);
         const r = await db.query<{ result: Record<string, number> }>('SELECT erp.undo_import_batch($1, $2, $3) AS result', [request.params.id, user.id, reason]);
         return r.rows[0]!.result;

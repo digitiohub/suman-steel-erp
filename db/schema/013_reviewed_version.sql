@@ -27,7 +27,7 @@
 -- reject (V08); change requests — credit terms and making a customer or vendor
 -- active again — approve / reject (C07, C11, V06); "Confirmed by the CA" on a
 -- charge and its reopening (G08); HSN verification, rate-line approval and
--- withdrawal (G04, G05); freight contract finalize (T05, T06); import undo (C16).
+-- withdrawal (G04, G05); freight contract finalize and reopen (T05, T06); import undo (C16).
 --
 -- No BEGIN/COMMIT here: the migration runner wraps the file in a transaction.
 -- =============================================================================
@@ -208,7 +208,7 @@ BEGIN
       k := 'hsn_code'; rid := (n->>'hsn_id')::bigint;
     END IF;
   WHEN 'freight_contract' THEN
-    IF o->>'status' = 'draft' AND n->>'status' = 'finalized' THEN k := 'freight_contract'; END IF;
+    IF o->>'status' IS DISTINCT FROM n->>'status' THEN k := 'freight_contract'; END IF;   -- finalized or reopened
   WHEN 'import_batch' THEN
     IF o->>'undone_at' IS NULL AND n->>'undone_at' IS NOT NULL THEN k := 'import_batch'; END IF;
   END CASE;
@@ -226,4 +226,31 @@ BEGIN
     -- "zz_<table>_review_guard" sorts after the tables' own guards: their plain-word refusals come first.
     EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE ON erp.%I FOR EACH ROW EXECUTE FUNCTION erp.review_guard()', 'zz_' || t || '_review_guard', t);
   END LOOP;
+END $$;
+
+-- -----------------------------------------------------------------------------
+-- 5. Undo locks every record of the import before its version is compared
+--    (review, Codex P1): an edit of one of them waits for the Undo, or the Undo
+--    waits for the edit and then sees the new version and is refused.
+-- -----------------------------------------------------------------------------
+CREATE FUNCTION lock_import_batch(p_batch bigint) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM 1 FROM erp.import_batch WHERE id = p_batch FOR UPDATE;
+  PERFORM 1 FROM erp.customer WHERE import_batch_id = p_batch FOR UPDATE;
+  PERFORM 1 FROM erp.customer_site WHERE import_batch_id = p_batch FOR UPDATE;
+  PERFORM 1 FROM erp.vendor WHERE import_batch_id = p_batch FOR UPDATE;
+  PERFORM 1 FROM erp.address a
+   WHERE a.customer_site_id IN (SELECT id FROM erp.customer_site WHERE import_batch_id = p_batch)
+      OR a.vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) FOR UPDATE;
+  PERFORM 1 FROM erp.contact k
+   WHERE k.customer_site_id IN (SELECT id FROM erp.customer_site WHERE import_batch_id = p_batch)
+      OR k.vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) FOR UPDATE;
+  PERFORM 1 FROM erp.customer_ledger WHERE customer_id IN (SELECT id FROM erp.customer WHERE import_batch_id = p_batch) FOR UPDATE;
+  PERFORM 1 FROM erp.vendor_ledger WHERE vendor_id IN (SELECT id FROM erp.vendor WHERE import_batch_id = p_batch) FOR UPDATE;
+  PERFORM 1 FROM erp.tally_ledger WHERE import_batch_id = p_batch FOR UPDATE;
+  PERFORM 1 FROM erp.hsn_code WHERE import_batch_id = p_batch FOR UPDATE;
+  PERFORM 1 FROM erp.hsn_rate r
+   WHERE r.import_batch_id = p_batch OR r.hsn_id IN (SELECT id FROM erp.hsn_code WHERE import_batch_id = p_batch) FOR UPDATE;
+  PERFORM 1 FROM erp.charge WHERE import_batch_id = p_batch FOR UPDATE;
+  PERFORM 1 FROM erp.tally_stock_item WHERE import_batch_id = p_batch FOR UPDATE;
 END $$;

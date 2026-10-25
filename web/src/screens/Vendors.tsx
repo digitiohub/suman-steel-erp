@@ -1050,7 +1050,7 @@ function FreightContracts({ v, may, onChanged, setNotice }: { v: VendorFull; may
                     </button>
                   ) : null}
                   {c.status === 'draft' && may.finalize ? <ActButton label="Finalize" kind="primary" run={() => api('POST', `/freight-contracts/${c.id}/finalize`, { version: c.version }).then(() => (setNotice('Contract finalized.'), onChanged()))} /> : null}
-                  {c.status === 'finalized' && may.finalize ? <ReasonAction label="Reopen" placeholder="Why?" onConfirm={(reason) => api('POST', `/freight-contracts/${c.id}/reopen`, { reason }).then(onChanged)} /> : null}
+                  {c.status === 'finalized' && may.finalize ? <ReasonAction label="Reopen" placeholder="Why?" onConfirm={(reason) => api('POST', `/freight-contracts/${c.id}/reopen`, { reason, version: c.version }).then(onChanged)} /> : null}
                 </span>
               </td>
             </tr>

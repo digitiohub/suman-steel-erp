@@ -199,6 +199,11 @@ SELECT pg_temp.refused('2B1-REVIEW', 'T06 — A freight contract is not finalize
 SELECT pg_temp.ok('2B1-REVIEW', 'T06 — Finalized with the version reviewed',
   $q$SELECT erp.require_reviewed('freight_contract', pg_temp.fc(), erp.review_version('freight_contract', pg_temp.fc()));
      UPDATE freight_contract SET status = 'finalized', finalized_by = pg_temp.uid('DEMO RV Owner'), finalized_at = now() WHERE id = pg_temp.fc()$q$);
+SELECT pg_temp.refused('2B1-REVIEW', 'T06 — A finalized freight contract is not reopened without the version reviewed (Codex P1)',
+  $q$UPDATE freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE id = pg_temp.fc()$q$, 'which version was reviewed');
+SELECT pg_temp.ok('2B1-REVIEW', 'T06 — Reopened with the version reviewed',
+  $q$SELECT erp.require_reviewed('freight_contract', pg_temp.fc(), erp.review_version('freight_contract', pg_temp.fc()));
+     UPDATE freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE id = pg_temp.fc()$q$);
 
 SELECT pg_temp.refused('2B1-REVIEW', 'C16 — An import is not undone without the version reviewed',
   $q$SELECT erp.undo_import_batch(pg_temp.lbatch(), pg_temp.uid('DEMO RV Owner'), 'DEMO: wrong file')$q$, 'which version was reviewed');
