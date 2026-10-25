@@ -8,9 +8,10 @@
 --
 --   6 customers: one with 2 plants, its Gujarat branch (same PAN, linked),
 --                one unregistered, one blocked, one without a credit limit yet,
---                one overseas (export) customer in the United Arab Emirates
---   5 vendors:   supplier, machining & grinding, transporter, broker,
---                MSME micro manufacturer
+--                one overseas (export) customer in the United Arab Emirates, which
+--                also has a delivery address in India ("Consignee in India")
+--   6 vendors:   supplier, machining & grinding, transporter, broker,
+--                MSME micro manufacturer, one overseas (import) supplier in Sweden
 --   2 freight contracts and 2 vehicles for the transporter
 -- Customer categories, contact designations and vendor types come from the
 -- editable lists (owner, 25 Oct 2026); demo contacts use them.
@@ -66,6 +67,12 @@ SELECT s.id, k.kind, true, p.line1, p.city, p.state, p.pin, p.country
  CROSS JOIN (VALUES ('billing'), ('delivery')) k(kind);
 
 -- WhatsApp is the mobile ("Same as mobile", ticked by default).
+-- The overseas customer's goods may be delivered to a consignee in India (owner, 25 Oct 2026):
+-- an Indian state and PIN, no country. Its billing address stays abroad.
+INSERT INTO address (customer_site_id, kind, is_default, line1, line2, city, state_code, pincode)
+SELECT s.id, 'delivery', false, 'DEMO Consignee godown, Gala 14', 'Rahnal Village', 'Bhiwandi', '27', '421302'
+  FROM customer_site s WHERE s.plant_name = 'DEMO Gulf Tooling LLC';
+
 INSERT INTO contact (customer_site_id, name, designation_id, mobile, whatsapp, email, is_primary)
 SELECT s.id, p.contact, list_entry_id('contact_designation', p.designation), p.mobile, p.mobile, p.email, true
   FROM demo_plant p JOIN customer_site s ON s.plant_name = p.plant AND s.site_no = p.site_no;
@@ -82,14 +89,19 @@ SELECT d.name, ARRAY(SELECT list_entry_id('vendor_type', t) FROM unnest(d.types)
                                                                         'UDYAM-MH-26-0000001', 'micro', 'manufacturing')
   ) AS d(name, types, unregistered, gstin, pan, state, days, udyam, size, activity);
 
-INSERT INTO address (vendor_id, kind, is_default, line1, city, state_code, pincode)
-SELECT v.id, 'billing', true, a.line1, a.city, v.state_code, a.pin
+-- An overseas (import) supplier: no GSTIN, no PAN, GST state 96, a country (owner, 25 Oct 2026).
+INSERT INTO vendor (legal_name, type_ids, is_overseas, state_code, country_code, credit_days)
+VALUES ('DEMO Nordic Tool Steel AB', ARRAY[list_entry_id('vendor_type', 'Supplier')], true, '96', 'SE', 60);
+
+INSERT INTO address (vendor_id, kind, is_default, line1, city, state_code, pincode, postal_code, country_code)
+SELECT v.id, 'billing', true, a.line1, a.city, v.state_code, a.pin, a.postal, a.country
   FROM vendor v JOIN (VALUES
-    ('DEMO Gujarat Steel Mills Pvt Ltd', 'Survey 210, Changodar', 'Ahmedabad', '382213'),
-    ('DEMO Precision Machining Works',   'Unit 5, Andheri Industrial Estate', 'Mumbai', '400053'),
-    ('DEMO Roadways',                    'Transport Nagar, Kalamboli', 'Navi Mumbai', '410218'),
-    ('DEMO Steel Brokers',               'Office 12, Lohar Chawl', 'Mumbai', '400002'),
-    ('DEMO Heat Treat Industries',       'Plot 9, Taloja MIDC', 'Navi Mumbai', '410208')) a(name, line1, city, pin) ON a.name = v.legal_name;
+    ('DEMO Gujarat Steel Mills Pvt Ltd', 'Survey 210, Changodar', 'Ahmedabad', '382213', NULL, NULL),
+    ('DEMO Precision Machining Works',   'Unit 5, Andheri Industrial Estate', 'Mumbai', '400053', NULL, NULL),
+    ('DEMO Roadways',                    'Transport Nagar, Kalamboli', 'Navi Mumbai', '410218', NULL, NULL),
+    ('DEMO Steel Brokers',               'Office 12, Lohar Chawl', 'Mumbai', '400002', NULL, NULL),
+    ('DEMO Heat Treat Industries',       'Plot 9, Taloja MIDC', 'Navi Mumbai', '410208', NULL, NULL),
+    ('DEMO Nordic Tool Steel AB',        'Bruksgatan 1', 'Hagfors', NULL, '683 01', 'SE')) a(name, line1, city, pin, postal, country) ON a.name = v.legal_name;
 
 INSERT INTO contact (vendor_id, name, designation_id, mobile, whatsapp, email, is_primary)
 SELECT v.id, c.name, list_entry_id('contact_designation', 'Sales'), c.mobile, c.mobile, c.email, true
@@ -98,7 +110,9 @@ SELECT v.id, c.name, list_entry_id('contact_designation', 'Sales'), c.mobile, c.
     ('DEMO Precision Machining Works',   'DEMO Prakash', '9000000008', NULL),
     ('DEMO Roadways',                    'DEMO Booking Office', '9000000009', 'booking@example.test'),
     ('DEMO Steel Brokers',               'DEMO Broker', '9000000000', NULL),
-    ('DEMO Heat Treat Industries',       'DEMO Harish', '9000000001', NULL)) c(vname, name, mobile, email) ON c.vname = v.legal_name;
+    ('DEMO Heat Treat Industries',       'DEMO Harish', '9000000001', NULL),
+    -- An international number (+ and the country code) — only for an overseas party.
+    ('DEMO Nordic Tool Steel AB',        'DEMO Export Desk', '+469000000002', 'export@example.test')) c(vname, name, mobile, email) ON c.vname = v.legal_name;
 
 -- ---------- freight contracts (draft; an Owner finalizes) ----------
 INSERT INTO freight_contract (transporter_id, from_city, to_city, vehicle_type, rate_basis, rate, minimum_charge, effective)
@@ -108,9 +122,9 @@ SELECT v.id, f.from_city, f.to_city, f.vehicle, f.basis, f.rate, f.minimum, date
     ('Mumbai', 'Nashik', '407 tempo',  'per_trip', 6500.00, NULL, DATE '2026-04-01', DATE '2027-03-31')) f(from_city, to_city, vehicle, basis, rate, minimum, from_date, to_date)
     ON v.legal_name = 'DEMO Roadways';
 
--- ---------- vehicles of the transporter ----------
-INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type)
-SELECT v.id, x.no, x.kind FROM vendor v
+-- ---------- vehicles of the transporter (type from the Vehicle types list) ----------
+INSERT INTO vendor_vehicle (vendor_id, vehicle_no, vehicle_type_id)
+SELECT v.id, x.no, list_entry_id('vehicle_type', x.kind) FROM vendor v
  CROSS JOIN (VALUES ('MH04AB1234', '407 tempo'), ('MH43BX5678', 'Truck')) x(no, kind)
  WHERE v.legal_name = 'DEMO Roadways';
 

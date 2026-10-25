@@ -99,6 +99,14 @@ test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, de
   await page.getByRole('button', { name: 'Add designation' }).click();
   await expect(page.getByRole('table', { name: 'Contact designations' })).toContainText('DEMO Planning');
 
+  // Vehicle types are a list too (owner, 25 Oct 2026): seeded, and one added here.
+  await expect(page.getByRole('heading', { name: 'Vehicle types (6)' })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Vehicle types' })).toContainText('Tata Ace');
+  await page.getByRole('textbox', { name: 'New vehicle type' }).fill('DEMO Flatbed 20 ft');
+  await page.getByRole('button', { name: 'Add vehicle type' }).click();
+  await expect(page.getByText('“DEMO Flatbed 20 ft” added.')).toBeVisible();
+  await snap(page, '18-lists-vehicle-types');
+
   // Every change is in the activity log.
   await page.getByRole('button', { name: 'Activity log' }).click();
   await expect(page.getByText(/List entry DEMO Pump & valve makers/).first()).toBeVisible();
@@ -205,13 +213,16 @@ test('2A2-VEHICLE / 2A2-T03 — A transporter’s vehicles: add one (Cancel, the
   await page.getByRole('button', { name: 'Add a vehicle' }).click();
   await page.getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'Add a vehicle' }).click();
+  // The type is chosen from the Vehicle types list, including one the Owner just added.
+  await expect(field(page, 'vehicleTypeId').locator('option')).toContainText(['407 tempo', 'Tata Ace', 'Pickup', 'Truck', 'Trailer', 'Container', 'DEMO Flatbed 20 ft']);
   await fill(page, { vehicleNo: 'mh 12 ab 3456' });
-  await fill(page, { vehicleType: 'Truck' });
+  await expect(page.getByRole('button', { name: 'Save vehicle' })).toBeDisabled();
+  await fill(page, { vehicleTypeId: 'label:DEMO Flatbed 20 ft' });
   await page.getByRole('button', { name: 'Save vehicle' }).click();
   await expect(page.getByText('Vehicle added.')).toBeVisible();
-  await expect(page.getByRole('row', { name: /MH12AB3456/ })).toContainText('Truck');
+  await expect(page.getByRole('row', { name: /MH12AB3456/ })).toContainText('DEMO Flatbed 20 ft');
   await page.getByRole('button', { name: 'Add a vehicle' }).click();
-  await fill(page, { vehicleNo: 'MH04AB1234', vehicleType: 'Truck' });
+  await fill(page, { vehicleNo: 'MH04AB1234', vehicleTypeId: 'label:Truck' });
   await page.getByRole('button', { name: 'Save vehicle' }).click();
   await expect(page.getByText(/MH04AB1234 is already recorded for DEMO Roadways/)).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
@@ -220,6 +231,98 @@ test('2A2-VEHICLE / 2A2-T03 — A transporter’s vehicles: add one (Cancel, the
   await expect(old).toContainText('Inactive');
   await expect(old).toContainText('DEMO: sold');
   await snap(page, '12-transporter-vehicles');
+});
+
+test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a country, a postal code and a +81 contact; an Indian vendor’s contact refuses a +971 number', async ({ page }, testInfo) => {
+  await startRecording(page);
+  await actAs(page, 'sales', '/vendors');
+  await expect(page.getByRole('row', { name: /DEMO Nordic Tool Steel AB/ })).toContainText('Overseas · Sweden');
+  await page.getByRole('button', { name: 'Add a vendor' }).click();
+  await fill(page, { legalName: 'DEMO Osaka Die Steel KK' });
+  await page.getByRole('radio', { name: 'Overseas (import)' }).check();
+  await expect(page.getByText(/No GSTIN and no PAN\. GST state code 96.*Phase 3/)).toBeVisible();
+  await expect(field(page, 'gstin')).toHaveCount(0);
+  await expect(field(page, 'pan')).toHaveCount(0);
+  await page.getByRole('group', { name: 'Types' }).getByRole('checkbox', { name: 'Supplier' }).check();
+  await expect(page.getByRole('button', { name: 'Save vendor' })).toBeDisabled(); // no country yet
+  await fill(page, {
+    countryCode: 'label:Japan',
+    'address.line1': 'DEMO 2-1 Umeda, Kita-ku',
+    'address.city': 'Osaka',
+    'address.postalCode': '530-0001',
+    'contact.name': 'DEMO Osaka Export Desk',
+    'contact.designationId': 'label:Sales',
+    'contact.mobile': '+819000000003',
+  });
+  await expect(field(page, 'address.pincode')).toHaveCount(0);
+  await expect(field(page, 'address.countryCode').locator('option:checked')).toHaveText('Same as the vendor (Japan)');
+  await snap(page, '19-vendor-new-overseas');
+  await beat(page);
+  await page.getByRole('button', { name: 'Save vendor' }).click();
+  await expect(page.getByRole('heading', { name: 'DEMO Osaka Die Steel KK' })).toBeVisible();
+  const facts = page.locator('dl.facts');
+  await expect(facts).toContainText('Overseas · Japan');
+  await expect(facts).toContainText('Japan (GST state code 96, foreign country)');
+  await expect(page.getByText('DEMO 2-1 Umeda, Kita-ku, Osaka, 530-0001, Japan')).toBeVisible();
+  await expect(page.locator('li', { hasText: 'DEMO Osaka Export Desk' })).toContainText('+819000000003');
+  // Another contact with its own international WhatsApp number.
+  await page.getByRole('button', { name: 'Add a contact' }).click();
+  await fill(page, { 'contact.name': 'DEMO Osaka Accounts', 'contact.mobile': '+81 90 0000 0004' });
+  await page.getByRole('checkbox', { name: 'WhatsApp: same as mobile' }).uncheck();
+  await fill(page, { 'contact.whatsapp': '+819000000005' });
+  await page.getByRole('button', { name: 'Save contact' }).click();
+  await expect(page.locator('li', { hasText: 'DEMO Osaka Accounts' })).toContainText('+819000000004 · WhatsApp +819000000005');
+  await snap(page, '20-vendor-overseas-view');
+
+  // An Indian vendor's contact keeps the 10-digit rule.
+  await page.goto('/vendors');
+  await page.getByRole('row', { name: /DEMO Precision Machining Works/ }).click();
+  await page.getByRole('button', { name: 'Add a contact' }).click();
+  await fill(page, { 'contact.name': 'DEMO Dubai Agent', 'contact.mobile': '+971501234567' });
+  await expect(page.getByRole('button', { name: 'Save contact' })).toBeDisabled();
+  await expect(page.getByText('A mobile number has 10 digits and starts with 6, 7, 8 or 9.')).toBeVisible();
+  await snap(page, '21-indian-contact-refuses-international');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await beat(page, 1200);
+  await saveGif(page, testInfo, 'flow-11-overseas-vendor', OUT_2A2);
+});
+
+test('2A2-CONSIGNEE — An overseas customer gets a delivery address in India (state and PIN), marked “Consignee in India” on the address and the customer page; a billing address stays abroad', async ({ page }, testInfo) => {
+  await startRecording(page);
+  await actAs(page, 'sales', '/customers');
+  await page.getByRole('searchbox', { name: 'Search customers' }).fill('Doha');
+  await page.getByRole('row', { name: /DEMO Doha Die Works WLL/ }).click();
+  await expect(page.getByRole('heading', { name: 'DEMO Doha Die Works WLL' })).toBeVisible();
+  await expect(page.locator('.tag', { hasText: 'Consignee in India' })).toHaveCount(0);
+  await page.getByRole('tab', { name: /Plants/ }).click();
+  await page.getByRole('button', { name: 'Add an address' }).click();
+  // A billing address has no India choice.
+  await fill(page, { kind: 'billing' });
+  await expect(field(page, 'address.countryCode').locator('option', { hasText: 'India — consignee in India' })).toHaveCount(0);
+  await fill(page, { kind: 'delivery', 'address.countryCode': 'label:India — consignee in India' });
+  await expect(field(page, 'address.postalCode')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Save address' })).toBeDisabled(); // no state or PIN yet
+  await fill(page, { 'address.line1': 'DEMO CFS Godown 4, JNPT Road', 'address.city': 'Uran', 'address.pincode': '400707', 'address.stateCode': 'label:Maharashtra' });
+  await expect(page.locator('.add-box .tag', { hasText: 'Consignee in India' })).toBeVisible();
+  await snap(page, '22-customer-consignee-in-india-new');
+  await beat(page);
+  await page.getByRole('button', { name: 'Save address' }).click();
+  const consignee = page.locator('li', { hasText: 'DEMO CFS Godown 4, JNPT Road' });
+  await expect(consignee).toContainText('Uran');
+  await expect(consignee).toContainText('400707');
+  await expect(consignee.locator('.tag', { hasText: 'Consignee in India' })).toBeVisible();
+  await expect(page.locator('.tag', { hasText: 'Consignee in India' }).first()).toBeVisible();
+  await page.reload();
+  // On the customer page itself (the Plants tab closed again after the reload).
+  await expect(page.locator('.tag', { hasText: 'Consignee in India' }).first()).toBeVisible();
+  await snap(page, '23-customer-consignee-in-india');
+
+  // The demo customer DEMO Gulf Tooling LLC already has one.
+  await page.goto('/customers');
+  await page.getByRole('row', { name: /DEMO Gulf Tooling LLC/ }).click();
+  await expect(page.locator('.tag', { hasText: 'Consignee in India' }).first()).toBeVisible();
+  await beat(page, 1200);
+  await saveGif(page, testInfo, 'flow-12-consignee-in-india', OUT_2A2);
 });
 
 test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attached with the account or later; only approvers and the uploader open it; the Owner sees it on Approvals; opening is logged', async ({ page }, testInfo) => {

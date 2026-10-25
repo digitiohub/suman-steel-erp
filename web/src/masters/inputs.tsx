@@ -63,13 +63,19 @@ export interface AddressState {
 }
 export const emptyAddress = (stateCode = ''): AddressState => ({ line1: '', line2: '', city: '', pincode: '', stateCode, countryCode: '', postalCode: '' });
 
-/** `abroad`: the address of an overseas customer — a country and a free postal code instead of the state and PIN. */
+/** True when an overseas customer's delivery address is in India: "Consignee in India" (owner, 25 Oct 2026). */
+export function inIndia(a: AddressState, abroad: boolean): boolean {
+  return !abroad || a.countryCode === 'IN';
+}
+
+/** `abroad`: the address of an overseas party — a country and a free postal code instead of the state and PIN. */
 export function addressErrors(a: AddressState, at: string, e: Record<string, string>, required: boolean, abroad = false): void {
   const blank = !a.line1.trim() && !a.city.trim() && !a.pincode.trim() && !a.line2.trim() && !a.postalCode.trim();
   if (!required && blank) return;
   if (!a.line1.trim()) e[`${at}.line1`] = 'Enter the address (building, street or plot).';
   if (!a.city.trim()) e[`${at}.city`] = 'Enter the city.';
-  if (abroad) {
+  if (abroad && a.countryCode === 'IN' && !a.stateCode) e[`${at}.stateCode`] = 'Choose the state of this address in India.';
+  if (abroad && a.countryCode !== 'IN') {
     if (a.postalCode.trim().length > 20) e[`${at}.postalCode`] = 'The postal code is too long (20 characters at most).';
     return;
   }
@@ -79,13 +85,50 @@ export function addressErrors(a: AddressState, at: string, e: Record<string, str
 
 /** What the server is sent: an address in India, or abroad (country and postal code). */
 export function addressBody(a: AddressState, abroad: boolean) {
+  if (abroad && a.countryCode === 'IN') return { line1: a.line1, line2: a.line2, city: a.city, pincode: a.pincode, stateCode: a.stateCode, countryCode: 'IN' };
   return abroad
     ? { line1: a.line1, line2: a.line2, city: a.city, countryCode: a.countryCode || null, postalCode: a.postalCode }
     : { line1: a.line1, line2: a.line2, city: a.city, pincode: a.pincode, stateCode: a.stateCode };
 }
 
-export function AddressFields({ f, at, states, required, showState, abroad, countries, ownCountry }: { f: Any; at: string; states: State[]; required?: boolean; showState?: boolean; abroad?: boolean; countries?: Country[]; ownCountry?: string }) {
+/**
+ * `abroad`: an overseas party's address (country and postal code). `consignee`: an overseas customer's delivery
+ * address, which may also be in India — then it has an Indian state and PIN and is marked "Consignee in India".
+ */
+export function AddressFields({ f, at, states, required, showState, abroad, countries, ownCountry, consignee, party = 'customer' }: { f: Any; at: string; states: State[]; required?: boolean; showState?: boolean; abroad?: boolean; countries?: Country[]; ownCountry?: string; consignee?: boolean; party?: 'customer' | 'vendor' }) {
   const own = countries?.find((c) => c.code === ownCountry)?.name;
+  const a = getAt(f.value, at) as AddressState;
+  const india = abroad && consignee && a.countryCode === 'IN';
+  const countrySelect = (
+    <SelectIn
+      f={f}
+      path={`${at}.countryCode`}
+      label="Country"
+      options={[
+        { value: '', label: own ? `Same as the ${party} (${own})` : `Same as the ${party}` },
+        ...(consignee ? [{ value: 'IN', label: 'India — consignee in India' }] : []),
+        ...(countries ?? []).filter((c) => c.code !== 'IN').map((c) => ({ value: c.code, label: c.name })),
+      ]}
+    />
+  );
+  if (india)
+    return (
+      <>
+        <Fields>
+          <TextIn f={f} path={`${at}.line1`} label="Address line 1" required={required} wide />
+          <TextIn f={f} path={`${at}.line2`} label="Address line 2" wide />
+        </Fields>
+        <Fields>
+          <TextIn f={f} path={`${at}.city`} label="City" required={required} />
+          <TextIn f={f} path={`${at}.pincode`} label="PIN code" required={required} inputMode="numeric" width={110} />
+          <SelectIn f={f} path={`${at}.stateCode`} label="State" required options={[{ value: '', label: 'Choose…' }, ...states.filter((s) => s.code !== '96').map((s) => ({ value: s.code, label: s.name }))]} />
+          {countrySelect}
+        </Fields>
+        <p className="small">
+          <span className="tag info">Consignee in India</span> The bill goes abroad; the goods go to this address in India. How GST applies is decided with the CA in Phase 4.
+        </p>
+      </>
+    );
   return (
     <>
       <Fields>
@@ -97,12 +140,7 @@ export function AddressFields({ f, at, states, required, showState, abroad, coun
         {abroad ? (
           <>
             <TextIn f={f} path={`${at}.postalCode`} label="Postal code (if any)" width={150} />
-            <SelectIn
-              f={f}
-              path={`${at}.countryCode`}
-              label="Country"
-              options={[{ value: '', label: own ? `Same as the customer (${own})` : 'Same as the customer' }, ...(countries ?? []).filter((c) => c.code !== 'IN').map((c) => ({ value: c.code, label: c.name }))]}
-            />
+            {countrySelect}
           </>
         ) : (
           <>
@@ -127,12 +165,19 @@ export interface ContactState {
 }
 export const emptyContact = (): ContactState => ({ name: '', designationId: '', mobile: '', whatsappSame: true, whatsapp: '', email: '' });
 
-export function contactErrors(c: ContactState, at: string, e: Record<string, string>): void {
+/** + and the country code (or 00), then the number: an overseas party's contact (the server checks it exactly). */
+export const INTERNATIONAL = /^(\+|00)[1-9][0-9\s()-]{6,20}$/;
+
+/** `international`: a contact of an overseas customer or vendor, whose numbers may have a country code. */
+export function contactErrors(c: ContactState, at: string, e: Record<string, string>, international = false): void {
+  const phoneOk = (n: string) => MOBILE.test(n) || (international && INTERNATIONAL.test(n));
+  const phoneMessage = (what: string) =>
+    international ? `A ${what} number has 10 digits (India), or + and the country code, for example +971501234567.` : `A ${what} number has 10 digits and starts with 6, 7, 8 or 9.`;
   const blank = !c.name.trim() && !c.mobile.trim() && !c.email.trim() && !c.designationId && (c.whatsappSame || !c.whatsapp.trim());
   if (blank) return;
   if (!c.name.trim()) e[`${at}.name`] = 'Enter the contact person’s name.';
-  if (c.mobile.trim() && !MOBILE.test(c.mobile.trim())) e[`${at}.mobile`] = 'A mobile number has 10 digits and starts with 6, 7, 8 or 9.';
-  if (!c.whatsappSame && c.whatsapp.trim() && !MOBILE.test(c.whatsapp.trim())) e[`${at}.whatsapp`] = 'A WhatsApp number has 10 digits and starts with 6, 7, 8 or 9.';
+  if (c.mobile.trim() && !phoneOk(c.mobile.trim())) e[`${at}.mobile`] = phoneMessage('mobile');
+  if (!c.whatsappSame && c.whatsapp.trim() && !phoneOk(c.whatsapp.trim())) e[`${at}.whatsapp`] = phoneMessage('WhatsApp');
   if (c.email.trim() && !EMAIL.test(c.email.trim())) e[`${at}.email`] = 'This email address is not complete (it needs a name, @ and a domain).';
   if (!c.mobile.trim() && !c.email.trim() && (c.whatsappSame || !c.whatsapp.trim())) e[`${at}.mobile`] = 'Give a mobile number or an email for the contact.';
 }
@@ -142,19 +187,20 @@ export function contactBody(c: ContactState) {
   return { name: c.name, designationId: idOrNull(c.designationId), mobile: c.mobile, whatsappSameAsMobile: c.whatsappSame, whatsapp: c.whatsappSame ? null : c.whatsapp, email: c.email };
 }
 
-export function ContactFields({ f, at, lists }: { f: Any; at: string; lists: ListsReply | null }) {
+export function ContactFields({ f, at, lists, international }: { f: Any; at: string; lists: ListsReply | null; international?: boolean }) {
+  const placeholder = international ? '+971501234567 or 10 digits' : '10 digits';
   const c = getAt(f.value, at) as ContactState;
   return (
     <>
       <Fields>
         <TextIn f={f} path={`${at}.name`} label="Contact person" />
         <SelectIn f={f} path={`${at}.designationId`} label="Designation" options={[{ value: '', label: '—' }, ...choices(lists, 'contact_designation').map((d) => ({ value: String(d.id), label: d.name }))]} />
-        <TextIn f={f} path={`${at}.mobile`} label="Mobile" inputMode="tel" placeholder="10 digits" width={150} />
+        <TextIn f={f} path={`${at}.mobile`} label="Mobile" inputMode="tel" placeholder={placeholder} width={international ? 200 : 150} />
         <TextIn f={f} path={`${at}.email`} label="Email" inputMode="email" />
       </Fields>
       <Fields>
         <CheckIn f={f} path={`${at}.whatsappSame`} label="WhatsApp: same as mobile" />
-        {c.whatsappSame ? null : <TextIn f={f} path={`${at}.whatsapp`} label="WhatsApp number" inputMode="tel" placeholder="10 digits" width={150} />}
+        {c.whatsappSame ? null : <TextIn f={f} path={`${at}.whatsapp`} label="WhatsApp number" inputMode="tel" placeholder={placeholder} width={international ? 200 : 150} />}
       </Fields>
     </>
   );

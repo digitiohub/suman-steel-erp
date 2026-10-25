@@ -37,6 +37,7 @@ interface CustomerRow {
   categoryName: string | null;
   salesPersonId: number | null;
   salesPersonName: string | null;
+  consigneeInIndia: boolean;
 }
 
 export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
@@ -161,6 +162,27 @@ interface CustomerState {
   plants: PlantState[];
 }
 
+/** Registered (GSTIN), Unregistered (in India) or Overseas — customers (export) and vendors (import) alike. */
+export function RegistrationChoice({ f, overseasLabel }: { f: ReturnType<typeof useForm<any>>; overseasLabel: string }) {  // eslint-disable-line @typescript-eslint/no-explicit-any
+  return (
+    <FormField label="Registration" required error={f.error('registration')}>
+      <span className="checks" role="radiogroup" aria-label="Registration">
+        {(
+          [
+            ['registered', 'Registered (GSTIN)'],
+            ['unregistered', 'Unregistered (in India)'],
+            ['overseas', overseasLabel],
+          ] as const
+        ).map(([value, label]) => (
+          <label key={value}>
+            <input type="radio" name="registration" value={value} checked={f.value.registration === value} onChange={() => f.set('registration', value)} /> {label}
+          </label>
+        ))}
+      </span>
+    </FormField>
+  );
+}
+
 /** GSTIN, "Unregistered" or "Overseas · country", for lists and the view. */
 export function Registration({ r }: { r: { gstin: string | null; overseas?: boolean; countryName?: string | null } }) {
   if (r.gstin) return <code>{r.gstin}</code>;
@@ -198,7 +220,7 @@ function plantErrors(p: PlantState, at: string, e: Record<string, string>, abroa
   creditErrors(p, at, e);
   addressErrors(p.billing, `${at}.billing`, e, true, abroad);
   if (!p.deliverySame) addressErrors(p.delivery, `${at}.delivery`, e, true, abroad);
-  contactErrors(p.contact, `${at}.contact`, e);
+  contactErrors(p.contact, `${at}.contact`, e, abroad);
 }
 
 function customerErrors(c: CustomerState): Record<string, string> {
@@ -321,11 +343,11 @@ function PlantFields({ f, at, states, isOwner, onRemove, index, abroad, lists }:
       {!p.deliverySame ? (
         <>
           <h4>Delivery address</h4>
-          <AddressFields f={f} at={`${at}.delivery`} states={states} required showState abroad={abroad.country !== null} countries={abroad.countries} ownCountry={abroad.country ?? undefined} />
+          <AddressFields f={f} at={`${at}.delivery`} states={states} required showState abroad={abroad.country !== null} countries={abroad.countries} ownCountry={abroad.country ?? undefined} consignee />
         </>
       ) : null}
       <h4>Contact</h4>
-      <ContactFields f={f} at={`${at}.contact`} lists={lists} />
+      <ContactFields f={f} at={`${at}.contact`} lists={lists} international={abroad.country !== null} />
       <TextIn f={f} path={`${at}.tallyLedger`} label="Tally ledger for this plant (only if you keep plant-wise ledgers)" />
     </div>
   );
@@ -399,21 +421,7 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
           <input type="text" name="legalName" value={f.value.legalName} onChange={(e) => setName(e.target.value)} onBlur={() => f.touch('legalName')} />
         </FormField>
         <SimilarNames kind="customer" similar={similar} />
-        <FormField label="Registration" required error={f.error('registration')}>
-          <span className="checks" role="radiogroup" aria-label="Registration">
-            {(
-              [
-                ['registered', 'Registered (GSTIN)'],
-                ['unregistered', 'Unregistered (in India)'],
-                ['overseas', 'Overseas (export)'],
-              ] as const
-            ).map(([value, label]) => (
-              <label key={value}>
-                <input type="radio" name="registration" value={value} checked={f.value.registration === value} onChange={() => f.set('registration', value)} /> {label}
-              </label>
-            ))}
-          </span>
-        </FormField>
+        <RegistrationChoice f={f} overseasLabel="Overseas (export)" />
         {f.value.registration === 'unregistered' ? (
           <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.filter((s) => s.code !== '96').map((s) => ({ value: s.code, label: s.name }))]} />
         ) : overseas ? (
@@ -481,6 +489,7 @@ interface Address {
   stateName: string | null;
   countryName: string | null;
   isActive: boolean;
+  consigneeInIndia: boolean;
 }
 interface Contact {
   id: number;
@@ -608,6 +617,8 @@ export function CustomerViewScreen({ id }: { id: number }) {
               </Badge>
             ) : null}
             {c.limitNeeded && !c.replacedBy ? <Badge kind="missing">Credit limit missing — needed before the first order</Badge> : null}
+            {c.overseas ? <Badge kind="info">Overseas (export) · {c.countryName}</Badge> : null}
+            {c.consigneeInIndia ? <Badge kind="info" title="A delivery address of this overseas customer is in India">Consignee in India</Badge> : null}
           </div>
           <ReplaceLinks kind="customer" replacedBy={c.replacedBy} replaces={c.replaces} />
         </div>
@@ -918,6 +929,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               <li key={a.id} className={a.isActive ? '' : 'greyed'}>
                 <Badge>{a.kind === 'billing' ? 'Billing' : 'Delivery'}</Badge>
                 {a.isDefault ? <Badge kind="ok">Default</Badge> : null}
+                {a.consigneeInIndia ? <Badge kind="info" title="The bill goes abroad; the goods go to this address in India. GST treatment: Phase 4, with the CA.">Consignee in India</Badge> : null}
                 {a.isActive ? null : <Badge kind="off">Inactive</Badge>} {addressText(a)}
                 {may.edit && a.isActive && !a.isDefault ? (
                   <span className="row inline-actions">
@@ -928,7 +940,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               </li>
             ))}
           </ul>
-          {may.edit ? addingAddress ? <AddAddress base={`${base}/plants/${p.id}/addresses`} abroad={c.overseas ? c.countryCode : null} onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
+          {may.edit ? addingAddress ? <AddAddress base={`${base}/plants/${p.id}/addresses`} abroad={c.overseas ? c.countryCode : null} consignee onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
             <button type="button" className="secondary" onClick={() => setAddingAddress(true)}>
               Add an address
             </button>
@@ -951,7 +963,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               </li>
             ))}
           </ul>
-          {may.edit ? addingContact ? <AddContact path={`${base}/plants/${p.id}/contacts`} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
+          {may.edit ? addingContact ? <AddContact path={`${base}/plants/${p.id}/contacts`} international={c.overseas} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
             <button type="button" className="secondary" onClick={() => setAddingContact(true)}>
               Add a contact
             </button>
@@ -1010,12 +1022,14 @@ function CreditTermsForm({ p, isOwner, onSave, onCancel }: { p: Plant; isOwner: 
 }
 
 /** `abroad`: the overseas customer's country — its addresses are abroad; null in India. */
-export function AddAddress({ base, onDone, onCancel, vendor, abroad = null }: { base: string; onDone: () => Promise<void>; onCancel: () => void; vendor?: boolean; abroad?: string | null }) {
+/** `consignee`: an overseas customer's delivery address may be in India (not a billing one). */
+export function AddAddress({ base, onDone, onCancel, vendor, abroad = null, consignee = false }: { base: string; onDone: () => Promise<void>; onCancel: () => void; vendor?: boolean; abroad?: string | null; consignee?: boolean }) {
   const states = useStates();
   const countries = useCountries();
   const f = useForm({ kind: 'billing', isDefault: false, address: emptyAddress() }, (v) => {
     const e: Record<string, string> = {};
     addressErrors(v.address, 'address', e, true, abroad !== null);
+    if (abroad !== null && v.address.countryCode === 'IN' && v.kind !== 'delivery') e['address.countryCode'] = 'Only a delivery address of an overseas customer may be in India.';
     return e;
   });
   const [problem, setProblem] = useState<string | null>(null);
@@ -1025,7 +1039,7 @@ export function AddAddress({ base, onDone, onCancel, vendor, abroad = null }: { 
         {vendor ? null : <SelectIn f={f} path="kind" label="Kind" options={[{ value: 'billing', label: 'Billing' }, { value: 'delivery', label: 'Delivery' }]} />}
         <CheckIn f={f} path="isDefault" label="Make it the default" />
       </Fields>
-      <AddressFields f={f} at="address" states={states} required showState abroad={abroad !== null} countries={countries} ownCountry={abroad ?? undefined} />
+      <AddressFields f={f} at="address" states={states} required showState abroad={abroad !== null} countries={countries} ownCountry={abroad ?? undefined} consignee={consignee && f.value.kind === 'delivery'} party={vendor ? 'vendor' : 'customer'} />
       <Problem message={problem} />
       <div className="form-actions">
         <button
@@ -1053,18 +1067,19 @@ export function AddAddress({ base, onDone, onCancel, vendor, abroad = null }: { 
   );
 }
 
-export function AddContact({ path, onDone, onCancel }: { path: string; onDone: () => Promise<void>; onCancel: () => void }) {
+/** `international`: the contact of an overseas customer or vendor (numbers with a country code allowed). */
+export function AddContact({ path, onDone, onCancel, international = false }: { path: string; onDone: () => Promise<void>; onCancel: () => void; international?: boolean }) {
   const { data: lists } = useLists();
   const f = useForm({ contact: emptyContact(), isPrimary: false }, (v) => {
     const e: Record<string, string> = {};
-    contactErrors(v.contact, 'contact', e);
+    contactErrors(v.contact, 'contact', e, international);
     if (!v.contact.name.trim()) e['contact.name'] = 'Enter the contact person’s name.';
     return e;
   });
   const [problem, setProblem] = useState<string | null>(null);
   return (
     <div className="add-box">
-      <ContactFields f={f} at="contact" lists={lists} />
+      <ContactFields f={f} at="contact" lists={lists} international={international} />
       <CheckIn f={f} path="isPrimary" label="Main contact" />
       <Problem message={problem} />
       <div className="form-actions">

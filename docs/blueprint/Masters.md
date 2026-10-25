@@ -2,7 +2,7 @@
 
 Written record of the Masters rules for the new SUMAN ERP, from the owner's review on the *ERP Blueprint Review* page.
 
-**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule).
+**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule). **Owner's answers of 25 Oct 2026:** overseas vendors (V03), consignee in India (C04, C12), international phone numbers (C13), vehicle types from a list (T03), the country in duplicate checks (C04, V04).
 
 References: C customers · V vendors · T transporters · P products · G tax.
 
@@ -31,6 +31,8 @@ Prototype today: Only the name is required.
 Owner's earlier note: “Multiple billing address and multiple shipping address”  
 Earlier wording: ~~Name, GSTIN (or tick “Unregistered”), state, one billing address and credit terms are all required.~~
 **Changed 25 Oct 2026 (owner's field review):** a customer is Registered (GSTIN), Unregistered (in India, with its state) or **Overseas (export)**: no GSTIN and no PAN, a country (not India), GST state code 96 (foreign country), and addresses abroad with the country and a free postal code instead of the 6-digit PIN. An overseas customer is never "same PAN" linked. How exports are taxed (zero-rated with LUT, or IGST) and the invoice currency are Phase 4 questions for the owner and the CA (`docs/data-model/parties.md`, open questions). A customer may also have an optional **category** (from the editable list on the *Lists* screen) and an optional **sales person** (an active ERP user).
+
+**Owner's answers, 25 Oct 2026:** (1) two unregistered or overseas customers of the same name are the same party only in the same **country** as well as state and city or PIN — a London in the UK and a London in Canada are two customers (form, database and import). (2) An overseas customer may have **delivery addresses in India** (Indian state and 6-digit PIN), marked "Consignee in India" on the address and the customer page; billing addresses stay abroad. How GST applies to such supplies is decided with the CA in Phase 4 (open question Q-2a2-9); no tax logic is built now.
 
 ### C05 — GSTIN check  
 Status: Agreed · Flag: problem  
@@ -89,6 +91,8 @@ Status: Agreed · Flag: keep
 Prototype today: The primary contact fills “Purchaser” on the sales order. Contact emails and WhatsApp numbers are used to send documents and payment reminders.  
 **Changed 25 Oct 2026:** a contact's **designation** is picked from the editable list (optional), and the contact has its own **WhatsApp** number, with a "Same as mobile" tick that is ticked by default. Customers and vendors alike.
 
+**Owner's answer, 25 Oct 2026:** a contact of an overseas customer or vendor may have international numbers: + and the country code (for example +971501234567). Indian contacts keep the 10-digit rule.
+
 ### C14 — Link to Tally  
 Status: Agreed · Flag: problem  
 **Rule:** Each customer is linked to its Tally ledger once, and every voucher uses that link.  
@@ -128,6 +132,8 @@ Prototype today: There are seven vendor lists. Vendor Payments, the job-work cha
 Status: Agreed · Flag: decide  
 **Rule:** Name, type, GSTIN (or tick “Unregistered”) and state are required. The GSTIN is checked, and state and PAN are filled in from it.  
 Prototype today: Only the name and one vendor type are required. A GSTIN is optional, but if entered it is fully checked.  
+
+**Owner's answer, 25 Oct 2026 ("we do not import now, but will soon — be ready"):** a vendor is Registered (GSTIN), Unregistered (in India) or **Overseas (import)**, exactly like overseas customers: no GSTIN and no PAN, a country (not India), GST state code 96, addresses abroad with the country and a postal code, never same-PAN linked, the country in the duplicate checks; the import template has the columns. Customs, Bill of Entry, IGST on import, currency and foreign bank details come in Phase 3 (open questions Q-2a2-10 to 12) and are not built now.
 
 ### V04 — Duplicate vendors  
 Status: Updated from owner's note · Flag: problem  
@@ -204,6 +210,8 @@ Prototype today: A transporter with expired documents can still be chosen. Expir
 Owner's earlier note: “Not completely required”  
 Earlier wording: ~~A warning appears when choosing a transporter whose documents have expired.~~
 **Removed 25 Oct 2026 (owner's decision):** insurance and permit valid-to dates are no longer kept — removed from the screen, list, import, template, demo data and badges. Instead a transporter has an optional list of **vehicles** (number in Indian format, e.g. MH04AB1234, and vehicle type such as 407 tempo, truck, trailer), picked later on the GRN and the delivery challan.
+
+**Owner's answer, 25 Oct 2026:** the vehicle type is picked from a fixed list, **Vehicle types**, kept on the *Lists* screen with the same rules as the other lists (Owner or Accounts head; never deleted). Seeded: 407 tempo, Tata Ace, Pickup, Truck, Trailer, Container. Types typed earlier were mapped to the list by name; any that did not match were added to the list.
 
 ### T04 — Paying transporters  
 Status: Agreed · Flag: problem  

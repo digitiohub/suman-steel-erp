@@ -584,7 +584,7 @@ export const IMPORT_TABLES = ['customer', 'customer_site', 'vendor', 'address', 
  * same test: a new CHECK fails the tests until it is listed here and checked.
  */
 export const IMPORT_CHECK_RULES: Record<string, string> = {
-  address_india_or_abroad: 'checkAddress: in India a state and a 6-digit PIN; abroad (overseas customers only) a country and a postal code of at most 20 characters',
+  address_india_or_abroad: 'checkAddress: in India a state and a 6-digit PIN; abroad (overseas customers and vendors) a country and a postal code of at most 20 characters',
   address_kind_check: 'by construction: billing or delivery',
   address_line1_check: 'checkAddress: line 1 required',
   address_one_owner: 'by construction: an address belongs to the new plant or vendor',

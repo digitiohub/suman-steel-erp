@@ -4,14 +4,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
-import { AddressFields, addressBody, addressErrors, addressText, CheckIn, contactBody, ContactFields, contactErrors, contactLine, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
-import { bankFromIfsc, choices, useLists } from '../masters/lists';
+import { AddressFields, addressBody, addressErrors, addressText, contactBody, ContactFields, contactErrors, contactLine, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
+import { bankFromIfsc, choices, idOrNull, useCountries, useLists } from '../masters/lists';
 import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, problemText, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when } from '../masters/kit';
 import { CorrectGstin, ReplaceAction, ReplaceLinks, type PartyRef } from '../masters/party';
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
 import { Notice, Problem } from '../ui';
-import { AddAddress, AddContact, GstinBlock, RequestList, type ChangeRequest } from './Customers';
+import { AddAddress, AddContact, GstinBlock, Registration, RegistrationChoice, RequestList, type ChangeRequest } from './Customers';
 
 const BASIS: Record<string, string> = { per_kg: 'per kg', per_tonne: 'per tonne', per_trip: 'per trip' };
 
@@ -19,6 +19,9 @@ interface VendorRow {
   id: number;
   code: string;
   legalName: string;
+  overseas: boolean;
+  countryCode: string | null;
+  countryName: string | null;
   /** The type names, from the editable list (owner, 25 Oct 2026). */
   types: string[];
   typeIds: number[];
@@ -110,7 +113,7 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
             </>
           ),
         },
-        { key: 'gstin', label: 'GSTIN', render: (r) => (r.gstin ? <code>{r.gstin}</code> : <Badge>Unregistered</Badge>) },
+        { key: 'gstin', label: 'GSTIN', render: (r) => <Registration r={r} /> },
         { key: 'state', label: 'State', sort: 'state', render: (r) => r.stateName },
         { key: 'city', label: 'City', render: (r) => r.city ?? '' },
         { key: 'phone', label: 'Phone', render: (r) => r.phone ?? '' },
@@ -138,7 +141,9 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
 interface VendorState {
   legalName: string;
   typeIds: number[];
-  unregistered: boolean;
+  /** Registered (GSTIN), Unregistered or Overseas (import) — owner, 25 Oct 2026. */
+  registration: 'registered' | 'unregistered' | 'overseas';
+  countryCode: string;
   gstin: string;
   stateCode: string;
   pan: string;
@@ -156,14 +161,16 @@ function vendorErrors(v: VendorState, isNew: boolean): Record<string, string> {
   if (!v.legalName.trim()) e.legalName = 'Enter the vendor’s name.';
   if (v.typeIds.length === 0) e.types = 'Tick at least one vendor type.';
   if (isNew) {
-    if (v.unregistered) {
+    if (v.registration === 'overseas') {
+      if (!v.countryCode) e.countryCode = 'Choose the vendor’s country (not India).';
+    } else if (v.registration === 'unregistered') {
       if (!v.stateCode) e.stateCode = 'Choose the state.';
       if (v.pan.trim() && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(v.pan.trim())) e.pan = 'A PAN has 10 characters: 5 letters, 4 digits, 1 letter.';
     } else if (!v.gstin.trim()) e.gstin = 'Enter the GSTIN, or tick Unregistered.';
     else if (v.gstin.trim().length !== 15) e.gstin = `A GSTIN has 15 characters; this one has ${v.gstin.trim().length}.`;
     else if (!gstinLooksRight(v.gstin.trim())) e.gstin = 'GSTIN check digit wrong — please look for a typing mistake.';
-    addressErrors(v.address, 'address', e, false);
-    contactErrors(v.contact, 'contact', e);
+    addressErrors(v.address, 'address', e, false, v.registration === 'overseas');
+    contactErrors(v.contact, 'contact', e, v.registration === 'overseas');
   }
   const d = Number(v.creditDays || '0');
   if (!Number.isInteger(d) || d < 0 || d > 365) e.creditDays = 'Credit days must be a whole number from 0 to 365.';
@@ -226,13 +233,15 @@ interface VendorFull extends Omit<VendorRow, 'vehicles'> {
 /** `startTransporter`: a new vendor opened from Transporters starts with the Transporter type ticked. */
 export function VendorFormScreen({ id, home = '/vendors', startTransporter = false }: { id?: number; home?: string; startTransporter?: boolean }) {
   const states = useStates();
+  const countries = useCountries();
   const { data: lists } = useLists();
   const isNew = id === undefined;
   const f = useForm<VendorState>(
     {
       legalName: '',
       typeIds: [],
-      unregistered: false,
+      registration: 'registered',
+      countryCode: '',
       gstin: '',
       stateCode: '',
       pan: '',
@@ -265,7 +274,8 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
           ...f.value,
           legalName: v.legalName,
           typeIds: v.typeIds,
-          unregistered: v.unregistered,
+          registration: v.overseas ? 'overseas' : v.unregistered ? 'unregistered' : 'registered',
+          countryCode: v.countryCode ?? '',
           gstin: v.gstin ?? '',
           stateCode: v.stateName,
           pan: v.pan ?? '',
@@ -283,7 +293,7 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
   useEffect(() => {
     const p = new URLSearchParams();
     const g = f.value.gstin.trim();
-    if (isNew && !f.value.unregistered && g.length === 15 && gstinLooksRight(g)) p.set('gstin', g);
+    if (isNew && f.value.registration === 'registered' && g.length === 15 && gstinLooksRight(g)) p.set('gstin', g);
     if (f.value.legalName.trim().length >= 3) p.set('name', f.value.legalName.trim());
     if (![...p.keys()].length) {
       setInfo(null);
@@ -299,7 +309,7 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
         .catch(() => undefined);
     }, 300);
     return () => clearTimeout(h);
-  }, [f.value.gstin, f.value.legalName, f.value.unregistered, isNew, id]);
+  }, [f.value.gstin, f.value.legalName, f.value.registration, isNew, id]);
 
   const v = f.value;
   const blocked = Boolean(info?.existing);
@@ -313,15 +323,17 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
     const body = {
       legalName: v.legalName,
       typeIds: v.typeIds,
-      unregistered: v.unregistered,
-      gstin: v.unregistered ? null : v.gstin,
-      stateCode: v.unregistered ? v.stateCode : null,
-      pan: v.unregistered ? v.pan || null : null,
+      unregistered: v.registration === 'unregistered',
+      overseas: v.registration === 'overseas',
+      countryCode: v.registration === 'overseas' ? v.countryCode : null,
+      gstin: v.registration === 'registered' ? v.gstin : null,
+      stateCode: v.registration === 'unregistered' ? v.stateCode : null,
+      pan: v.registration === 'unregistered' ? v.pan || null : null,
       creditDays: v.creditDays || 0,
       msmeUdyam: v.msmeUdyam || null,
       msmeSize: v.msmeSize || null,
       msmeActivity: v.msmeActivity || null,
-      address: isNew ? addressBody(v.address, false) : null,
+      address: isNew ? addressBody(v.address, v.registration === 'overseas') : null,
       contact: isNew ? contactBody(v.contact) : null,
       tallyLedger: v.tallyLedger || null,
     };
@@ -368,12 +380,17 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
         </FormField>
         {isNew ? (
           <>
-            <CheckIn f={f} path="unregistered" label="Unregistered (no GSTIN)" />
-            {v.unregistered ? (
+            <RegistrationChoice f={f} overseasLabel="Overseas (import)" />
+            {v.registration === 'unregistered' ? (
               <Fields>
-                <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.map((s) => ({ value: s.code, label: s.name }))]} />
+                <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.filter((s) => s.code !== '96').map((s) => ({ value: s.code, label: s.name }))]} />
                 <TextIn f={f} path="pan" label="PAN (optional)" upper width={160} />
               </Fields>
+            ) : v.registration === 'overseas' ? (
+              <>
+                <SelectIn f={f} path="countryCode" label="Country" required options={[{ value: '', label: 'Choose…' }, ...countries.filter((c) => c.code !== 'IN').map((c) => ({ value: c.code, label: c.name }))]} />
+                <p className="small muted">No GSTIN and no PAN. GST state code 96 (foreign country). Customs, Bill of Entry, IGST on import and the currency come in Phase 3.</p>
+              </>
             ) : (
               <GstinBlock f={f} info={info} kind="vendor" />
             )}
@@ -400,8 +417,8 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
       </Section>
       {isNew ? (
         <Section title="Address and contact (optional)">
-          <AddressFields f={f} at="address" states={states} />
-          <ContactFields f={f} at="contact" lists={lists} />
+          <AddressFields f={f} at="address" states={states} abroad={v.registration === 'overseas'} countries={countries} ownCountry={v.countryCode || undefined} party="vendor" />
+          <ContactFields f={f} at="contact" lists={lists} international={v.registration === 'overseas'} />
         </Section>
       ) : null}
       <Section title="Tally">
@@ -578,11 +595,13 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
         <dt>Types</dt>
         <dd>{v.types.join(', ')}</dd>
         <dt>GSTIN</dt>
-        <dd>{v.gstin ? <code>{v.gstin}</code> : <Badge>Unregistered</Badge>}</dd>
+        <dd>
+          <Registration r={v} />
+        </dd>
         <dt>PAN</dt>
         <dd>{v.pan ?? '—'}</dd>
-        <dt>State</dt>
-        <dd>{v.stateName}</dd>
+        <dt>{v.overseas ? 'Country' : 'State'}</dt>
+        <dd>{v.overseas ? `${v.countryName} (GST state code 96, foreign country)` : v.stateName}</dd>
         <dt>Credit days</dt>
         <dd>{v.creditDays}</dd>
         <dt>MSME</dt>
@@ -632,7 +651,7 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
         ))}
         {v.addresses.length === 0 ? <li className="muted small">No address yet.</li> : null}
       </ul>
-      {may.edit ? addingAddress ? <AddAddress vendor base={`${base}/addresses`} onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
+      {may.edit ? addingAddress ? <AddAddress vendor base={`${base}/addresses`} abroad={v.overseas ? v.countryCode : null} onDone={async () => (setAddingAddress(false), await onChanged())} onCancel={() => setAddingAddress(false)} /> : (
         <button type="button" className="secondary" onClick={() => setAddingAddress(true)}>
           Add an address
         </button>
@@ -654,7 +673,7 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
         ))}
         {v.contacts.length === 0 ? <li className="muted small">No contact yet.</li> : null}
       </ul>
-      {may.edit ? addingContact ? <AddContact path={`${base}/contacts`} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
+      {may.edit ? addingContact ? <AddContact path={`${base}/contacts`} international={v.overseas} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
         <button type="button" className="secondary" onClick={() => setAddingContact(true)}>
           Add a contact
         </button>
@@ -895,16 +914,15 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
   );
 }
 
-const VEHICLE_TYPES = ['407 tempo', 'Pickup', 'Truck', 'Trailer', 'Container'];
-
 function Vehicles({ v, may, onChanged, setNotice }: { v: VendorFull; may: Can; onChanged: () => Promise<void>; setNotice: (s: string) => void }) {
   const [adding, setAdding] = useState(false);
-  const f = useForm({ vehicleNo: '', vehicleType: '' }, (x) => {
+  const { data: lists } = useLists();
+  const f = useForm({ vehicleNo: '', vehicleTypeId: '' }, (x) => {
     const e: Record<string, string> = {};
     const no = x.vehicleNo.toUpperCase().replace(/[\s\-.]/g, '');
     if (!no) e.vehicleNo = 'Enter the vehicle number, for example MH04AB1234.';
     else if (!/^([A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}|[0-9]{2}BH[0-9]{4}[A-Z]{1,2})$/.test(no)) e.vehicleNo = 'A vehicle number looks like MH04AB1234 (state, district, series, 4 digits) or 22BH1234AB.';
-    if (!x.vehicleType.trim()) e.vehicleType = 'Enter the vehicle type, for example 407 tempo, truck or trailer.';
+    if (!x.vehicleTypeId) e.vehicleTypeId = 'Choose the vehicle type, for example 407 tempo, truck or trailer.';
     return e;
   });
   const [problem, setProblem] = useState<string | null>(null);
@@ -947,14 +965,7 @@ function Vehicles({ v, may, onChanged, setNotice }: { v: VendorFull; may: Can; o
         <div className="add-box">
           <Fields>
             <TextIn f={f} path="vehicleNo" label="Vehicle number" required upper placeholder="MH04AB1234" width={170} />
-            <FormField label="Vehicle type" required error={f.error('vehicleType')}>
-              <input type="text" name="vehicleType" list="vehicle-types" value={f.value.vehicleType} onChange={(e) => f.set('vehicleType', e.target.value)} onBlur={() => f.touch('vehicleType')} />
-            </FormField>
-            <datalist id="vehicle-types">
-              {VEHICLE_TYPES.map((t) => (
-                <option key={t} value={t} />
-              ))}
-            </datalist>
+            <SelectIn f={f} path="vehicleTypeId" label="Vehicle type" required hint="The list is kept on the Lists screen." options={[{ value: '', label: 'Choose…' }, ...choices(lists, 'vehicle_type').map((t) => ({ value: String(t.id), label: t.name }))]} />
           </Fields>
           <Problem message={problem} />
           <div className="form-actions">
@@ -965,9 +976,9 @@ function Vehicles({ v, may, onChanged, setNotice }: { v: VendorFull; may: Can; o
               onClick={async () => {
                 setProblem(null);
                 try {
-                  await api('POST', `/vendors/${v.id}/vehicles`, f.value);
+                  await api('POST', `/vendors/${v.id}/vehicles`, { vehicleNo: f.value.vehicleNo, vehicleTypeId: idOrNull(f.value.vehicleTypeId) });
                   setAdding(false);
-                  f.replace({ vehicleNo: '', vehicleType: '' });
+                  f.replace({ vehicleNo: '', vehicleTypeId: '' });
                   setNotice('Vehicle added.');
                   await onChanged();
                 } catch (err) {
