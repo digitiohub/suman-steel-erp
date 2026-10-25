@@ -198,7 +198,12 @@ test('G08 / G10 / G11 / F01 — A charge is added by Sales, recorded as confirme
   await expect(page.getByRole('checkbox', { name: 'Reverse charge' })).toHaveCount(0);
   await fill(page, { name: 'DEMO Packing (wooden boxes)' });
   await snap(page, '09-charge-locked-edit');
-  await page.getByRole('button', { name: 'Save charge' }).click();
+  // The server's answer to Save, so that a refusal is reported with its reason (CI once missed the heading here).
+  const [saved] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'PUT' && /\/charges\/\d+$/.test(r.url()), { timeout: 10_000 }),
+    page.getByRole('button', { name: 'Save charge' }).click(),
+  ]);
+  expect(saved.status(), await saved.text()).toBe(200);
   await expect(page.getByRole('heading', { name: 'DEMO Packing (wooden boxes)' })).toBeVisible();
 
   // An Owner reopens it with a reason; the reason is in the History; it waits for the CA again.
