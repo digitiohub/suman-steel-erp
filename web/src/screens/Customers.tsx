@@ -517,6 +517,8 @@ interface Plant {
 }
 interface ChangeRequest {
   id: number;
+  /** The version on screen, sent back with the decision: a record changed since is refused (013). */
+  version: string;
   entity: string;
   entityId: number;
   kind: string;
@@ -738,8 +740,8 @@ export function RequestList({
             <td>
               {r.status === 'pending' && may.approve && r.requestedById !== me ? (
                 <span className="row">
-                  <ActButton label="Approve" kind="primary" run={() => api('POST', `${path}/${r.id}/approve`, {}).then(onChanged)} />
-                  <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `${path}/${r.id}/reject`, { note }).then(onChanged)} />
+                  <ActButton label="Approve" kind="primary" run={() => api('POST', `${path}/${r.id}/approve`, { version: r.version }).then(onChanged)} />
+                  <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `${path}/${r.id}/reject`, { note, version: r.version }).then(onChanged)} />
                 </span>
               ) : r.status === 'pending' && r.requestedById === me ? (
                 <span className="small muted">Someone else approves it.</span>

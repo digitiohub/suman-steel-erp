@@ -18,6 +18,7 @@ import { registerVendorRoutes } from './routes/vendors.js';
 import { FieldsError } from './parties/common.js';
 import { registerNumberingRoutes } from './routes/numbering.js';
 import { registerRoleRoutes } from './routes/roles.js';
+import { registerTaxRoutes } from './routes/tax.js';
 import { registerUserRoutes } from './routes/users.js';
 
 export interface Clock {
@@ -137,6 +138,7 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerImportRoutes(app);
   registerPartyChangeRoutes(app);
   registerListRoutes(app);
+  registerTaxRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

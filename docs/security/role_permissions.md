@@ -12,6 +12,7 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `security.settings` | Office-only login: allowed internet addresses and exceptions | ✓ |  |  |  |  |  |  |  |
 | `alerts.view` | See Owner alerts (lock-outs, outside-office logins, low margin, new products) | ✓ |  |  |  |  |  |  |  |
 | `activity.log.view` | See the activity log: who changed what, with old and new values | ✓ | ✓ |  |  |  |  |  |  |
+| `company.settings` | Company settings (name, round-off ledger, rate-wise GST ledgers); record the CA's confirmation of a charge, or reopen it with a reason | ✓ |  |  |  |  |  |  |  |
 | **Masters** | | |  |  |  |  |  |  |  |
 | `customer.view` | See customers | ✓ | ✓ | ✓ | ✓ |  | ✓ |  | ✓ |
 | `customer.create` | Add a customer | ✓ | ✓ | ✓ | ✓ |  |  |  |  |
@@ -24,7 +25,8 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `product.view` | See products, grades and sizes | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `product.create` | Add a product or size (Owner gets an alert) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `product.edit` | Change a product (density, HSN, reorder level, Tally link) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
-| `tax.edit` | Change HSN codes, GST rates with a date, and charges | ✓ | ✓ |  |  |  |  |  |  |
+| `tax.edit` | Add HSN/SAC codes and propose GST rates with a date; charges (until the CA confirms them); Tally stock items; pick the Tally ledger of each GST head | ✓ | ✓ | ✓ | ✓ |  |  |  |  |
+| `tax.approve` | Verify HSN/SAC codes and make proposed GST rates usable; confirm the Tally ledger picked for each GST, TDS and TCS head (posting waits until it is confirmed) | ✓ | ✓ |  |  |  |  |  |  |
 | `master.import` | Import masters from Excel or Tally | ✓ | ✓ |  |  |  |  |  |  |
 | `master.approve` | Approve making a blocked or inactive vendor active again; correct a GSTIN typed wrongly before the party is used; mark a customer or vendor "Replaced by" another | ✓ | ✓ |  |  |  |  |  |  |
 | `master.list.manage` | Add, rename or deactivate entries of the editable lists: customer categories, contact designations, vendor types | ✓ | ✓ |  |  |  |  |  |  |
@@ -72,7 +74,9 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - `master.list.manage` — New, 25 Oct 2026: the *Lists* screen under Administration. The owner decided that the Owner and the Accounts head add, rename or deactivate entries of the editable lists; an entry is never deleted, and every change is in the activity log. Everyone signed in sees the lists, because the forms pick from them.
 - `product.edit` — Decided: Accounts head, Accounts, Sales and Purchase; every change alerts the Owners.
   - Owner's note: Owner gets alerts
-- `tax.edit` — New. GST rate changes are entered here with an effective date.
+- `tax.edit` — New. GST rate changes are entered here with an effective date. **Changed 25 Oct 2026 (step 2b1):** the owner decided that Sales and Accounts also add and verify HSN/SAC codes and rates, with the Accounts head and the Owners ("we can assign role permission later also" — the *What each role may do* screen). The same permission covers charges until the CA confirms them, Tally stock items, and picking the Tally ledger of each GST head.
+- `tax.approve` — New, 25 Oct 2026 (step 2b1): confirming the Tally ledger of each GST, TDS and TCS head stays with the Owners and the Accounts head. Posting in later phases is refused until a head is confirmed (G12). **Changed 26 Oct 2026:** verifying an HSN/SAC code and making a proposed GST rate usable also need `tax.approve`, because a wrong verified rate goes onto invoices. Sales and Accounts (`tax.edit`) add codes and propose rates.
+- `company.settings` — New, 25 Oct 2026 (step 2b1), Owners only: the company settings (company name, round-off ledger, whether GST ledgers are kept rate-wise; the GSTIN itself comes from setup and is never typed by staff, G01), and recording the CA's confirmation of a charge or reopening it with a reason (G08).
 - `purchase.requisition.create` — You decided: no approval while Owners do the buying. Stores can raise it too, as in the blueprint.
 - `purchase.grn.reverse` — Added as you decided: Owner only.
 - `sales.quotation.create` — You decided: no approval for low margin, only an alert to the Owner.
@@ -113,3 +117,16 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - Editable lists (customer categories, contact designations, vendor types): changed by an Owner or the Accounts head (`master.list.manage`, the only new permission), on the *Lists* screen.
 - Copy of a vendor's cancelled cheque or bank letter: opened only by those who approve bank accounts (`vendor.bank.approve`, Owners) and by the person who attached it. Every opening is in the activity log. No new permission: attaching it is part of entering the account (`vendor.edit`).
 - A customer's sales person is chosen from the active ERP users by anyone who may change the customer (`customer.edit`).
+
+## Changes of 25 Oct 2026 — step 2b1 (HSN/GST, charges and Tally ledgers)
+
+- `tax.edit` now also for Accounts and Sales (owner's answer): HSN/SAC codes are created, and GST rates proposed, by the Owner, the Accounts head, Accounts and Sales. This differs from the prototype note in blueprint G04 ("only the owner creates codes"); the owner's answer wins.
+- New `tax.approve` (Owners, Accounts head): confirm the GST ledger mapping.
+- New `company.settings` (Owners): company settings, and the CA's confirmation of a charge (or reopening it with a reason).
+- Everyone signed in sees HSN codes, charges, Tally ledgers, stock items, the GST ledger mapping and the company settings: later forms pick from them.
+
+## Changes of 26 Oct 2026 — step 2b1, owner's answers
+
+- Verifying an HSN/SAC code, and making a proposed GST rate line usable, moved from `tax.edit` to `tax.approve` (Owners, Accounts head): a wrong verified rate goes onto invoices, so a senior person decides. Sales and Accounts still add codes and propose rate lines.
+- Withdrawing a GST rate line (with a reason, only while no document uses it): Owners only. Logged.
+- Importing charges with the CA's confirmation already filled in: only those who may record it on screen (`company.settings`, Owners).

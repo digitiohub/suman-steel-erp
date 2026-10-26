@@ -365,7 +365,7 @@ describe('2A2-BANK — Bank name, branch and the copy of the cancelled cheque', 
     withoutCopy = res.json().id;
     const waiting = (await get(owner, '/approvals')).json().bankAccounts.find((b: { id: number }) => b.id === withoutCopy);
     expect(waiting).toMatchObject({ bankName: 'DEMO State Bank', branch: 'Fort, Mumbai', documents: [] });
-    expect((await post(owner, `/bank-accounts/${withoutCopy}/approve`)).statusCode).toBe(200);
+    expect((await post(owner, `/bank-accounts/${withoutCopy}/approve`, { version: await t.version('bank_account', withoutCopy) })).statusCode).toBe(200);
   });
 
   it('2A2-BANK — A PDF, JPG or PNG of at most 5 MB is attached with the account; the type is read from the content, never from the name', async () => {

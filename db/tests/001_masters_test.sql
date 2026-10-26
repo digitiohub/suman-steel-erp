@@ -57,6 +57,16 @@ END $$;
 
 SET CONSTRAINTS ALL DEFERRED;
 
+-- As the screens do (013): an approval says which version was reviewed. Here every record of the kind is
+-- marked as reviewed at its current version, so each test below is refused (or not) for its own reason.
+CREATE FUNCTION pg_temp.seen_all(k text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE i bigint;
+BEGIN
+  FOR i IN EXECUTE format('SELECT id FROM erp.%I', CASE k WHEN 'gst_ledger' THEN 'tax_ledger_map' WHEN 'bank_account' THEN 'vendor_bank_account' ELSE k END) LOOP
+    PERFORM erp.require_reviewed(k, i, erp.review_version(k, i));
+  END LOOP;
+END $$;
+
 -- ---------- fixtures (demo) ----------
 INSERT INTO app_user (full_name, role) VALUES
   ('Demo Owner','owner'),('Demo Accounts Head','accounts_head'),('Demo Purchase','purchase');
@@ -78,9 +88,9 @@ SELECT pg_temp.fails('G04','A 3-digit HSN is refused',
 SELECT pg_temp.fails('G04','A rate outside the fixed list is refused',
   $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) SELECT id, 17, '[2017-07-01,)' FROM hsn_code WHERE code='7228'$q$);
 SELECT pg_temp.ok('G04','18% from 1 Jul 2017',
-  $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) SELECT id, 18, '[2017-07-01,)' FROM hsn_code WHERE code='7228'$q$);
+  $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) SELECT id, 18, '[2017-07-01,)', 1, now() FROM hsn_code WHERE code='7228'$q$);
 SELECT pg_temp.fails('G04','An overlapping rate period is refused',
-  $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) SELECT id, 12, '[2025-01-01,)' FROM hsn_code WHERE code='7228'$q$);
+  $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) SELECT id, 12, '[2025-01-01,)', 1, now() FROM hsn_code WHERE code='7228'$q$);
 SELECT pg_temp.eq('G05','Rate on a bill date is found', gst_rate_on((SELECT id FROM hsn_code WHERE code='7228'), '2026-10-03'), 18.00);
 SELECT pg_temp.ok('G05','Provisional SAC gets a rate row',
   $q$INSERT INTO hsn_rate (hsn_id, gst_rate, effective) SELECT id, 5, '[2017-07-01,)' FROM hsn_code WHERE code='996511'$q$);
@@ -282,9 +292,10 @@ SELECT pg_temp.ok('P14','Linking the matching stock item saves',
   $q$INSERT INTO product_tally_item SELECT 1, (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50), id FROM tally_stock_item WHERE name='EN31 Round 50'$q$);
 
 -- ---------- Charges and approvals ----------
-SELECT pg_temp.ok('G08','Freight charge confirmed by the CA',
-  $q$INSERT INTO charge (code, name, sac_id, applies_to, confirmed_by, confirmed_at)
-     SELECT 'FRT','Freight inward', id, 'purchase', 2, now() FROM hsn_code WHERE code='996511'$q$);
+SELECT pg_temp.ok('G08','Freight charge confirmed by the CA (its SAC verified first: 012)',
+  $q$SELECT pg_temp.seen_all('hsn_code'); UPDATE hsn_code SET status = 'verified', verified_by = 2, verified_at = now() WHERE code = '996511';
+     INSERT INTO charge (code, name, sac_id, applies_to, confirmed_by, confirmed_at, ca_note, ca_date)
+     SELECT 'FRT','Freight inward', id, 'purchase', 2, now(), 'DEMO CA', current_date FROM hsn_code WHERE code='996511'$q$);
 SELECT pg_temp.fails('G08','A confirmed charge cannot be changed',
   $q$UPDATE charge SET itc_blocked = true WHERE code = 'FRT'$q$);
 SELECT pg_temp.ok('G08','Its display name can still be corrected',

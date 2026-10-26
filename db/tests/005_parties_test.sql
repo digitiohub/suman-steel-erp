@@ -57,6 +57,16 @@ END $$;
 
 SET CONSTRAINTS ALL DEFERRED;
 
+-- As the screens do (013): an approval says which version was reviewed. Here every record of the kind is
+-- marked as reviewed at its current version, so each test below is refused (or not) for its own reason.
+CREATE FUNCTION pg_temp.seen_all(k text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE i bigint;
+BEGIN
+  FOR i IN EXECUTE format('SELECT id FROM erp.%I', CASE k WHEN 'gst_ledger' THEN 'tax_ledger_map' WHEN 'bank_account' THEN 'vendor_bank_account' ELSE k END) LOOP
+    PERFORM erp.require_reviewed(k, i, erp.review_version(k, i));
+  END LOOP;
+END $$;
+
 -- ---------- fixtures (demo) ----------
 INSERT INTO app_user (full_name) VALUES ('DEMO Owner'), ('DEMO Accounts Head'), ('DEMO Sales');
 INSERT INTO user_role (user_id, role_id)
@@ -124,15 +134,15 @@ SELECT pg_temp.ok('C11', 'Sales may ask for a change (a change request)',
   $q$INSERT INTO change_request (entity, entity_id, kind, proposed, reason, requested_by)
      SELECT 'customer_site', id, 'credit_terms', '{"creditDays": 60}', 'customer asked', pg_temp.uid('DEMO Sales') FROM customer_site WHERE plant_name = 'DEMO Hand Dies — Main'$q$);
 SELECT pg_temp.fails('C11', 'Sales cannot approve a change request',
-  $q$UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Sales'), decided_at = now() WHERE reason = 'customer asked'$q$);
+  $q$SELECT pg_temp.seen_all('change_request'); UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Sales'), decided_at = now() WHERE reason = 'customer asked'$q$);
 SELECT pg_temp.act('DEMO Accounts Head');
 SELECT pg_temp.fails('C11', 'The approver must be the person recorded as deciding',
-  $q$UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE reason = 'customer asked'$q$);
+  $q$SELECT pg_temp.seen_all('change_request'); UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE reason = 'customer asked'$q$);
 SELECT pg_temp.ok('C11', 'The Accounts head approves and the new days apply',
-  $q$UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Accounts Head'), decided_at = now() WHERE reason = 'customer asked';
+  $q$SELECT pg_temp.seen_all('change_request'); UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Accounts Head'), decided_at = now() WHERE reason = 'customer asked';
      UPDATE customer_site SET credit_days = 60 WHERE plant_name = 'DEMO Hand Dies — Main'$q$);
 SELECT pg_temp.fails('C11', 'A decided change request cannot be decided again',
-  $q$UPDATE change_request SET status = 'rejected' WHERE reason = 'customer asked'$q$);
+  $q$SELECT pg_temp.seen_all('change_request'); UPDATE change_request SET status = 'rejected' WHERE reason = 'customer asked'$q$);
 SELECT pg_temp.fails('C06', 'A customer''s GSTIN is never changed (one customer is one GSTIN)',
   $q$UPDATE customer SET gstin = pg_temp.mk_gstin('27AAHCD0001A2Z') WHERE legal_name = 'DEMO Hand Dies'$q$);
 
@@ -145,13 +155,13 @@ SELECT pg_temp.ok('V08', 'A new bank account starts pending',
   $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by)
      SELECT id, 'DEMO Hand Mills', '000123456789', 'HDFC0000123', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Hand Mills'$q$);
 SELECT pg_temp.fails('V08', 'Sales cannot approve a bank account (vendor.bank.approve)',
-  $q$UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000123456789'$q$);
+  $q$SELECT pg_temp.seen_all('bank_account'); UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.act('DEMO Accounts Head');
 SELECT pg_temp.fails('V08', 'The Accounts head cannot approve a bank account (Owners only, 24 Oct 2026)',
-  $q$UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Accounts Head'), decided_at = now() WHERE account_number = '000123456789'$q$);
+  $q$SELECT pg_temp.seen_all('bank_account'); UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Accounts Head'), decided_at = now() WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.act('DEMO Owner');
 SELECT pg_temp.ok('V08', 'An Owner approves it',
-  $q$UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000123456789'$q$);
+  $q$SELECT pg_temp.seen_all('bank_account'); UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.fails('V08', 'An account number is never edited (a changed account is a new account, pending again)',
   $q$UPDATE vendor_bank_account SET account_number = '000999999999' WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.fails('V08', 'Retiring an account needs a reason',
@@ -159,7 +169,7 @@ SELECT pg_temp.fails('V08', 'Retiring an account needs a reason',
 SELECT pg_temp.ok('V08', 'An approved account is retired with a reason',
   $q$UPDATE vendor_bank_account SET status = 'retired', retired_by = pg_temp.uid('DEMO Accounts Head'), retired_at = now(), retire_reason = 'vendor closed this account' WHERE account_number = '000123456789'$q$);
 SELECT pg_temp.fails('V08', 'A retired account cannot be approved again',
-  $q$UPDATE vendor_bank_account SET status = 'approved', retired_by = NULL, retired_at = NULL, retire_reason = NULL WHERE account_number = '000123456789'$q$);
+  $q$SELECT pg_temp.seen_all('bank_account'); UPDATE vendor_bank_account SET status = 'approved', retired_by = NULL, retired_at = NULL, retire_reason = NULL WHERE account_number = '000123456789'$q$);
 -- Review finding, 24 Oct 2026 (008): a rejected or retired account may be entered again as a new pending record.
 SELECT pg_temp.act('DEMO Sales');
 SELECT pg_temp.ok('V08', 'A retired or rejected account is entered again as a new record, pending a fresh approval; the old one keeps its history',
@@ -173,7 +183,7 @@ SELECT pg_temp.eq('V08', 'Both records are kept: the retired one and the new pen
 INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, requested_by)
 SELECT id, 'DEMO Hnad Mills', '000222333444', 'HDFC0000222', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Hand Mills';
 SELECT pg_temp.act('DEMO Owner');
-UPDATE vendor_bank_account SET status = 'rejected', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now(), decision_note = 'name misspelt' WHERE account_number = '000222333444';
+SELECT pg_temp.seen_all('bank_account'); UPDATE vendor_bank_account SET status = 'rejected', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now(), decision_note = 'name misspelt' WHERE account_number = '000222333444';
 SELECT pg_temp.fails('V08', 'A rejected account is never reopened or edited (it stays in history unchanged)',
   $q$UPDATE vendor_bank_account SET status = 'pending', decided_by = NULL, decided_at = NULL WHERE account_number = '000222333444'$q$);
 SELECT pg_temp.act('DEMO Sales');
@@ -182,7 +192,7 @@ SELECT pg_temp.ok('V08', 'After a rejection the corrected account is entered aga
      SELECT id, 'DEMO Hand Mills', '000222333444', 'HDFC0000222', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Hand Mills'$q$);
 SELECT pg_temp.act('DEMO Owner');
 SELECT pg_temp.ok('V08', 'An Owner approves the resubmitted account',
-  $q$UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000222333444' AND status = 'pending'$q$);
+  $q$SELECT pg_temp.seen_all('bank_account'); UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO Owner'), decided_at = now() WHERE account_number = '000222333444' AND status = 'pending'$q$);
 SELECT pg_temp.eq('V08', 'History keeps the rejected entry unchanged next to the approved one',
   (SELECT string_agg(status || ':' || account_name, ',' ORDER BY id) FROM vendor_bank_account WHERE account_number = '000222333444'), 'rejected:DEMO Hnad Mills,approved:DEMO Hand Mills');
 
@@ -191,13 +201,13 @@ SELECT pg_temp.act('DEMO Accounts Head');
 INSERT INTO freight_contract (transporter_id, from_city, to_city, rate_basis, rate, effective)
 SELECT id, 'Mumbai', 'Pune', 'per_kg', 2.50, daterange('2026-10-01', '2027-04-01') FROM vendor WHERE legal_name = 'DEMO Imported Roadways';
 SELECT pg_temp.fails('T06', 'Only an Owner finalizes a freight contract',
-  $q$UPDATE freight_contract SET status = 'finalized', finalized_by = pg_temp.uid('DEMO Accounts Head'), finalized_at = now() WHERE from_city = 'Mumbai'$q$);
+  $q$SELECT pg_temp.seen_all('freight_contract'); UPDATE freight_contract SET status = 'finalized', finalized_by = pg_temp.uid('DEMO Accounts Head'), finalized_at = now() WHERE from_city = 'Mumbai'$q$);
 SELECT pg_temp.act('DEMO Owner');
 SELECT pg_temp.ok('T06', 'An Owner finalizes it',
-  $q$UPDATE freight_contract SET status = 'finalized', finalized_by = pg_temp.uid('DEMO Owner'), finalized_at = now() WHERE from_city = 'Mumbai'$q$);
+  $q$SELECT pg_temp.seen_all('freight_contract'); UPDATE freight_contract SET status = 'finalized', finalized_by = pg_temp.uid('DEMO Owner'), finalized_at = now() WHERE from_city = 'Mumbai'$q$);
 SELECT pg_temp.act('DEMO Accounts Head');
 SELECT pg_temp.fails('T06', 'Only an Owner reopens a finalized contract',
-  $q$UPDATE freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE from_city = 'Mumbai'$q$);
+  $q$SELECT pg_temp.seen_all('freight_contract'); UPDATE freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE from_city = 'Mumbai'$q$);
 
 -- ---------- Unregistered parties: one per name and state [PENDING Q-2a-1] ----------
 SELECT pg_temp.ok('C04', 'An unregistered customer saves with its state',
@@ -223,10 +233,10 @@ SELECT pg_temp.fails('C15', 'The undo setting does not allow deleting a record o
 SELECT set_config('erp.undo_batch', '', false);
 SELECT pg_temp.act('DEMO Accounts Head');
 SELECT pg_temp.fails('C16', 'Only an Owner undoes an import',
-  $q$SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Accounts Head'), 'wrong file')$q$);
+  $q$SELECT pg_temp.seen_all('import_batch'); SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Accounts Head'), 'wrong file')$q$);
 SELECT pg_temp.act('DEMO Owner');
 SELECT pg_temp.fails('C16', 'Undoing an import needs a reason',
-  $q$SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), '  ')$q$);
+  $q$SELECT pg_temp.seen_all('import_batch'); SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), '  ')$q$);
 
 -- A test-only document that uses an imported customer.
 CREATE TABLE erp.test_document (id int PRIMARY KEY, customer_id bigint REFERENCES erp.customer);
@@ -234,7 +244,7 @@ INSERT INTO erp.test_document SELECT 1, id FROM customer WHERE legal_name = 'DEM
 SELECT pg_temp.eq('C16', 'A batch whose customer is used on a document is reported as in use',
   import_batch_in_use(pg_temp.batch('customer')), 'one of its records is already used (test document)');
 SELECT pg_temp.fails('C16', 'Undo is refused once a record of the import is used on a document',
-  $q$SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), 'wrong file')$q$);
+  $q$SELECT pg_temp.seen_all('import_batch'); SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), 'wrong file')$q$);
 TRUNCATE erp.test_document;
 SELECT pg_temp.eq('C16', 'With the document gone, nothing is in use', import_batch_in_use(pg_temp.batch('customer')), NULL::text);
 INSERT INTO contact (customer_site_id, name, mobile) SELECT id, 'DEMO Added By Hand', '9000000002' FROM customer_site WHERE plant_name = 'DEMO Imported Dies — Main';
@@ -243,7 +253,7 @@ SELECT pg_temp.eq('C16', 'A contact added by hand after the import blocks the un
 UPDATE contact SET import_batch_id = pg_temp.batch('customer') WHERE name = 'DEMO Added By Hand';  -- treated as imported for the rest of the test
 SELECT set_config('erp.reason', 'Import undone: wrong file', false);
 SELECT pg_temp.ok('C16', 'An Owner undoes an unused import',
-  $q$SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), 'wrong file')$q$);
+  $q$SELECT pg_temp.seen_all('import_batch'); SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), 'wrong file')$q$);
 SELECT set_config('erp.reason', '', false);
 SELECT pg_temp.eq('C16', 'The imported customer, its plant, address, contact and ledger are removed',
   (SELECT count(*) FROM customer WHERE legal_name = 'DEMO Imported Dies') + (SELECT count(*) FROM contact WHERE name = 'DEMO Buyer')
@@ -255,7 +265,7 @@ SELECT pg_temp.eq('C16', 'Each removal is in the activity log with the reason',
 SELECT pg_temp.eq('C16', 'The undo itself is recorded on the import batch, with who and why',
   (SELECT undone_by = pg_temp.uid('DEMO Owner') AND undo_reason = 'wrong file' FROM import_batch WHERE id = pg_temp.batch('customer')), true);
 SELECT pg_temp.fails('C16', 'An import cannot be undone twice',
-  $q$SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), 'again')$q$);
+  $q$SELECT pg_temp.seen_all('import_batch'); SELECT undo_import_batch(pg_temp.batch('customer'), pg_temp.uid('DEMO Owner'), 'again')$q$);
 SELECT pg_temp.fails('C16', 'An import batch record is never deleted',
   $q$DELETE FROM import_batch WHERE id = pg_temp.batch('customer')$q$);
 
@@ -263,7 +273,7 @@ SELECT pg_temp.fails('C16', 'An import batch record is never deleted',
 SELECT pg_temp.eq('V12', 'A vendor import whose transporter has a freight contract is in use',
   import_batch_in_use(pg_temp.batch('vendor')), 'one of its records is already used (freight contract)');
 SELECT pg_temp.fails('V12', 'Undo of that vendor import is refused',
-  $q$SELECT undo_import_batch(pg_temp.batch('vendor'), pg_temp.uid('DEMO Owner'), 'wrong file')$q$);
+  $q$SELECT pg_temp.seen_all('import_batch'); SELECT undo_import_batch(pg_temp.batch('vendor'), pg_temp.uid('DEMO Owner'), 'wrong file')$q$);
 
 -- A plant added by hand to an imported customer blocks the undo too.
 INSERT INTO import_batch (kind, source, file_name, rows_in_file, imported, already_existed, problems, created_by)

@@ -133,9 +133,9 @@ export interface Sheet {
   rows: SheetRow[];
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+export const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-function cellText(v: ExcelJS.CellValue): string {
+export function cellText(v: ExcelJS.CellValue): string {
   if (v === null || v === undefined) return '';
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === 'object') {
@@ -215,7 +215,7 @@ async function readExcel(data: Buffer, kind: Kind): Promise<Sheet> {
 
 const TALLY_HEADERS = ['Name', 'Group', 'GSTIN', 'Registration type', 'State', 'Country', 'Address 1', 'Address 2', 'Pincode', 'Mobile', 'Email', 'PAN', 'Credit period', 'Credit limit', 'Contact person'];
 
-function xmlText(v: unknown): string {
+export function xmlText(v: unknown): string {
   if (v === null || v === undefined) return '';
   if (Array.isArray(v)) {
     for (let i = v.length - 1; i >= 0; i--) {
@@ -234,6 +234,19 @@ function xmlList(v: unknown): string[] {
   return arr.map((x) => xmlText(x)).filter(Boolean);
 }
 
+/** Every <tag> element anywhere in a parsed Tally XML document (LEDGER, STOCKITEM …). */
+export function findTagged(node: unknown, tag: string, out: Record<string, unknown>[]): void {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const n of node) findTagged(n, tag, out);
+    return;
+  }
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === tag) for (const l of Array.isArray(v) ? v : [v]) out.push(l as Record<string, unknown>);
+    else findTagged(v, tag, out);
+  }
+}
+
 function findLedgers(node: unknown, out: Record<string, unknown>[]): void {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
@@ -246,21 +259,25 @@ function findLedgers(node: unknown, out: Record<string, unknown>[]): void {
   }
 }
 
-function readTallyXml(data: Buffer): Sheet {
+/** A Tally XML export, parsed safely (UTF-16 or UTF-8; no entity declarations). */
+export function parseTallyXml(data: Buffer, what: string): unknown {
   // Tally often writes XML as UTF-16 with a byte-order mark.
   let text: string;
   if (data[0] === 0xff && data[1] === 0xfe) text = data.subarray(2).toString('utf16le');
   else if (data[0] === 0xfe && data[1] === 0xff) text = Buffer.from(data.subarray(2)).swap16().toString('utf16le');
   else text = data.toString('utf8').replace(/^\uFEFF/, '');
-  if (!/^\s*</.test(text)) throw new FlowError(400, 'This is not an XML file. In Tally, export the ledger list as XML.');
+  if (!/^\s*</.test(text)) throw new FlowError(400, `This is not an XML file. In Tally, export the ${what} as XML.`);
   // A Tally export never declares its own entities; refusing them keeps the parser safe.
   if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new FlowError(400, 'This XML file is not a Tally export (it declares its own entities).');
-  let doc: unknown;
   try {
-    doc = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, trimValues: true }).parse(text);
+    return new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, trimValues: true }).parse(text);
   } catch {
-    throw new FlowError(400, 'This XML file could not be read. Export the ledger list from Tally again.');
+    throw new FlowError(400, `This XML file could not be read. Export the ${what} from Tally again.`);
   }
+}
+
+function readTallyXml(data: Buffer): Sheet {
+  const doc = parseTallyXml(data, 'ledger list');
   const ledgers: Record<string, unknown>[] = [];
   findLedgers(doc, ledgers);
   if (ledgers.length === 0) throw new FlowError(400, 'No ledgers were found in this XML file. In Tally, export the list of ledgers (Sundry Debtors or Sundry Creditors).');
@@ -615,6 +632,8 @@ export const IMPORT_CHECK_RULES: Record<string, string> = {
   site_no_limit: 'checkCredit: a limit or "No limit", not both',
   site_no_limit_by: 'checkCustomers: "No limit" only when an Owner imports (recorded as approved by them)',
   tally_ledger_name_check: 'clean(): a blank ledger name is no ledger',
+  tally_ledger_group_given: 'by construction: linkTallyLedger() gives Sundry Debtors or Sundry Creditors',
+  tally_ledger_name_length: 'checkPlant / checkCustomer / checkVendor: a Tally ledger name of at most 200 characters',
   vendor_credit_days_check: 'checkVendor: 0 to 365 days',
   vendor_registration: 'checkRegistration: a GSTIN, Unregistered or Overseas — exactly one',
   vendor_overseas: 'checkRegistration: overseas — a foreign country, state 96, no PAN; otherwise an Indian state (stateCodes() leaves out 96)',
@@ -650,6 +669,7 @@ export const IMPORT_TRIGGER_RULES: Record<string, string> = {
   customer_choice_guard: 'checkCustomer: category from the list and active; the sales person an active user; the country never changes (new rows only)',
   customer_code_fixed: 'by construction: the code is generated, never changed',
   customer_complete: 'checkCustomer: every new customer has a plant with a billing address',
+  customer_ledger_not_tax: 'tallyLedgerOwner(): a ledger used as a GST head, round-off or charge ledger is a problem row ("already linked to …", TL04)',
   customer_guard: 'by construction: the import never reactivates, releases a hold or changes a GSTIN',
   customer_no_delete: 'by construction: the import never deletes',
   customer_preferred_transporter: 'by construction: the import never sets a preferred transporter',
@@ -660,10 +680,18 @@ export const IMPORT_TRIGGER_RULES: Record<string, string> = {
   tally_ledger_no_delete: 'by construction: the import never deletes',
   vendor_code_fixed: 'by construction: the code is generated, never changed',
   vendor_country_guard: 'by construction: the import never changes an existing vendor',
+  vendor_ledger_not_tax: 'tallyLedgerOwner(): a ledger used as a GST head, round-off or charge ledger is a problem row ("already linked to …", TL04)',
   vendor_guard: 'by construction: the import never reactivates or changes a GSTIN',
   vendor_no_delete: 'by construction: the import never deletes',
   vendor_types_guard: 'checkVendorTypes: types from the list, each once, active',
   vendor_unregistered_twin: 'unregisteredClashes(): never joins or duplicates an unregistered vendor',
+  zz_address_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_contact_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_customer_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_customer_ledger_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_customer_site_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_tally_ledger_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
+  zz_vendor_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
 };
 
 interface CustomerPlanItem {
@@ -691,7 +719,7 @@ export type Lower = (s: string) => string;
  * lower-cases some letters differently (“İ” becomes “i̇”, the database gives “i”), so a key made in
  * JavaScript could call two names different that a unique index then calls the same.
  */
-async function dbLower(db: Db, names: string[]): Promise<Lower> {
+export async function dbLower(db: Db, names: string[]): Promise<Lower> {
   const list = [...new Set(names)];
   const map = new Map<string, string>();
   if (list.length) {

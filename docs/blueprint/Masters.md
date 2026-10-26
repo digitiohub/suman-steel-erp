@@ -2,7 +2,7 @@
 
 Written record of the Masters rules for the new SUMAN ERP, from the owner's review on the *ERP Blueprint Review* page.
 
-**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule). **Owner's answers of 25 Oct 2026:** overseas vendors (V03), consignee in India (C04, C12), international phone numbers (C13), vehicle types from a list (T03), the country in duplicate checks (C04, V04).
+**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Built in step 2b1 (25 Oct 2026):** G01, G04–G06, G07–G13 (masters only; posting comes in Phases 3–4), C14 (ledger list), P14 (stock items; products are linked in 2b2) — see [`docs/data-model/tax_tally.md`](../data-model/tax_tally.md). **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule). **Owner's answers of 25 Oct 2026:** overseas vendors (V03), consignee in India (C04, C12), international phone numbers (C13), vehicle types from a list (T03), the country in duplicate checks (C04, V04). **Owner's answers of 26 Oct 2026:** G04/G05 (verifying and rate approval for Owners and the Accounts head; withdrawing a wrong rate line), G08 (CA columns in the charges import), G12 (reverse charge on its own ledgers).
 
 References: C customers · V vendors · T transporters · P products · G tax.
 
@@ -344,10 +344,14 @@ Earlier wording: ~~Each product is linked to one Tally stock item, used by both 
 
 ## Tax, GST & ledgers
 
+**Built 25 Oct 2026 (step 2b1):** Tally stock items are imported from Tally (XML or Excel: name, HSN, unit) or added on screen; each needs a verified HSN code and a unit of kg, pcs, nos, mtr or set. Products are linked to them in step 2b2; once linked, a stock item's HSN and unit stay as they are.
+
 ### G01 — Our home state  
 Status: Agreed · Flag: problem  
 **Rule:** Our state is taken from our GSTIN, 27AEEFS9782F1ZH.  
 Prototype today: Our GSTIN is stored, but the GST logic uses “27” and “Maharashtra” written into the code instead.  
+
+**Built 25 Oct 2026 (step 2b1):** *Company settings* shows our GSTIN read-only (it comes from setup, never typed by staff; the database refuses any change) and the state taken from it. Only an Owner changes the settings (`company.settings`).
 
 ### G02 — Inter-state on sales  
 Status: Agreed · Flag: problem  
@@ -363,6 +367,10 @@ Prototype today: Decided by comparing the state name on the bill with the word �
 Status: Agreed · Flag: keep  
 **Rule:** Same rules — keep. Remove the second rate table in Settings, so there is only one.  
 Prototype today: One master. Only the owner creates codes. The format is checked (HSN 4, 6 or 8 digits; SAC 6). The rate is picked from a fixed list. New codes stay “Provisional” until verified. A rate change creates a new dated version. A second rate table also exists in Settings.  
+
+**Owner's answer, 25 Oct 2026 (step 2b1):** codes are created and verified, and rates added, by the Owners, the Accounts head, Accounts and Sales (`tax.edit`; "we can assign role permission later also"), not only by the Owner as in the prototype. A code is never deleted (deactivated with a reason); its code and kind never change; a verified code never goes back to provisional. A rate change is a new line from its date, after the last line; the line before ends the day before, so lines never overlap or leave a gap.
+
+**Owner's answers, 26 Oct 2026:** verifying a code, and making a rate line usable, is only for the Owners and the Accounts head (`tax.approve`) — a wrong verified rate goes onto invoices. Sales and Accounts add codes and *propose* rates; a proposed rate is not used until approved, one proposal per code at a time. An Owner may **withdraw** a wrong rate line with a reason, only while no document uses it; the line before runs on again, and the withdrawn line stays visible with the reason (logged).
 
 ### G05 — GST rate on purchases  
 Status: Agreed · Flag: keep  
@@ -383,6 +391,10 @@ Prototype today: Every taxable charge on a sales invoice is taxed at a fixed 18%
 Status: Agreed · Flag: decide  
 **Rule:** Your CA confirms each charge’s SAC and rate once; then it is locked.  
 Prototype today: 32 charges exist — freight 996511, packing 998540, loading 996719, insurance 997134, testing 998346, job work 998873 / 998898 and others — all set at 18%. Eight have two possible SACs.  
+
+**Built 25 Oct 2026 (step 2b1):** "Confirmed by the CA" is recorded by an Owner (`company.settings`) with the CA's name or note and the date; it locks the SAC, "GST not claimable", "Reverse charge" and where the charge is used. The name, "add to landed cost" and the Tally ledgers stay editable. An Owner reopens a confirmed charge with a reason (in the History). The charges list shows which ones are still waiting for the CA. A charge's SAC must be a verified SAC code.
+
+**Owner's answer, 26 Oct 2026:** the charges import has optional "Confirmed by the CA" columns (note, date). They are accepted only when the person importing is an Owner (`company.settings`); for anyone else the row is a problem row ("Only an Owner records the CA’s confirmation").
 
 ### G09 — Freight ledger on purchases  
 Status: Agreed · Flag: problem  
@@ -407,12 +419,18 @@ Status: Agreed · Flag: problem
 **Rule:** Each head is linked to its Tally ledger once and confirmed. Posting is refused until it is.  
 Prototype today: Six heads — CGST, SGST and IGST, input and output. Input and output cannot share a ledger. Posting only checks that the names exist, and the names fill in automatically.  
 
+**Built 25 Oct 2026 (step 2b1):** heads CGST/SGST/IGST input and output (one line per rate when the company keeps rate-wise GST ledgers), reverse-charge CGST/SGST/IGST, TDS payable, TCS payable and freight inward (G09). `tax.edit` holders pick the ledger; an Owner or the Accounts head confirms it (`tax.approve`); a ledger picked again waits for a new confirmation. Input and output never share a ledger. A customer's or vendor's ledger is never a GST head (TL04). Posting in later phases asks the database for the head's ledger and is refused until it is confirmed.
+
+**Owner's answers, 26 Oct 2026:** reverse-charge CGST/SGST/IGST payable have their own ledgers, never shared with output or input GST, until the CA says otherwise (on the CA list). The round-off ledger stays in Company settings, shown here. Whether the GST ledgers are rate-wise is the Company settings tick, set by the owner after checking Tally. TDS and TCS wait for the CA (Phase 3).
+
 ### G13 — Round-off  
 Status: Updated from owner's note · Flag: problem  
 **Rule:** Round to the nearest rupee: below 50 paise rounds down, 50 paise and above rounds up. At most ₹1, posted to your own round-off ledger.  
 Prototype today: Rounded to the nearest rupee. A purchase is refused if round-off is over ₹1. The ledger is fixed as “Round Off”, and the Settings choice is ignored.  
 Owner's earlier note: “If Total amount is less than Rs 0.50 then previous amount should be taken and if more than Rs 0.50 next amount to be taken.”  
 Earlier wording: ~~Nearest rupee, at most ₹1, posted to your own round-off ledger.~~
+
+**Built 25 Oct 2026 (step 2b1):** the round-off ledger is picked from the Tally ledgers in *Company settings* (Owners only) and shown on the GST ledgers screen. Posting is refused while it is not set.
 
 ### G14 — TDS and TCS  
 Status: Agreed · Flag: decide  

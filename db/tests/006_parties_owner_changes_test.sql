@@ -54,6 +54,16 @@ END $$;
 
 SET CONSTRAINTS ALL DEFERRED;
 
+-- As the screens do (013): an approval says which version was reviewed. Here every record of the kind is
+-- marked as reviewed at its current version, so each test below is refused (or not) for its own reason.
+CREATE FUNCTION pg_temp.seen_all(k text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE i bigint;
+BEGIN
+  FOR i IN EXECUTE format('SELECT id FROM erp.%I', CASE k WHEN 'gst_ledger' THEN 'tax_ledger_map' WHEN 'bank_account' THEN 'vendor_bank_account' ELSE k END) LOOP
+    PERFORM erp.require_reviewed(k, i, erp.review_version(k, i));
+  END LOOP;
+END $$;
+
 -- ---------- fixtures (demo) ----------
 INSERT INTO app_user (full_name) VALUES ('DEMO Owner'), ('DEMO Accounts Head'), ('DEMO Sales');
 INSERT INTO user_role (user_id, role_id)
@@ -94,10 +104,10 @@ SELECT pg_temp.ok('V06', 'Sales may ask for it (a change request)',
   $q$INSERT INTO change_request (entity, entity_id, kind, proposed, reason, requested_by)
      SELECT 'vendor', id, 'reactivate', '{"status":"active"}', 'orders again', pg_temp.uid('DEMO Sales') FROM vendor WHERE legal_name = 'DEMO Sleeping Mills'$q$);
 SELECT pg_temp.fails('V06', 'Sales cannot approve a vendor change request',
-  $q$UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Sales'), decided_at = now() WHERE reason = 'orders again'$q$);
+  $q$SELECT pg_temp.seen_all('change_request'); UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Sales'), decided_at = now() WHERE reason = 'orders again'$q$);
 SELECT pg_temp.act('DEMO Accounts Head');
 SELECT pg_temp.ok('V06', 'The Accounts head approves and the vendor is active again',
-  $q$UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Accounts Head'), decided_at = now() WHERE reason = 'orders again';
+  $q$SELECT pg_temp.seen_all('change_request'); UPDATE change_request SET status = 'approved', decided_by = pg_temp.uid('DEMO Accounts Head'), decided_at = now() WHERE reason = 'orders again';
      UPDATE vendor SET status = 'active', status_reason = NULL WHERE legal_name = 'DEMO Sleeping Mills'$q$);
 
 -- ---------- 2A-REPL: GSTIN typing mistake ----------

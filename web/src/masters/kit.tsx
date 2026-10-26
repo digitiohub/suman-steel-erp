@@ -285,6 +285,7 @@ export function ReasonAction({
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (open) input.current?.focus();
@@ -311,6 +312,7 @@ export function ReasonAction({
             setReason('');
           } catch (err) {
             setProblem(problemText(err));
+            setChanged(changedSinceOpened(err));
           } finally {
             setBusy(false);
           }
@@ -321,7 +323,31 @@ export function ReasonAction({
       <button type="button" className="link-button" onClick={() => (setOpen(false), setReason(''), setProblem(null))}>
         Cancel
       </button>
-      {problem ? <span className="field-error">{problem}</span> : null}
+      {problem ? <ProblemNote text={problem} changed={changed} /> : null}
+    </span>
+  );
+}
+
+/**
+ * Every approval sends the version that was on screen; a record changed since is refused (013). Then the
+ * person is offered the latest version to review again, instead of pressing Approve on the old one.
+ */
+export function changedSinceOpened(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'changed_since_opened';
+}
+
+export function ProblemNote({ text, changed }: { text: string; changed: boolean }) {
+  return (
+    <span className="field-error">
+      {text}
+      {changed ? (
+        <>
+          {' '}
+          <button type="button" className="link-button" onClick={() => window.location.reload()}>
+            Show the latest
+          </button>
+        </>
+      ) : null}
     </span>
   );
 }
@@ -459,6 +485,7 @@ export const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 export function ActButton({ label, kind = 'secondary', run }: { label: string; kind?: 'primary' | 'secondary' | 'danger' | 'link-button'; run: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
   return (
     <span className="act">
       <button
@@ -472,6 +499,7 @@ export function ActButton({ label, kind = 'secondary', run }: { label: string; k
             await run();
           } catch (err) {
             setProblem(message(err));
+            setChanged(changedSinceOpened(err));
           } finally {
             setBusy(false);
           }
@@ -479,7 +507,7 @@ export function ActButton({ label, kind = 'secondary', run }: { label: string; k
       >
         {label}
       </button>
-      {problem ? <span className="field-error">{problem}</span> : null}
+      {problem ? <ProblemNote text={problem} changed={changed} /> : null}
     </span>
   );
 }

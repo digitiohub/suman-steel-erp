@@ -235,19 +235,19 @@ describe('Customers — credit (C09, C10, C11)', () => {
   });
 
   it('C11 — Sales cannot approve; the person who asked cannot approve; the Accounts head approves and the terms apply', async () => {
-    expect((await post(sales, `/change-requests/${requestId}/approve`)).statusCode).toBe(403);
+    expect((await post(sales, `/change-requests/${requestId}/approve`, { version: await t.version('change_request', requestId) })).statusCode).toBe(403);
     const mine = await post(head, `/customers/${puneId}/plants/${chakanId}/credit-terms`, { creditBasis: 'credit', creditDays: 50, creditLimit: '500000', reason: 'Head asks' });
     expect(mine.statusCode).toBe(202);
-    const own = await post(head, `/change-requests/${mine.json().requestId}/approve`);
+    const own = await post(head, `/change-requests/${mine.json().requestId}/approve`, { version: await t.version('change_request', mine.json().requestId) });
     expect(own.statusCode).toBe(403);
     expect(own.json().error).toMatch(/cannot approve your own/);
-    const ok = await post(head, `/change-requests/${requestId}/approve`, { note: 'checked payments' });
+    const ok = await post(head, `/change-requests/${requestId}/approve`, { note: 'checked payments', version: await t.version('change_request', requestId) });
     expect(ok.statusCode).toBe(200);
     expect((await customer(puneId)).plants[0]).toMatchObject({ creditDays: 60, creditLimit: '400000.00' });
-    const twice = await post(head, `/change-requests/${requestId}/approve`);
+    const twice = await post(head, `/change-requests/${requestId}/approve`, { version: await t.version('change_request', requestId) });
     expect(twice.statusCode).toBe(409);
     // The Owner decides the head's request.
-    expect((await post(owner, `/change-requests/${mine.json().requestId}/reject`, { note: 'keep 45 days' })).statusCode).toBe(200);
+    expect((await post(owner, `/change-requests/${mine.json().requestId}/reject`, { note: 'keep 45 days', version: await t.version('change_request', mine.json().requestId) })).statusCode).toBe(200);
     expect((await customer(puneId)).plants[1].creditDays).toBe(45);
   });
 
@@ -275,10 +275,10 @@ describe('Customers — status and hold (C07, C08, C15)', () => {
     expect(res.statusCode).toBe(202);
     reactivation = res.json().requestId;
     expect((await customer(puneId)).status).toBe('blocked');
-    expect((await post(sales, `/change-requests/${reactivation}/approve`)).statusCode).toBe(403);
+    expect((await post(sales, `/change-requests/${reactivation}/approve`, { version: await t.version('change_request', reactivation) })).statusCode).toBe(403);
     const pending = (await get(head, '/approvals')).json().customerRequests;
     expect(pending.map((r: { id: number }) => r.id)).toContain(reactivation);
-    expect((await post(head, `/change-requests/${reactivation}/approve`)).statusCode).toBe(200);
+    expect((await post(head, `/change-requests/${reactivation}/approve`, { version: await t.version('change_request', reactivation) })).statusCode).toBe(200);
     expect((await customer(puneId)).status).toBe('active');
   });
 

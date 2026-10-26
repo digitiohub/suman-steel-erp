@@ -8,6 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { assertDifferentPerson } from '../auth/makerChecker.js';
+import { decisionBody, lockRequestTarget, requireReviewed } from '../review.js';
 import { FieldsError, loadStates, rethrowDb } from '../parties/common.js';
 import { similarParties } from '../parties/identity.js';
 import { clean, gstinProblem, normaliseGstin } from '../parties/rules.js';
@@ -94,9 +95,9 @@ export function registerPartyChangeRoutes(app: FastifyInstance): void {
 
   // V06 (owner, 24 Oct 2026): a request to make a vendor active again, decided by an Owner or the Accounts head.
   for (const decision of ['approve', 'reject'] as const) {
-    app.post<{ Params: { id: number }; Body: { note?: string } }>(
+    app.post<{ Params: { id: number }; Body: { note?: string; version?: string } }>(
       `/vendor-requests/:id/${decision}`,
-      { config: { permission: 'master.approve' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', properties: { note: { type: 'string', maxLength: 500 } } } } },
+      { config: { permission: 'master.approve' }, schema: { params: { type: 'object', properties: { id } }, body: decisionBody } },
       async (request) => {
         const user = request.user!;
         const note = clean(request.body?.note) || null;
@@ -110,6 +111,8 @@ export function registerPartyChangeRoutes(app: FastifyInstance): void {
           if (!cr || cr.entity !== 'vendor') throw new FlowError(404, 'No such request.');
           if (cr.status !== 'pending') throw new FlowError(409, 'This request was already decided.');
           assertDifferentPerson(cr.requested_by, user);
+          await lockRequestTarget(db, cr);
+          await requireReviewed(db, 'change_request', request.params.id, request.body?.version);
           await db.query('UPDATE erp.change_request SET status = $2, decided_by = $3, decided_at = $4, decision_note = $5 WHERE id = $1', [
             request.params.id,
             decision === 'approve' ? 'approved' : 'rejected',

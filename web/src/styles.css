@@ -854,3 +854,32 @@ tr.result-skipped td {
   align-items: flex-end;
   gap: 12px;
 }
+
+/* Tax and Tally masters (Phase 2b1) */
+.notice-warn {
+  background: var(--warn-bg);
+  border: 1px solid #f2c46d;
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin: 0 0 12px;
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rate-on {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #e3e8f0;
+}
+.rate-on-answer {
+  margin: 0 0 14px;
+}
+table.gst-ledgers td {
+  vertical-align: top;
+}

@@ -10,6 +10,7 @@ import { createCustomer, customerHistory, replacedMatches, exportCustomers, getC
 import { checkAddress, checkChoice, checkContact, checkCredit, checkCustomer, checkPlant, checkSalesPerson, clean, gstinProblem, isPartyId, MAX_PLANTS, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { twinMessage, unregisteredTwinAfterChange } from '../parties/identity.js';
+import { decisionBody, lockRequestTarget, requireReviewed } from '../review.js';
 
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const reasonBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } } };
@@ -449,9 +450,9 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
 
   // ---------- approvals (C07, C11) ----------
 
-  app.post<{ Params: { id: number }; Body: { note?: string } }>(
+  app.post<{ Params: { id: number }; Body: { note?: string; version?: string } }>(
     '/change-requests/:id/approve',
-    { config: { permission: 'customer.credit.override' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', properties: { note: { type: 'string', maxLength: 500 } } } } },
+    { config: { permission: 'customer.credit.override' }, schema: { params: { type: 'object', properties: { id } }, body: decisionBody } },
     async (request) => {
       const user = request.user!;
       const note = clean(request.body?.note) || null;
@@ -464,6 +465,8 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
         if (!cr || !['customer', 'customer_site'].includes(cr.entity)) throw new FlowError(404, 'No such request.');
         if (cr.status !== 'pending') throw new FlowError(409, 'This request was already decided.');
         assertDifferentPerson(cr.requested_by, user);
+        await lockRequestTarget(db, cr);
+        await requireReviewed(db, 'change_request', cr.id, request.body?.version);
         await db.query(`UPDATE erp.change_request SET status = 'approved', decided_by = $2, decided_at = $3, decision_note = $4 WHERE id = $1`, [cr.id, user.id, app.clock.now(), note]);
         if (cr.kind === 'reactivate') {
           await db.query(`UPDATE erp.customer SET status = 'active', status_reason = NULL WHERE id = $1`, [cr.entity_id]);
@@ -480,19 +483,24 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.post<{ Params: { id: number }; Body: { note: string } }>(
+  app.post<{ Params: { id: number }; Body: { note: string; version?: string } }>(
     '/change-requests/:id/reject',
-    { config: { permission: 'customer.credit.override' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', required: ['note'], properties: { note: { type: 'string', maxLength: 500 } } } } },
+    { config: { permission: 'customer.credit.override' }, schema: { params: { type: 'object', properties: { id } }, body: { ...decisionBody, required: ['note'] } } },
     async (request) => {
       const user = request.user!;
       const note = clean(request.body.note);
       if (!note) throw new FieldsError({ note: 'Say why the request is rejected.' });
       await withActor(app.db, actorOf(request, `Rejected: ${note}`), async (db) => {
-        const r = await db.query<{ requested_by: number; status: string; entity: string }>('SELECT requested_by, status, entity FROM erp.change_request WHERE id = $1 FOR UPDATE', [request.params.id]);
+        const r = await db.query<{ requested_by: number; status: string; entity: string; entity_id: number }>(
+          'SELECT requested_by, status, entity, entity_id FROM erp.change_request WHERE id = $1 FOR UPDATE',
+          [request.params.id],
+        );
         const cr = r.rows[0];
         if (!cr || !['customer', 'customer_site'].includes(cr.entity)) throw new FlowError(404, 'No such request.');
         if (cr.status !== 'pending') throw new FlowError(409, 'This request was already decided.');
         if (cr.requested_by === user.id) throw new FlowError(403, 'You cannot decide your own request. Ask someone else to check it.');
+        await lockRequestTarget(db, cr);
+        await requireReviewed(db, 'change_request', request.params.id, request.body.version);
         await db.query(`UPDATE erp.change_request SET status = 'rejected', decided_by = $2, decided_at = $3, decision_note = $4 WHERE id = $1`, [request.params.id, user.id, app.clock.now(), note]);
       }).catch(rethrowDb);
       return { ok: true };
