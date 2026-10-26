@@ -68,11 +68,16 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   address_india_or_abroad: 'An address in India has a state and a 6-digit PIN; an address abroad has a country and, if any, a postal code.',
   bank_document_content: 'Only a PDF, JPG or PNG file can be attached.',
   bank_document_size: 'The file is larger than 5 MB.',
+  hsn_code_code_key: 'This HSN or SAC code is already in the ERP.',
+  hsn_rate_no_overlap: 'Another GST rate line of this code covers some of the same dates.',
+  charge_code_key: 'Another charge already has this code.',
+  charge_name_uq: 'Another charge already has this name.',
+  tally_stock_item_name_uq: 'A Tally stock item with this name already exists.',
+  tax_ledger_map_uq: 'This head already has a Tally ledger.',
 };
 
 export function dbRefusalMessage(err: unknown): string | null {
   if (!(err instanceof pg.DatabaseError)) return null;
-  if (err.code === '23P01') return 'Another contract for this route and vehicle covers some of the same dates.';
   if (err.constraint && CONSTRAINT_MESSAGES[err.constraint]) return CONSTRAINT_MESSAGES[err.constraint]!;
   if (err.code === '23001' || err.code === 'P0001') return err.message; // our own RAISE messages are already plain words
   if (err.code === '23505') return 'This would duplicate a record that already exists.';
@@ -102,9 +107,12 @@ export async function linkTallyLedger(
   return rows[0]!.id;
 }
 
-/** Who already uses a Tally ledger name, if anyone: "DEMO X (C-00001)". */
-export async function tallyLedgerOwner(db: Db, name: string): Promise<{ kind: 'customer' | 'vendor'; id: number; label: string } | null> {
-  const { rows } = await db.query<{ kind: 'customer' | 'vendor'; id: number; label: string }>(
+/**
+ * Who already uses a Tally ledger name, if anyone: "DEMO X (C-00001)", or a GST head, the round-off
+ * ledger or a charge (TL04: a party's ledger is its own; erp.party_ledger_not_tax repeats it).
+ */
+export async function tallyLedgerOwner(db: Db, name: string): Promise<{ kind: 'customer' | 'vendor' | 'tax'; id: number; label: string } | null> {
+  const { rows } = await db.query<{ kind: 'customer' | 'vendor' | 'tax'; id: number; label: string }>(
     `SELECT 'customer' AS kind, c.id, c.legal_name || ' (' || c.code || ')' AS label
        FROM erp.tally_ledger t JOIN erp.customer_ledger cl ON cl.ledger_id = t.id JOIN erp.customer c ON c.id = cl.customer_id
       WHERE lower(t.name) = lower($1)
@@ -112,6 +120,9 @@ export async function tallyLedgerOwner(db: Db, name: string): Promise<{ kind: 'c
      SELECT 'vendor', v.id, v.legal_name || ' (' || v.code || ')'
        FROM erp.tally_ledger t JOIN erp.vendor_ledger vl ON vl.ledger_id = t.id JOIN erp.vendor v ON v.id = vl.vendor_id
       WHERE lower(t.name) = lower($1)
+     UNION ALL
+     SELECT 'tax', t.id::int, erp.ledger_tax_use(t.id)
+       FROM erp.tally_ledger t WHERE lower(t.name) = lower($1) AND erp.ledger_tax_use(t.id) IS NOT NULL
      LIMIT 1`,
     [name],
   );

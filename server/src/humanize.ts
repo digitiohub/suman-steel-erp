@@ -66,6 +66,12 @@ const TABLE_WORDS: Record<string, string> = {
   number_series: 'Number series',
   number_counter: 'Number counter',
   document_number: 'Document number',
+  company: 'Company',
+  hsn_code: 'HSN/SAC code',
+  hsn_rate: 'GST rate',
+  charge: 'Charge',
+  tally_stock_item: 'Tally stock item',
+  tax_ledger_map: 'GST ledger',
 };
 
 export function tableWord(t: string): string {
@@ -115,6 +121,29 @@ const FIELD_WORDS: Record<string, string> = {
   roles: 'types',
   no_limit: 'no limit',
   entity_id: 'record',
+  hsn_id: 'HSN/SAC code',
+  sac_id: 'SAC',
+  gst_rate: 'GST rate',
+  effective: 'in force',
+  tax_head: 'head',
+  applies_to: 'used on',
+  add_to_landed_cost: 'add to landed cost',
+  itc_blocked: 'GST not claimable',
+  reverse_charge: 'reverse charge',
+  purchase_ledger_id: 'purchase ledger',
+  sales_ledger_id: 'sales ledger',
+  round_off_ledger_id: 'round-off ledger',
+  gst_ledgers_rate_wise: 'GST ledgers rate-wise',
+  ca_note: 'CA’s name or note',
+  ca_date: 'CA’s date',
+  tally_group: 'Tally group',
+};
+
+/** Columns that hold a Tally ledger id. */
+const LEDGER_KEYS = new Set(['ledger_id', 'purchase_ledger_id', 'sales_ledger_id', 'round_off_ledger_id']);
+const HEAD_WORDS: Record<string, string> = {
+  CGST_INPUT: 'CGST input', SGST_INPUT: 'SGST input', IGST_INPUT: 'IGST input', CGST_OUTPUT: 'CGST output', SGST_OUTPUT: 'SGST output', IGST_OUTPUT: 'IGST output',
+  RCM_CGST: 'reverse-charge CGST', RCM_SGST: 'reverse-charge SGST', RCM_IGST: 'reverse-charge IGST', TDS_PAYABLE: 'TDS payable', TCS_PAYABLE: 'TCS payable', FREIGHT_INWARD: 'freight inward',
 };
 const HIDDEN = new Set(['id']);
 const PARTY_KEYS: Record<string, 'customer' | 'site' | 'vendor'> = {
@@ -186,7 +215,7 @@ async function dateColumns(db: Db, tables: string[]): Promise<Map<string, DateKi
 
 /** Turns log entries into words; the order of the result follows the input. */
 export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
-  const ids = { user: new Set<number>(), customer: new Set<number>(), site: new Set<number>(), vendor: new Set<number>(), ledger: new Set<number>(), role: new Set<number>(), state: new Set<string>(), company: new Set<number>(), entry: new Set<number>(), country: new Set<string>(), bank: new Set<number>() };
+  const ids = { code: new Set<number>(), user: new Set<number>(), customer: new Set<number>(), site: new Set<number>(), vendor: new Set<number>(), ledger: new Set<number>(), role: new Set<number>(), state: new Set<string>(), company: new Set<number>(), entry: new Set<number>(), country: new Set<string>(), bank: new Set<number>() };
   const recordIds: Record<string, Set<string>> = {};
   for (const item of items) {
     (recordIds[item.table] ??= new Set()).add(item.record);
@@ -196,7 +225,8 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
         if (isUserKey(k) && Number.isInteger(Number(v))) ids.user.add(Number(v));
         const pk = partyKindOf(item, k);
         if (pk) ids[pk].add(Number(v));
-        if (k === 'ledger_id') ids.ledger.add(Number(v));
+        if (LEDGER_KEYS.has(k)) ids.ledger.add(Number(v));
+        if (k === 'hsn_id' || k === 'sac_id') ids.code.add(Number(v));
         if (k === 'role_id') ids.role.add(Number(v));
         if (k === 'state_code') ids.state.add(String(v));
         if (k === 'company_id') ids.company.add(Number(v));
@@ -220,6 +250,15 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
 
   const dates = await dateColumns(db, [...new Set(items.map((i) => i.table))]);
   for (const n of num(recordIds.list_entry ?? new Set())) ids.entry.add(n);
+  for (const n of num(recordIds.hsn_code ?? new Set())) ids.code.add(n);
+  for (const n of num(recordIds.company ?? new Set())) ids.company.add(n);
+  const [codes, rateLines, charges, stockItems, headRows] = await Promise.all([
+    lookup(`SELECT id::text AS k, kind || ' ' || code AS label FROM erp.hsn_code WHERE id = ANY ($1)`, [...ids.code]),
+    lookup(`SELECT r.id::text AS k, 'GST rate of ' || h.kind || ' ' || h.code AS label FROM erp.hsn_rate r JOIN erp.hsn_code h ON h.id = r.hsn_id WHERE r.id = ANY ($1)`, num(recordIds.hsn_rate ?? new Set())),
+    lookup(`SELECT id::text AS k, 'Charge ' || code || ' ' || name AS label FROM erp.charge WHERE id = ANY ($1)`, num(recordIds.charge ?? new Set())),
+    lookup(`SELECT id::text AS k, 'Tally stock item ' || name AS label FROM erp.tally_stock_item WHERE id = ANY ($1)`, num(recordIds.tally_stock_item ?? new Set())),
+    lookup(`SELECT id::text AS k, 'GST ledger: ' || erp.tax_head_label(tax_head) || coalesce(' at ' || trim_scale(gst_rate) || '%', '') AS label FROM erp.tax_ledger_map WHERE id = ANY ($1)`, num(recordIds.tax_ledger_map ?? new Set())),
+  ]);
   const [users, customers, sites, vendors, ledgers, roles, states, companies, addresses, contacts, banks, contracts, requests, tallyLedgers, entries, countries, vehicles, documents, bankLabels] = await Promise.all([
     lookup('SELECT id::text AS k, full_name AS label FROM erp.app_user WHERE id = ANY ($1)', [...ids.user]),
     lookup(`SELECT id::text AS k, code || ' ' || legal_name AS label FROM erp.customer WHERE id = ANY ($1)`, [...ids.customer]),
@@ -285,6 +324,18 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
       case 'customer_ledger':
       case 'vendor_ledger':
         return 'Tally link';
+      case 'hsn_code':
+        return codes.get(r) ?? 'HSN/SAC code';
+      case 'hsn_rate':
+        return rateLines.get(r) ?? 'GST rate';
+      case 'charge':
+        return charges.get(r) ?? 'Charge';
+      case 'tally_stock_item':
+        return stockItems.get(r) ?? 'Tally stock item';
+      case 'tax_ledger_map':
+        return headRows.get(r) ?? 'GST ledger';
+      case 'company':
+        return `Company ${companies.get(r) ?? ''}`.trim();
       default:
         return `${tableWord(item.table)} ${r}`;
     }
@@ -298,7 +349,10 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
     if (pk === 'customer') return customers.get(String(v)) ?? 'a removed customer';
     if (pk === 'site') return sites.get(String(v)) ?? 'a removed plant';
     if (pk === 'vendor') return vendors.get(String(v)) ?? 'a removed vendor';
-    if (k === 'ledger_id') return ledgers.get(String(v)) ?? '—';
+    if (LEDGER_KEYS.has(k)) return ledgers.get(String(v)) ?? '—';
+    if (k === 'hsn_id' || k === 'sac_id') return codes.get(String(v)) ?? '—';
+    if (k === 'tax_head') return HEAD_WORDS[String(v)] ?? String(v);
+    if (k === 'gst_rate') return `${String(v).replace(/\.?0+$/, '')}%`;
     if (k === 'role_id') return roles.get(String(v)) ?? '—';
     if (k === 'state_code') return states.get(String(v)) ?? String(v);
     if (k === 'company_id') return companies.get(String(v)) ?? '—';

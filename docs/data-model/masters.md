@@ -21,7 +21,7 @@ The database keeps eight kinds of master record:
 | Freight rate contracts | `freight_contract` | T05, T06 |
 | Materials, grades, aliases, equivalents, shapes | `material`, `grade`, `grade_alias`, `grade_equivalent`, `shape` | P03–P07 |
 | Products (grade + shape + size) and their mill lengths | `product`, `product_mill_length` | P01, P02, P06–P13 |
-| HSN/SAC codes, dated GST rates, charges, Tally ledgers and stock items | `hsn_code`, `hsn_rate`, `charge`, `tally_ledger`, `tally_stock_item`, `tax_ledger_map`, `customer_ledger`, `vendor_ledger`, `product_tally_item` | G04–G14, C14, P14 |
+| HSN/SAC codes, dated GST rates, charges, Tally ledgers and stock items | `hsn_code`, `hsn_rate`, `charge`, `tally_ledger`, `tally_stock_item`, `tax_ledger_map`, `customer_ledger`, `vendor_ledger`, `product_tally_item` | G04–G14, C14, P14 — screens and import built in step 2b1: [`tax_tally.md`](tax_tally.md) |
 
 There are also two tables shared by all modules. `change_request` holds changes that need a second person's approval, such as credit terms (C11) or reactivating a customer (C07). `owner_alert` holds alerts to the Owner, such as a new product being created (P11).
 

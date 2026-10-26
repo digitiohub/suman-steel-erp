@@ -15,6 +15,7 @@ import type { Db } from '../db.js';
 import { may } from './customers.js';
 import { replacedMatches } from '../parties/customers.js';
 import { similarParties } from '../parties/identity.js';
+import { decisionBody, requireReviewed } from '../review.js';
 
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const reasonBody = { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } } };
@@ -385,9 +386,9 @@ export function registerVendorRoutes(app: FastifyInstance): void {
   // Approved or rejected by someone other than the person who entered it — Owners included,
   // because this protects against fake "we have changed our bank" requests (V08).
   for (const decision of ['approve', 'reject'] as const) {
-    app.post<{ Params: { id: number }; Body: { note?: string } }>(
+    app.post<{ Params: { id: number }; Body: { note?: string; version?: string } }>(
       `/bank-accounts/:id/${decision}`,
-      { config: { permission: 'vendor.bank.approve' }, schema: { params: { type: 'object', properties: { id } }, body: { type: 'object', properties: { note: { type: 'string', maxLength: 500 } } } } },
+      { config: { permission: 'vendor.bank.approve' }, schema: { params: { type: 'object', properties: { id } }, body: decisionBody } },
       async (request) => {
         const user = request.user!;
         const note = clean(request.body?.note) || null;
@@ -398,6 +399,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
           if (!b) throw new FlowError(404, 'No such bank account.');
           if (b.status !== 'pending') throw new FlowError(409, 'This bank account was already decided.');
           if (b.requested_by === user.id) throw new MakerCheckerError();
+          await requireReviewed(db, 'bank_account', request.params.id, request.body?.version);
           await db.query('UPDATE erp.vendor_bank_account SET status = $2, decided_by = $3, decided_at = $4, decision_note = $5 WHERE id = $1', [
             request.params.id,
             decision === 'approve' ? 'approved' : 'rejected',
@@ -507,22 +509,39 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     },
   );
 
-  app.post<{ Params: { id: number } }>('/freight-contracts/:id/finalize', { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id } } } }, async (request) => {
-    await withActor(app.db, actorOf(request, 'Contract finalized'), async (db) => {
-      const r = await db.query(`UPDATE erp.freight_contract SET status = 'finalized', finalized_by = $2, finalized_at = $3 WHERE id = $1 AND status = 'draft'`, [request.params.id, request.user!.id, app.clock.now()]);
-      if (r.rowCount === 0) throw new FlowError(409, 'No such draft contract.');
-    }).catch(rethrowDb);
-    return { ok: true };
-  });
+  // Finalized as the Owner saw it: a contract changed after it was opened is refused (owner, 26 Oct 2026).
+  app.post<{ Params: { id: number }; Body: { version?: string } }>(
+    '/freight-contracts/:id/finalize',
+    { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id } }, body: decisionBody } },
+    async (request) => {
+      await withActor(app.db, actorOf(request, 'Contract finalized'), async (db) => {
+        const cur = await db.query<{ status: string }>('SELECT status FROM erp.freight_contract WHERE id = $1 FOR UPDATE', [request.params.id]);
+        if (cur.rows[0]?.status !== 'draft') throw new FlowError(409, 'No such draft contract.');
+        await requireReviewed(db, 'freight_contract', request.params.id, request.body?.version);
+        await db.query(`UPDATE erp.freight_contract SET status = 'finalized', finalized_by = $2, finalized_at = $3 WHERE id = $1`, [request.params.id, request.user!.id, app.clock.now()]);
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
 
-  app.post<{ Params: { id: number }; Body: { reason: string } }>('/freight-contracts/:id/reopen', { config: { permission: 'owner' }, schema: { params: { type: 'object', properties: { id } }, body: reasonBody } }, async (request) => {
-    const reason = reasonOf(request.body);
-    await withActor(app.db, actorOf(request, `Contract reopened: ${reason}`), async (db) => {
-      const r = await db.query(`UPDATE erp.freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE id = $1 AND status = 'finalized'`, [request.params.id]);
-      if (r.rowCount === 0) throw new FlowError(409, 'No such finalized contract.');
-    }).catch(rethrowDb);
-    return { ok: true };
-  });
+  // Reopened as the Owner saw it, like Finalize (Codex P1): a contract reopened and finalized again since is refused.
+  app.post<{ Params: { id: number }; Body: { reason: string; version?: string } }>(
+    '/freight-contracts/:id/reopen',
+    {
+      config: { permission: 'owner' },
+      schema: { params: { type: 'object', properties: { id } }, body: { ...reasonBody, properties: { ...reasonBody.properties, version: { type: 'string', maxLength: 100 } } } },
+    },
+    async (request) => {
+      const reason = reasonOf(request.body);
+      await withActor(app.db, actorOf(request, `Contract reopened: ${reason}`), async (db) => {
+        const cur = await db.query<{ status: string }>('SELECT status FROM erp.freight_contract WHERE id = $1 FOR UPDATE', [request.params.id]);
+        if (cur.rows[0]?.status !== 'finalized') throw new FlowError(409, 'No such finalized contract.');
+        await requireReviewed(db, 'freight_contract', request.params.id, request.body.version);
+        await db.query(`UPDATE erp.freight_contract SET status = 'draft', finalized_by = NULL, finalized_at = NULL WHERE id = $1`, [request.params.id]);
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
 
   // ---------- one place for everything waiting for approval ----------
 
@@ -534,7 +553,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
         `SELECT r.id, r.kind, r.proposed, r.reason, r.requested_at AS "requestedAt", ru.full_name AS "requestedBy", r.requested_by AS "requestedById",
                 c.id AS "customerId", c.code, c.legal_name AS "legalName", s.plant_name AS "plantName",
                 s.credit_basis AS "currentBasis", s.credit_days AS "currentDays", s.credit_limit::text AS "currentLimit", s.no_limit AS "currentNoLimit",
-                c.status AS "currentStatus", c.status_reason AS "currentStatusReason"
+                c.status AS "currentStatus", c.status_reason AS "currentStatusReason", erp.review_version('change_request', r.id) AS version
            FROM erp.change_request r JOIN erp.app_user ru ON ru.id = r.requested_by
            LEFT JOIN erp.customer_site s ON r.entity = 'customer_site' AND s.id = r.entity_id
            JOIN erp.customer c ON c.id = CASE WHEN r.entity = 'customer' THEN r.entity_id ELSE s.customer_id END
@@ -545,7 +564,8 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     if (may(request, 'master.approve')) {
       const { rows } = await app.db.query(
         `SELECT r.id, r.kind, r.reason, r.requested_at AS "requestedAt", ru.full_name AS "requestedBy", r.requested_by AS "requestedById",
-                v.id AS "vendorId", v.code, v.legal_name AS "legalName", v.status AS "currentStatus", v.status_reason AS "currentStatusReason"
+                v.id AS "vendorId", v.code, v.legal_name AS "legalName", v.status AS "currentStatus", v.status_reason AS "currentStatusReason",
+                erp.review_version('change_request', r.id) AS version
            FROM erp.change_request r JOIN erp.app_user ru ON ru.id = r.requested_by JOIN erp.vendor v ON v.id = r.entity_id
           WHERE r.status = 'pending' AND r.entity = 'vendor' ORDER BY r.id`,
       );
@@ -555,7 +575,8 @@ export function registerVendorRoutes(app: FastifyInstance): void {
       const { rows } = await app.db.query(
         `SELECT b.id, b.bank_name AS "bankName", b.branch, b.account_name AS "accountName", b.account_number AS "accountNumber", b.ifsc, b.requested_at AS "requestedAt",
                 ru.full_name AS "requestedBy", b.requested_by AS "requestedById", v.id AS "vendorId", v.code, v.legal_name AS "legalName",
-                (SELECT o.account_number FROM erp.vendor_bank_account o WHERE o.vendor_id = v.id AND o.status = 'approved' ORDER BY o.id DESC LIMIT 1) AS "currentAccount"
+                (SELECT o.account_number FROM erp.vendor_bank_account o WHERE o.vendor_id = v.id AND o.status = 'approved' ORDER BY o.id DESC LIMIT 1) AS "currentAccount",
+                erp.review_version('bank_account', b.id) AS version
            FROM erp.vendor_bank_account b JOIN erp.vendor v ON v.id = b.vendor_id JOIN erp.app_user ru ON ru.id = b.requested_by
           WHERE b.status = 'pending' ORDER BY b.id`,
       );

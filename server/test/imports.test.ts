@@ -195,16 +195,16 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
   });
 
   it('C16 — Undo: Owners only; refused while a later import added a plant to one of its customers', async () => {
-    expect((await post(head, `/import-batches/${batchId}/undo`, { reason: 'wrong file' })).statusCode).toBe(403);
+    expect((await post(head, `/import-batches/${batchId}/undo`, { reason: 'wrong file', version: await t.version('import_batch', batchId) })).statusCode).toBe(403);
     const second = (await t.request({ method: 'GET', url: '/import-batches', cookie: as(owner) })).json().batches[0];
     expect(second.fileName).toBe('mixed.xlsx');
-    const refused = await post(owner, `/import-batches/${batchId}/undo`, { reason: 'wrong file' });
+    const refused = await post(owner, `/import-batches/${batchId}/undo`, { reason: 'wrong file', version: await t.version('import_batch', batchId) });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().error).toMatch(/DEMO Alpha Dies Pvt Ltd has a plant that was added after the import/);
-    expect((await post(owner, `/import-batches/${second.id}/undo`, { reason: '' })).statusCode).toBe(400);
-    const undo2 = await post(owner, `/import-batches/${second.id}/undo`, { reason: 'loaded by mistake' });
+    expect((await post(owner, `/import-batches/${second.id}/undo`, { reason: '', version: await t.version('import_batch', second.id) })).statusCode).toBe(400);
+    const undo2 = await post(owner, `/import-batches/${second.id}/undo`, { reason: 'loaded by mistake', version: await t.version('import_batch', second.id) });
     expect(undo2.statusCode).toBe(200);
-    expect(undo2.json().removed).toEqual({ customers: 1, plants: 2, vendors: 0 });
+    expect(undo2.json().removed).toEqual({ customers: 1, plants: 2, vendors: 0, codes: 0, charges: 0, ledgers: 0, stockItems: 0 });
   });
 
   it('C16 — Undo is refused once a record of the import is used on a document', async () => {
@@ -212,7 +212,7 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
     await t.pool.query(`INSERT INTO erp.test_document SELECT 1, id FROM erp.customer WHERE legal_name = 'DEMO Beta Moulds'`);
     const list = await t.request({ method: 'GET', url: '/import-batches', cookie: as(owner) });
     expect(list.json().batches.find((b: { id: number }) => b.id === batchId).inUse).toMatch(/already used \(test document\)/);
-    const res = await post(owner, `/import-batches/${batchId}/undo`, { reason: 'wrong file' });
+    const res = await post(owner, `/import-batches/${batchId}/undo`, { reason: 'wrong file', version: await t.version('import_batch', batchId) });
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toBe('This import cannot be undone: one of its records is already used (test document)');
     await t.pool.query('DROP TABLE erp.test_document');
@@ -220,15 +220,15 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
 
   it('C16 — Undo of an unused import removes only that batch’s rows, and the undo is logged', async () => {
     const before = (await t.pool.query('SELECT count(*)::int AS n FROM erp.customer')).rows[0].n;
-    const undo1 = await post(owner, `/import-batches/${batchId}/undo`, { reason: 'wrong file' });
+    const undo1 = await post(owner, `/import-batches/${batchId}/undo`, { reason: 'wrong file', version: await t.version('import_batch', batchId) });
     expect(undo1.statusCode).toBe(200);
-    expect(undo1.json().removed).toEqual({ customers: 4, plants: 5, vendors: 0 });
+    expect(undo1.json().removed).toMatchObject({ customers: 4, plants: 5, vendors: 0, codes: 0, charges: 0, stockItems: 0 });
     expect((await t.pool.query('SELECT count(*)::int AS n FROM erp.customer')).rows[0].n).toBe(before - 4);
     const b = (await t.request({ method: 'GET', url: '/import-batches', cookie: as(owner) })).json().batches.find((x: { id: number }) => x.id === batchId);
     expect(b).toMatchObject({ undoneBy: 'DEMO Owner', undoReason: 'wrong file' });
     const log = await t.pool.query(`SELECT count(*)::int AS n FROM erp.activity_log WHERE table_name = 'customer' AND action = 'delete' AND reason = $1`, [`Import #${batchId} undone: wrong file`]);
     expect(log.rows[0].n).toBe(4);
-    expect((await post(owner, `/import-batches/${batchId}/undo`, { reason: 'again' })).json().error).toMatch(/already undone/);
+    expect((await post(owner, `/import-batches/${batchId}/undo`, { reason: 'again', version: await t.version('import_batch', batchId) })).json().error).toMatch(/already undone/);
   });
 
   it('C16 — Undo is refused when a contact was added by hand after the import (it would be lost)', async () => {
@@ -238,7 +238,7 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
     const { rows } = await t.pool.query(`SELECT c.id, s.id AS site FROM erp.customer c JOIN erp.customer_site s ON s.customer_id = c.id WHERE c.legal_name = 'DEMO Hand Contact Dies'`);
     const added = await post(head, `/customers/${rows[0].id}/plants/${rows[0].site}/contacts`, { contact: { name: 'DEMO New Buyer', mobile: '9000000009' } });
     expect(added.statusCode).toBe(201);
-    const res = await post(owner, `/import-batches/${commit.json().batchId}/undo`, { reason: 'wrong file' });
+    const res = await post(owner, `/import-batches/${commit.json().batchId}/undo`, { reason: 'wrong file', version: await t.version('import_batch', commit.json().batchId) });
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toBe('This import cannot be undone: an address or contact was added to one of its records after the import');
     expect((await t.pool.query(`SELECT count(*)::int AS n FROM erp.contact WHERE name = 'DEMO New Buyer'`)).rows[0].n).toBe(1);
@@ -600,7 +600,7 @@ describe('C16 / V12 — Safe files', () => {
     expect((await post(sales, '/imports/customers/check', { fileName: 'c.xlsx', fileBase64: file })).statusCode).toBe(403);
     expect((await post(sales, '/imports/customers/commit', { fileName: 'c.xlsx', fileBase64: file })).statusCode).toBe(403);
     expect((await t.request({ method: 'GET', url: '/imports/vendors/template.xlsx', cookie: as(sales) })).statusCode).toBe(403);
-    expect((await post(sales, '/import-batches/1/undo', { reason: 'x' })).statusCode).toBe(403);
+    expect((await post(sales, '/import-batches/1/undo', { reason: 'x', version: await t.version('import_batch', 1) })).statusCode).toBe(403);
   });
 
   it('C16 — 2,000 rows are checked in under 10 seconds', async () => {

@@ -188,6 +188,9 @@ test('Buttons — the vendor page: purchase and payment holds, edit, addresses, 
     await fill(page, { ifsc: 'SBIN0001234', bankName: 'State Bank of India', branch: 'DEMO Nashik Road', accountName: name!, accountNumber: number! });
     await page.getByRole('button', { name: 'Save account' }).click();
     await expect(page.getByText('Bank account saved. It waits for approval by an Owner (another Owner if you are one).')).toBeVisible();
+    // The notice is still there from the first account: wait for this account's own row, so the next page never
+    // opens while its save is still on the way (CI once lost the second account that way).
+    await expect(page.getByRole('row', { name: new RegExp(name!) })).toBeVisible();
   }
   await actAs(page, 'owner', `/transporters/${id}`);
   await page.getByRole('tab', { name: /Bank accounts/ }).click();
