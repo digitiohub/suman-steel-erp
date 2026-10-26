@@ -84,7 +84,8 @@ export function cookieOf(res: { cookies: { name: string; value: string }[] }): s
   return `erp_session=${c.value}`;
 }
 
-export async function makeTestApp(): Promise<TestApp> {
+/** `auth` replaces the web app's address and allowed origins (default: https://erp.test only). */
+export async function makeTestApp(options: { auth?: { origins: string[]; appUrl: string } } = {}): Promise<TestApp> {
   const baseUrl = process.env.DATABASE_URL;
   if (!baseUrl) throw new Error('DATABASE_URL is not set. Copy .env.example to .env and fill it in.');
   const dbName = `erp_auth_test_${process.pid}_${randomBytes(3).toString('hex')}`;
@@ -108,7 +109,7 @@ export async function makeTestApp(): Promise<TestApp> {
   const clock = new FakeClock();
   const encryptionKey = randomBytes(32);
   const app = await buildApp(pool, {
-    auth: { encryptionKey, origins: [ORIGIN], appUrl: ORIGIN, trustProxy: 0, issuer: 'SUMAN STEELS ERP' },
+    auth: { encryptionKey, origins: [ORIGIN], appUrl: ORIGIN, trustProxy: 0, issuer: 'SUMAN STEELS ERP', ...options.auth },
     clock,
     logger: Boolean(process.env.TEST_LOG),
   });
