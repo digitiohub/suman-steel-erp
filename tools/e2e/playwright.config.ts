@@ -1,8 +1,11 @@
 // End-to-end browser tests on the demo database (Phase 2a).
 //
 //   npm run e2e                 runs every flow (also in CI)
-//   npm run e2e:record          also writes the screenshots (1440 px wide) and
-//                               one GIF per flow to docs/screens/phase2a/
+//   npm run e2e:record          also writes the screenshots (1440 px wide) and, for
+//                               each flow, a slow GIF with a caption per step (under
+//                               8 MB), an MP4 and a numbered picture strip
+//                               (<flow>-steps.png) to docs/screens/phase2a*/ —
+//                               see step() and saveGif() in support.ts
 //
 // The global set-up creates a throwaway database whose name ends in _demo,
 // loads the demo data with the same loader as `npm run demo:load`, makes the
@@ -21,7 +24,8 @@ export default defineConfig({
   globalSetup: './globalSetup.ts',
   workers: 1,
   fullyParallel: false,
-  timeout: 120_000,
+  // A recorded flow is slow on purpose (pauses, visible typing): it gets more time.
+  timeout: record ? 600_000 : 120_000,
   expect: { timeout: 10_000 },
   reporter: [['list']],
   use: {

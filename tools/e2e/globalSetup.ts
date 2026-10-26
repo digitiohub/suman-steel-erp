@@ -46,7 +46,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   const pool = createPool(url.href);
   const key = randomBytes(32);
-  const app = await buildApp(pool, { auth: { encryptionKey: key, origins: [WEB], appUrl: WEB, trustProxy: 0, issuer: 'SUMAN STEELS ERP' } });
+  const app = await buildApp(pool, { auth: { encryptionKey: key, origins: [WEB], appUrl: WEB, trustProxy: 0, issuer: 'SUMAN STEELS ERP' }, erpEnv: 'demo' });
   await app.listen({ host: '127.0.0.1', port: API_PORT });
   process.env.ERP_API_URL = `http://127.0.0.1:${API_PORT}`;
   const vite = await createViteServer({ configFile: path.join(ROOT, 'web/vite.config.ts'), root: path.join(ROOT, 'web'), server: { port: 5180, strictPort: true }, logLevel: 'warn' });
