@@ -1,6 +1,8 @@
 export interface Health {
   status: string;
   database: string;
+  /** True only on a demo server (ERP_ENV=demo). */
+  demo?: boolean;
 }
 
 export type HealthResult =

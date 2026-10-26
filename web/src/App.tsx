@@ -17,11 +17,21 @@ import { ImportScreen } from './screens/Import';
 import { ListsScreen } from './screens/Lists';
 import { ChargeFormScreen, ChargesScreen, ChargeViewScreen, CompanyScreen, HsnCodesScreen, HsnNewScreen, HsnViewScreen } from './screens/Tax';
 import { GstLedgersScreen, StockItemScreen, StockItemsScreen, TallyLedgersScreen } from './screens/Tally';
+import { DemoBanner } from './DemoBanner';
 import { Card, Centred, Problem } from './ui';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
 
 export function App() {
+  return (
+    <>
+      <DemoBanner />
+      <Screens />
+    </>
+  );
+}
+
+function Screens() {
   const path = usePath();
   const [who, setWho] = useState<Who>({ state: 'loading' });
   const [problem, setProblem] = useState<string | null>(null);

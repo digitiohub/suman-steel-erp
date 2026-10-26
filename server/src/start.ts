@@ -15,7 +15,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, options:
     await pool.end();
     throw err;
   }
-  const app = await buildApp(pool, { auth: config.auth, logger: options.logger ?? true });
+  const app = await buildApp(pool, { auth: config.auth, logger: options.logger ?? true, erpEnv: config.erpEnv });
   await app.listen({ host: config.host, port: config.port });
   return app;
 }

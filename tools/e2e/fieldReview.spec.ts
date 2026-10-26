@@ -2,7 +2,7 @@
 // Every new button is pressed once and its result checked on screen.
 //
 //   npm run e2e          runs these with the other flows (also in CI)
-//   npm run e2e:record   also writes the screenshots and GIFs to docs/screens/phase2a2/
+//   npm run e2e:record   also writes the screenshots, GIFs, MP4s and picture strips to docs/screens/phase2a2/
 
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -10,7 +10,7 @@ import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { expect, test, type Page } from '@playwright/test';
 import { gstinCheckDigit } from '../../server/src/parties/rules.js';
-import { actAs, beat, OUT_2A2, saveGif, shot, startRecording } from './support.js';
+import { actAs, beat, OUT_2A2, saveGif, shot, startRecording, step } from './support.js';
 
 const gstin = (p14: string) => p14 + gstinCheckDigit(p14);
 const field = (page: Page, name: string) => page.locator(`[name="${name}"]`);
@@ -46,8 +46,10 @@ test.describe.configure({ mode: 'serial' });
 
 test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, deactivates and reactivates entries; Sales has no Lists screen', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'Sales has no Lists screen');
   await actAs(page, 'sales', '/');
   await expect(page.getByRole('button', { name: 'Lists' })).toHaveCount(0);
+  await step(page, 'The Owner opens Lists: customer categories, vendor types, designations, vehicle types');
   await actAs(page, 'owner', '/');
   await page.getByRole('button', { name: 'Lists' }).click();
   await expect(page.getByRole('heading', { name: 'Customer categories (7)' })).toBeVisible();
@@ -56,6 +58,7 @@ test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, de
   await beat(page);
 
   // Add a customer category; the same name again is refused in plain words.
+  await step(page, 'The Owner adds a customer category; the same name again is refused');
   await page.getByRole('textbox', { name: 'New customer category' }).fill('DEMO Pump makers');
   await page.getByRole('button', { name: 'Add customer category' }).click();
   await expect(page.getByText('“DEMO Pump makers” added.')).toBeVisible();
@@ -65,6 +68,7 @@ test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, de
   await page.getByRole('textbox', { name: 'New customer category' }).fill('');
 
   // Rename it, deactivate it with a reason, make it active again.
+  await step(page, 'The Owner renames it, deactivates it with a reason, and makes it active again');
   const categories = page.getByRole('table', { name: 'Customer categories' });
   const pumps = categories.getByRole('row', { name: /DEMO Pump makers/ });
   await withReason(page, pumps, 'Rename', 'DEMO Pump & valve makers', 'Save name');
@@ -77,6 +81,7 @@ test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, de
   await expect(renamed).toContainText('Active');
 
   // A vendor type with its uses; then its uses changed (Cancel first, then Save uses).
+  await step(page, 'The Owner adds a vendor type and ticks what it is used for');
   await page.getByRole('textbox', { name: 'New vendor type' }).fill('DEMO Packing material');
   const newUses = page.getByRole('group', { name: 'Uses of the new vendor type' });
   await newUses.getByRole('checkbox', { name: 'Expense bills' }).check();
@@ -84,6 +89,7 @@ test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, de
   const types = page.getByRole('table', { name: 'Vendor types' });
   const packing = types.getByRole('row', { name: /DEMO Packing material/ });
   await expect(packing).toContainText('Expense bills');
+  await step(page, 'The Owner changes its uses (Cancel first, then Save uses)');
   await packing.getByRole('button', { name: 'Change uses' }).click();
   await packing.getByRole('button', { name: 'Cancel' }).click();
   await packing.getByRole('button', { name: 'Change uses' }).click();
@@ -94,12 +100,14 @@ test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, de
   await expect(packing).toContainText('Material purchase (PO, GRN, purchase bill), Expense bills');
 
   // The Transporter type: no Deactivate button; a designation added too.
+  await step(page, '“Transporter” cannot be deactivated; the Owner adds a designation');
   await expect(types.getByRole('row', { name: /^Transporter/ }).getByRole('button', { name: 'Deactivate' })).toHaveCount(0);
   await page.getByRole('textbox', { name: 'New designation' }).fill('DEMO Planning');
   await page.getByRole('button', { name: 'Add designation' }).click();
   await expect(page.getByRole('table', { name: 'Contact designations' })).toContainText('DEMO Planning');
 
   // Vehicle types are a list too (owner, 25 Oct 2026): seeded, and one added here.
+  await step(page, 'The Owner adds a vehicle type');
   await expect(page.getByRole('heading', { name: 'Vehicle types (6)' })).toBeVisible();
   await expect(page.getByRole('table', { name: 'Vehicle types' })).toContainText('Tata Ace');
   await page.getByRole('textbox', { name: 'New vehicle type' }).fill('DEMO Flatbed 20 ft');
@@ -108,6 +116,7 @@ test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, de
   await snap(page, '18-lists-vehicle-types');
 
   // Every change is in the activity log.
+  await step(page, 'Every change is in the Activity log');
   await page.getByRole('button', { name: 'Activity log' }).click();
   await expect(page.getByText(/List entry DEMO Pump & valve makers/).first()).toBeVisible();
   await beat(page, 1200);
@@ -116,12 +125,14 @@ test('2A2-LIST — Lists screen: an Owner adds, renames, changes the uses of, de
 
 test('2A2-OVERSEAS / 2A2-CUST / 2A2-CONTACT — Sales adds an overseas customer with a category, a sales person and a contact; adds an address abroad and a contact with its own WhatsApp; edits the category', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'Sales adds an overseas customer: no GSTIN and no PAN are asked');
   await actAs(page, 'sales', '/customers');
   await page.getByRole('button', { name: 'Add a customer' }).click();
   await fill(page, { legalName: 'DEMO Doha Die Works WLL' });
   await page.getByRole('radio', { name: 'Overseas (export)' }).check();
   await expect(page.getByText(/No GSTIN and no PAN\. GST state code 96/)).toBeVisible();
   await expect(field(page, 'gstin')).toHaveCount(0);
+  await step(page, 'Sales picks the country, category, sales person and fills in the address abroad');
   await fill(page, {
     countryCode: 'label:Qatar',
     categoryId: 'label:Die & Mould maker',
@@ -138,6 +149,7 @@ test('2A2-OVERSEAS / 2A2-CUST / 2A2-CONTACT — Sales adds an overseas customer 
   await expect(field(page, 'plants.0.billing.countryCode').locator('option:checked')).toHaveText('Same as the customer (Qatar)');
   await snap(page, '03-customer-new-overseas');
   await beat(page);
+  await step(page, 'Sales saves: the page shows Overseas · Qatar, the category and the sales person');
   await page.getByRole('button', { name: 'Save customer' }).click();
   await expect(page.getByRole('heading', { name: 'DEMO Doha Die Works WLL' })).toBeVisible();
   const facts = page.locator('dl.facts');
@@ -148,11 +160,13 @@ test('2A2-OVERSEAS / 2A2-CUST / 2A2-CONTACT — Sales adds an overseas customer 
   await snap(page, '04-customer-overseas-view');
 
   // An address abroad (the country defaults to the customer's) and a contact with its own WhatsApp number.
+  await step(page, 'Sales adds a delivery address abroad');
   await page.getByRole('tab', { name: /Plants/ }).click();
   await page.getByRole('button', { name: 'Add an address' }).click();
   await fill(page, { kind: 'delivery', 'address.line1': 'Hamad Port, Gate 3', 'address.city': 'Umm Al Houl', 'address.postalCode': '' });
   await page.getByRole('button', { name: 'Save address' }).click();
   await expect(page.getByText('Hamad Port, Gate 3, Umm Al Houl, Qatar')).toBeVisible();
+  await step(page, 'Sales adds a contact with a designation and a separate WhatsApp number');
   await page.getByRole('button', { name: 'Add a contact' }).click();
   await fill(page, { 'contact.name': 'DEMO Doha Accounts', 'contact.designationId': 'label:Accounts', 'contact.mobile': '9000000007' });
   await page.getByRole('checkbox', { name: 'WhatsApp: same as mobile' }).uncheck();
@@ -164,6 +178,7 @@ test('2A2-OVERSEAS / 2A2-CUST / 2A2-CONTACT — Sales adds an overseas customer 
   await snap(page, '06-customer-overseas-plants');
 
   // Edit: another category and sales person; the History says it in words.
+  await step(page, 'Sales edits the category and the sales person');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await fill(page, { categoryId: 'label:OEM', salesPersonId: 'label:DEMO Accounts Head' });
   await snap(page, '07-customer-edit-category-sales-person');
@@ -172,6 +187,7 @@ test('2A2-OVERSEAS / 2A2-CUST / 2A2-CONTACT — Sales adds an overseas customer 
   await expect(page.locator('dl.facts')).toContainText('DEMO Accounts Head');
 
   // The list: filter Overseas (export) and by category.
+  await step(page, 'The Customers list filtered to Overseas (export)');
   await page.goto('/customers');
   await page.getByRole('combobox').nth(1).selectOption({ label: 'Overseas (export)' });
   await expect(page.getByRole('row', { name: /DEMO Doha Die Works WLL/ })).toContainText('Overseas · Qatar');
@@ -235,8 +251,10 @@ test('2A2-VEHICLE / 2A2-T03 — A transporter’s vehicles: add one (Cancel, the
 
 test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a country, a postal code and a +81 contact; an Indian vendor’s contact refuses a +971 number', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'Sales opens Vendors: the Swedish vendor shows Overseas · Sweden');
   await actAs(page, 'sales', '/vendors');
   await expect(page.getByRole('row', { name: /DEMO Nordic Tool Steel AB/ })).toContainText('Overseas · Sweden');
+  await step(page, 'Sales adds an overseas (import) vendor: no GSTIN and no PAN are asked');
   await page.getByRole('button', { name: 'Add a vendor' }).click();
   await fill(page, { legalName: 'DEMO Osaka Die Steel KK' });
   await page.getByRole('radio', { name: 'Overseas (import)' }).check();
@@ -245,6 +263,7 @@ test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a 
   await expect(field(page, 'pan')).toHaveCount(0);
   await page.getByRole('group', { name: 'Types' }).getByRole('checkbox', { name: 'Supplier' }).check();
   await expect(page.getByRole('button', { name: 'Save vendor' })).toBeDisabled(); // no country yet
+  await step(page, 'Sales picks Japan and types a postal code and a +81 phone number');
   await fill(page, {
     countryCode: 'label:Japan',
     'address.line1': 'DEMO 2-1 Umeda, Kita-ku',
@@ -258,6 +277,7 @@ test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a 
   await expect(field(page, 'address.countryCode').locator('option:checked')).toHaveText('Same as the vendor (Japan)');
   await snap(page, '19-vendor-new-overseas');
   await beat(page);
+  await step(page, 'Sales saves the vendor');
   await page.getByRole('button', { name: 'Save vendor' }).click();
   await expect(page.getByRole('heading', { name: 'DEMO Osaka Die Steel KK' })).toBeVisible();
   const facts = page.locator('dl.facts');
@@ -266,6 +286,7 @@ test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a 
   await expect(page.getByText('DEMO 2-1 Umeda, Kita-ku, Osaka, 530-0001, Japan')).toBeVisible();
   await expect(page.locator('li', { hasText: 'DEMO Osaka Export Desk' })).toContainText('+819000000003');
   // Another contact with its own international WhatsApp number.
+  await step(page, 'Sales adds a second contact with its own international WhatsApp number');
   await page.getByRole('button', { name: 'Add a contact' }).click();
   await fill(page, { 'contact.name': 'DEMO Osaka Accounts', 'contact.mobile': '+81 90 0000 0004' });
   await page.getByRole('checkbox', { name: 'WhatsApp: same as mobile' }).uncheck();
@@ -275,6 +296,7 @@ test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a 
   await snap(page, '20-vendor-overseas-view');
 
   // An Indian vendor's contact keeps the 10-digit rule.
+  await step(page, "An Indian vendor's contact refuses a +971 number: Indian mobiles have 10 digits");
   await page.goto('/vendors');
   await page.getByRole('row', { name: /DEMO Precision Machining Works/ }).click();
   await page.getByRole('button', { name: 'Add a contact' }).click();
@@ -289,16 +311,19 @@ test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a 
 
 test('2A2-CONSIGNEE — An overseas customer gets a delivery address in India (state and PIN), marked “Consignee in India” on the address and the customer page; a billing address stays abroad', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'Sales opens the overseas customer DEMO Doha Die Works WLL');
   await actAs(page, 'sales', '/customers');
   await page.getByRole('searchbox', { name: 'Search customers' }).fill('Doha');
   await page.getByRole('row', { name: /DEMO Doha Die Works WLL/ }).click();
   await expect(page.getByRole('heading', { name: 'DEMO Doha Die Works WLL' })).toBeVisible();
   await expect(page.locator('.tag', { hasText: 'Consignee in India' })).toHaveCount(0);
+  await step(page, 'Sales adds an address: a billing address has no India choice');
   await page.getByRole('tab', { name: /Plants/ }).click();
   await page.getByRole('button', { name: 'Add an address' }).click();
   // A billing address has no India choice.
   await fill(page, { kind: 'billing' });
   await expect(field(page, 'address.countryCode').locator('option', { hasText: 'India — consignee in India' })).toHaveCount(0);
+  await step(page, 'A delivery address can be in India: Sales picks “India — consignee in India” and enters state and PIN');
   await fill(page, { kind: 'delivery', 'address.countryCode': 'label:India — consignee in India' });
   await expect(field(page, 'address.postalCode')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Save address' })).toBeDisabled(); // no state or PIN yet
@@ -306,18 +331,21 @@ test('2A2-CONSIGNEE — An overseas customer gets a delivery address in India (s
   await expect(page.locator('.add-box .tag', { hasText: 'Consignee in India' })).toBeVisible();
   await snap(page, '22-customer-consignee-in-india-new');
   await beat(page);
+  await step(page, 'Sales saves: the address is marked “Consignee in India”');
   await page.getByRole('button', { name: 'Save address' }).click();
   const consignee = page.locator('li', { hasText: 'DEMO CFS Godown 4, JNPT Road' });
   await expect(consignee).toContainText('Uran');
   await expect(consignee).toContainText('400707');
   await expect(consignee.locator('.tag', { hasText: 'Consignee in India' })).toBeVisible();
   await expect(page.locator('.tag', { hasText: 'Consignee in India' }).first()).toBeVisible();
+  await step(page, 'The customer page itself shows “Consignee in India”');
   await page.reload();
   // On the customer page itself (the Plants tab closed again after the reload).
   await expect(page.locator('.tag', { hasText: 'Consignee in India' }).first()).toBeVisible();
   await snap(page, '23-customer-consignee-in-india');
 
   // The demo customer DEMO Gulf Tooling LLC already has one.
+  await step(page, 'The demo customer DEMO Gulf Tooling LLC already has one');
   await page.goto('/customers');
   await page.getByRole('row', { name: /DEMO Gulf Tooling LLC/ }).click();
   await expect(page.locator('.tag', { hasText: 'Consignee in India' }).first()).toBeVisible();
@@ -327,18 +355,21 @@ test('2A2-CONSIGNEE — An overseas customer gets a delivery address in India (s
 
 test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attached with the account or later; only approvers and the uploader open it; the Owner sees it on Approvals; opening is logged', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'Sales opens DEMO Office Needs Mart → Bank accounts');
   await actAs(page, 'sales', '/vendors');
   await page.getByRole('searchbox', { name: 'Search vendors' }).fill('Office Needs');
   await page.getByRole('row', { name: /DEMO Office Needs Mart/ }).click();
   await page.getByRole('tab', { name: /Bank accounts/ }).click();
 
   // With a copy: the bank's name is suggested from the IFSC; the branch is typed.
+  await step(page, "Sales adds a bank account; the bank's name comes from the IFSC; the cheque copy is attached");
   await page.getByRole('button', { name: 'Add a bank account' }).click();
   await fill(page, { ifsc: 'ICIC0001234', branch: 'DEMO Andheri East', accountName: 'DEMO Office Needs Mart', accountNumber: '000777888999' });
   await page.getByRole('button', { name: 'Use “ICICI Bank”' }).click();
   await page.getByLabel('Copy of the cancelled cheque or bank letter').setInputFiles(await demoCheque('DEMO-cheque.pdf'));
   await snap(page, '13-bank-account-form');
   await beat(page);
+  await step(page, "Sales saves: it waits for an Owner's approval; the cheque copy can be opened");
   await page.getByRole('button', { name: 'Save account' }).click();
   await expect(page.getByText('Bank account saved. It waits for approval by an Owner (another Owner if you are one).')).toBeVisible();
   const withCopy = page.getByRole('row', { name: /•••• 8999/ });
@@ -353,18 +384,22 @@ test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attache
   expect(opened.headers()['content-type']).toBe('application/pdf');
 
   // Without a copy, then attached later (Cancel first).
+  await step(page, 'Sales adds a second account without a cheque copy');
   await page.getByRole('button', { name: 'Add a bank account' }).click();
   await fill(page, { ifsc: 'SBIN0004321', bankName: 'State Bank of India', branch: 'DEMO Fort', accountName: 'DEMO Office Needs Mart', accountNumber: '000111222444' });
   await page.getByRole('button', { name: 'Save account' }).click();
   const without = page.getByRole('row', { name: /•••• 2444/ });
   await expect(without).toContainText('No cheque copy attached');
+  await step(page, 'Sales attaches the copy later (Cancel first)');
   await without.getByRole('button', { name: 'Attach cheque copy' }).click();
   await without.getByRole('button', { name: 'Cancel' }).click();
   await without.getByRole('button', { name: 'Attach cheque copy' }).click();
   // A file named .pdf that is not a PDF is refused: the type is read from the content.
+  await step(page, 'A file that only pretends to be a PDF is refused');
   await without.getByLabel('Cheque copy file').setInputFiles({ name: 'DEMO-not-a-pdf.pdf', mimeType: 'application/pdf', buffer: Buffer.from('MZ DEMO this is not a PDF') });
   await without.getByRole('button', { name: 'Attach', exact: true }).click();
   await expect(without.getByText(/Only a PDF, JPG or PNG file can be attached/)).toBeVisible();
+  await step(page, 'A real PDF is attached');
   await without.getByLabel('Cheque copy file').setInputFiles(await demoCheque('DEMO-bank-letter.pdf'));
   await without.getByRole('button', { name: 'Attach', exact: true }).click();
   await expect(page.getByText('Cheque copy attached.')).toBeVisible();
@@ -372,6 +407,7 @@ test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attache
   await snap(page, '14-bank-accounts-cheque-copy');
 
   // The Accounts head neither approves nor opens it: no link, and the address refuses.
+  await step(page, 'The Accounts head cannot open the cheque copy');
   await actAs(page, 'head', page.url());
   await page.getByRole('tab', { name: /Bank accounts/ }).click();
   await expect(page.getByRole('link', { name: /Open cheque copy/ })).toHaveCount(0);
@@ -379,6 +415,7 @@ test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attache
   expect((await page.request.get(copyHref)).status()).toBe(403);
 
   // The Owner sees both on Approvals, opens one and approves.
+  await step(page, 'The Owner sees the account and its cheque copy on Approvals');
   await actAs(page, 'owner', '/approvals');
   const approval = page.getByRole('row', { name: /DEMO Office Needs Mart.*000777888999/ });
   await expect(approval).toContainText('ICICI Bank, DEMO Andheri East');
@@ -386,9 +423,11 @@ test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attache
   await expect(ownerLink).toBeVisible();
   await snap(page, '15-approvals-cheque-copy');
   expect((await page.request.get((await ownerLink.getAttribute('href'))!)).status()).toBe(200);
+  await step(page, 'The Owner approves');
   await approval.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByText('Bank account of DEMO Office Needs Mart approved.')).toBeVisible();
   // An account with no copy says so on Approvals.
+  await step(page, 'An account added without a copy says “No cheque copy attached” on Approvals');
   await actAs(page, 'sales', '/vendors');
   const mills = await (await page.request.get('/vendors?q=Gujarat%20Steel')).json();
   const r = await page.request.post(`/vendors/${mills.vendors[0].id}/bank-accounts`, {
@@ -400,6 +439,7 @@ test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attache
   await expect(page.getByRole('row', { name: /000999000111/ })).toContainText('No cheque copy attached');
 
   // The vendor's History shows who opened the copy, and when.
+  await step(page, "The vendor's History shows who opened the cheque copy, and when");
   await page.goto('/vendors');
   await page.getByRole('searchbox', { name: 'Search vendors' }).fill('Office Needs');
   await page.getByRole('row', { name: /DEMO Office Needs Mart/ }).click();

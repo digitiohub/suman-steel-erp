@@ -47,6 +47,19 @@ a {
   color: var(--accent);
 }
 
+/* ---------- DEMO banner (ERP_ENV=demo only) ---------- */
+.demo-banner {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  padding: 0.55rem 1rem;
+  background: #e8590c;
+  color: var(--white);
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.01em;
+}
+
 /* ---------- before login ---------- */
 .centred {
   min-height: 100vh;

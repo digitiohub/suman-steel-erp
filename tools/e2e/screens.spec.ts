@@ -20,6 +20,19 @@ async function openFromList(page: Page, list: string, search: string, name: RegE
 
 test.describe.configure({ mode: 'serial' });
 
+test('DEMO-BANNER — on the demo server every screen shows the orange banner, before and after login', async ({ page }) => {
+  const banner = page.getByRole('note', { name: 'Demo server' });
+  await page.context().clearCookies();
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  await expect(banner).toHaveText('DEMO — never enter real customer, vendor or price data here');
+  for (const where of ['/customers', '/vendors', '/approvals']) {
+    await actAs(page, 'owner', where);
+    await expect(banner).toBeVisible();
+    await expect(banner).toHaveCSS('background-color', 'rgb(232, 89, 12)');
+  }
+});
+
 test('Screens — customers: list, empty form, view tabs, edit', async ({ page }) => {
   await actAs(page, 'owner', '/customers');
   await expect(page.getByText(/\d+ customers/)).toBeVisible();

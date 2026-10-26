@@ -16,3 +16,6 @@ coverage/
 # Editor and OS noise
 .DS_Store
 *.log
+
+# The DEMO preview keeps its own key, logs and set-up link here (docs/ops/demo_preview.md)
+.devcontainer/.local/

@@ -1,0 +1,28 @@
+// The DEMO preview: one click in GitHub Codespaces starts the ERP with DEMO data only.
+// How to use it, in plain English: docs/ops/demo_preview.md
+{
+  "name": "SUMAN STEELS ERP — DEMO preview",
+  "build": { "dockerfile": "Dockerfile" },
+  // The smallest machine (2 cores) is enough.
+  "hostRequirements": { "cpus": 2 },
+  "remoteUser": "vscode",
+  // A demo server: the orange DEMO banner on every screen, and demo data allowed.
+  "containerEnv": { "ERP_ENV": "demo" },
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": { "label": "SUMAN ERP (DEMO)", "onAutoForward": "openBrowser" },
+    "3000": { "label": "ERP server (behind the web app)", "onAutoForward": "silent" },
+    "5432": { "label": "PostgreSQL (demo database)", "onAutoForward": "silent" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "silent" },
+  // Once, when the codespace is made: the libraries.
+  "postCreateCommand": "npm ci --no-audit --no-fund",
+  // Every time it starts: database, migrations, demo data, server and screens; then the Owner's set-up link.
+  "postStartCommand": "bash .devcontainer/start.sh",
+  // Every time a window opens on it: the set-up link again (a fresh one if the old one has expired).
+  "postAttachCommand": "bash .devcontainer/owner-link.sh",
+  "customizations": {
+    "codespaces": { "openFiles": ["docs/ops/demo_preview.md"] },
+    "vscode": { "extensions": [] }
+  }
+}

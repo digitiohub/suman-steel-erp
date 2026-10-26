@@ -6,7 +6,7 @@
 
 import ExcelJS from 'exceljs';
 import { expect, test, type Page } from '@playwright/test';
-import { actAs, beat, OUT_2B1, saveGif, shot, startRecording } from './support.js';
+import { actAs, beat, OUT_2B1, saveGif, shot, startRecording, step } from './support.js';
 
 const field = (page: Page, name: string) => page.locator(`[name="${name}"]`);
 const snap = (page: Page, name: string) => shot(page, name, OUT_2B1);
@@ -51,6 +51,7 @@ test.describe.configure({ mode: 'serial' });
 
 test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Accounts head verifies it and approves each rate; an Owner withdraws a wrong rate line with a reason', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'Sales opens the HSN / SAC codes list: 7228 is verified, 7226 is still provisional');
   await actAs(page, 'sales', '/');
   await menu(page, 'HSN / SAC codes');
   await expect(page.getByRole('row', { name: /7228 HSN DEMO Bars and rods of other alloy steel/ })).toContainText('Verified');
@@ -58,6 +59,7 @@ test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Acc
   await snap(page, '01-hsn-list');
   // The list in Excel, with the same filters.
   expect((await page.request.get('/hsn-codes/export.xlsx?kind=HSN')).status()).toBe(200);
+  await step(page, 'Sales adds HSN 7222 11 with 18% from 1 Jul 2017');
   await page.getByRole('button', { name: 'Add a code' }).click();
   await fill(page, { kind: 'HSN', code: '7222 11', description: 'DEMO Bars of stainless steel', rate: 'label:18%', from: '2017-07-01' });
   await snap(page, '02-hsn-new');
@@ -66,6 +68,7 @@ test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Acc
   await expect(page.getByRole('heading', { name: 'HSN 722211' })).toBeVisible();
   const codeUrl = new URL(page.url()).pathname;
   const lines = page.getByRole('table', { name: 'GST rate lines' });
+  await step(page, 'Saved: the code is provisional and the 18% rate waits for approval; Sales has no Verify or Approve button');
   // Sales proposes; only an Owner or the Accounts head verifies a code or makes a rate usable (owner, 26 Oct 2026).
   await expect(lines.getByRole('row').nth(1)).toContainText('Waiting for approval');
   await expect(page.getByRole('button', { name: 'Verify', exact: true })).toHaveCount(0);
@@ -79,6 +82,7 @@ test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Acc
   await snap(page, '03-hsn-proposed');
   await beat(page);
 
+  await step(page, 'The Accounts head verifies the code and approves the 18% rate');
   // The Accounts head verifies the code and approves the 18% line.
   await actAs(page, 'head', codeUrl);
   await page.getByRole('button', { name: 'Verify', exact: true }).click();
@@ -88,6 +92,7 @@ test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Acc
   await expect(lines.getByRole('row').nth(1)).toContainText('Usable');
   await expect(lines.getByRole('row').nth(1)).toContainText('approved by DEMO Accounts Head');
 
+  await step(page, 'Sales proposes a change to 12% from 22 Sep 2025: it is not used until approved');
   // Sales proposes 12% from 22 Sep 2025 (Cancel first, then Save): not used until it is approved.
   await actAs(page, 'sales', codeUrl);
   await page.getByRole('button', { name: 'Add a rate change' }).click();
@@ -102,6 +107,7 @@ test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Acc
   await expect(page.locator('.rate-on-answer')).toContainText('On 22 Sep 2025: 18%');
   await expect(page.locator('.rate-on-answer')).toContainText('A rate change from 22 Sep 2025 is waiting for approval.');
 
+  await step(page, 'The Accounts head approves it: 18% ends on 21 Sep 2025, 12% applies from 22 Sep');
   // The Accounts head approves it: the 18% line ends the day before (G05).
   await actAs(page, 'head', codeUrl);
   await lines.getByRole('row').nth(1).getByRole('button', { name: 'Approve', exact: true }).click();
@@ -114,17 +120,20 @@ test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Acc
   await expect(page.locator('.rate-on-answer')).toHaveText('On 22 Sep 2025: 12%');
   await snap(page, '03-hsn-rate-change');
   await beat(page);
+  await step(page, 'A change dated before the last one is refused in plain words: earlier rate lines are never changed');
   // An earlier date is refused in plain words: earlier lines are never changed.
   await page.getByRole('button', { name: 'Add a rate change' }).click();
   await fill(page, { rate: 'label:5%', from: '2020-01-01' });
   await page.getByRole('button', { name: 'Save rate change' }).click();
   await expect(page.getByText('A rate change starts after the last one (from 22 Sep 2025): earlier rate lines are never changed.').first()).toBeVisible();
+  await step(page, 'A wrong 5% line is then entered by mistake (the Accounts head’s own line is usable at once)');
   // A wrong rate entered by mistake: 5% from 1 Apr 2026 (the Accounts head's line is usable at once).
   await fill(page, { from: '2026-04-01' });
   await page.getByRole('button', { name: 'Save rate change' }).click();
   await expect(page.getByText('Rate change saved: it is used from its date.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Withdraw', exact: true })).toHaveCount(0);
 
+  await step(page, 'An Owner withdraws the wrong 5% line with a reason: 12% applies again, the 5% line stays greyed with the reason');
   // An Owner withdraws it with a reason (no document uses it): the 12% line runs on again; the 5% line stays, greyed, with the reason.
   await actAs(page, 'owner', codeUrl);
   await withReason(page, 'Withdraw', 'DEMO: 5% entered by mistake, no notification', 'Withdraw rate line');
@@ -137,6 +146,7 @@ test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Acc
   await expect(page.locator('.rate-on-answer')).toHaveText('On 25 Oct 2026: 12%');
   await snap(page, '03b-hsn-rate-withdrawn');
   await beat(page);
+  await step(page, 'The description is changed, the code deactivated with a reason and made active again; the History shows each step');
   // Description changed; deactivated with a reason; made active again. History shows each step.
   await withReason(page, 'Change description', 'DEMO Bars and rods of stainless steel', 'Save description');
   await expect(page.getByText('Description saved.')).toBeVisible();
@@ -152,11 +162,13 @@ test('G04 / G05 / G06 — Sales adds an HSN code and proposes its rates; the Acc
 
 test('G08 / G10 / G11 / F01 — A charge is added by Sales, recorded as confirmed by the CA by an Owner, locked, and reopened with a reason', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'Sales opens Charges: two charges still wait for the CA');
   await actAs(page, 'sales', '/charges');
   await expect(page.getByRole('status')).toContainText('2 charges are still waiting for the CA');
   await expect(page.getByRole('row', { name: /FRT DEMO Freight inward/ })).toContainText('Confirmed by the CA');
   await snap(page, '05-charges-list');
   expect((await page.request.get('/charges/export.xlsx')).status()).toBe(200);
+  await step(page, 'Sales adds a charge, DEMO Loading, with its SAC and Tally sales ledger');
   await page.getByRole('button', { name: 'Add a charge' }).click();
   await fill(page, { code: 'ldg', name: 'DEMO Loading', sacId: 'label:996511 — DEMO Road transport of goods (freight) (5%)', appliesTo: 'sales' });
   await fill(page, { salesLedgerId: 'label:DEMO Sales Steel — Sales Accounts' });
@@ -165,6 +177,7 @@ test('G08 / G10 / G11 / F01 — A charge is added by Sales, recorded as confirme
   await page.getByRole('button', { name: 'Save charge' }).click();
   await expect(page.getByRole('heading', { name: 'DEMO Loading' })).toBeVisible();
   await expect(page.locator('.view-head')).toContainText('Waiting for the CA');
+  await step(page, 'Saved, waiting for the CA; Sales cannot record the CA’s confirmation, and deactivates then reactivates it with a reason');
   // Sales may change a charge but not record the CA's confirmation (Owners only).
   await expect(page.getByRole('button', { name: 'Confirmed by the CA' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -175,6 +188,7 @@ test('G08 / G10 / G11 / F01 — A charge is added by Sales, recorded as confirme
   await page.getByRole('button', { name: 'Make active' }).click();
   await expect(page.getByText('Charge active again.')).toBeVisible();
 
+  await step(page, 'An Owner records “Confirmed by the CA” on DEMO Packing, with the CA’s note and date');
   // An Owner records the CA's confirmation of Packing (Cancel first, then Record).
   await actAs(page, 'owner', '/charges');
   await page.getByRole('row', { name: /PKG DEMO Packing/ }).click();
@@ -189,6 +203,7 @@ test('G08 / G10 / G11 / F01 — A charge is added by Sales, recorded as confirme
   await expect(page.locator('dl.facts')).toContainText('DEMO CA R. Mehta, packing at 18%, mail of 24 Oct — 24 Oct 2026');
   await snap(page, '08-charge-confirmed');
 
+  await step(page, 'Locked: Sales sees the SAC and GST settings as text, but can still rename the charge');
   // Locked: Sales sees the SAC and GST ticks as text; the name and "add to landed cost" stay editable (F01).
   await actAs(page, 'sales', '/charges');
   await page.getByRole('row', { name: /PKG DEMO Packing/ }).click();
@@ -206,6 +221,7 @@ test('G08 / G10 / G11 / F01 — A charge is added by Sales, recorded as confirme
   expect(saved.status(), await saved.text()).toBe(200);
   await expect(page.getByRole('heading', { name: 'DEMO Packing (wooden boxes)' })).toBeVisible();
 
+  await step(page, 'An Owner reopens it with a reason: it waits for the CA again, and the History shows the reason');
   // An Owner reopens it with a reason; the reason is in the History; it waits for the CA again.
   await actAs(page, 'owner', '/charges');
   await page.getByRole('row', { name: /PKG DEMO Packing/ }).click();
@@ -219,6 +235,7 @@ test('G08 / G10 / G11 / F01 — A charge is added by Sales, recorded as confirme
 
 test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share, the Accounts head confirms; the Owner sets round-off and rate-wise ledgers', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'Sales opens GST ledgers: 13 heads are not confirmed yet');
   await actAs(page, 'sales', '/');
   await menu(page, 'GST ledgers');
   await expect(page.getByRole('status')).toContainText('13 heads are not confirmed yet');
@@ -229,11 +246,14 @@ test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share
     await row(label).getByRole('combobox', { name: `Ledger for ${label}` }).selectOption({ label: ledger });
     await row(label).getByRole('button', { name: 'Save ledger' }).click();
   }
+  await step(page, 'Sales picks the Tally ledger for CGST input; it waits for confirmation');
   await pick('CGST input', 'DEMO Input CGST — Duties & Taxes');
   await expect(row('CGST input')).toContainText('Waiting for confirmation');
+  await step(page, 'The same ledger for CGST output is refused in plain words: input, output and reverse-charge GST never share a ledger');
   // Output on the input ledger is refused in plain words (G12); Cancel, then the right ledger.
   await pick('CGST output', 'DEMO Input CGST — Duties & Taxes');
   await expect(row('CGST output')).toContainText('Input, output and reverse-charge GST never share a ledger: “DEMO Input CGST” is already picked for CGST input (G12).');
+  await step(page, 'Sales picks the right ledgers for CGST output and freight inward; they wait for confirmation');
   await row('CGST output').getByRole('button', { name: 'Cancel' }).click();
   await pick('CGST output', 'DEMO Output CGST — Duties & Taxes');
   await pick('Freight inward (purchases)', 'DEMO Freight Inward — Purchase Accounts');
@@ -241,6 +261,7 @@ test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share
   await snap(page, '12-gst-ledgers-picked');
   await beat(page);
 
+  await step(page, 'The Accounts head confirms each picked ledger');
   await actAs(page, 'head', '/gst-ledgers');
   for (const label of ['CGST input', 'CGST output', 'Freight inward (purchases)']) {
     await row(label).getByRole('button', { name: 'Confirm', exact: true }).click();
@@ -250,6 +271,7 @@ test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share
   await expect(page.getByRole('status')).toContainText('10 heads are not confirmed yet');
   await snap(page, '13-gst-ledgers-confirmed');
 
+  await step(page, 'An Owner opens Company settings: GSTIN read-only, state Maharashtra; picks the round-off ledger and ticks rate-wise ledgers');
   // Round-off is the Owner's company setting (G13).
   await actAs(page, 'owner', '/gst-ledgers');
   await expect(row('Round-off')).toContainText('Not set');
@@ -262,12 +284,14 @@ test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share
   await snap(page, '14-company-settings');
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Company settings saved.')).toBeVisible();
+  await step(page, 'GST ledgers now shows round-off as set by an Owner, and one line per GST rate');
   await menu(page, 'GST ledgers');
   await expect(row('Round-off')).toContainText('Set by an Owner');
   await expect(row('CGST input at 18%')).toContainText('Not linked');
   await expect(row('CGST input at 5%')).toBeVisible();
   await snap(page, '15-gst-ledgers-rate-wise');
   await beat(page);
+  await step(page, 'Back to one ledger per head; the History records each settings change');
   // Back to one ledger per head for the demo.
   await menu(page, 'Company settings');
   await page.getByRole('checkbox', { name: /kept rate-wise/ }).uncheck();
@@ -286,6 +310,7 @@ test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share
 
 test('TL05 / TL04 — The Accounts head imports a Tally ledger list (XML); the list shows each ledger\'s group and links, filters by group and "not linked"', async ({ page }, testInfo) => {
   await startRecording(page);
+  await step(page, 'The Accounts head opens Import Tally ledgers (no template: the list comes from Tally)');
   await actAs(page, 'head', '/');
   await menu(page, 'Import Tally ledgers');
   await expect(page.getByRole('link', { name: 'Download blank template' })).toHaveCount(0);
@@ -296,22 +321,28 @@ test('TL05 / TL04 — The Accounts head imports a Tally ledger list (XML); the l
     <LEDGER NAME="DEMO Round Off"><PARENT>Indirect Expenses</PARENT></LEDGER>
     <LEDGER NAME="demo courier charges"><PARENT>Indirect Expenses</PARENT></LEDGER>
   </TALLYMESSAGE></REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>`;
+  await step(page, 'Chooses a Tally XML ledger list and checks it: 3 ready, one already in the ERP, one name twice');
   await page.getByLabel('File to import').setInputFiles(upload('DEMO-Tally-ledgers.xml', Buffer.from(tallyXml), 'text/xml'));
   await expect(page.getByText(/DEMO-Tally-ledgers\.xml: a Tally export \(XML\), 5 rows/)).toBeVisible();
   await page.getByRole('button', { name: 'Check the file' }).click();
   await expect(page.getByText('3 ready')).toBeVisible();
   await expect(page.getByText('Same ledger name as row 3.')).toBeVisible();
+  await page.getByText('Same ledger name as row 3.').scrollIntoViewIfNeeded(); // the result in view, for the picture strip
   await snap(page, '16-import-ledgers-check');
   await beat(page);
+  await step(page, 'Imports the 3 good rows');
   await page.getByRole('button', { name: 'Import 3 good rows' }).click();
   await expect(page.getByText(/^Imported 3 rows as import #\d+\./)).toBeVisible();
   await expect(page.getByRole('cell', { name: 'DEMO-Tally-ledgers.xml' })).toBeVisible();
+  await page.getByText(/^Imported 3 rows as import #\d+\./).scrollIntoViewIfNeeded();
 
+  await step(page, 'Tally ledgers shows each ledger’s group and what it is linked to, or “not linked”');
   await menu(page, 'Tally ledgers');
   await expect(page.getByRole('row', { name: /DEMO Courier Charges/ })).toContainText('not linked');
   await expect(page.getByRole('row', { name: /^DEMO Input CGST Duties/ })).toContainText('GST head: CGST input');
   await expect(page.getByRole('row', { name: /^DEMO Freight Inward/ })).toContainText('Charge FRT (purchase)');
   await snap(page, '17-tally-ledgers');
+  await step(page, 'Filtered by group Duties & Taxes and by “not linked”');
   await page.getByRole('combobox').first().selectOption({ label: 'Duties & Taxes (13)' });
   await expect(page.getByText('13 ledgers')).toBeVisible();
   await page.getByRole('combobox').nth(1).selectOption({ label: 'Not linked' });
