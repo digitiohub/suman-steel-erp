@@ -90,3 +90,26 @@ describe('Screens', () => {
     expect(screen.queryByRole('button', { name: 'Users & roles' })).toBeNull();
   });
 });
+
+describe('DEMO banner', () => {
+  it('DEMO-BANNER — a demo server shows the orange banner on the login screen, with no way to close it', async () => {
+    fakeServer({ ...loggedOut, 'GET /health': { status: 200, body: { status: 'ok', database: 'reachable', demo: true } } });
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Log in' });
+    const banner = await screen.findByRole('note', { name: 'Demo server' });
+    expect(banner.textContent).toBe('DEMO — never enter real customer, vendor or price data here');
+    expect(banner.querySelector('button')).toBeNull();
+  });
+
+  it.each([
+    ['a test or live server (demo: false)', { status: 200, body: { status: 'ok', database: 'reachable', demo: false } }],
+    ['a server that does not answer', { status: 503, body: { status: 'ok', database: 'unreachable', demo: false } }],
+  ])('DEMO-BANNER — %s never shows the banner', async (_name, health) => {
+    fakeServer({ ...loggedOut, 'GET /health': health });
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Log in' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('note', { name: 'Demo server' })).toBeNull();
+    expect(screen.queryByText(/DEMO — never enter/)).toBeNull();
+  });
+});

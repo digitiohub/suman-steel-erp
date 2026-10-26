@@ -5,7 +5,7 @@ import { fastify, type FastifyInstance } from 'fastify';
 import { FlowError } from './auth/flows.js';
 import { registerGuard } from './auth/guard.js';
 import { MakerCheckerError } from './auth/makerChecker.js';
-import type { AuthConfig } from './config.js';
+import type { AuthConfig, ErpEnv } from './config.js';
 import pg from 'pg';
 import { isDatabaseReachable, type Pool } from './db.js';
 import { registerActivityLogRoutes } from './routes/activityLog.js';
@@ -31,12 +31,16 @@ export interface AppOptions {
   logger?: boolean;
   /** Tests pass a clock they can move; production uses the real one. */
   clock?: Clock;
+  /** Which kind of server this is (ERP_ENV); "dev" when not given. Only "demo" shows the DEMO banner. */
+  erpEnv?: ErpEnv;
 }
 
 export interface HealthReply {
   /** "ok" means the server itself is running and answering. */
   status: 'ok';
   database: 'reachable' | 'unreachable';
+  /** True only on a demo server (ERP_ENV=demo): every screen then shows the orange DEMO banner. */
+  demo: boolean;
 }
 
 declare module 'fastify' {
@@ -119,7 +123,7 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   // monitor can tell the two apart.
   app.get('/health', { config: { permission: 'public' } }, async (_request, reply) => {
     const database = (await isDatabaseReachable(pool)) ? 'reachable' : 'unreachable';
-    const body: HealthReply = { status: 'ok', database };
+    const body: HealthReply = { status: 'ok', database, demo: options.erpEnv === 'demo' };
     return reply.code(database === 'reachable' ? 200 : 503).send(body);
   });
 

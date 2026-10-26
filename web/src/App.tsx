@@ -15,11 +15,21 @@ import { VendorFormScreen, VendorsScreen, VendorViewScreen } from './screens/Ven
 import { ApprovalsScreen } from './screens/Approvals';
 import { ImportScreen } from './screens/Import';
 import { ListsScreen } from './screens/Lists';
+import { DemoBanner } from './DemoBanner';
 import { Card, Centred, Problem } from './ui';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
 
 export function App() {
+  return (
+    <>
+      <DemoBanner />
+      <Screens />
+    </>
+  );
+}
+
+function Screens() {
   const path = usePath();
   const [who, setWho] = useState<Who>({ state: 'loading' });
   const [problem, setProblem] = useState<string | null>(null);
