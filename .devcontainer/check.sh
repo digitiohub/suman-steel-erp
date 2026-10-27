@@ -1,21 +1,43 @@
 #!/usr/bin/env bash
-# CI: after `devcontainer up`, the DEMO preview must be running on demo data and ready for
-# the Owner's first login. Run inside the container.
+# CI: after `devcontainer up`, the DEMO preview must be running on demo data, and the Owner's
+# first login must work through a codespace's forwarded address. Run inside the container.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/demo-env.sh"
 cd "$DEMO_ROOT"
 fail() { echo "FAILED: $*" >&2; exit 1; }
+web="http://127.0.0.1:${DEMO_WEB_PORT}"
 
-health="$(curl -fsS "http://127.0.0.1:${DEMO_WEB_PORT}/health")" || fail "the health check did not answer"
+echo "== 1. As started by devcontainer up"
+health="$(curl -fsS "$web/health")" || fail "the health check did not answer"
 echo "health: $health"
 [ "$health" = '{"status":"ok","database":"reachable","demo":true}' ] || fail "the health check is not ok on a demo server"
-
-curl -fsS -H 'accept: text/html' "http://127.0.0.1:${DEMO_WEB_PORT}/" | grep -q '<div id="root">' || fail "the web app did not load"
+curl -fsS -H 'accept: text/html' "$web/" | grep -q '<div id="root">' || fail "the web app did not load"
 grep -lq 'DEMO — never enter real customer, vendor or price data here' web/dist/assets/*.js || fail "the DEMO banner is not in the screens"
-
 [ "$(psql -d "$DEMO_DB" -tAc 'SELECT current_database()')" = "suman_erp_demo" ] || fail "the database is not the _demo one"
 [ "$(psql -d "$DEMO_DB" -tAc 'SELECT count(*) > 0 FROM erp.demo_rows()')" = "t" ] || fail "no demo data"
+bash .devcontainer/owner-link.sh | grep -Eq "http://localhost:${DEMO_WEB_PORT}/setup/[A-Za-z0-9_-]+" || fail "no set-up link for DEMO Owner"
 
-link="$(bash .devcontainer/owner-link.sh)"
-echo "$link" | grep -Eq "${APP_URL}/setup/[A-Za-z0-9_-]+" || fail "no set-up link for DEMO Owner"
-echo "The DEMO preview started, answered its health check and printed the Owner's set-up link."
+echo "== 2. Restarted as a codespace (its name in the environment), the Owner's first login end to end"
+forwarded="https://ci-preview-check-${DEMO_WEB_PORT}.app.github.dev"
+out="$(CODESPACE_NAME=ci-preview-check GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=app.github.dev bash .devcontainer/start.sh 2>&1)" || { echo "$out"; fail "the preview did not restart as a codespace"; }
+echo "$out" | tail -n 8
+link="$(echo "$out" | grep -Eo "https://[^ ]+/setup/[A-Za-z0-9_-]+" | tail -n 1)"
+[ "${link%%/setup/*}" = "$forwarded" ] || fail "the set-up link is not on the forwarded address: ${link:-none}"
+node .devcontainer/check-owner-setup.mjs "$link" "$DEMO_WEB_PORT"
+
+echo "== 3. Restarted without the name in the environment: read from the codespace's settings file"
+shared="$DEMO_STATE/ci-shared.env"
+printf 'GITHUB_TOKEN=not-used\nCODESPACE_NAME=ci-from-file\nGITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=app.github.dev\n' > "$shared"
+from_file="https://ci-from-file-${DEMO_WEB_PORT}.app.github.dev"
+out="$(env -u CODESPACE_NAME -u GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN CODESPACES=true CODESPACES_SHARED_ENV="$shared" bash .devcontainer/start.sh 2>&1)" || { echo "$out"; fail "the preview did not restart"; }
+rm -f "$shared"
+echo "$out" | grep -qF "is running at $from_file" || { echo "$out"; fail "the address was not read from the settings file"; }
+echo "$out" | grep -qF "Log in at $from_file" || { echo "$out"; fail "the login address is not the forwarded one"; }
+login() { curl -s -o /dev/null -w '%{http_code}' -X POST -H "host: ci-from-file-${DEMO_WEB_PORT}.app.github.dev" -H "origin: $1" -H 'content-type: application/json' -d '{"login":"owner@example.test","password":"not-the-password-1"}' "$web/auth/login"; }
+[ "$(login "$from_file")" = "401" ] || fail "a login from the forwarded address was refused by the origin check"
+for other in "$forwarded" "http://localhost:${DEMO_WEB_PORT}" "https://not-the-erp.example.com"; do
+  [ "$(login "$other")" = "403" ] || fail "a login from $other was not refused"
+done
+echo "ok  only $from_file is accepted"
+
+echo "The DEMO preview started, answered its health check, and the Owner's first login works through the codespace's forwarded address."

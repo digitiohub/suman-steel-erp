@@ -45,13 +45,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`TRUST_PROXY must be 0 or the number of proxies in front of the server, not "${env.TRUST_PROXY}".`);
   }
 
-  const appUrl = (env.APP_URL ?? DEFAULT_APP_URL).replace(/\/$/, '');
-  const origins = (env.APP_ORIGINS ?? appUrl).split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
-
   const erpEnv = (env.ERP_ENV ?? 'dev') as ErpEnv;
   if (!ERP_ENVS.includes(erpEnv)) {
     throw new Error(`ERP_ENV must be dev, demo, test or live, not "${env.ERP_ENV}".`);
   }
+
+  // One list of allowed origins for every state-changing request (login, set-up link, password,
+  // 2-step, and every other POST, PUT and DELETE). On the DEMO preview in Codespaces the web app is
+  // opened on the codespace's forwarded address: it becomes the web app's address (so the set-up
+  // link printed in the terminal has the same origin as the page) and is allowed too. Never on
+  // dev, test or live.
+  const codespace = codespaceWebOrigin(env, erpEnv);
+  const appUrl = codespace ?? (env.APP_URL ?? DEFAULT_APP_URL).replace(/\/$/, '');
+  const configured = (env.APP_ORIGINS ?? env.APP_URL ?? appUrl).split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
+  const origins = [...new Set(codespace ? [...configured, codespace] : configured)];
 
   return {
     databaseUrl,
@@ -66,4 +73,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       issuer: 'SUMAN STEELS ERP',
     },
   };
+}
+
+/** The web port the DEMO preview forwards (ERP_WEB_PORT, 5173 when not given). */
+const DEFAULT_WEB_PORT = '5173';
+
+/**
+ * The DEMO preview's web address in GitHub Codespaces, https://<codespace>-<port>.<forwarding domain>,
+ * from the variables Codespaces sets (CODESPACE_NAME, GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN).
+ * Only on a demo server. A name or domain that does not look like one stops the server from starting.
+ */
+export function codespaceWebOrigin(env: NodeJS.ProcessEnv, erpEnv: ErpEnv): string | undefined {
+  if (erpEnv !== 'demo') return undefined;
+  const name = env.CODESPACE_NAME?.trim();
+  if (!name) return undefined;
+  const domain = (env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN?.trim() || 'app.github.dev').toLowerCase();
+  const port = env.ERP_WEB_PORT?.trim() || DEFAULT_WEB_PORT;
+  if (!/^[a-z0-9][a-z0-9-]{0,99}$/i.test(name)) throw new Error(`CODESPACE_NAME "${name}" is not a codespace name.`);
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new Error(`GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN "${domain}" is not a domain.`);
+  if (!/^\d{1,5}$/.test(port)) throw new Error(`ERP_WEB_PORT must be a port number, not "${port}".`);
+  return `https://${name.toLowerCase()}-${port}.${domain}`;
 }

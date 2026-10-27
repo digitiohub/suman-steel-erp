@@ -18,12 +18,13 @@ done
 
 ready="$(psql -d "$DEMO_DB" -tAc "SELECT count(*) FROM erp.app_user WHERE lower(email) = '$OWNER_EMAIL' AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL" 2>/dev/null || echo 0)"
 if [ "$ready" != "0" ]; then
-  demo_say "DEMO Owner is set up. Log in at $APP_URL with $OWNER_EMAIL, your own password and your 2-step code."
+  demo_say "DEMO Owner is set up. Log in at $DEMO_WEB_URL with $OWNER_EMAIL, your own password and your 2-step code."
   exit 0
 fi
 
-# A link made less than 25 minutes ago is shown again; otherwise a fresh one is made.
-if [ -s "$LINK_FILE" ] && [ -n "$(find "$LINK_FILE" -mmin -25)" ]; then
+# A link made less than 25 minutes ago for this address is shown again; otherwise a fresh one is made.
+# A link for another address (the codespace was renamed, or started without its name) is never reused.
+if [ -s "$LINK_FILE" ] && [ -n "$(find "$LINK_FILE" -mmin -25)" ] && grep -qF "$DEMO_WEB_URL/setup/" "$LINK_FILE"; then
   demo_say "First login — open this one-time link to set your own password and 2-step verification:"
   cat "$LINK_FILE"
   exit 0

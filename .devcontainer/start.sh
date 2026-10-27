@@ -31,12 +31,14 @@ npm run --silent build --workspace web >/dev/null
 demo_say "Starting the server and the screens…"
 pkill -f "vite preview" 2>/dev/null || true
 pkill -f "server/src/index.ts|tsx src/index.ts" 2>/dev/null || true
-setsid nohup npm run dev:server >"$DEMO_STATE/server.log" 2>&1 </dev/null &
-(cd web && setsid nohup ../node_modules/.bin/vite preview --host 0.0.0.0 --port "$DEMO_WEB_PORT" --strictPort >"$DEMO_STATE/web.log" 2>&1 </dev/null &)
+# Both run detached, with all their input and output on the log files, so nothing keeps this
+# script's own output open after it ends.
+(exec setsid nohup npm run dev:server) >"$DEMO_STATE/server.log" 2>&1 </dev/null &
+(cd web && exec setsid nohup ../node_modules/.bin/vite preview --host 0.0.0.0 --port "$DEMO_WEB_PORT" --strictPort) >"$DEMO_STATE/web.log" 2>&1 </dev/null &
 
 for _ in $(seq 1 90); do
   if curl -fsS "http://127.0.0.1:${DEMO_WEB_PORT}/health" 2>/dev/null | grep -q '"demo":true'; then
-    demo_say "The DEMO preview is running at $APP_URL"
+    demo_say "The DEMO preview is running at $DEMO_WEB_URL"
     bash "$DEMO_ROOT/.devcontainer/owner-link.sh"
     exit 0
   fi
