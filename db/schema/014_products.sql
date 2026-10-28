@@ -107,6 +107,26 @@ ALTER TABLE grade_alias
   ADD CONSTRAINT grade_alias_length CHECK (alias IS NULL OR length(alias) <= 40);
 CREATE INDEX grade_alias_grade_ix ON grade_alias (grade_id);
 
+-- Upgrade: grades and aliases written before this migration (before the triggers below exist). Each grade's
+-- own code becomes its is_code spelling; an alias that already spells a grade's own code becomes that row.
+-- An alias that spells another grade's code contradicts it and must be sorted out by hand first.
+DO $$
+DECLARE c record;
+BEGIN
+  SELECT g.code, og.code AS other INTO c
+    FROM erp.grade g JOIN erp.grade_alias ga ON ga.alias_key = erp.grade_key(g.code) JOIN erp.grade og ON og.id = ga.grade_id
+   WHERE ga.grade_id <> g.id LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'Grade % is also written as a spelling of grade %: remove that spelling, then run this update again', c.code, c.other;
+  END IF;
+END $$;
+UPDATE grade_alias ga SET alias = g.code, is_code = true, created_by = g.created_by
+  FROM grade g WHERE ga.grade_id = g.id AND ga.alias_key = erp.grade_key(g.code);
+UPDATE grade_alias SET alias = alias_key WHERE alias IS NULL;
+INSERT INTO grade_alias (alias_key, grade_id, alias, is_code, created_by)
+SELECT erp.grade_key(g.code), g.id, g.code, true, g.created_by FROM grade g
+ WHERE NOT EXISTS (SELECT 1 FROM grade_alias ga WHERE ga.alias_key = erp.grade_key(g.code));
+
 CREATE FUNCTION grade_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
