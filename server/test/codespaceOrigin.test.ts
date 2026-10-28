@@ -8,6 +8,7 @@ import { issueSetupLink } from '../src/auth/flows.js';
 import { timeStepOf, totpCode } from '../src/auth/totp.js';
 import { createUser, setRoles } from '../src/auth/users.js';
 import { codespaceWebOrigin, loadConfig, type ErpEnv } from '../src/config.js';
+import { originVerdict, REFUSED } from '../src/originCheck.js';
 import { cookieOf, generatePassword, makeTestApp, type TestApp } from './helpers.js';
 
 const FORWARDED = 'https://suman-demo-x7q9-5173.app.github.dev';
@@ -53,7 +54,7 @@ describe('Codespaces origin — the address the ERP accepts', () => {
 });
 
 /** Set-up link → own password → 2-step enrolment → log out → log in, every request from `origin`. */
-async function firstLogin(t: TestApp, appUrl: string, origin: string): Promise<number[]> {
+async function firstLogin(t: TestApp, appUrl: string, origin: string | null, headers: Record<string, string> = {}): Promise<number[]> {
   const now = t.clock.now();
   const id = await createUser(t.pool, { fullName: `DEMO Owner ${randomBytes(3).toString('hex')}`, email: `owner-${randomBytes(3).toString('hex')}@example.test`, createdBy: null, at: now });
   await setRoles(t.pool, id, ['owner'], null, now);
@@ -63,18 +64,18 @@ async function firstLogin(t: TestApp, appUrl: string, origin: string): Promise<n
   const password = generatePassword();
   const statuses: number[] = [];
 
-  const setPassword = await t.request({ method: 'POST', url: `/auth/setup/${token}`, payload: { password }, origin });
+  const setPassword = await t.request({ method: 'POST', url: `/auth/setup/${token}`, payload: { password }, origin, headers });
   statuses.push(setPassword.statusCode);
   if (setPassword.statusCode !== 200) return statuses;
   let cookie = cookieOf(setPassword);
-  const setup = await t.request({ method: 'POST', url: '/auth/totp/setup', cookie, origin });
+  const setup = await t.request({ method: 'POST', url: '/auth/totp/setup', cookie, origin, headers });
   statuses.push(setup.statusCode);
   const code = totpCode(setup.json().secret, timeStepOf(t.clock.now().getTime()));
-  const confirm = await t.request({ method: 'POST', url: '/auth/totp/confirm', payload: { code }, cookie, origin });
+  const confirm = await t.request({ method: 'POST', url: '/auth/totp/confirm', payload: { code }, cookie, origin, headers });
   statuses.push(confirm.statusCode);
   cookie = cookieOf(confirm);
-  statuses.push((await t.request({ method: 'POST', url: '/auth/logout', cookie, origin })).statusCode);
-  const login = await t.request({ method: 'POST', url: '/auth/login', payload: { login: (await t.pool.query('SELECT email FROM erp.app_user WHERE id = $1', [id])).rows[0].email, password }, origin });
+  statuses.push((await t.request({ method: 'POST', url: '/auth/logout', cookie, origin, headers })).statusCode);
+  const login = await t.request({ method: 'POST', url: '/auth/login', payload: { login: (await t.pool.query('SELECT email FROM erp.app_user WHERE id = $1', [id])).rows[0].email, password }, origin, headers });
   statuses.push(login.statusCode);
   return statuses;
 }
@@ -112,5 +113,101 @@ describe('Codespaces origin — the Owner’s first login on the DEMO preview', 
   it('DEMO-ORIGIN — every other change (here: adding a user) uses the same list', async () => {
     const res = await demo.request({ method: 'POST', url: '/users', payload: {}, origin: OTHER });
     expect(res.statusCode).toBe(403);
+  });
+});
+
+// What the Codespaces port forwarding is reported to deliver: the browser's Origin rewritten to
+// https://localhost:<port>, the codespace's own address in Host / X-Forwarded-Host, and the
+// browser's own Sec-Fetch-Site and Referer.
+const HOST = 'suman-demo-x7q9-5173.app.github.dev';
+const REWRITTEN = 'https://localhost:5173';
+const fromTheCodespace = { host: HOST, 'x-forwarded-host': HOST, 'x-forwarded-proto': 'https', 'sec-fetch-site': 'same-origin', referer: `${FORWARDED}/setup/abc` };
+
+describe('Codespaces origin — the origin check when Codespaces rewrites Origin (DEMO-ORIGIN-REWRITTEN)', () => {
+  const allowed = [FORWARDED];
+
+  it('DEMO-ORIGIN-REWRITTEN — on a demo server, a request the browser marks same-origin is accepted although Origin was rewritten to localhost', () => {
+    const v = originVerdict({ origin: REWRITTEN, ...fromTheCodespace }, allowed, true);
+    expect(v.ok).toBe(true);
+    expect(v.reason).toMatch(/Sec-Fetch-Site: same-origin/);
+    expect(v.seen).toEqual({ origin: REWRITTEN, refererOrigin: FORWARDED, secFetchSite: 'same-origin', host: HOST, forwardedHost: HOST, forwardedProto: 'https' });
+  });
+
+  it('DEMO-ORIGIN-REWRITTEN — without Sec-Fetch-Site (an older browser), the Referer from the codespace’s own address is accepted', () => {
+    expect(originVerdict({ origin: REWRITTEN, referer: `${FORWARDED}/setup/abc` }, allowed, true).ok).toBe(true);
+  });
+
+  it.each([
+    ['another site, marked cross-site', { origin: OTHER, 'sec-fetch-site': 'cross-site', referer: `${OTHER}/x` }],
+    ['another site whose Origin was rewritten to localhost too', { origin: REWRITTEN, 'sec-fetch-site': 'cross-site', referer: `${OTHER}/x` }],
+    ['another codespace (same site, other address)', { origin: 'https://someone-else-5173.app.github.dev', 'sec-fetch-site': 'same-site', referer: 'https://someone-else-5173.app.github.dev/' }],
+    ['a cross-site request that claims our own Origin', { origin: FORWARDED, 'sec-fetch-site': 'cross-site' }],
+    ['another site, from a browser that sends no Sec-Fetch-Site', { origin: OTHER, referer: `${OTHER}/x` }],
+    ['a rewritten Origin with nothing else', { origin: REWRITTEN }],
+    ['no Origin, Referer or Sec-Fetch-Site at all', {}],
+  ])('DEMO-ORIGIN-REWRITTEN — refused on a demo server: %s', (_name, headers) => {
+    expect(originVerdict({ ...headers, host: HOST }, allowed, true).ok).toBe(false);
+  });
+
+  it.each(['test', 'live'] as const)('DEMO-ORIGIN-REWRITTEN — a %s server keeps the Origin rule alone: Sec-Fetch-Site or a Referer never replace it', (erpEnv) => {
+    expect(erpEnv).not.toBe('demo');
+    expect(originVerdict({ origin: REWRITTEN, ...fromTheCodespace, referer: `${LIVE}/x` }, [LIVE], false).ok).toBe(false);
+    expect(originVerdict({ origin: LIVE }, [LIVE], false).ok).toBe(true);
+    expect(originVerdict({ referer: `${LIVE}/x` }, [LIVE], false).ok).toBe(true);
+  });
+});
+
+describe('Codespaces origin — the Owner’s first login through the Codespaces port forwarding (DEMO-ORIGIN-REWRITTEN)', () => {
+  let demo: TestApp;
+  let live: TestApp;
+  beforeAll(async () => {
+    const d = loadConfig(env('demo'));
+    demo = await makeTestApp({ auth: { origins: d.auth.origins, appUrl: d.auth.appUrl }, erpEnv: 'demo' });
+    const l = loadConfig(env('live', { APP_URL: LIVE }));
+    live = await makeTestApp({ auth: { origins: l.auth.origins, appUrl: l.auth.appUrl } });
+  });
+  afterAll(async () => {
+    await demo.close();
+    await live.close();
+  });
+
+  it('DEMO-ORIGIN-REWRITTEN — set-up, password, 2-step enrolment, log out and login with the headers Codespaces delivers are accepted', async () => {
+    expect(await firstLogin(demo, FORWARDED, REWRITTEN, fromTheCodespace)).toEqual([200, 200, 200, 200, 200]);
+  });
+
+  it('DEMO-ORIGIN-REWRITTEN — the same requests from another site are refused, and the demo message says what arrived', async () => {
+    expect(await firstLogin(demo, FORWARDED, REWRITTEN, { host: HOST, 'sec-fetch-site': 'cross-site', referer: `${OTHER}/x` })).toEqual([403]);
+    const res = await demo.request({ method: 'POST', url: '/auth/login', payload: { login: 'nobody@example.test', password: 'x' }, origin: OTHER, headers: { 'sec-fetch-site': 'cross-site' } });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error).toBe(`${REFUSED} (DEMO preview: it said it came from ${OTHER}; this preview accepts ${FORWARDED}. Open /demo/diagnostics for details.)`);
+  });
+
+  it('DEMO-ORIGIN-REWRITTEN — a live server refuses the Codespaces headers, and its message says nothing more', async () => {
+    expect(await firstLogin(live, LIVE, REWRITTEN, fromTheCodespace)).toEqual([403]);
+    const res = await live.request({ method: 'POST', url: '/auth/login', payload: { login: 'nobody@example.test', password: 'x' }, origin: OTHER });
+    expect(res.json().error).toBe(REFUSED);
+  });
+
+  it('DEMO-DIAGNOSTICS — on a demo server /demo/diagnostics shows what the check sees, with no cookie, token or key', async () => {
+    const res = await demo.request({ method: 'POST', url: '/demo/diagnostics', payload: {}, origin: REWRITTEN, headers: { ...fromTheCodespace, cookie: 'erp_session=secret-value' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      erpEnv: 'demo',
+      appUrl: FORWARDED,
+      allowed: [FORWARDED],
+      ok: true,
+      reason: 'the browser says the request comes from this same address (Sec-Fetch-Site: same-origin)',
+      seen: { origin: REWRITTEN, refererOrigin: FORWARDED, secFetchSite: 'same-origin', host: HOST, forwardedHost: HOST, forwardedProto: 'https' },
+    });
+    expect(res.body).not.toMatch(/secret-value|erp_session/);
+    // A refused request is reported, not refused: the page must be able to show why.
+    const refused = await demo.request({ method: 'POST', url: '/demo/diagnostics', payload: {}, origin: OTHER, headers: { 'sec-fetch-site': 'cross-site' } });
+    expect(refused.statusCode).toBe(200);
+    expect(refused.json().ok).toBe(false);
+  });
+
+  it('DEMO-DIAGNOSTICS — on a live server /demo/diagnostics does not exist', async () => {
+    const res = await live.request({ method: 'POST', url: '/demo/diagnostics', payload: {}, origin: LIVE });
+    expect(res.statusCode).toBe(404);
   });
 });

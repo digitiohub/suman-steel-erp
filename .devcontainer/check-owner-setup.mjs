@@ -1,10 +1,14 @@
 // CI: the Owner's whole first login on the DEMO preview, through the codespace's forwarded
-// address, exactly as the browser sends it: set-up link → own password → 2-step enrolment →
-// log out → log in again. Each state-changing step is first sent from another origin, which
-// must be refused. The 2-step secret is the one the ERP generates for this throwaway run;
-// nothing is kept.
+// address, with the headers the Codespaces port forwarding delivers: set-up link → own password →
+// 2-step enrolment → log out → log in again. Each state-changing step is first sent as another
+// site would send it, which must be refused. The 2-step secret is the one the ERP generates for
+// this throwaway run; nothing is kept.
 //
-//   node .devcontainer/check-owner-setup.mjs <set-up link> <port>
+//   node .devcontainer/check-owner-setup.mjs <set-up link> <port> [truthful|rewritten]
+//
+// truthful:  the browser's Origin arrives as the codespace's own address.
+// rewritten: Codespaces is reported to rewrite Origin to https://localhost:<port>; the browser's
+//            Sec-Fetch-Site and Referer still say where the request comes from.
 
 import { createHmac, randomBytes } from 'node:crypto';
 import { Buffer } from 'node:buffer';
@@ -13,17 +17,26 @@ import http from 'node:http';
 import process from 'node:process';
 import { URL } from 'node:url';
 
-const [link, port] = process.argv.slice(2);
+const [link, port, mode = 'truthful'] = process.argv.slice(2);
 const page = new URL(link);
 const ORIGIN = page.origin;
 const OTHER = 'https://not-the-erp.example.com';
+const REWRITTEN = `https://localhost:${port}`;
+// What the server receives from the ERP's own page, and from another site, through the forwarding.
+const forwarding = { 'x-forwarded-host': page.host, 'x-forwarded-proto': 'https' };
+const OWN = mode === 'rewritten'
+  ? { ...forwarding, origin: REWRITTEN, referer: `${ORIGIN}/setup/x`, 'sec-fetch-site': 'same-origin' }
+  : { ...forwarding, origin: ORIGIN, referer: `${ORIGIN}/setup/x`, 'sec-fetch-site': 'same-origin' };
+const ELSEWHERE = mode === 'rewritten'
+  ? { ...forwarding, origin: REWRITTEN, referer: `${OTHER}/x`, 'sec-fetch-site': 'cross-site' }
+  : { ...forwarding, origin: OTHER, referer: `${OTHER}/x`, 'sec-fetch-site': 'cross-site' };
 const token = page.pathname.split('/setup/')[1];
 let cookie = '';
 
-function send(method, path, { origin = ORIGIN, body } = {}) {
+function send(method, path, { from = OWN, body } = {}) {
   const data = body === undefined ? undefined : JSON.stringify(body);
   const headers = { host: page.host, accept: 'application/json', ...(cookie ? { cookie } : {}) };
-  if (method !== 'GET') headers.origin = origin;
+  if (method !== 'GET') Object.assign(headers, from);
   if (data) Object.assign(headers, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) });
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: Number(port), method, path, headers }, (res) => {
@@ -51,7 +64,7 @@ function expectStatus(what, res, status) {
 }
 
 async function refusedFromElsewhere(what, method, path, body) {
-  const res = await send(method, path, { origin: OTHER, body });
+  const res = await send(method, path, { from: ELSEWHERE, body });
   expectStatus(`${what}, from another origin, is refused`, res, 403);
 }
 
@@ -69,6 +82,16 @@ function totp(secret, at = Date.now()) {
 }
 
 if (!token) throw new Error(`not a set-up link: ${link}`);
+console.log(`(mode: ${mode} — Origin from the ERP's own page arrives as ${OWN.origin})`);
+
+// Evidence: what the server receives through the web app's proxy (vite preview) — is Host changed?
+const diag = await send('POST', '/demo/diagnostics', { body: {} });
+expectStatus('the diagnostics answer on the forwarded address', diag, 200);
+console.log(`    the server received: ${JSON.stringify(diag.json.seen)}; it accepts ${diag.json.allowed.join(', ')}`);
+if (diag.json.seen.host !== page.host || diag.json.seen.forwardedHost !== page.host || diag.json.seen.origin !== OWN.origin || !diag.json.ok) {
+  console.error('FAILED: the headers did not reach the server unchanged, or the check refuses them');
+  process.exit(1);
+}
 const password = `Ci-${randomBytes(12).toString('base64url')}-Check`;
 
 expectStatus('the set-up page answers on the forwarded address', await send('GET', `/auth/setup/${token}`), 200);

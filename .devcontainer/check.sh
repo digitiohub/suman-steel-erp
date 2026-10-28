@@ -17,13 +17,14 @@ grep -lq 'DEMO — never enter real customer, vendor or price data here' web/dis
 [ "$(psql -d "$DEMO_DB" -tAc 'SELECT count(*) > 0 FROM erp.demo_rows()')" = "t" ] || fail "no demo data"
 bash .devcontainer/owner-link.sh | grep -Eq "http://localhost:${DEMO_WEB_PORT}/setup/[A-Za-z0-9_-]+" || fail "no set-up link for DEMO Owner"
 
-echo "== 2. Restarted as a codespace (its name in the environment), the Owner's first login end to end"
+echo "== 2. Restarted as a codespace (its name in the environment), the Owner's first login end to end, with the Origin rewritten as Codespaces does"
 forwarded="https://ci-preview-check-${DEMO_WEB_PORT}.app.github.dev"
 out="$(CODESPACE_NAME=ci-preview-check GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=app.github.dev bash .devcontainer/start.sh 2>&1)" || { echo "$out"; fail "the preview did not restart as a codespace"; }
 echo "$out" | tail -n 8
 link="$(echo "$out" | grep -Eo "https://[^ ]+/setup/[A-Za-z0-9_-]+" | tail -n 1)"
 [ "${link%%/setup/*}" = "$forwarded" ] || fail "the set-up link is not on the forwarded address: ${link:-none}"
-node .devcontainer/check-owner-setup.mjs "$link" "$DEMO_WEB_PORT"
+# As Codespaces is reported to deliver it: Origin rewritten to https://localhost:<port>.
+node .devcontainer/check-owner-setup.mjs "$link" "$DEMO_WEB_PORT" rewritten
 
 echo "== 3. Restarted without the name in the environment: read from the codespace's settings file"
 shared="$DEMO_STATE/ci-shared.env"

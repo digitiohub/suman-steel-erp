@@ -113,3 +113,30 @@ describe('DEMO banner', () => {
     expect(screen.queryByText(/DEMO — never enter/)).toBeNull();
   });
 });
+
+describe('DEMO diagnostics', () => {
+  const seen = { origin: 'https://localhost:5173', refererOrigin: 'https://x-5173.app.github.dev', secFetchSite: 'same-origin', host: 'x-5173.app.github.dev', forwardedHost: 'x-5173.app.github.dev', forwardedProto: 'https' };
+
+  it('DEMO-DIAGNOSTICS — without logging in, the page shows what the server received and whether a save is accepted', async () => {
+    window.history.pushState(null, '', '/demo/diagnostics');
+    const calls = fakeServer({
+      ...loggedOut,
+      'POST /demo/diagnostics': { status: 200, body: { erpEnv: 'demo', appUrl: 'https://x-5173.app.github.dev', allowed: ['https://x-5173.app.github.dev'], ok: true, reason: 'the browser says the request comes from this same address (Sec-Fetch-Site: same-origin)', seen } },
+    });
+    render(<App />);
+    expect((await screen.findByRole('status')).textContent).toBe('Saving from this page is accepted. Why: the browser says the request comes from this same address (Sec-Fetch-Site: same-origin).');
+    const table = screen.getByRole('table', { name: 'What the server receives' });
+    expect(table.textContent).toContain('Origin (as the server received it)https://localhost:5173');
+    expect(table.textContent).toContain('X-Forwarded-Hostx-5173.app.github.dev');
+    expect(table.textContent).toContain('Addresses this preview acceptshttps://x-5173.app.github.dev');
+    expect(calls).toContain('POST /demo/diagnostics');
+  });
+
+  it('DEMO-DIAGNOSTICS — on any other server the page only says it exists on the DEMO preview', async () => {
+    window.history.pushState(null, '', '/demo/diagnostics');
+    fakeServer({ ...loggedOut, 'POST /demo/diagnostics': { status: 404, body: { error: 'Not found.' } } });
+    render(<App />);
+    expect((await screen.findByRole('alert')).textContent).toBe('This page exists only on the DEMO preview.');
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+});

@@ -7,6 +7,7 @@ import pg from 'pg';
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
 import { migrate } from '../../db/src/migrate.js';
 import { buildApp, type Clock } from '../src/app.js';
+import type { ErpEnv } from '../src/config.js';
 import { encrypt } from '../src/auth/crypto.js';
 import { hashPassword } from '../src/auth/password.js';
 import { generateTotpSecret, timeStepOf, totpCode, TOTP_STEP_SECONDS } from '../src/auth/totp.js';
@@ -84,8 +85,8 @@ export function cookieOf(res: { cookies: { name: string; value: string }[] }): s
   return `erp_session=${c.value}`;
 }
 
-/** `auth` replaces the web app's address and allowed origins (default: https://erp.test only). */
-export async function makeTestApp(options: { auth?: { origins: string[]; appUrl: string } } = {}): Promise<TestApp> {
+/** `auth` replaces the web app's address and allowed origins (default: https://erp.test only); `erpEnv` the kind of server (default dev). */
+export async function makeTestApp(options: { auth?: { origins: string[]; appUrl: string }; erpEnv?: ErpEnv } = {}): Promise<TestApp> {
   const baseUrl = process.env.DATABASE_URL;
   if (!baseUrl) throw new Error('DATABASE_URL is not set. Copy .env.example to .env and fill it in.');
   const dbName = `erp_auth_test_${process.pid}_${randomBytes(3).toString('hex')}`;
@@ -112,6 +113,7 @@ export async function makeTestApp(options: { auth?: { origins: string[]; appUrl:
     auth: { encryptionKey, origins: [ORIGIN], appUrl: ORIGIN, trustProxy: 0, issuer: 'SUMAN STEELS ERP', ...options.auth },
     clock,
     logger: Boolean(process.env.TEST_LOG),
+    erpEnv: options.erpEnv,
   });
 
   const t: TestApp = {
