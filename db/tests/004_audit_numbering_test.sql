@@ -40,6 +40,8 @@ SET CONSTRAINTS ALL DEFERRED;
 INSERT INTO app_user (full_name, email) VALUES ('Demo Owner', 'owner@example.test'), ('Demo Ravi', 'ravi@example.test');
 INSERT INTO user_role (user_id, role_id) SELECT u.id, r.id FROM app_user u, role r WHERE u.email = 'owner@example.test' AND r.key = 'owner';
 INSERT INTO user_role (user_id, role_id) SELECT u.id, r.id FROM app_user u, role r WHERE u.email = 'ravi@example.test' AND r.key = 'accounts';
+-- Materials are changed by grade.manage holders since 014; this test only needs a logged change, so Accounts gets it here (rolled back).
+INSERT INTO role_permission (role_id, permission_key) SELECT id, 'grade.manage' FROM role WHERE key = 'accounts';
 SELECT set_config('erp.user_id', (SELECT id::text FROM app_user WHERE email = 'ravi@example.test'), false);
 SELECT set_config('erp.ip', '203.0.113.9', false);
 SELECT set_config('erp.user_agent', 'demo browser', false);

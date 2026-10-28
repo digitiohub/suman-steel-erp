@@ -245,8 +245,8 @@ SELECT pg_temp.ok('P03','Grades EN31 (alloy) and P20 (tool, DIN 1.2311) save',
   $q$INSERT INTO grade (code, material_code, din_number) VALUES ('EN31','ALLOY',NULL),('P20','TOOL','1.2311'),('INCONEL 718','OTHER',NULL)$q$);
 SELECT pg_temp.fails('P03','"EN-31" is the same grade as EN31 and is refused',
   $q$INSERT INTO grade (code, material_code) VALUES ('EN-31','ALLOY')$q$);
-SELECT pg_temp.ok('P04','Alias EN-31 → EN31 saves (stored normalised)',
-  $q$INSERT INTO grade_alias (alias_key, grade_id) SELECT 'EN31', id FROM grade WHERE code='EN31'$q$);
+SELECT pg_temp.ok('P04','Alias SAE 52100 → EN31 saves (stored normalised; EN31 itself is the grade''s own spelling since 014)',
+  $q$INSERT INTO grade_alias (alias_key, grade_id) SELECT 'SAE52100', id FROM grade WHERE code='EN31'$q$);
 SELECT pg_temp.fails('P04','A non-normalised alias key is refused',
   $q$INSERT INTO grade_alias (alias_key, grade_id) SELECT 'en-31', id FROM grade WHERE code='EN31'$q$);
 SELECT pg_temp.ok('P02','EN31 round 50 mm saves',
