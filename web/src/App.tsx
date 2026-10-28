@@ -18,6 +18,7 @@ import { ListsScreen } from './screens/Lists';
 import { ChargeFormScreen, ChargesScreen, ChargeViewScreen, CompanyScreen, HsnCodesScreen, HsnNewScreen, HsnViewScreen } from './screens/Tax';
 import { GstLedgersScreen, StockItemScreen, StockItemsScreen, TallyLedgersScreen } from './screens/Tally';
 import { DemoBanner } from './DemoBanner';
+import { DemoDiagnosticsScreen } from './screens/DemoDiagnostics';
 import { Card, Centred, Problem } from './ui';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
@@ -59,6 +60,9 @@ function Screens() {
       await refresh();
     }
   }
+
+  // DEMO preview only (the server answers nothing elsewhere): no login needed, so it works before the first login.
+  if (path === '/demo/diagnostics') return <DemoDiagnosticsScreen />;
 
   const setupToken = path.startsWith('/setup/') ? path.slice('/setup/'.length) : null;
   if (setupToken) {

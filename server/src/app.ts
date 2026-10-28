@@ -8,6 +8,7 @@ import { MakerCheckerError } from './auth/makerChecker.js';
 import type { AuthConfig, ErpEnv } from './config.js';
 import pg from 'pg';
 import { isDatabaseReachable, type Pool } from './db.js';
+import { originVerdict, REFUSED } from './originCheck.js';
 import { registerActivityLogRoutes } from './routes/activityLog.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerCustomerRoutes } from './routes/customers.js';
@@ -35,6 +36,8 @@ export interface AppOptions {
   /** Which kind of server this is (ERP_ENV); "dev" when not given. Only "demo" shows the DEMO banner. */
   erpEnv?: ErpEnv;
 }
+
+const DIAGNOSTICS = '/demo/diagnostics';
 
 export interface HealthReply {
   /** "ok" means the server itself is running and answering. */
@@ -73,11 +76,23 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   await app.register(rateLimit, { global: false });
 
   // State-changing requests must come from the web app itself (plus SameSite=Strict on the cookie).
+  // One rule for every POST, PUT, PATCH and DELETE: src/originCheck.ts.
+  const demo = options.erpEnv === 'demo';
   app.addHook('onRequest', async (request, reply) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return;
-    const origin = request.headers.origin ?? originOf(request.headers.referer);
-    if (!origin || !options.auth.origins.includes(origin)) {
-      return reply.code(403).send({ error: 'This request did not come from the ERP itself and was refused.' });
+    // The DEMO diagnostics only report what the check sees; they change nothing.
+    if (demo && request.routeOptions.url === DIAGNOSTICS) return;
+    const verdict = originVerdict(request.headers, options.auth.origins, demo);
+    if (demo) {
+      // DEMO only: what the server received, so a refusal in a codespace can be explained from the log.
+      // The route pattern is logged, never the address itself (a set-up link carries its token).
+      request.log.info({ originCheck: { route: `${request.method} ${request.routeOptions.url ?? '(unknown)'}`, ...verdict.seen, allowed: options.auth.origins, ok: verdict.ok, reason: verdict.reason } }, 'DEMO origin check');
+    }
+    if (!verdict.ok) {
+      const seenFrom = verdict.seen.origin ?? verdict.seen.refererOrigin ?? 'nowhere';
+      return reply.code(403).send({
+        error: demo ? `${REFUSED} (DEMO preview: it said it came from ${seenFrom}; this preview accepts ${options.auth.origins.join(', ')}. Open /demo/diagnostics for details.)` : REFUSED,
+      });
     }
   });
 
@@ -128,6 +143,14 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
     return reply.code(database === 'reachable' ? 200 : 503).send(body);
   });
 
+  // DEMO only: what the origin check sees for a request from this page (docs/ops/demo_preview.md).
+  // On any other server the address does not exist (404). Never shows a cookie, token or key.
+  app.post(DIAGNOSTICS, { config: { permission: 'public' } }, async (request, reply) => {
+    if (!demo) return reply.code(404).send({ error: 'Not found.' });
+    const verdict = originVerdict(request.headers, options.auth.origins, demo);
+    return { erpEnv: options.erpEnv, appUrl: options.auth.appUrl, allowed: options.auth.origins, ...verdict };
+  });
+
   registerAuthRoutes(app);
   registerUserRoutes(app);
   registerRoleRoutes(app);
@@ -147,11 +170,6 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   return app;
 }
 
-function originOf(referer: string | undefined): string | undefined {
-  if (!referer) return undefined;
-  const url = URL.parse(referer);
-  return url ? url.origin : undefined;
-}
 
 function hasNul(v: unknown, depth = 0): boolean {
   if (typeof v === 'string') return v.includes('\u0000');

@@ -39,6 +39,8 @@ pkill -f "server/src/index.ts|tsx src/index.ts" 2>/dev/null || true
 for _ in $(seq 1 90); do
   if curl -fsS "http://127.0.0.1:${DEMO_WEB_PORT}/health" 2>/dev/null | grep -q '"demo":true'; then
     demo_say "The DEMO preview is running at $DEMO_WEB_URL"
+    accepts="$(curl -fsS -X POST -H 'content-type: application/json' -H "origin: http://127.0.0.1:${DEMO_WEB_PORT}" -d '{}' "http://127.0.0.1:${DEMO_WEB_PORT}/demo/diagnostics" | node -e 'let t="";process.stdin.on("data",(c)=>(t+=c)).on("end",()=>console.log(JSON.parse(t).allowed.join(", ")))' || echo '?')"
+    demo_say "It accepts saves from: $accepts. If a save is ever refused, open $DEMO_WEB_URL/demo/diagnostics and send a screenshot."
     bash "$DEMO_ROOT/.devcontainer/owner-link.sh"
     exit 0
   fi

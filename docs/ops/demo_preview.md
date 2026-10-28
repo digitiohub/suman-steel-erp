@@ -25,7 +25,17 @@ The picture strip [`demo_preview/opening-the-preview.png`](demo_preview/opening-
 
 If the link has expired, close the editor tab and open the codespace again (step "Open it again" below): a fresh link is printed.
 
-If a page says *"This request did not come from the ERP itself and was refused."*, the codespace was made before this was fixed. Delete it (see "Delete it" below) and create a new one.
+### If a save is refused
+
+If a page says *"This request did not come from the ERP itself and was refused."*:
+
+1. In the same browser tab, change the end of the address to `/demo/diagnostics` (for example `https://<your codespace>-5173.app.github.dev/demo/diagnostics`) and press Enter. No login is needed.
+2. The page says whether saving from this address is accepted, and shows what the ERP received. Take a screenshot and send it to the developer. It shows no password, code or key.
+3. On the DEMO preview the refusal message itself also says which address the request claimed to come from, and which address the preview accepts.
+
+![The connection check page](demo_preview/diagnostics-page.png)
+
+This page exists only on the DEMO preview; the test and live servers do not have it.
 
 No password or 2-step secret is ever stored in the repository. Each codespace makes its own secret key the first time it starts, and keeps it only inside that codespace.
 
@@ -58,7 +68,8 @@ A personal GitHub account includes a free monthly allowance: 120 core-hours, whi
 - `.devcontainer/` — Ubuntu 24.04 with PostgreSQL 16 (from Ubuntu's archive) and Node.js 24 (nodejs.org, checksum checked); smallest machine (`hostRequirements.cpus: 2`).
 - `start.sh` runs at every start: starts PostgreSQL inside the codespace (local socket only, no password), creates `suman_erp_demo`, runs the migrations, runs `npm run demo:load` once (with `ERP_ENV=demo`, so both locks of the demo loader hold), builds the screens, starts the server and the web app on port 5173, waits for `/health`, then runs `owner-link.sh`.
 - The web address: in a codespace the server works it out itself from `CODESPACE_NAME` and `GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN` (`codespaceWebOrigin` in `server/src/config.ts`): `https://<codespace>-5173.app.github.dev`. That one address is used both for the set-up link and as the only origin allowed for every state-changing request (login, set-up link, password, 2-step, and every other POST, PUT and DELETE). If a start-up command runs without those two variables, `demo-env.sh` reads just those two lines from the codespace's own `/workspaces/.codespaces/shared/.env`. Only a demo server does this; dev, test and live accept only their configured `APP_URL`/`APP_ORIGINS`.
+- The Codespaces port forwarding is reported to rewrite the browser's `Origin` header to `https://localhost:<port>`. That is why, on a demo server only, the origin check (`server/src/originCheck.ts`) also accepts a request the browser itself marks `Sec-Fetch-Site: same-origin`, or whose `Referer` is the allowed address. It always refuses `Sec-Fetch-Site: cross-site` or `same-site`. On a demo server every state-changing request is logged as "DEMO origin check" in `.devcontainer/.local/server.log`, with the route pattern (never the address itself), Origin, Referer origin, Sec-Fetch-Site, Host, X-Forwarded-Host, X-Forwarded-Proto, the allowed list and the verdict. `/demo/diagnostics` shows the same for a request from the page (POST, exempt from the check, 404 on any other server).
 - `owner-link.sh` runs the existing `npm run setup:owner` for "DEMO Owner" and prints the one-time link; when a window is opened on the codespace it shows the link again, or a fresh one if it has expired, or says the Owner is already set up.
 - The encryption key for 2-step secrets, the logs and the last link live in `.devcontainer/.local/`, which git ignores.
 - The banner comes from the server: `/health` answers `"demo": true` only when `ERP_ENV=demo`.
-- CI job **DEMO preview starts (devcontainer)** builds the container with the Dev Containers command line, lets `start.sh` run, then `check.sh` checks the health check, the DEMO banner, the `_demo` database and its demo data, and the Owner's set-up link. It then restarts the preview as a codespace (name in the environment) and, with `check-owner-setup.mjs`, completes the Owner's whole first login through the forwarded address: set-up link, own password, 2-step enrolment with the secret the ERP generates for that run, log out, log in. Each step is also sent from another origin and must be refused. Last, it restarts with the name only in a settings file and checks that just that address is accepted.
+- CI job **DEMO preview starts (devcontainer)** builds the container with the Dev Containers command line, lets `start.sh` run, then `check.sh` checks the health check, the DEMO banner, the `_demo` database and its demo data, and the Owner's set-up link. It then restarts the preview as a codespace (name in the environment) and, with `check-owner-setup.mjs`, completes the Owner's whole first login through the forwarded address, with `Origin` rewritten to `https://localhost:5173` as Codespaces is reported to do, after checking through `/demo/diagnostics` that the web app's proxy delivers Host, Origin, Referer and Sec-Fetch-Site unchanged: set-up link, own password, 2-step enrolment with the secret the ERP generates for that run, log out, log in. Each step is also sent from another origin and must be refused. Last, it restarts with the name only in a settings file and checks that just that address is accepted.
