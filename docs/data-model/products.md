@@ -60,7 +60,7 @@ All at 7.85 g/cm³ unless written; "1 m" = 1000 mm. Every number below is a test
 
 | Permission | Who | Used for |
 |---|---|---|
-| (signed in) | everyone | See materials, grades, shapes, products; the live weight |
+| `product.view` | every role today | See materials, grades, shapes, products; the live weight (checked by the server on every read) |
 | `grade.manage` — **new, proposed (Q-2b2-1)** | Owners | Add and change grades, add or remove spellings, add a material; approve, reject or withdraw equivalent grades; import grades (with `master.import`) |
 | `product.create` | Owners, Accounts head, Accounts, Sales, Purchase | Add a product; propose two grades as equivalent; import products (with `master.import`) |
 | `product.edit` | the same | Change a product (density, HSN, units, mill lengths, reorder level, Nesting, Tally link); deactivate or make active again |

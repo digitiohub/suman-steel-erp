@@ -60,6 +60,21 @@ async function round50(extra: Record<string, unknown> = {}) {
   return post(sales, '/products', { grade: 'EN31', shapeCode: 'ROUND', dims: { dia: '50' }, hsnId: await hsn('7228'), millLengths: ['5500', '6000'], ...extra });
 }
 
+describe('Permissions — product.view is checked on the server, not only by hiding the menu', () => {
+  it('Roles — Without product.view, the product, grade, shape and material reads and the weight preview are refused', async () => {
+    const urls = ['/products', '/products/export.xlsx', '/products/choices', '/grades', '/grades/export.xlsx', '/grades/choices', '/shapes', '/materials'];
+    for (const url of urls) expect((await get(viewer, url)).statusCode, url).toBe(200);
+    await t.pool.query(`DELETE FROM erp.role_permission WHERE permission_key = 'product.view' AND role_id = (SELECT id FROM erp.role WHERE key = 'view_only')`);
+    try {
+      const fresh = await t.login(viewer);
+      for (const url of urls) expect((await t.request({ method: 'GET', url, cookie: fresh })).statusCode, url).toBe(403);
+      expect((await t.request({ method: 'POST', url: '/products/weight', cookie: fresh, payload: { shapeCode: 'ROUND', dims: { dia: '50' } } })).statusCode).toBe(403);
+    } finally {
+      await t.pool.query(`INSERT INTO erp.role_permission (role_id, permission_key) SELECT id, 'product.view' FROM erp.role WHERE key = 'view_only'`);
+    }
+  });
+});
+
 describe('P07 — Materials and their density', () => {
   it('P07 — Steel 7.85, stainless 7.90, aluminium 2.70, brass 8.50, copper 8.96; "Other" has none', async () => {
     const res = await get(viewer, '/materials');

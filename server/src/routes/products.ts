@@ -5,8 +5,9 @@
 // mill lengths, reorder level, Nesting tick and Tally stock item (P02,
 // P06–P14, CT12).
 //
-// Everyone signed in sees grades, shapes and products (later forms pick from
-// them). Changes:
+// Seeing grades, shapes, materials and products needs product.view (every role
+// has it today; an Owner may take it away on "What each role may do", and the
+// server then refuses the reads too — review, Codex). Changes:
 //   grade.manage      Owners (proposed, Q-2b2-1) — grades, spellings, materials; approve or withdraw equivalents
 //   product.create    Owners, Accounts head, Accounts, Sales, Purchase — add a product; propose equivalent grades
 //   product.edit      the same roles — change a product (density, HSN, units, mill lengths, reorder level, Tally link)
@@ -86,7 +87,7 @@ function shapeList(l: ProductLookups) {
 export function registerProductRoutes(app: FastifyInstance): void {
   // ---------- materials (P07) ----------
 
-  app.get('/materials', { config: { permission: 'signed_in' } }, async (request) => {
+  app.get('/materials', { config: { permission: 'product.view' } }, async (request) => {
     const { rows } = await app.db.query(
       `SELECT m.code, m.name, m.default_density::text AS density, (SELECT count(*)::int FROM erp.grade g WHERE g.material_code = m.code) AS grades
          FROM erp.material m ORDER BY m.default_density IS NULL, m.name`,
@@ -130,7 +131,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
 
   // ---------- shapes (P06) and the minimum usable length (RM02) ----------
 
-  app.get('/shapes', { config: { permission: 'signed_in' } }, async (request) => {
+  app.get('/shapes', { config: { permission: 'product.view' } }, async (request) => {
     const l = await loadProductLookups(app.db);
     return { shapes: shapeList(l), units: { trade: TRADE_UNITS, stock: UNITS }, may: { settings: may(request, 'company.settings') } };
   });
@@ -173,7 +174,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
   for (const all of [false, true]) {
     app.get<{ Querystring: { q?: string; material?: string; status?: string; page?: number; pageSize?: number } }>(
       all ? '/grades/export.xlsx' : '/grades',
-      { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
+      { config: { permission: 'product.view' }, schema: { querystring: listQuery } },
       async (request, reply) => {
         const { page, pageSize } = paging(request.query);
         const q = clean(request.query.q);
@@ -204,7 +205,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
   // The active grades a product form may pick, found by any spelling, DIN number or description.
   app.get<{ Querystring: { q?: string } }>(
     '/grades/choices',
-    { config: { permission: 'signed_in' }, schema: { querystring: { type: 'object', properties: { q: { type: 'string', maxLength: 100 } } } } },
+    { config: { permission: 'product.view' }, schema: { querystring: { type: 'object', properties: { q: { type: 'string', maxLength: 100 } } } } },
     async (request) => {
       const q = clean(request.query.q);
       const { rows } = await app.db.query(
@@ -254,7 +255,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
     };
   }
 
-  app.get<{ Params: { id: number } }>('/grades/:id', { config: { permission: 'signed_in' }, schema: { params: idParams } }, async (request) => gradeBody(request.params.id, request));
+  app.get<{ Params: { id: number } }>('/grades/:id', { config: { permission: 'product.view' }, schema: { params: idParams } }, async (request) => gradeBody(request.params.id, request));
 
   app.get<{ Params: { id: number } }>('/grades/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: idParams } }, async (request) => ({
     entries: await productHistory(app.db, 'grade', String(request.params.id)),
@@ -463,7 +464,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
   for (const all of [false, true]) {
     app.get<{ Querystring: { q?: string; shape?: string; status?: string; page?: number; pageSize?: number } }>(
       all ? '/products/export.xlsx' : '/products',
-      { config: { permission: 'signed_in' }, schema: { querystring: listQuery } },
+      { config: { permission: 'product.view' }, schema: { querystring: listQuery } },
       async (request, reply) => {
         const { page, pageSize } = paging(request.query);
         const q = clean(request.query.q);
@@ -494,7 +495,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
   // The active products a document may pick (P12: inactive products are hidden everywhere).
   app.get<{ Querystring: { q?: string } }>(
     '/products/choices',
-    { config: { permission: 'signed_in' }, schema: { querystring: { type: 'object', properties: { q: { type: 'string', maxLength: 100 } } } } },
+    { config: { permission: 'product.view' }, schema: { querystring: { type: 'object', properties: { q: { type: 'string', maxLength: 100 } } } } },
     async (request) => {
       const q = clean(request.query.q);
       const { rows } = await app.db.query(
@@ -511,7 +512,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
   // The live weight preview while typing (P06–P08): the database's own formula, exact; the working in words.
   app.post<{ Body: { gradeId?: unknown; grade?: unknown; shapeCode?: unknown; dims?: unknown; density?: unknown } }>(
     '/products/weight',
-    { config: { permission: 'signed_in' }, schema: { body: anyObject } },
+    { config: { permission: 'product.view' }, schema: { body: anyObject } },
     async (request) => {
       const l = await loadProductLookups(app.db);
       const shape = l.shapes.get(clean(request.body.shapeCode));
@@ -568,7 +569,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
     };
   }
 
-  app.get<{ Params: { id: number } }>('/products/:id', { config: { permission: 'signed_in' }, schema: { params: idParams } }, async (request) => productBody(request.params.id, request));
+  app.get<{ Params: { id: number } }>('/products/:id', { config: { permission: 'product.view' }, schema: { params: idParams } }, async (request) => productBody(request.params.id, request));
 
   app.get<{ Params: { id: number } }>('/products/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: idParams } }, async (request) => ({
     entries: await productHistory(app.db, 'product', String(request.params.id)),
