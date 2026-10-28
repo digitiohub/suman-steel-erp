@@ -85,8 +85,14 @@ export function cookieOf(res: { cookies: { name: string; value: string }[] }): s
   return `erp_session=${c.value}`;
 }
 
-/** `auth` replaces the web app's address and allowed origins (default: https://erp.test only); `erpEnv` the kind of server (default dev). */
-export async function makeTestApp(options: { auth?: { origins: string[]; appUrl: string }; erpEnv?: ErpEnv } = {}): Promise<TestApp> {
+/**
+ * `auth` replaces the web app's address and allowed origins (default: https://erp.test only); `erpEnv` the kind of server (default dev).
+ * `upgrade` builds the database at the version before `upgrade.before` (e.g. '014'), runs `seed` on it, then the rest of
+ * the migrations: the database an upgraded server would have (upgrade tests, server/test/upgrade/).
+ */
+export async function makeTestApp(
+  options: { auth?: { origins: string[]; appUrl: string }; erpEnv?: ErpEnv; upgrade?: { before: string; seed: (db: pg.Client) => Promise<void> } } = {},
+): Promise<TestApp> {
   const baseUrl = process.env.DATABASE_URL;
   if (!baseUrl) throw new Error('DATABASE_URL is not set. Copy .env.example to .env and fill it in.');
   const dbName = `erp_auth_test_${process.pid}_${randomBytes(3).toString('hex')}`;
@@ -102,6 +108,10 @@ export async function makeTestApp(options: { auth?: { origins: string[]; appUrl:
 
   const migrator = new pg.Client({ connectionString: databaseUrl });
   await migrator.connect();
+  if (options.upgrade) {
+    await migrate(migrator, undefined, { before: options.upgrade.before });
+    await options.upgrade.seed(migrator);
+  }
   await migrate(migrator);
   await migrator.end();
 

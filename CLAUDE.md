@@ -22,6 +22,7 @@ This repository holds the production ERP for **SUMAN STEELS INDIA LLP**, a stock
 - **Masters and posted documents are never deleted.** They are deactivated or reversed, with a reason.
 - **Money and weights are exact decimals, never floating point.** Read every amount as decimal text and count its decimals on the text: 2 for rupees, 3 for kilograms. Amounts must reach the server as text; a JSON number for money or weight is refused, because it was rounded before the server saw it. Store it in PostgreSQL `numeric`, and calculate in the database, in whole paise or grams (BigInt), or with a decimal library. Never use a JavaScript `number`, `parseFloat`, `toFixed`, `× 100` / `× 1000` tricks or `::float` casts for money or weight. Use `server/src/decimal.ts` and `web/src/masters/decimal.ts`; `server/test/exactMoney.test.ts` scans the code for this.
 - **A green import Check never fails at Import.** Check tests every unique rule and every CHECK constraint of the tables the import writes, both against the ERP and against earlier rows of the same file, with a plain reason ("Same PAN as row 7"). Import re-runs the same check and saves only its green rows. A new unique index, CHECK constraint or refusing trigger on those tables must be added to `IMPORT_UNIQUE_RULES`, `IMPORT_CHECK_RULES` or `IMPORT_TRIGGER_RULES` in `server/src/parties/importer.ts` (customers, vendors), to the `TAX_IMPORT_*` lists in `server/src/tax/taxImport.ts` (HSN codes, charges, Tally ledgers, stock items), or to the `PRODUCT_IMPORT_*` lists in `server/src/products/productImport.ts` (grades, products), with a test; `server/test/importParity.test.ts` fails until it is.
+- **Every migration that changes how existing data is read comes with an upgrade test.** A new lookup table, unique rule, CHECK constraint, changed column or backfill is tested from the previous version with realistic demo data: a database built up to the migration before it, filled the way the previous version wrote it (`db/tests/upgrade/NNN_before.sql`), then upgraded. `db/tests/upgrade/NNN_after_test.sql` and `server/test/upgrade/` show that the old data is still found, used and imported. Old data the new rules would refuse stops the migration with a plain list of every such row and changes nothing; it is never silently dropped, moved or guessed. `npm run test:upgrade` runs them all, and so does the CI step "Upgrade tests (previous version → this one)".
 
 ## Data and secrets
 
@@ -52,5 +53,6 @@ TallyPrime remains the books of account. This system feeds Tally; it does not re
 ## Commands
 
 ```bash
-db/tests/run.sh   # fresh throwaway database → load db/schema/*.sql → run db/tests/*_test.sql
+db/tests/run.sh       # fresh throwaway database → load db/schema/*.sql → run db/tests/*_test.sql
+npm run test:upgrade  # each migration from the previous version with demo data (db/tests/upgrade/, server/test/upgrade/)
 ```

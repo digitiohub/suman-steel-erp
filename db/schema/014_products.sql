@@ -79,6 +79,36 @@ CREATE FUNCTION grade_key(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
   SELECT upper(regexp_replace(coalesce(p, ''), '[^A-Za-z0-9.]', '', 'g'))
 $$;
 
+-- Upgrade pre-flight: data written before this migration that its new rules would refuse is listed, all of
+-- it in one message, and nothing is changed — never dropped, never moved to another grade, never guessed.
+-- It is put right by hand, then the update is run again (docs/data-model/products.md, "Upgrade").
+DO $$
+DECLARE problems text;
+BEGIN
+  SELECT string_agg(x, '; ' ORDER BY x) INTO problems FROM (
+    SELECT format('spelling "%s" of grade %s is grade %s''s own code', ga.alias_key, og.code, g.code) AS x
+      FROM erp.grade g JOIN erp.grade_alias ga ON ga.alias_key = erp.grade_key(g.code) JOIN erp.grade og ON og.id = ga.grade_id
+     WHERE ga.grade_id <> g.id
+    UNION ALL
+    SELECT format('grade "%s": its code is longer than 40 characters or has no letter or digit', code) FROM erp.grade
+     WHERE length(code) > 40 OR erp.grade_key(code) = ''
+    UNION ALL
+    SELECT format('grade %s: its description is longer than 200 characters', code) FROM erp.grade WHERE length(description) > 200
+    UNION ALL
+    SELECT format('a spelling of grade %s is empty', g.code) FROM erp.grade_alias ga JOIN erp.grade g ON g.id = ga.grade_id WHERE ga.alias_key = ''
+    UNION ALL
+    SELECT format('product %s: its reorder level is in kg, but a %s''s reorder level is now in mm', p.code, lower(s.name))
+      FROM erp.product p JOIN erp.shape s ON s.code = p.shape_code WHERE p.reorder_basis = 'kg'
+    UNION ALL
+    SELECT format('product %s: its reorder level %s mm is not a whole number of mm', code, reorder_level) FROM erp.product
+     WHERE reorder_basis = 'mm' AND reorder_level <> trunc(reorder_level)
+  ) problems;
+  IF problems IS NOT NULL THEN
+    RAISE EXCEPTION 'This update (014, grades and products) cannot be installed until these are put right by hand: %', problems
+      USING ERRCODE = 'check_violation';
+  END IF;
+END $$;
+
 ALTER TABLE import_batch DROP CONSTRAINT import_batch_kind_check;
 ALTER TABLE import_batch ADD CONSTRAINT import_batch_kind_check
   CHECK (kind IN ('customer', 'vendor', 'hsn', 'charge', 'tally_ledger', 'tally_stock_item', 'grade', 'product'));
@@ -88,7 +118,10 @@ ALTER TABLE grade RENAME CONSTRAINT grade_din_number_check TO grade_din_format;
 ALTER TABLE grade
   ADD COLUMN status_reason   text,
   ADD COLUMN created_at      timestamptz NOT NULL DEFAULT now(),
-  ADD COLUMN import_batch_id bigint REFERENCES import_batch,
+  ADD COLUMN import_batch_id bigint REFERENCES import_batch;
+-- Upgrade: a grade made inactive before reasons were kept says so, rather than inventing a reason.
+UPDATE grade SET status_reason = 'Made inactive before update 014; no reason was recorded then' WHERE NOT is_active;
+ALTER TABLE grade
   ADD CONSTRAINT grade_code_length CHECK (length(code) <= 40 AND erp.grade_key(code) <> ''),
   ADD CONSTRAINT grade_description_length CHECK (description IS NULL OR length(description) <= 200),
   ADD CONSTRAINT grade_inactive_reason CHECK (is_active OR btrim(coalesce(status_reason, '')) <> '');
@@ -109,17 +142,7 @@ CREATE INDEX grade_alias_grade_ix ON grade_alias (grade_id);
 
 -- Upgrade: grades and aliases written before this migration (before the triggers below exist). Each grade's
 -- own code becomes its is_code spelling; an alias that already spells a grade's own code becomes that row.
--- An alias that spells another grade's code contradicts it and must be sorted out by hand first.
-DO $$
-DECLARE c record;
-BEGIN
-  SELECT g.code, og.code AS other INTO c
-    FROM erp.grade g JOIN erp.grade_alias ga ON ga.alias_key = erp.grade_key(g.code) JOIN erp.grade og ON og.id = ga.grade_id
-   WHERE ga.grade_id <> g.id LIMIT 1;
-  IF FOUND THEN
-    RAISE EXCEPTION 'Grade % is also written as a spelling of grade %: remove that spelling, then run this update again', c.code, c.other;
-  END IF;
-END $$;
+-- (An alias that spells another grade's code was reported by the pre-flight check above.)
 UPDATE grade_alias ga SET alias = g.code, is_code = true, created_by = g.created_by
   FROM grade g WHERE ga.grade_id = g.id AND ga.alias_key = erp.grade_key(g.code);
 UPDATE grade_alias SET alias = alias_key WHERE alias IS NULL;
@@ -414,8 +437,9 @@ ALTER TABLE product
   ADD COLUMN length_mm       numeric(8,2) CONSTRAINT product_length_mm_check CHECK (length_mm > 0),
   ADD COLUMN nesting         boolean NOT NULL DEFAULT false,
   ADD COLUMN status_reason   text,
-  ADD COLUMN import_batch_id bigint REFERENCES import_batch,
-  ADD CONSTRAINT product_inactive_reason CHECK (is_active OR btrim(coalesce(status_reason, '')) <> '');
+  ADD COLUMN import_batch_id bigint REFERENCES import_batch;
+UPDATE product SET status_reason = 'Made inactive before update 014; no reason was recorded then' WHERE NOT is_active;   -- upgrade, as for grades
+ALTER TABLE product ADD CONSTRAINT product_inactive_reason CHECK (is_active OR btrim(coalesce(status_reason, '')) <> '');
 ALTER TABLE product ALTER COLUMN reorder_level TYPE numeric(12,3);     -- kg to 3 decimals (P08)
 ALTER TABLE product DROP CONSTRAINT product_reorder_basis_check;
 ALTER TABLE product ADD CONSTRAINT product_reorder_basis_check CHECK (reorder_basis IN ('mm', 'pcs', 'kg'));

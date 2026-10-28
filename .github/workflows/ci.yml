@@ -45,6 +45,32 @@ jobs:
       - name: Load the schema and run every rule test
         run: db/tests/run.sh
 
+  upgrade:
+    name: Upgrade tests (previous version → this one)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Each migration that changes how existing data is read: a database at the previous version with demo
+      # data, then the new migrations; the old data must still be found, used and imported (CLAUDE.md).
+      - name: Every upgrade test (database, then server)
+        run: npm run test:upgrade
+
   code:
     name: Typecheck, lint, tests, audit
     runs-on: ubuntu-24.04
