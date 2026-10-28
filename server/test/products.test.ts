@@ -145,6 +145,19 @@ describe('P03 / P04 — Grades and their spellings', () => {
     expect((await post(owner, `/grades/${id}/aliases/remove`, { alias: 'D2' })).statusCode).toBe(409);
     expect((await post(owner, `/grades/${id}/aliases/remove`, { alias: 'demo d 2 cold' })).statusCode).toBe(200);
   });
+
+  it('P04 — History: a spelling removed from one grade and added to another shows on each grade only for its own part', async () => {
+    const [d2, en31] = [await gradeId('D2'), await gradeId('EN31')];
+    expect((await post(owner, `/grades/${d2}/aliases`, { alias: 'DEMO MOVED' })).statusCode).toBe(200);
+    expect((await post(owner, `/grades/${d2}/aliases/remove`, { alias: 'DEMO MOVED' })).statusCode).toBe(200);
+    expect((await post(owner, `/grades/${en31}/aliases`, { alias: 'DEMO MOVED' })).statusCode).toBe(200);
+    const spellingEvents = async (id: number) =>
+      ((await get(owner, `/grades/${id}/history`)).json().entries as { tableName: string; recordId: string; action: string }[])
+        .filter((e) => e.tableName === 'grade_alias' && e.recordId === 'DEMOMOVED')
+        .map((e) => e.action);
+    expect(await spellingEvents(d2)).toEqual(['delete', 'insert']);
+    expect(await spellingEvents(en31)).toEqual(['insert']);
+  });
 });
 
 describe('P04 / P05 — Equivalent grades, approved by an Owner on the version reviewed', () => {

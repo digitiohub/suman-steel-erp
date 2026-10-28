@@ -34,3 +34,8 @@ SELECT p.id, m.seq, m.len FROM product p JOIN grade g ON g.id = p.grade_id,
 INSERT INTO product_tally_item (company_id, product_id, stock_item_id)
 SELECT 1, p.id, s.id FROM product p JOIN grade g ON g.id = p.grade_id, tally_stock_item s
  WHERE g.code = 'EN31' AND s.name = 'DEMO Old Alloy Bars 7228';
+
+-- An equivalence the previous version stored as approved (it held approved pairs only, with their approver).
+INSERT INTO grade_equivalent (grade_a, grade_b, approved_by)
+SELECT least(a.id, b.id), greatest(a.id, b.id), u.id FROM grade a, grade b, app_user u
+ WHERE a.code = 'P-20' AND b.code = 'D2' AND u.full_name = 'DEMO Upgrade Owner';

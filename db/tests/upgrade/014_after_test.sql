@@ -35,6 +35,22 @@ SELECT pg_temp.eq('P09 / P14', 'Upgrade — older mill lengths and Tally link st
   (SELECT string_agg(m.length_mm::text, ',' ORDER BY m.seq) || ' / ' || (SELECT s.name FROM product_tally_item pt JOIN tally_stock_item s ON s.id = pt.stock_item_id)
      FROM product_mill_length m), '6000,5500 / DEMO Old Alloy Bars 7228');
 
+SELECT pg_temp.eq('P04 / P05', 'Upgrade — an equivalence approved before 014 stays approved, by the same Owner, dated when it was approved',
+  (SELECT string_agg(ga.code || ' = ' || gb.code || ' ' || e.status || ' by ' || u.full_name
+                     || CASE WHEN e.decided_at = (SELECT min(l.at) FROM activity_log l WHERE l.table_name = 'grade_equivalent' AND l.record_id = e.grade_a || ':' || e.grade_b)
+                             THEN ' on its logged date' ELSE ' on ' || e.decided_at END, ', ')
+     FROM grade_equivalent e JOIN grade ga ON ga.id = e.grade_a JOIN grade gb ON gb.id = e.grade_b JOIN app_user u ON u.id = e.decided_by),
+  'P-20 = D2 approved by DEMO Upgrade Owner on its logged date');
+SELECT pg_temp.eq('P05', 'Upgrade — an equivalence approved before 014 is used when cutting (grades_equivalent_to)',
+  (SELECT string_agg(g.code, ',' ORDER BY g.code) FROM grades_equivalent_to(grade_by_spelling('P20')) x JOIN grade g ON g.id = x), 'D2,P-20');
+
+SELECT pg_temp.eq('P03', 'Upgrade — an older grade and spelling keep the date they were added (from the activity log), not the upgrade time',
+  (SELECT count(*) FROM grade g WHERE g.created_at = (SELECT min(l.at) FROM activity_log l WHERE l.table_name = 'grade' AND l.action = 'insert' AND l.record_id = g.id::text))
+  || '/' || (SELECT count(*) FROM grade_alias ga WHERE ga.created_at = (SELECT min(l.at) FROM activity_log l WHERE l.table_name = 'grade_alias' AND l.action = 'insert'
+                                                                          AND l.record_id = ga.alias_key AND l.changes->'grade_id'->>'new' = ga.grade_id::text)), '4/3');
+SELECT pg_temp.eq('P07', 'Upgrade — the seeded "Other" material gets its clearer name; materials seeded before the activity log have no made-up date',
+  (SELECT name || ' / ' || coalesce(created_at::text, 'no date') FROM material WHERE code = 'OTHER'), 'Other (Inconel, Monel, titanium …) / no date');
+
 -- A product can be added for an older grade, by any of its spellings; the same size again is refused.
 INSERT INTO user_role (user_id, role_id) SELECT u.id, r.id FROM app_user u, role r WHERE u.full_name = 'DEMO Upgrade Owner' AND r.key = 'owner';
 SELECT set_config('erp.user_id', (SELECT id::text FROM app_user WHERE full_name = 'DEMO Upgrade Owner'), true);

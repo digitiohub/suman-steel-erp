@@ -48,11 +48,15 @@ INSERT INTO role_permission (role_id, permission_key) SELECT id, 'grade.manage' 
 -- -----------------------------------------------------------------------------
 ALTER TABLE material
   ADD COLUMN created_by bigint REFERENCES app_user,
-  ADD COLUMN created_at timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN created_at timestamptz,
   ADD CONSTRAINT material_code_format CHECK (code ~ '^[A-Z0-9_]{2,20}$'),
   ADD CONSTRAINT material_name_given CHECK (btrim(name) <> '' AND length(name) <= 60);
 ALTER TABLE material RENAME CONSTRAINT material_default_density_check TO material_density_positive;
-UPDATE material SET name = 'Other (Inconel, Monel, titanium …)' WHERE code = 'OTHER';
+-- Upgrade: an older row's created_at is when the activity log saw it added; unknown stays empty (never the upgrade time).
+UPDATE material m SET created_at = (SELECT min(l.at) FROM activity_log l WHERE l.table_name = 'material' AND l.action = 'insert' AND l.record_id = m.code);
+ALTER TABLE material ALTER COLUMN created_at SET DEFAULT now();
+-- The seeded name only, as it was written in 001: a name someone changed stays theirs.
+UPDATE material SET name = 'Other (Inconel, Monel, titanium …)' WHERE code = 'OTHER' AND name = 'Other — density entered per product';
 
 CREATE FUNCTION material_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -102,6 +106,21 @@ BEGIN
     UNION ALL
     SELECT format('product %s: its reorder level %s mm is not a whole number of mm', code, reorder_level) FROM erp.product
      WHERE reorder_basis = 'mm' AND reorder_level <> trunc(reorder_level)
+    UNION ALL
+    SELECT format('a spelling of grade %s is longer than 40 characters', g.code) FROM erp.grade_alias ga JOIN erp.grade g ON g.id = ga.grade_id
+     WHERE length(ga.alias_key) > 40
+    UNION ALL
+    SELECT format('material "%s": its code must be 2–20 capital letters, digits or _, and its name 1–60 characters', code) FROM erp.material
+     WHERE code !~ '^[A-Z0-9_]{2,20}$' OR btrim(name) = '' OR length(name) > 60
+    UNION ALL
+    -- Equivalences: the old table held approved pairs only. One with no approver, or whose approval cannot be
+    -- dated from the activity log, has no clear meaning: it is listed, not guessed approved or proposed.
+    SELECT format('equivalence %s = %s: %s', ga.code, gb.code,
+                  CASE WHEN e.approved_by IS NULL THEN 'no approver was recorded' ELSE 'the activity log has no date for its approval' END)
+      FROM erp.grade_equivalent e JOIN erp.grade ga ON ga.id = e.grade_a JOIN erp.grade gb ON gb.id = e.grade_b
+     WHERE e.approved_by IS NULL
+        OR NOT EXISTS (SELECT 1 FROM erp.activity_log l WHERE l.table_name = 'grade_equivalent' AND l.record_id = e.grade_a || ':' || e.grade_b
+                          AND l.changes->'approved_by'->>'new' = e.approved_by::text)
   ) problems;
   IF problems IS NOT NULL THEN
     RAISE EXCEPTION 'This update (014, grades and products) cannot be installed until these are put right by hand: %', problems
@@ -117,8 +136,11 @@ ALTER TABLE grade RENAME CONSTRAINT grade_code_check TO grade_code_given;
 ALTER TABLE grade RENAME CONSTRAINT grade_din_number_check TO grade_din_format;
 ALTER TABLE grade
   ADD COLUMN status_reason   text,
-  ADD COLUMN created_at      timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN created_at      timestamptz,
   ADD COLUMN import_batch_id bigint REFERENCES import_batch;
+-- Upgrade: an older row's created_at is when the activity log saw it added; unknown stays empty (never the upgrade time).
+UPDATE grade g SET created_at = (SELECT min(l.at) FROM activity_log l WHERE l.table_name = 'grade' AND l.action = 'insert' AND l.record_id = g.id::text);
+ALTER TABLE grade ALTER COLUMN created_at SET DEFAULT now();
 -- Upgrade: a grade made inactive before reasons were kept says so, rather than inventing a reason.
 UPDATE grade SET status_reason = 'Made inactive before update 014; no reason was recorded then' WHERE NOT is_active;
 ALTER TABLE grade
@@ -134,7 +156,7 @@ ALTER TABLE grade_alias
   ADD COLUMN alias           text,
   ADD COLUMN is_code         boolean NOT NULL DEFAULT false,
   ADD COLUMN created_by      bigint REFERENCES app_user,
-  ADD COLUMN created_at      timestamptz NOT NULL DEFAULT now(),
+  ADD COLUMN created_at      timestamptz,
   ADD COLUMN import_batch_id bigint REFERENCES import_batch,
   ADD CONSTRAINT grade_alias_key_given CHECK (alias_key <> ''),
   ADD CONSTRAINT grade_alias_length CHECK (alias IS NULL OR length(alias) <= 40);
@@ -146,9 +168,12 @@ CREATE INDEX grade_alias_grade_ix ON grade_alias (grade_id);
 UPDATE grade_alias ga SET alias = g.code, is_code = true, created_by = g.created_by
   FROM grade g WHERE ga.grade_id = g.id AND ga.alias_key = erp.grade_key(g.code);
 UPDATE grade_alias SET alias = alias_key WHERE alias IS NULL;
-INSERT INTO grade_alias (alias_key, grade_id, alias, is_code, created_by)
-SELECT erp.grade_key(g.code), g.id, g.code, true, g.created_by FROM grade g
+UPDATE grade_alias ga SET created_at = (SELECT min(l.at) FROM activity_log l WHERE l.table_name = 'grade_alias' AND l.action = 'insert' AND l.record_id = ga.alias_key
+                                         AND l.changes->'grade_id'->>'new' = ga.grade_id::text);
+INSERT INTO grade_alias (alias_key, grade_id, alias, is_code, created_by, created_at)
+SELECT erp.grade_key(g.code), g.id, g.code, true, g.created_by, g.created_at FROM grade g
  WHERE NOT EXISTS (SELECT 1 FROM grade_alias ga WHERE ga.alias_key = erp.grade_key(g.code));
+ALTER TABLE grade_alias ALTER COLUMN created_at SET DEFAULT now();
 
 CREATE FUNCTION grade_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -225,6 +250,12 @@ ALTER TABLE grade_equivalent
   ADD CONSTRAINT grade_equivalent_withdrawn CHECK ((status = 'withdrawn') = (withdrawn_at IS NOT NULL)
                                                    AND (status <> 'withdrawn' OR (withdrawn_by IS NOT NULL AND btrim(coalesce(withdraw_reason, '')) <> ''))),
   ADD CONSTRAINT grade_equivalent_notes CHECK (length(coalesce(note, '')) <= 300 AND length(coalesce(decision_note, '')) <= 300 AND length(coalesce(withdraw_reason, '')) <= 300);
+-- Upgrade: a pair approved before this migration stays approved, by the same Owner, dated from the activity log
+-- (the pre-flight check above stopped on any pair whose approver or date is unknown).
+UPDATE grade_equivalent e SET status = 'approved', decided_at = a.at, proposed_at = a.at, decision_note = 'Approved before update 014'
+  FROM (SELECT DISTINCT ON (l.record_id) l.record_id, l.at, l.changes->'approved_by'->>'new' AS by FROM activity_log l
+         WHERE l.table_name = 'grade_equivalent' AND l.changes ? 'approved_by' ORDER BY l.record_id, l.id DESC) a
+ WHERE a.record_id = e.grade_a || ':' || e.grade_b AND a.by = e.decided_by::text;
 -- One live pair at a time: a rejected or withdrawn pair may be proposed again.
 CREATE UNIQUE INDEX grade_equivalent_pair_uq ON grade_equivalent (grade_a, grade_b) WHERE status IN ('proposed', 'approved');
 

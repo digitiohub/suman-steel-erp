@@ -71,6 +71,19 @@ describe('Upgrade to 014 — grades and products written by the previous version
     });
   });
 
+  it('P04 / P05 — Upgrade: an equivalence approved before 014 stays approved on both grade pages, by the same Owner, and is not waiting for approval', async () => {
+    const p20 = (await get(sales, '/grades/choices?q=P-20')).json().grades[0].id as number;
+    const page = (await get(owner, `/grades/${p20}`)).json();
+    expect(page.equivalents).toEqual([expect.objectContaining({ other: 'D2', status: 'approved', decidedBy: 'DEMO Upgrade Owner', decisionNote: 'Approved before update 014' })]);
+    expect(page.equivalents[0].decidedAt).toBeTruthy();
+    expect((await get(owner, '/grade-equivalents/waiting')).json().equivalents).toEqual([]);
+    const list = (await get(sales, '/grades?q=P-20')).json().grades[0];
+    expect(list.equivalents).toContain('D2');
+    // Its History shows the approval as the previous version logged it.
+    const history = (await get(owner, `/grades/${p20}/history`)).json().entries as { tableName: string }[];
+    expect(history.some((e) => e.tableName === 'grade_equivalent')).toBe(true);
+  });
+
   it('C16 — Upgrade: re-importing EN31 (and older spellings) shows "already exists" at Check; the Import then saves only the new grade', async () => {
     const GRADE = ['Grade code', 'Material', 'DIN number', 'Other spellings (aliases)', 'Description'];
     const file = await xlsx('Grades', GRADE, [
@@ -103,7 +116,7 @@ describe('Upgrade to 014 — grades and products written by the previous version
 });
 
 describe('Upgrade to 014 — older data the new rules would refuse', () => {
-  it('P04 / P13 — Upgrade: a spelling that is another grade\'s code, or a reorder level the new rules refuse, stops the update, all listed; nothing is changed', async () => {
+  it('P04 / P13 — Upgrade: a spelling that is another grade\'s code, an equivalence with no approver, or a reorder level the new rules refuse, stops the update, all listed; nothing is changed', async () => {
     const base = process.env.DATABASE_URL!;
     const name = `erp_upgrade_refused_${process.pid}_${randomBytes(3).toString('hex')}`;
     const admin = new pg.Client({ connectionString: base });
@@ -119,14 +132,17 @@ describe('Upgrade to 014 — older data the new rules would refuse', () => {
       await db.query(`INSERT INTO erp.grade_alias (alias_key, grade_id) SELECT 'D2', id FROM erp.grade WHERE code = 'EN24'`);
       await db.query(`UPDATE erp.product SET reorder_basis = 'kg', reorder_level = 500 WHERE size_key LIKE 'SQUARE:%'`);
       await db.query(`UPDATE erp.product SET reorder_level = 2000.5 WHERE reorder_level = 2000`);
+      await db.query(`INSERT INTO erp.grade_equivalent (grade_a, grade_b) SELECT a.id, b.id FROM erp.grade a, erp.grade b WHERE a.code = 'EN31' AND b.code = 'EN24'`);
       const err = await migrate(db).then(() => null, (e: Error) => e);
       expect(err?.message).toMatch(/cannot be installed until these are put right by hand/);
       expect(err?.message).toContain('spelling "D2" of grade EN24 is grade D2\'s own code');
       expect(err?.message).toContain('product P-00001: its reorder level is in kg, but a square bar\'s reorder level is now in mm');
       expect(err?.message).toContain('product P-00004: its reorder level 2000.50 mm is not a whole number of mm');
+      expect(err?.message).toContain('equivalence EN31 = EN24: no approver was recorded');
       const after = await db.query(`SELECT (SELECT count(*)::int FROM erp.schema_migration WHERE file_name >= '014') AS applied,
-                                           (SELECT count(*)::int FROM erp.grade_alias) AS spellings`);
-      expect(after.rows[0]).toEqual({ applied: 0, spellings: 4 });
+                                           (SELECT count(*)::int FROM erp.grade_alias) AS spellings,
+                                           (SELECT count(*)::int FROM erp.grade_equivalent WHERE approved_by IS NULL) AS unclear`);
+      expect(after.rows[0]).toEqual({ applied: 0, spellings: 4, unclear: 1 });
     } finally {
       await db.end().catch(() => undefined);
       await admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(name)}`);

@@ -78,6 +78,8 @@ export async function productHistory(db: Db, table: 'grade' | 'product' | 'mater
        UNION ALL SELECT 'grade_alias', l.record_id FROM erp.activity_log l
                   WHERE $1::text = 'grade' AND l.table_name = 'grade_alias' AND l.action = 'delete' AND l.changes->'grade_id'->>'old' = $2
        UNION ALL SELECT 'grade_equivalent', id::text FROM erp.grade_equivalent WHERE $1::text = 'grade' AND $2 IN (grade_a::text, grade_b::text)
+       -- before update 014 a pair was logged by "grade_a:grade_b"
+       UNION ALL SELECT 'grade_equivalent', grade_a || ':' || grade_b FROM erp.grade_equivalent WHERE $1::text = 'grade' AND $2 IN (grade_a::text, grade_b::text)
        UNION ALL SELECT DISTINCT 'product_mill_length', l.record_id FROM erp.activity_log l
                   WHERE $1::text = 'product' AND l.table_name = 'product_mill_length' AND split_part(l.record_id, ':', 1) = $2
        UNION ALL SELECT DISTINCT 'product_tally_item', l.record_id FROM erp.activity_log l
@@ -85,6 +87,13 @@ export async function productHistory(db: Db, table: 'grade' | 'product' | 'mater
      SELECT l.id, l.at, u.full_name AS "userName", host(l.ip) AS ip, l.table_name AS "tableName", l.record_id AS "recordId", l.action, l.changes::text AS changes, l.reason
        FROM erp.activity_log l JOIN (SELECT DISTINCT t, r FROM keys) k ON k.t = l.table_name AND k.r = l.record_id
        LEFT JOIN erp.app_user u ON u.id = l.user_id
+      -- A spelling removed from one grade may later belong to another: each spelling event stays with the grade it
+      -- names (an update names none — it belongs to the grade of the key's latest earlier add or remove).
+      WHERE l.table_name <> 'grade_alias'
+         OR coalesce(l.changes->'grade_id'->>'new', l.changes->'grade_id'->>'old',
+                     (SELECT coalesce(p.changes->'grade_id'->>'new', p.changes->'grade_id'->>'old') FROM erp.activity_log p
+                       WHERE p.table_name = 'grade_alias' AND p.record_id = l.record_id AND p.id < l.id AND p.changes ? 'grade_id'
+                       ORDER BY p.id DESC LIMIT 1), $2) = $2
       ORDER BY l.id DESC LIMIT 500`,
     [table, id],
   );

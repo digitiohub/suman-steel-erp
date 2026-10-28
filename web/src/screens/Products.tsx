@@ -726,7 +726,7 @@ interface Equivalent {
   version: string;
 }
 interface GradeView {
-  grade: GradeRow & { createdAt: string; createdBy: string | null };
+  grade: GradeRow & { createdAt: string | null; createdBy: string | null };
   spellings: { alias: string; key: string; isCode: boolean }[];
   equivalents: Equivalent[];
   sameDin: { id: number; code: string }[];
@@ -852,7 +852,7 @@ export function GradeViewScreen({ id }: { id: number }) {
             <dd>{g.products}</dd>
             <dt>Added</dt>
             <dd>
-              {when(g.createdAt)}
+              {g.createdAt ? when(g.createdAt) : 'Before update 014 (date not recorded)'}
               {g.createdBy ? ` by ${g.createdBy}` : ''}
             </dd>
           </dl>
