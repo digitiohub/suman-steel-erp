@@ -347,7 +347,8 @@ export function ProductFormScreen({ id }: { id?: number }) {
           stockUnit: v.stockUnit,
           millLengths: shape?.per === 'length' ? v.millLengths.filter((m) => m.trim()) : [],
           reorderBasis: v.reorderBasis,
-          reorderLevel: v.reorderLevel,
+          // "No reorder level" removes it: the level box is hidden then, and its old value is not sent.
+          reorderLevel: v.reorderBasis ? v.reorderLevel : '',
           nesting: shape?.nestingAllowed ? v.nesting : false,
           stockItemId: v.stockItemId ? Number(v.stockItemId) : null,
         };

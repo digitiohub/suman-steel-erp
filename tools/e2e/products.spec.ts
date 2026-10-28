@@ -357,8 +357,10 @@ test('Buttons — grades and products: change, deactivate and make active, remov
   await page.getByRole('row', { name: /P20 Flat 100 × 50/ }).click();
   await page.getByRole('button', { name: 'Change', exact: true }).click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await fill(page, { reorderBasis: '' }); // it had 20000 mm: "No reorder level" removes it
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.locator('dl.facts')).toContainText('2200 mm (the first is the default)');
+  await expect(page.locator('dl.facts')).toContainText(/Reorder level\s*None/);
   await withReason(page, 'Deactivate', 'DEMO not stocked');
   await expect(page.getByText('Product deactivated: it is hidden from every new document (P12).')).toBeVisible();
   await page.getByRole('button', { name: 'Make active', exact: true }).click();
