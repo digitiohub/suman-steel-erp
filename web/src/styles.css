@@ -883,3 +883,22 @@ tr.result-skipped td {
 table.gst-ledgers td {
   vertical-align: top;
 }
+
+/* Phase 2b2: the live weight of a product while typing, and a grade's spellings. */
+.weight-preview {
+  margin: 0.75rem 0 0.25rem;
+  padding: 0.6rem 0.8rem;
+  border-left: 4px solid #0b2a5b;
+  background: #f3f6fb;
+  border-radius: 4px;
+}
+.weight-preview .weight {
+  font-size: 1.15rem;
+}
+ul.spellings {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}

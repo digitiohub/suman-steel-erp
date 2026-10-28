@@ -76,16 +76,15 @@ export interface ProductLookups {
 }
 
 export async function loadProductLookups(db: Db): Promise<ProductLookups> {
-  const [materials, grades, spellings, shapes, hsn, items] = await Promise.all([
-    db.query<MaterialRow & { low: string }>(`SELECT code, name, default_density::text AS density, lower(name) AS low FROM erp.material ORDER BY name`),
-    db.query<GradeRow>(`SELECT id::int AS id, code, material_code AS "materialCode", din_number AS din, is_active AS "isActive" FROM erp.grade`),
-    db.query<{ key: string; id: number }>(`SELECT alias_key AS key, grade_id::int AS id FROM erp.grade_alias`),
-    db.query<ShapeRow>(
-      `SELECT code, name, formula, dims, piece_dims AS "pieceDims", per, nesting_allowed AS "nestingAllowed", min_usable_mm AS "minUsableMm" FROM erp.shape ORDER BY sort_order`,
-    ),
-    db.query<HsnRow>(`SELECT id::int AS id, code, kind, status, is_active AS "isActive" FROM erp.hsn_code`),
-    db.query<StockItemRow & { low: string }>(`SELECT id::int AS id, name, hsn_id::int AS "hsnId", unit, is_active AS "isActive", lower(name) AS low FROM erp.tally_stock_item`),
-  ]);
+  // One after the other: the import runs this on its own transaction's client, which takes one query at a time.
+  const materials = await db.query<MaterialRow & { low: string }>(`SELECT code, name, default_density::text AS density, lower(name) AS low FROM erp.material ORDER BY name`);
+  const grades = await db.query<GradeRow>(`SELECT id::int AS id, code, material_code AS "materialCode", din_number AS din, is_active AS "isActive" FROM erp.grade`);
+  const spellings = await db.query<{ key: string; id: number }>(`SELECT alias_key AS key, grade_id::int AS id FROM erp.grade_alias`);
+  const shapes = await db.query<ShapeRow>(
+    `SELECT code, name, formula, dims, piece_dims AS "pieceDims", per, nesting_allowed AS "nestingAllowed", min_usable_mm AS "minUsableMm" FROM erp.shape ORDER BY sort_order`,
+  );
+  const hsn = await db.query<HsnRow>(`SELECT id::int AS id, code, kind, status, is_active AS "isActive" FROM erp.hsn_code`);
+  const items = await db.query<StockItemRow & { low: string }>(`SELECT id::int AS id, name, hsn_id::int AS "hsnId", unit, is_active AS "isActive", lower(name) AS low FROM erp.tally_stock_item`);
   const gradeMap = new Map(grades.rows.map((g) => [g.id, g]));
   return {
     materials: new Map(materials.rows.map((m) => [m.code, m])),

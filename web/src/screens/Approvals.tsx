@@ -3,6 +3,7 @@
 // (V08). Nobody approves their own request; an Owner's own changes apply at
 // once and never come here — except a bank account, which another Owner
 // approves. Bank accounts are shown to Owners only (owner, 24 Oct 2026).
+// Equivalent grades (P04) wait here for an Owner (grade.manage, step 2b2).
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, message } from '../api';
@@ -11,6 +12,7 @@ import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
 import { creditText } from './Customers';
 import { CopyLinks, type BankDocument } from './Vendors';
+import { EquivalentApprovals } from './Products';
 
 interface CustomerRequest {
   id: number;
@@ -69,7 +71,7 @@ interface BankRequest {
   currentAccount: string | null;
 }
 
-export function ApprovalsScreen() {
+export function ApprovalsScreen({ grades = false }: { grades?: boolean }) {
   const [data, setData] = useState<{ me: number; customerRequests?: CustomerRequest[]; vendorRequests?: VendorRequest[]; bankAccounts?: BankRequest[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -269,6 +271,7 @@ export function ApprovalsScreen() {
           )}
         </Card>
       ) : null}
+      {grades ? <EquivalentApprovals /> : null}
     </>
   );
 }

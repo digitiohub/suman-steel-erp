@@ -17,6 +17,7 @@ import { ImportScreen } from './screens/Import';
 import { ListsScreen } from './screens/Lists';
 import { ChargeFormScreen, ChargesScreen, ChargeViewScreen, CompanyScreen, HsnCodesScreen, HsnNewScreen, HsnViewScreen } from './screens/Tax';
 import { GstLedgersScreen, StockItemScreen, StockItemsScreen, TallyLedgersScreen } from './screens/Tally';
+import { GradeNewScreen, GradesScreen, GradeViewScreen, ProductFormScreen, ProductsScreen, ProductViewScreen, ShapesScreen } from './screens/Products';
 import { DemoBanner } from './DemoBanner';
 import { DemoDiagnosticsScreen } from './screens/DemoDiagnostics';
 import { Card, Centred, Problem } from './ui';
@@ -118,9 +119,14 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     { path: '/customers', label: 'Customers', show: can('customer.view'), group: 'Masters' },
     { path: '/vendors', label: 'Vendors', show: can('vendor.view'), group: 'Masters' },
     { path: '/transporters', label: 'Transporters', show: can('vendor.view'), group: 'Masters' },
-    { path: '/approvals', label: 'Approvals', show: can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'), group: 'Masters' },
+    { path: '/approvals', label: 'Approvals', show: can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve') || can('grade.manage'), group: 'Masters' },
     { path: '/import/customers', label: 'Import customers', show: can('master.import'), group: 'Masters' },
     { path: '/import/vendors', label: 'Import vendors', show: can('master.import'), group: 'Masters' },
+    { path: '/products', label: 'Products', show: can('product.view'), group: 'Products' },
+    { path: '/grades', label: 'Grades', show: can('product.view'), group: 'Products' },
+    { path: '/shapes', label: 'Shapes & materials', show: can('product.view'), group: 'Products' },
+    { path: '/import/grades', label: 'Import grades', show: can('master.import') && can('grade.manage'), group: 'Products' },
+    { path: '/import/products', label: 'Import products', show: can('master.import') && can('product.create'), group: 'Products' },
     { path: '/hsn-codes', label: 'HSN / SAC codes', show: true, group: 'Tax & Tally' },
     { path: '/charges', label: 'Charges', show: true, group: 'Tax & Tally' },
     { path: '/tally-ledgers', label: 'Tally ledgers', show: true, group: 'Tax & Tally' },
@@ -158,9 +164,19 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if ((m = match('/transporters/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={`t${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Transporter' };
     if ((m = match('/vendors/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`e${m.id}`} id={Number(m.id)} />, title: 'Edit vendor' };
     if ((m = match('/vendors/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor' };
-    if (path === '/approvals' && (can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve'))) return { page: <ApprovalsScreen /> };
+    if (path === '/approvals' && (can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve') || can('grade.manage'))) return { page: <ApprovalsScreen grades={can('grade.manage')} /> };
     if (path === '/import/customers' && can('master.import')) return { page: <ImportScreen key="customers" kind="customers" /> };
     if (path === '/import/vendors' && can('master.import')) return { page: <ImportScreen key="vendors" kind="vendors" /> };
+    if (path === '/products' && can('product.view')) return { page: <ProductsScreen canCreate={can('product.create')} canImport={can('master.import') && can('product.create')} /> };
+    if (path === '/products/new' && can('product.create')) return { page: <ProductFormScreen key="product-new" />, title: 'Add a product' };
+    if ((m = match('/products/:id/edit', path)) && can('product.edit')) return { page: <ProductFormScreen key={`pe${m.id}`} id={Number(m.id)} />, title: 'Change product' };
+    if ((m = match('/products/:id', path)) && can('product.view')) return { page: <ProductViewScreen key={m.id} id={Number(m.id)} />, title: 'Product' };
+    if (path === '/grades' && can('product.view')) return { page: <GradesScreen canManage={can('grade.manage')} canImport={can('master.import') && can('grade.manage')} /> };
+    if (path === '/grades/new' && can('grade.manage')) return { page: <GradeNewScreen key="grade-new" />, title: 'Add a grade' };
+    if ((m = match('/grades/:id', path)) && can('product.view')) return { page: <GradeViewScreen key={m.id} id={Number(m.id)} />, title: 'Grade' };
+    if (path === '/shapes' && can('product.view')) return { page: <ShapesScreen canHistory={can('activity.log.view')} /> };
+    if (path === '/import/grades' && can('master.import') && can('grade.manage')) return { page: <ImportScreen key="grades" kind="grades" /> };
+    if (path === '/import/products' && can('master.import') && can('product.create')) return { page: <ImportScreen key="products" kind="products" /> };
     if (path === '/hsn-codes') return { page: <HsnCodesScreen canEdit={can('tax.edit')} canImport={can('master.import')} /> };
     if (path === '/hsn-codes/new' && can('tax.edit')) return { page: <HsnNewScreen />, title: 'Add an HSN / SAC code' };
     if ((m = match('/hsn-codes/:id', path))) return { page: <HsnViewScreen key={m.id} id={Number(m.id)} />, title: 'HSN / SAC code' };
