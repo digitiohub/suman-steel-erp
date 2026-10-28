@@ -353,7 +353,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
   // The address ends with the file's name (…/7/cheque.pdf), so the browser opens it as a file.
   app.get<{ Params: { id: number; fileName: string } }>(
     '/bank-documents/:id/:fileName',
-    { config: { permission: 'signed_in' }, schema: { params: { type: 'object', properties: { id, fileName: { type: 'string', maxLength: 300 } } } } },
+    { config: { permission: 'any:vendor.bank.approve|vendor.edit' }, schema: { params: { type: 'object', properties: { id, fileName: { type: 'string', maxLength: 300 } } } } },
     async (request, reply) => {
     const user = request.user!;
     const { rows } = await app.db.query<{ file_name: string; content_type: string; content: Buffer; uploaded_by: number; bank_account_id: number }>(
@@ -545,7 +545,8 @@ export function registerVendorRoutes(app: FastifyInstance): void {
 
   // ---------- one place for everything waiting for approval ----------
 
-  app.get('/approvals', { config: { permission: 'signed_in' } }, async (request) => {
+  // Only someone who approves something sees this screen (the same permissions as its menu entry).
+  app.get('/approvals', { config: { permission: 'any:customer.credit.override|vendor.bank.approve|master.approve|grade.manage' } }, async (request) => {
     const user = request.user!;
     const out: Record<string, unknown> = { me: user.id };
     if (may(request, 'customer.credit.override')) {

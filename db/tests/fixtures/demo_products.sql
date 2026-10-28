@@ -10,9 +10,9 @@
 --   DIN 1.2311, approved as equivalent), H13 (DIN 1.2344), D2, SS 304 (also
 --   written AISI 304), EN8 and Inconel 718 (other: density on each product)
 --   7 products in six shapes: EN31 Round Ø50, EN31 Hex AF 20, P20 Flat 100 × 50,
---   P20 Block 200 × 100 × 50 (sold by the piece), D2 Plate 20 thick (Nesting),
+--   P20 Block 200 × 100 (sold by the piece; each block's length per piece), D2 Plate 20 thick (Nesting),
 --   SS 304 Seamless tube OD 50 × 5, Inconel 718 Round Ø40 (8.19 g/cm³)
---   Minimum usable length: rounds 100 mm, flats 150 mm (RM02)
+--   Minimum usable size: rounds 100 mm, flats 150 mm, plates 100 × 100 mm (RM02)
 
 SET search_path = erp, public;
 SELECT set_config('erp.reason', 'Demo data loaded by npm run demo:load', true);
@@ -46,10 +46,10 @@ SELECT least(a.id, b.id), greatest(a.id, b.id), 'DEMO mill certificate', u.id, '
 INSERT INTO product (grade_id, shape_code, dia_mm, width_mm, thickness_mm, af_mm, od_mm, wall_mm, length_mm, density, hsn_id, buy_unit, sell_unit, reorder_basis, reorder_level, nesting, created_by)
 SELECT g.id, p.shape, p.dia, p.width, p.thickness, p.af, p.od, p.wall, p.len, p.density, h.id, p.buy, p.sell, p.basis, p.lvl, p.nesting, u.id
   FROM (VALUES
-    ('EN31',        'ROUND',         50,   NULL, NULL, NULL, NULL, NULL, NULL, NULL::numeric, '7228', 'kg', 'kg',  'kg', 500,   false),
+    ('EN31',        'ROUND',         50,   NULL, NULL, NULL, NULL, NULL, NULL::numeric, NULL::numeric, '7228', 'kg', 'kg',  'mm', 30000, false),
     ('EN31',        'HEX',           NULL, NULL, NULL, 20,   NULL, NULL, NULL, NULL,          '7228', 'kg', 'kg',  NULL, NULL,  false),
     ('P20',         'FLAT',          NULL, 100,  50,   NULL, NULL, NULL, NULL, NULL,          '7228', 'kg', 'kg',  'mm', 20000, false),
-    ('P20',         'BLOCK',         NULL, 200,  100,  NULL, NULL, NULL, 50,   NULL,          '7224', 'kg', 'pcs', NULL, NULL,  false),
+    ('P20',         'BLOCK',         NULL, 200,  100,  NULL, NULL, NULL, NULL, NULL,          '7224', 'kg', 'pcs', 'mm', 2000,  false),
     ('D2',          'PLATE',         NULL, NULL, 20,   NULL, NULL, NULL, NULL, NULL,          '7225', 'kg', 'kg',  'kg', 1000,  true),
     ('SS 304',      'SEAMLESS_TUBE', NULL, NULL, NULL, NULL, 50,   5,    NULL, NULL,          '7219', 'kg', 'm',   NULL, NULL,  false),
     ('INCONEL 718', 'ROUND',         40,   NULL, NULL, NULL, NULL, NULL, NULL, 8.19,          '7228', 'kg', 'kg',  NULL, NULL,  false)
@@ -69,11 +69,12 @@ SELECT p.id, m.seq, m.len
 INSERT INTO product_tally_item (company_id, product_id, stock_item_id)
 SELECT (SELECT min(id) FROM company), p.id, s.id
   FROM (VALUES ('EN31 Round Ø50', 'DEMO Alloy Steel Bars 7228'), ('P20 Flat 100 × 50', 'DEMO Alloy Steel Bars 7228'),
-               ('P20 Block 200 × 100 × 50', 'DEMO Tool Steel Blocks 7224')) AS l(label, item)
+               ('P20 Block 200 × 100', 'DEMO Tool Steel Blocks 7224')) AS l(label, item)
   JOIN product p ON product_label(p.id) = l.label JOIN tally_stock_item s ON s.name = l.item;
 
 -- The Owner's minimum usable length per shape (RM02).
 UPDATE shape SET min_usable_mm = 100 WHERE code = 'ROUND';
 UPDATE shape SET min_usable_mm = 150 WHERE code = 'FLAT';
+UPDATE shape SET min_usable_width_mm = 100, min_usable_mm = 100 WHERE code = 'PLATE';
 
 SELECT set_config('erp.reason', '', true);

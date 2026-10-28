@@ -2,9 +2,9 @@
 -- SUMAN STEELS ERP — Phase 2b2: materials, grades, aliases, equivalent grades,
 -- the twelve shapes and products (grade + shape + size)
 --
---   0. Permission grade.manage (proposed, Owners only — "only the owner adds
---      new grades", P03) [PENDING Q-2b2-1]: add grades, their aliases and
---      materials; approve or withdraw equivalent grades.
+--   0. Permission grade.manage (Owners only — "only the owner adds new grades",
+--      P03; owner, 28 Oct 2026): add grades, their aliases and materials;
+--      approve or withdraw equivalent grades.
 --   1. Materials (P07): default density per material; "Other" has none, so
 --      each product of it carries its own. An Owner may add a material.
 --   2. Grades (P03, P04): code, material, DIN number (1.2311), description,
@@ -22,7 +22,8 @@
 --      constant, squares as products — never ^, which works in floating point).
 --   6. Products (P02, P06–P14, CT12): grade + shape + size, P-00001; size
 --      checked per shape; HSN verified; units; mill lengths for bars and
---      pipes; reorder level in mm or kg; Nesting tick; Tally stock item link
+--      pipes (blocks may have them); reorder level in the unit of its shape
+--      (mm, pieces or kg); Nesting tick on plates; Tally stock item link
 --      with the same HSN and unit; never deleted, deactivated with a reason.
 --   7. Imports of grades and products, with Undo (C16 pattern).
 --   8. Approvals carry the reviewed version (013): equivalent grades.
@@ -39,7 +40,7 @@ UPDATE permission SET sort_order = sort_order + 1 WHERE sort_order > (SELECT sor
 INSERT INTO permission (key, description, "group", sort_order)
 SELECT 'grade.manage', 'Add grades (code, material, DIN number, aliases) and materials; approve or withdraw equivalent grades', 'Masters', sort_order + 1
   FROM permission WHERE key = 'product.edit';
--- [PENDING Q-2b2-1] Owners only, as P03 says. The Owner can tick it for another role later on "What each role may do".
+-- Owners only, as P03 says (owner, 28 Oct 2026). The Owner can tick it for another role later on "What each role may do".
 INSERT INTO role_permission (role_id, permission_key) SELECT id, 'grade.manage' FROM role WHERE key = 'owner';
 
 -- -----------------------------------------------------------------------------
@@ -241,10 +242,14 @@ $$;
 -- -----------------------------------------------------------------------------
 -- dims: the sizes that identify the product (its boxes on the product form).
 -- piece_dims: sizes recorded per piece in stock (Phase 3), typed on the product form only for the weight preview.
--- per: 'length' — bars and pipes, weighed per metre and bought in mill lengths; 'piece' — weighed per piece.
--- [PENDING Q-2b2-2] Which sizes identify a plate, block, ring and circle: proposed below (plate = grade +
--- thickness; each plate's width × length per piece). Changing the answer is a change of these rows only.
--- [PENDING Q-2b2-3] Nesting (CT12): proposed for plates only.
+-- per: 'length' — weighed per metre (bars, pipes and blocks); 'piece' — weighed per piece (plates, rings, circles).
+-- mill_lengths: 'required' (bars and pipes), 'optional' (blocks), 'none' (plates, rings, circles) — P09.
+-- reorder_unit: the one unit of a product's reorder level, fixed by its shape (owner, 28 Oct 2026, P13): mm for
+-- bars, pipes and blocks; pieces for rings and circles; kg for plates.
+-- Owner's answers, 28 Oct 2026: plate = grade + thickness (each plate's width × length per piece at the GRN);
+-- block = grade + width × thickness, its length per piece like a flat bar's, so a cut block stays the same
+-- product; ring = grade + OD × ID × H; circle = grade + D × T. Nesting (CT12) on plates only.
+-- Minimum usable size (RM02): one length per shape; for plates a minimum width × length.
 ALTER TABLE shape DROP CONSTRAINT shape_code_check;
 ALTER TABLE shape
   ADD COLUMN dims            text[]   NOT NULL DEFAULT '{}',
@@ -252,6 +257,9 @@ ALTER TABLE shape
   ADD COLUMN per             text     NOT NULL DEFAULT 'length' CHECK (per IN ('length', 'piece')),
   ADD COLUMN nesting_allowed boolean  NOT NULL DEFAULT false,
   ADD COLUMN min_usable_mm   integer  CHECK (min_usable_mm BETWEEN 1 AND 20000),
+  ADD COLUMN min_usable_width_mm integer CHECK (min_usable_width_mm BETWEEN 1 AND 20000),
+  ADD COLUMN mill_lengths    text     NOT NULL DEFAULT 'required' CHECK (mill_lengths IN ('required', 'optional', 'none')),
+  ADD COLUMN reorder_unit    text     NOT NULL DEFAULT 'mm' CHECK (reorder_unit IN ('mm', 'pcs', 'kg')),
   ADD COLUMN sort_order      smallint NOT NULL DEFAULT 0;
 UPDATE shape SET name = 'Round bar',  formula = 'π/4 × D² × L',  dims = '{dia}',             sort_order = 1 WHERE code = 'ROUND';
 UPDATE shape SET name = 'Flat bar',   formula = 'W × T × L',     dims = '{width,thickness}', sort_order = 2 WHERE code = 'FLAT';
@@ -261,26 +269,27 @@ ALTER TABLE shape
   ADD CONSTRAINT shape_code_known CHECK (code IN ('ROUND', 'FLAT', 'SQUARE', 'HEX', 'PLATE', 'BLOCK', 'RING', 'CIRCLE',
                                                   'ROUND_PIPE', 'SEAMLESS_TUBE', 'SQUARE_PIPE', 'RECT_PIPE')),
   ADD CONSTRAINT shape_dims_known CHECK ((dims || piece_dims) <@ ARRAY['dia', 'width', 'thickness', 'side', 'af', 'od', 'id', 'height', 'wall', 'length']
-                                         AND cardinality(dims) >= 1);
-INSERT INTO shape (code, name, formula, dims, piece_dims, per, nesting_allowed, sort_order) VALUES
-  ('PLATE',         'Plate',          'T × W × L',                       '{thickness}',          '{width,length}', 'piece',  true,  5),
-  ('BLOCK',         'Block',          'W × T × L',                       '{width,thickness,length}', '{}',         'piece',  false, 6),
-  ('RING',          'Ring',           'π/4 × (OD² − ID²) × H',           '{od,id,height}',       '{}',             'piece',  false, 7),
-  ('CIRCLE',        'Circle (disc)',  'π/4 × D² × T',                    '{dia,thickness}',      '{}',             'piece',  false, 8),
-  ('ROUND_PIPE',    'Round pipe',     'π × (OD − t) × t × L',            '{od,wall}',            '{}',             'length', false, 9),
-  ('SEAMLESS_TUBE', 'Seamless tube',  'π × (OD − t) × t × L',            '{od,wall}',            '{}',             'length', false, 10),
-  ('SQUARE_PIPE',   'Square pipe',    '(S² − (S − 2t)²) × L',            '{side,wall}',          '{}',             'length', false, 11),
-  ('RECT_PIPE',     'Rectangle pipe', '(W × H − (W − 2t) × (H − 2t)) × L', '{width,height,wall}', '{}',             'length', false, 12);
+                                         AND cardinality(dims) >= 1),
+  ADD CONSTRAINT shape_min_width_plates CHECK (min_usable_width_mm IS NULL OR code = 'PLATE');
+INSERT INTO shape (code, name, formula, dims, piece_dims, per, nesting_allowed, mill_lengths, reorder_unit, sort_order) VALUES
+  ('PLATE',         'Plate',          'T × W × L',                       '{thickness}',          '{width,length}', 'piece',  true,  'none',     'kg',  5),
+  ('BLOCK',         'Block',          'W × T × L',                       '{width,thickness}',    '{length}',       'length', false, 'optional', 'mm',  6),
+  ('RING',          'Ring',           'π/4 × (OD² − ID²) × H',           '{od,id,height}',       '{}',             'piece',  false, 'none',     'pcs', 7),
+  ('CIRCLE',        'Circle (disc)',  'π/4 × D² × T',                    '{dia,thickness}',      '{}',             'piece',  false, 'none',     'pcs', 8),
+  ('ROUND_PIPE',    'Round pipe',     'π × (OD − t) × t × L',            '{od,wall}',            '{}',             'length', false, 'required', 'mm',  9),
+  ('SEAMLESS_TUBE', 'Seamless tube',  'π × (OD − t) × t × L',            '{od,wall}',            '{}',             'length', false, 'required', 'mm',  10),
+  ('SQUARE_PIPE',   'Square pipe',    '(S² − (S − 2t)²) × L',            '{side,wall}',          '{}',             'length', false, 'required', 'mm',  11),
+  ('RECT_PIPE',     'Rectangle pipe', '(W × H − (W − 2t) × (H − 2t)) × L', '{width,height,wall}', '{}',             'length', false, 'required', 'mm',  12);
 
--- Shapes and their formulas come with the system; the Owner sets only the minimum usable length (RM02).
+-- Shapes and their formulas come with the system; the Owner sets only the minimum usable size (RM02).
 CREATE FUNCTION shape_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF erp.actor_id() IS NULL THEN
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
   END IF;
-  IF TG_OP <> 'UPDATE' OR (to_jsonb(NEW) - 'min_usable_mm') IS DISTINCT FROM (to_jsonb(OLD) - 'min_usable_mm') THEN
-    RAISE EXCEPTION 'The shapes, their sizes and formulas come with the system: only the minimum usable length is set here' USING ERRCODE = 'restrict_violation';
+  IF TG_OP <> 'UPDATE' OR (to_jsonb(NEW) - 'min_usable_mm' - 'min_usable_width_mm') IS DISTINCT FROM (to_jsonb(OLD) - 'min_usable_mm' - 'min_usable_width_mm') THEN
+    RAISE EXCEPTION 'The shapes, their sizes and formulas come with the system: only the minimum usable size is set here' USING ERRCODE = 'restrict_violation';
   END IF;
   PERFORM erp.require_actor('company.settings', 'set the minimum usable length');
   RETURN NEW;
@@ -357,7 +366,7 @@ BEGIN
     WHEN 'SQUARE'        THEN s * s * l
     WHEN 'HEX'           THEN 0.866 * af * af * l                       -- the prototype's formula, kept exactly (owner)
     WHEN 'PLATE'         THEN t * w * len
-    WHEN 'BLOCK'         THEN w * t * len
+    WHEN 'BLOCK'         THEN w * t * coalesce(l, len)                  -- a block's length is per piece, like a flat bar's
     WHEN 'RING'          THEN erp.exact_pi() / 4 * (od * od - idia * idia) * h
     WHEN 'CIRCLE'        THEN erp.exact_pi() / 4 * dia * dia * t
     WHEN 'ROUND_PIPE'    THEN erp.exact_pi() * (od - wall) * wall * l
@@ -388,7 +397,10 @@ ALTER TABLE product
   ADD COLUMN import_batch_id bigint REFERENCES import_batch,
   ADD CONSTRAINT product_inactive_reason CHECK (is_active OR btrim(coalesce(status_reason, '')) <> '');
 ALTER TABLE product ALTER COLUMN reorder_level TYPE numeric(12,3);     -- kg to 3 decimals (P08)
-ALTER TABLE product ADD CONSTRAINT product_reorder_mm_whole CHECK (reorder_basis IS DISTINCT FROM 'mm' OR reorder_level = trunc(reorder_level));
+ALTER TABLE product DROP CONSTRAINT product_reorder_basis_check;
+ALTER TABLE product ADD CONSTRAINT product_reorder_basis_check CHECK (reorder_basis IN ('mm', 'pcs', 'kg'));
+-- mm and pieces are whole numbers; kg has 3 decimals (owner, 28 Oct 2026).
+ALTER TABLE product ADD CONSTRAINT product_reorder_whole CHECK (reorder_basis IS DISTINCT FROM 'mm' AND reorder_basis IS DISTINCT FROM 'pcs' OR reorder_level = trunc(reorder_level));
 ALTER TABLE product ADD COLUMN size_key text GENERATED ALWAYS AS (
   shape_code || ':' || coalesce(dia_mm::text, '') || ':' || coalesce(width_mm::text, '') || ':' || coalesce(thickness_mm::text, '')
   || ':' || coalesce(side_mm::text, '') || ':' || coalesce(af_mm::text, '') || ':' || coalesce(od_mm::text, '') || ':' || coalesce(id_mm::text, '')
@@ -417,7 +429,7 @@ BEGIN
     WHEN 'SQUARE'        THEN 'Square ' || s
     WHEN 'HEX'           THEN 'Hex AF ' || af
     WHEN 'PLATE'         THEN 'Plate ' || t || ' thick' || coalesce(' (' || w || ' × ' || len || ')', '')
-    WHEN 'BLOCK'         THEN 'Block ' || w || ' × ' || t || ' × ' || len
+    WHEN 'BLOCK'         THEN 'Block ' || w || ' × ' || t || coalesce(' × ' || len, '')
     WHEN 'RING'          THEN 'Ring OD ' || od || ' × ID ' || idia || ' × H ' || h
     WHEN 'CIRCLE'        THEN 'Circle Ø' || dia || ' × ' || t
     WHEN 'ROUND_PIPE'    THEN 'Round pipe OD ' || od || ' × ' || wall || ' wall'
@@ -480,8 +492,10 @@ BEGIN
     RAISE EXCEPTION 'Nesting is only for %s (CT12)', (SELECT string_agg(lower(name), ', ' ORDER BY sort_order) FROM erp.shape WHERE nesting_allowed)
       USING ERRCODE = 'restrict_violation';
   END IF;
-  IF NEW.reorder_basis = 'mm' AND s.per <> 'length' THEN
-    RAISE EXCEPTION 'A reorder level in mm is only for bars and pipes: set it in kg for a %', lower(s.name) USING ERRCODE = 'restrict_violation';
+  -- The reorder level's unit is fixed by the shape (owner, 28 Oct 2026, P13): mm, pieces or kg.
+  IF NEW.reorder_basis IS NOT NULL AND NEW.reorder_basis <> s.reorder_unit THEN
+    RAISE EXCEPTION 'The reorder level of a % is in %', lower(s.name), CASE s.reorder_unit WHEN 'mm' THEN 'mm' WHEN 'pcs' THEN 'pieces' ELSE 'kg' END
+      USING ERRCODE = 'restrict_violation';
   END IF;
   SELECT m.default_density INTO mat FROM erp.grade g JOIN erp.material m ON m.code = g.material_code WHERE g.id = NEW.grade_id;
   IF NEW.density IS NOT NULL AND NEW.density = mat THEN
@@ -500,14 +514,14 @@ BEGIN
   RETURN NULL;
 END $$;
 
--- A bar or pipe is bought in mill lengths: at least one, the first the PO default (P09). Checked at the end of
--- the transaction that adds the product or removes a mill length, whenever someone is acting.
+-- A bar or pipe is bought in mill lengths: at least one, the first the PO default (P09; a block may have them).
+-- Checked at the end of the transaction that adds the product or removes a mill length, whenever someone is acting.
 CREATE FUNCTION check_product_mill_lengths() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE pid bigint;
 BEGIN
   IF erp.actor_id() IS NULL THEN RETURN NULL; END IF;
   IF TG_TABLE_NAME = 'product' THEN pid := NEW.id; ELSE pid := OLD.product_id; END IF;
-  IF EXISTS (SELECT 1 FROM erp.product p JOIN erp.shape s ON s.code = p.shape_code WHERE p.id = pid AND s.per = 'length')
+  IF EXISTS (SELECT 1 FROM erp.product p JOIN erp.shape s ON s.code = p.shape_code WHERE p.id = pid AND s.mill_lengths = 'required')
      AND NOT EXISTS (SELECT 1 FROM erp.product_mill_length WHERE product_id = pid) THEN
     RAISE EXCEPTION 'A bar or pipe needs at least one mill length (P09)' USING ERRCODE = 'check_violation';
   END IF;
@@ -531,8 +545,8 @@ CREATE FUNCTION product_mill_length_guard() RETURNS trigger LANGUAGE plpgsql AS 
 BEGIN
   PERFORM erp.require_product_part_actor();
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
-  IF NOT EXISTS (SELECT 1 FROM erp.product p JOIN erp.shape s ON s.code = p.shape_code WHERE p.id = NEW.product_id AND s.per = 'length') THEN
-    RAISE EXCEPTION 'Only bars and pipes have mill lengths: a plate, block, ring or circle is kept by the piece (P09)' USING ERRCODE = 'restrict_violation';
+  IF EXISTS (SELECT 1 FROM erp.product p JOIN erp.shape s ON s.code = p.shape_code WHERE p.id = NEW.product_id AND s.mill_lengths = 'none') THEN
+    RAISE EXCEPTION 'Only bars, pipes and blocks have mill lengths: a plate, ring or circle is kept by the piece (P09)' USING ERRCODE = 'restrict_violation';
   END IF;
   RETURN NEW;
 END $$;

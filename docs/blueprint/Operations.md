@@ -75,7 +75,7 @@ Earlier wording: ~~A cutting charge can be set per order line (from your rate li
 
 ### CT12 — Plate nesting  
 Status: Updated from owner's note · Flag: decide  
-**Built 28 Oct 2026 (step 2b2):** the product master's "Nesting" tick, offered for plates (proposed; Q-2b2-3 in [`products.md`](../data-model/products.md)). Nests and cutting come in Phase 5.  
+**Built 28 Oct 2026 (step 2b2):** the product master's "Nesting" tick, offered for plates only (owner, 28 Oct 2026; [`products.md`](../data-model/products.md)). Nests and cutting come in Phase 5.  
 **Rule:** Nesting is only for plates, for shapes cut out of a plate: square, rectangle, circle, ring (outer and inner diameter) and template or custom forms. The product master has a “nesting” tick; products with it ticked go to nesting automatically. A plate is cut only from a saved nest, unless the Owner skips it.  
 Prototype today: Nesting for plates exists and is detailed. Every flat line also goes into the nesting queue. Cutting a plate without an approved nest only shows a warning.  
 Owner's earlier note: “Nesting is only for plates where it can be cut in square, rectangle, circle, Ring - with od and id, Template  cutting non-linear or customized geometric forms.
@@ -99,7 +99,7 @@ Prototype today: A remnant gets the parent bar’s number plus a letter (for exa
 
 ### RM02 — Minimum usable length  
 Status: Agreed · Flag: decide  
-**Built 28 Oct 2026 (step 2b2):** one minimum per shape, set by an Owner on *Shapes & materials* (`company.settings`), logged; used when cutting in Phase 5. Plates "by size": Q-2b2-5.  
+**Built 28 Oct 2026 (step 2b2):** one minimum length per shape; for plates a minimum width × length (owner, 28 Oct 2026). Set by an Owner on *Shapes & materials* (`company.settings`), logged; used when cutting in Phase 5.  
 **Rule:** One minimum per shape, set by the Owner (for example 100 mm for rounds; for plates by size). Below it, the piece is scrap.  
 Prototype today: 300 mm in cutting, 50 mm for manual offcuts. Anyone can change the 300 mm, and it is not saved.  
 

@@ -276,8 +276,8 @@ SELECT pg_temp.fails('P09','The same mill length twice is refused',
   $q$INSERT INTO product_mill_length SELECT (SELECT id FROM product WHERE shape_code='FLAT'),3,2200$q$);
 SELECT pg_temp.fails('P13','Reorder level without mm/kg is refused',
   $q$UPDATE product SET reorder_level = 500 WHERE id = (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50)$q$);
-SELECT pg_temp.ok('P13','Reorder level 500 kg saves',
-  $q$UPDATE product SET reorder_level = 500, reorder_basis = 'kg' WHERE id = (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50)$q$);
+SELECT pg_temp.ok('P13','Reorder level 30000 mm saves for a round bar (its unit is fixed by the shape since 014: owner, 28 Oct 2026)',
+  $q$UPDATE product SET reorder_level = 30000, reorder_basis = 'mm' WHERE id = (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50)$q$);
 SELECT pg_temp.fails('P01','Product code cannot be changed',
   $q$UPDATE product SET code = 'P-99999' WHERE id = (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50)$q$);
 SELECT pg_temp.fails('P12','Products cannot be deleted',

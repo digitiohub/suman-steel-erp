@@ -79,6 +79,9 @@ function shapeList(l: ProductLookups) {
     per: s.per,
     nestingAllowed: s.nestingAllowed,
     minUsableMm: s.minUsableMm,
+    minUsableWidthMm: s.minUsableWidthMm,
+    millLengths: s.millLengths,
+    reorderUnit: s.reorderUnit,
     dims: (s.dims as DimKey[]).map((k) => ({ key: k, label: DIM_LABELS[k], letter: DIM_LETTERS[k] })),
     pieceDims: (s.pieceDims as DimKey[]).map((k) => ({ key: k, label: DIM_LABELS[k], letter: DIM_LETTERS[k] })),
   }));
@@ -129,26 +132,34 @@ export function registerProductRoutes(app: FastifyInstance): void {
     },
   );
 
-  // ---------- shapes (P06) and the minimum usable length (RM02) ----------
+  // ---------- shapes (P06) and the minimum usable size (RM02) ----------
 
   app.get('/shapes', { config: { permission: 'product.view' } }, async (request) => {
     const l = await loadProductLookups(app.db);
     return { shapes: shapeList(l), units: { trade: TRADE_UNITS, stock: UNITS }, may: { settings: may(request, 'company.settings') } };
   });
 
-  app.put<{ Params: { code: string }; Body: { mm?: unknown } }>(
+  /** A whole number of mm from 1 to 20000, as text, or null for "not set". */
+  function minMm(v: unknown, field: string, label: string): string | null {
+    if (typeof v === 'number') throw new FieldsError({ [field]: `Send the ${label} as text.` });
+    const t = clean(v);
+    if (!t) return null;
+    if (!/^\d{1,5}$/.test(t) || Number(t) < 1 || Number(t) > 20000) throw new FieldsError({ [field]: `The ${label}: a whole number of mm from 1 to 20000, for example 100.` });
+    return t;
+  }
+
+  // RM02: one minimum length per shape; for plates a minimum width × length (owner, 28 Oct 2026). Owners only, logged.
+  app.put<{ Params: { code: string }; Body: { mm?: unknown; widthMm?: unknown } }>(
     '/shapes/:code/min-usable',
     { config: { permission: 'company.settings' }, schema: { params: { type: 'object', properties: { code: { type: 'string', maxLength: 20 } } }, body: anyObject } },
     async (request) => {
-      const t = clean(request.body.mm);
-      let mm: string | null = null;
-      if (typeof request.body.mm === 'number') throw new FieldsError({ mm: 'Send the length as text.' });
-      if (t) {
-        if (!/^\d{1,5}$/.test(t) || Number(t) < 1 || Number(t) > 20000) throw new FieldsError({ mm: 'A whole number of mm from 1 to 20000, for example 100.' });
-        mm = t;
-      }
+      const isPlate = request.params.code === 'PLATE';
+      const mm = minMm(request.body.mm, 'mm', isPlate ? 'minimum length' : 'minimum usable length');
+      const width = minMm(request.body.widthMm, 'widthMm', 'minimum width');
+      if (width !== null && !isPlate) throw new FieldsError({ widthMm: 'Only plates have a minimum width (RM02).' });
+      if (isPlate && (width === null) !== (mm === null)) throw new FieldsError({ widthMm: 'A plate’s minimum usable size is a width × a length: give both, or neither.' });
       await withActor(app.db, actorOf(request), async (db) => {
-        const r = await db.query('UPDATE erp.shape SET min_usable_mm = $2::int WHERE code = $1', [request.params.code, mm]);
+        const r = await db.query('UPDATE erp.shape SET min_usable_mm = $2::int, min_usable_width_mm = $3::int WHERE code = $1', [request.params.code, mm, width]);
         if (r.rowCount === 0) throw new FlowError(404, 'No such shape.');
       }).catch(rethrowDb);
       return { ok: true };
@@ -483,7 +494,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
           return sendWorkbook(reply, 'products.xlsx', 'Products', [
             ['Code', 'code'], ['Grade', 'grade'], ['Shape', 'shape'], ['Size', 'size'], ['Material', 'material'], ['Density g/cm³', 'density'],
             ['Weight kg (per metre or per piece)', 'weight'], ['HSN', 'hsnCode'], ['Buying unit', 'buyUnit'], ['Selling unit', 'sellUnit'], ['Stock unit', 'stockUnit'],
-            ['Mill lengths mm', 'millLengths'], ['Reorder level in', 'reorderBasis'], ['Reorder level', 'reorderLevel'], ['Nesting', 'nesting'],
+            ['Mill lengths mm', 'millLengths'], ['Reorder level', 'reorderLevel'], ['Reorder level in (mm, pcs or kg)', 'reorderBasis'], ['Nesting', 'nesting'],
             ['Tally stock item', 'stockItem'], ['Active', 'isActive'], ['Reason', 'statusReason'],
           ], rows);
         }
@@ -518,12 +529,21 @@ export function registerProductRoutes(app: FastifyInstance): void {
       const shape = l.shapes.get(clean(request.body.shapeCode));
       if (!shape) return { problem: 'Choose the shape.' };
       const given = (request.body.dims && typeof request.body.dims === 'object' ? request.body.dims : {}) as Record<string, unknown>;
+      // A plate's width × length are needed for its weight (per piece); a block's piece length is optional
+      // (owner, 28 Oct 2026): the block is weighed per metre, and per piece when a length is typed.
       const dims: Record<string, string> = {};
-      for (const k of [...shape.dims, ...shape.pieceDims] as DimKey[]) {
+      const needed = (shape.per === 'piece' ? [...shape.dims, ...shape.pieceDims] : shape.dims) as DimKey[];
+      for (const k of needed) {
         const d = parseMm(given[k], DIM_LABELS[k]);
         if (!d) return { problem: `Enter the ${DIM_LABELS[k].replace(/^./, (c) => c.toLowerCase())} to see the weight.` };
         if ('error' in d) return { problem: d.error };
         dims[k] = d.value;
+      }
+      let pieceLength: string | null = null;
+      if (shape.per === 'length' && shape.pieceDims.includes('length')) {
+        const d = parseMm(given.length, `Piece ${DIM_LABELS.length.toLowerCase()}`);
+        if (d && 'error' in d) return { problem: d.error };
+        pieceLength = d?.value ?? null;
       }
       const grade = Number.isSafeInteger(request.body.gradeId) ? l.grades.get(request.body.gradeId as number) : l.gradeBySpelling.get(gradeKey(request.body.grade));
       const material = grade ? l.materials.get(grade.materialCode) : undefined;
@@ -531,12 +551,13 @@ export function registerProductRoutes(app: FastifyInstance): void {
       if (own && 'error' in own) return { problem: own.error };
       const density = own?.value ?? material?.density ?? null;
       if (!density) return { problem: grade ? `${material?.name ?? 'This material'}: enter the density to see the weight.` : 'Choose the grade to see the weight (its material gives the density).' };
-      const [size] = await sizeProblems(app.db, [{ shapeCode: shape.code, dims }], true);
+      const [size] = await sizeProblems(app.db, [{ shapeCode: shape.code, dims }], shape.per === 'piece');
       if (size) return { problem: size.message };
       const length = shape.per === 'length' ? '1000' : null;
-      const { rows } = await app.db.query<{ kg: string; label: string }>(
-        `SELECT erp.shape_weight_kg($1, $2::jsonb, $3::numeric, $4::numeric)::text AS kg, erp.size_label($1, $2::jsonb) AS label`,
-        [shape.code, JSON.stringify(dims), length, density],
+      const { rows } = await app.db.query<{ kg: string; label: string; piece: string | null }>(
+        `SELECT erp.shape_weight_kg($1, $2::jsonb, $3::numeric, $4::numeric)::text AS kg, erp.size_label($1, $2::jsonb) AS label,
+                erp.shape_weight_kg($1, $2::jsonb, $5::numeric, $4::numeric)::text AS piece`,
+        [shape.code, JSON.stringify(dims), length, density, pieceLength],
       );
       return {
         weightKg: rows[0]!.kg,
@@ -547,6 +568,8 @@ export function registerProductRoutes(app: FastifyInstance): void {
         material: material?.name ?? null,
         formula: `${shape.formula} × density ÷ 1,000,000`,
         working: workingText(shape, dims, length, density),
+        // A block piece of the length typed (it is recorded per piece in stock).
+        piece: pieceLength ? { lengthMm: trimZeros(pieceLength), weightKg: rows[0]!.piece, working: workingText(shape, dims, pieceLength, density) } : null,
       };
     },
   );

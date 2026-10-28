@@ -1,4 +1,4 @@
-# What each role may do — owner-approved (12 Oct 2026, changed 24 and 25 Oct 2026; one permission proposed 28 Oct 2026)
+# What each role may do — owner-approved (12 Oct 2026, changed 24, 25 and 28 Oct 2026)
 
 Agreed by the owner on the *Role Permissions Review* page. Owners (three) always have every permission; one Owner may approve their own action. Everything not ticked is denied. Approvals are always by a different person from the maker, except Owners.
 
@@ -75,7 +75,7 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - `master.list.manage` — New, 25 Oct 2026: the *Lists* screen under Administration. The owner decided that the Owner and the Accounts head add, rename or deactivate entries of the editable lists; an entry is never deleted, and every change is in the activity log. Everyone signed in sees the lists, because the forms pick from them.
 - `product.edit` — Decided: Accounts head, Accounts, Sales and Purchase; every change alerts the Owners.
   - Owner's note: Owner gets alerts
-- `grade.manage` — **Proposed 28 Oct 2026 (step 2b2), awaiting your confirmation (Q-2b2-1):** blueprint P03 says "only the owner adds new grades", and no permission in this table covered it, so this one is added for the Owners only. It also covers the materials (P07: an Owner may add a material, with its density), the other spellings of a grade (EN-31, 535A99 …) and approving or withdrawing equivalent grades (P04). Anyone who may add a product (`product.create`) may *propose* two grades as equivalent; an Owner approves. You can tick it for another role later on the *What each role may do* screen.
+- `grade.manage` — **New, 28 Oct 2026 (step 2b2), approved by the owner on 28 Oct 2026:** blueprint P03 says "only the owner adds new grades", and no permission in this table covered it, so this one is added for the Owners only. It also covers the materials (P07: an Owner may add a material, with its density), the other spellings of a grade (EN-31, 535A99 …) and approving or withdrawing equivalent grades (P04). Anyone who may add a product (`product.create`) may *propose* two grades as equivalent; an Owner approves. You can tick it for another role later on the *What each role may do* screen.
 - `tax.edit` — New. GST rate changes are entered here with an effective date. **Changed 25 Oct 2026 (step 2b1):** the owner decided that Sales and Accounts also add and verify HSN/SAC codes and rates, with the Accounts head and the Owners ("we can assign role permission later also" — the *What each role may do* screen). The same permission covers charges until the CA confirms them, Tally stock items, and picking the Tally ledger of each GST head.
 - `tax.approve` — New, 25 Oct 2026 (step 2b1): confirming the Tally ledger of each GST, TDS and TCS head stays with the Owners and the Accounts head. Posting in later phases is refused until a head is confirmed (G12). **Changed 26 Oct 2026:** verifying an HSN/SAC code and making a proposed GST rate usable also need `tax.approve`, because a wrong verified rate goes onto invoices. Sales and Accounts (`tax.edit`) add codes and propose rates.
 - `company.settings` — New, 25 Oct 2026 (step 2b1), Owners only: the company settings (company name, round-off ledger, whether GST ledgers are kept rate-wise; the GSTIN itself comes from setup and is never typed by staff, G01), and recording the CA's confirmation of a charge or reopening it with a reason (G08).
@@ -135,7 +135,13 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 
 ## Changes of 28 Oct 2026 — step 2b2 (grades and products)
 
-- New `grade.manage`, Owners only, **proposed — awaiting the owner's confirmation (Q-2b2-1)**: add grades and their spellings, add a material, approve or withdraw equivalent grades. Importing grades needs it too (besides `master.import`).
+- New `grade.manage`, Owners only (**approved by the owner, 28 Oct 2026**): add grades and their spellings, add a material, approve or withdraw equivalent grades. Importing grades needs it too (besides `master.import`).
 - `product.create` (unchanged) also lets a person *propose* two grades as equivalent (an Owner approves) and import products (with `master.import`).
 - The minimum usable length of each shape (RM02) is an Owner setting: `company.settings`.
-- Everyone signed in sees materials, grades, shapes and products: later forms pick from them.
+- Materials, grades, shapes and products are seen with `product.view` (every role has it today), checked by the server on every read and export.
+
+## Reads are checked on the server too (28 Oct 2026)
+
+Every list, record page, Excel or PDF export, picker and History asks the server for its view permission from this table: customers `customer.view`; vendors and transporters `vendor.view`; products, grades, shapes and materials `product.view`; users and roles `user.view`; the activity log and every History `activity.log.view`; imports `master.import`; the security log, alerts, office login, numbering and session limits as in the table. The Approvals screen opens only for someone who approves something (`customer.credit.override`, `vendor.bank.approve`, `master.approve` or `grade.manage`); a cheque copy only for `vendor.bank.approve` holders and the person who attached it. Taking a view permission away on *What each role may do* therefore stops the reads as well, not only the menu entry.
+
+Open to everyone signed in, by the decisions recorded above: the editable lists, states and countries (the forms pick from them), and the HSN/SAC codes, charges, Tally ledgers, stock items, GST ledger mapping and company settings (step 2b1). There is no separate view permission for these; if you want one, say so and it is a small change.

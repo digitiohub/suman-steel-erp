@@ -7,6 +7,8 @@
 //   'signed_in'  logged in and 2-step done; no particular permission
 //   'owner'      logged in, 2-step done, and an Owner
 //   'x.y'        logged in, 2-step done, and the role grants permission x.y
+//   'any:x.y|z.w' logged in, 2-step done, and the role grants at least one of them (a screen that gathers
+//                 several people's work, such as Approvals)
 //
 // The office-only check runs here too, on every request with a session.
 
@@ -78,7 +80,8 @@ export function registerGuard(app: FastifyInstance): void {
       if (!request.user!.isOwner) return reply.code(403).send({ error: 'Only an Owner can do this.' });
       return;
     }
-    if (!request.user!.isOwner && !request.user!.permissions.has(permission)) {
+    const needed = permission.startsWith('any:') ? permission.slice(4).split('|') : [permission];
+    if (!request.user!.isOwner && !needed.some((p) => request.user!.permissions.has(p))) {
       return reply.code(403).send({ error: 'You do not have permission to do this.' });
     }
   });

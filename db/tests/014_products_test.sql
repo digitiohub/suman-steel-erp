@@ -154,7 +154,8 @@ SELECT pg_temp.eq('P06', 'Hex: AF 20 × 1 m at 7.85 = 2.719 kg (0.866 × AF², k
 SELECT pg_temp.eq('P07', 'Round: Inconel Ø40 × 1 m at 8.19 = 10.292 kg', pg_temp.w('ROUND', '{"dia": 40}', 1000, 8.19), 10.292);
 SELECT pg_temp.eq('P06', 'Square: 50 × 1 m at 7.85 = 19.625 kg', pg_temp.w('SQUARE', '{"side": 50}', 1000, 7.85), 19.625);
 SELECT pg_temp.eq('P06', 'Plate: T 20, a piece of 1000 × 2000 at 7.85 = 314.000 kg', pg_temp.w('PLATE', '{"thickness": 20, "width": 1000, "length": 2000}', NULL, 7.85), 314.000);
-SELECT pg_temp.eq('P06', 'Block: 200 × 100 × 50 at 7.85 = 7.850 kg', pg_temp.w('BLOCK', '{"width": 200, "thickness": 100, "length": 50}', NULL, 7.85), 7.850);
+SELECT pg_temp.eq('P06', 'Block: 200 × 100 × 1 m at 7.85 = 157.000 kg (owner, 28 Oct 2026: its length is per piece, like a flat bar)', pg_temp.w('BLOCK', '{"width": 200, "thickness": 100}', 1000, 7.85), 157.000);
+SELECT pg_temp.eq('P06', 'Block: a piece 200 × 100 × 50 at 7.85 = 7.850 kg', pg_temp.w('BLOCK', '{"width": 200, "thickness": 100}', 50, 7.85), 7.850);
 SELECT pg_temp.eq('P06', 'Ring: OD 200 × ID 100 × H 50 at 7.85 = 9.248 kg', pg_temp.w('RING', '{"od": 200, "id": 100, "height": 50}', NULL, 7.85), 9.248);
 SELECT pg_temp.eq('P06', 'Circle: Ø300 × 25 at 7.85 = 13.872 kg', pg_temp.w('CIRCLE', '{"dia": 300, "thickness": 25}', NULL, 7.85), 13.872);
 SELECT pg_temp.eq('P06', 'Round pipe: OD 60.3 × wall 3.91 × 1 m at 7.85 = 5.437 kg', pg_temp.w('ROUND_PIPE', '{"od": 60.3, "wall": 3.91}', 1000, 7.85), 5.437);
@@ -176,7 +177,7 @@ SELECT pg_temp.eq('P06', 'Rectangle pipe: a wall of half the smaller side is ref
 SELECT pg_temp.eq('P06', 'A round bar has no width', size_problem('ROUND', '{"dia": 50, "width": 10}')->>'message', 'A round bar has no width W.');
 SELECT pg_temp.eq('P06', 'A missing size is named', size_problem('FLAT', '{"width": 100}')->>'message', 'Enter the thickness T in mm.');
 SELECT pg_temp.eq('P06', 'A size of 0 is refused', size_problem('SQUARE', '{"side": 0}')->>'message', 'The side S must be more than 0 mm.');
-SELECT pg_temp.eq('P06', '[PENDING Q-2b2-2] A plate is identified by its thickness: its width and length are per piece', size_problem('PLATE', '{"thickness": 20, "width": 1000}')->>'message', 'A plate has no width W.');
+SELECT pg_temp.eq('P06', 'A plate is identified by its thickness: its width and length are per piece (owner, 28 Oct 2026)', size_problem('PLATE', '{"thickness": 20, "width": 1000}')->>'message', 'A plate has no width W.');
 SELECT pg_temp.eq('P06', '… and the weight preview of a plate needs the piece''s width and length', size_problem('PLATE', '{"thickness": 20, "width": 1000}', true)->>'message', 'Enter the length L in mm.');
 SELECT pg_temp.eq('P06', 'A good size has no problem', size_problem('RECT_PIPE', '{"width": 80, "height": 40, "wall": 4}'), NULL::jsonb);
 
@@ -192,22 +193,35 @@ SELECT pg_temp.eq('P02', 'The product is named grade + shape + size', (SELECT er
 SELECT pg_temp.refused('P02', 'The same grade + shape + size again (50.00) is refused', $q$WITH p AS (INSERT INTO product (grade_id, shape_code, dia_mm, hsn_id) VALUES (grade_by_spelling('EN-31'), 'ROUND', 50.00, pg_temp.hsn('7228')) RETURNING id)
      INSERT INTO product_mill_length (product_id, seq, length_mm) SELECT id, 1, 5500 FROM p$q$, 'product_grade_size_uq');
 SELECT pg_temp.refused('P06', 'An impossible size is refused by the database too', $q$INSERT INTO product (grade_id, shape_code, od_mm, id_mm, height_mm, hsn_id) VALUES (pg_temp.g('EN31'), 'RING', 100, 120, 30, pg_temp.hsn('7228'))$q$, 'inner diameter ID must be smaller');
-SELECT pg_temp.refused('G05', 'A product with a provisional HSN is refused', $q$INSERT INTO product (grade_id, shape_code, width_mm, thickness_mm, length_mm, hsn_id) VALUES (pg_temp.g('P20'), 'BLOCK', 200, 100, 50, pg_temp.hsn('7226'))$q$, 'verified, active HSN');
-SELECT pg_temp.refused('G05', 'A product with a SAC code is refused', $q$INSERT INTO product (grade_id, shape_code, width_mm, thickness_mm, length_mm, hsn_id) VALUES (pg_temp.g('P20'), 'BLOCK', 200, 100, 50, pg_temp.hsn('996511'))$q$, 'verified, active HSN');
-SELECT pg_temp.ok('P10', 'P20 Block 200 × 100 × 50, bought in kg and sold by the piece, needs no mill length',
-  $q$INSERT INTO product (grade_id, shape_code, width_mm, thickness_mm, length_mm, hsn_id, buy_unit, sell_unit) VALUES (pg_temp.g('P20'), 'BLOCK', 200, 100, 50, pg_temp.hsn('7224'), 'kg', 'pcs')$q$);
-SELECT pg_temp.eq('P06', 'The block weighs 7.850 kg a piece (its own sizes; no length needed)', calc_weight_kg(pg_temp.p('P20 Block 200 × 100 × 50'), NULL), 7.850);
-SELECT pg_temp.eq('P08', '4 blocks weigh 31.400 kg', calc_weight_kg(pg_temp.p('P20 Block 200 × 100 × 50'), NULL, 4), 31.400);
-SELECT pg_temp.refused('P09', 'A block has no mill length', $q$INSERT INTO product_mill_length (product_id, seq, length_mm) VALUES (pg_temp.p('P20 Block 200 × 100 × 50'), 1, 3000)$q$, 'Only bars and pipes');
-SELECT pg_temp.refused('CT12', 'Nesting is refused on a block', $q$UPDATE product SET nesting = true WHERE id = pg_temp.p('P20 Block 200 × 100 × 50')$q$, 'Nesting is only for plate');
-SELECT pg_temp.ok('CT12', '[PENDING Q-2b2-3] A D2 plate 20 thick with Nesting ticked saves (plates only)',
+SELECT pg_temp.refused('G05', 'A product with a provisional HSN is refused', $q$INSERT INTO product (grade_id, shape_code, width_mm, thickness_mm, hsn_id) VALUES (pg_temp.g('P20'), 'BLOCK', 200, 100, pg_temp.hsn('7226'))$q$, 'verified, active HSN');
+SELECT pg_temp.refused('G05', 'A product with a SAC code is refused', $q$INSERT INTO product (grade_id, shape_code, width_mm, thickness_mm, hsn_id) VALUES (pg_temp.g('P20'), 'BLOCK', 200, 100, pg_temp.hsn('996511'))$q$, 'verified, active HSN');
+SELECT pg_temp.refused('P06', 'A block is the grade + width × thickness: its length is per piece, not part of the product', $q$INSERT INTO product (grade_id, shape_code, width_mm, thickness_mm, length_mm, hsn_id) VALUES (pg_temp.g('P20'), 'BLOCK', 200, 100, 50, pg_temp.hsn('7224'))$q$, 'A block has no length L');
+SELECT pg_temp.ok('P10', 'P20 Block 200 × 100, bought in kg and sold by the piece, needs no mill length (they are optional for a block)',
+  $q$INSERT INTO product (grade_id, shape_code, width_mm, thickness_mm, hsn_id, buy_unit, sell_unit) VALUES (pg_temp.g('P20'), 'BLOCK', 200, 100, pg_temp.hsn('7224'), 'kg', 'pcs')$q$);
+SELECT pg_temp.eq('P06', 'A block piece of 50 mm weighs 7.850 kg', calc_weight_kg(pg_temp.p('P20 Block 200 × 100'), 50), 7.850);
+SELECT pg_temp.eq('P06', '… and the block weighs 157.000 kg per metre', calc_weight_kg(pg_temp.p('P20 Block 200 × 100'), 1000), 157.000);
+SELECT pg_temp.eq('P08', '4 pieces of 50 mm weigh 31.400 kg', calc_weight_kg(pg_temp.p('P20 Block 200 × 100'), 50, 4), 31.400);
+SELECT pg_temp.ok('P09', 'A block may have mill lengths (a long block bought by length)', $q$INSERT INTO product_mill_length (product_id, seq, length_mm) VALUES (pg_temp.p('P20 Block 200 × 100'), 1, 3000)$q$);
+SELECT pg_temp.ok('P09', '… and may have none again', $q$DELETE FROM product_mill_length WHERE product_id = pg_temp.p('P20 Block 200 × 100')$q$);
+SELECT pg_temp.refused('CT12', 'Nesting is refused on a block', $q$UPDATE product SET nesting = true WHERE id = pg_temp.p('P20 Block 200 × 100')$q$, 'Nesting is only for plate');
+SELECT pg_temp.ok('CT12', 'A D2 plate 20 thick with Nesting ticked saves (plates only; owner, 28 Oct 2026)',
   $q$INSERT INTO product (grade_id, shape_code, thickness_mm, hsn_id, nesting) VALUES (pg_temp.g('D2'), 'PLATE', 20, pg_temp.hsn('7224'), true)$q$);
 SELECT pg_temp.eq('P06', 'A plate piece of 1000 × 2000 weighs 314.000 kg', product_piece_weight_kg(pg_temp.p('D2 Plate 20 thick'), '{"width": 1000, "length": 2000}'), 314.000);
 SELECT pg_temp.eq('P06', 'A plate''s weight needs the piece size', calc_weight_kg(pg_temp.p('D2 Plate 20 thick'), 1000), NULL::numeric);
-SELECT pg_temp.refused('P13', 'A reorder level in mm is refused for a plate', $q$UPDATE product SET reorder_basis = 'mm', reorder_level = 5000 WHERE id = pg_temp.p('D2 Plate 20 thick')$q$, 'only for bars and pipes');
-SELECT pg_temp.refused('P13', 'A reorder level in mm is a whole number', $q$UPDATE product SET reorder_basis = 'mm', reorder_level = 5000.5 WHERE id = pg_temp.p('EN31 Round Ø50')$q$, 'product_reorder_mm_whole');
-SELECT pg_temp.ok('P13', 'A reorder level of 500.125 kg saves (3 decimals)', $q$UPDATE product SET reorder_basis = 'kg', reorder_level = 500.125 WHERE id = pg_temp.p('D2 Plate 20 thick')$q$);
+SELECT pg_temp.eq('P13', 'The reorder unit is fixed by the shape: mm for bars, pipes and blocks; pieces for rings and circles; kg for plates',
+  (SELECT string_agg(code || '=' || reorder_unit, ',' ORDER BY sort_order) FROM shape),
+  'ROUND=mm,FLAT=mm,SQUARE=mm,HEX=mm,PLATE=kg,BLOCK=mm,RING=pcs,CIRCLE=pcs,ROUND_PIPE=mm,SEAMLESS_TUBE=mm,SQUARE_PIPE=mm,RECT_PIPE=mm');
+SELECT pg_temp.refused('P13', 'A reorder level in mm is refused for a plate (kg)', $q$UPDATE product SET reorder_basis = 'mm', reorder_level = 5000 WHERE id = pg_temp.p('D2 Plate 20 thick')$q$, 'The reorder level of a plate is in kg');
+SELECT pg_temp.refused('P13', 'A reorder level in kg is refused for a bar (mm)', $q$UPDATE product SET reorder_basis = 'kg', reorder_level = 500 WHERE id = pg_temp.p('EN31 Round Ø50')$q$, 'The reorder level of a round bar is in mm');
+SELECT pg_temp.refused('P13', 'A reorder level in mm is a whole number', $q$UPDATE product SET reorder_basis = 'mm', reorder_level = 5000.5 WHERE id = pg_temp.p('EN31 Round Ø50')$q$, 'product_reorder_whole');
+SELECT pg_temp.ok('P13', 'A reorder level of 500.125 kg saves for a plate (3 decimals)', $q$UPDATE product SET reorder_basis = 'kg', reorder_level = 500.125 WHERE id = pg_temp.p('D2 Plate 20 thick')$q$);
 SELECT pg_temp.ok('P13', 'A reorder level of 30000 mm saves for a bar', $q$UPDATE product SET reorder_basis = 'mm', reorder_level = 30000 WHERE id = pg_temp.p('EN31 Round Ø50')$q$);
+SELECT pg_temp.ok('P13', 'A reorder level of 3000 mm saves for a block', $q$UPDATE product SET reorder_basis = 'mm', reorder_level = 3000 WHERE id = pg_temp.p('P20 Block 200 × 100')$q$);
+SELECT pg_temp.ok('P13', 'A ring with a reorder level of 4 pieces saves',
+  $q$INSERT INTO product (grade_id, shape_code, od_mm, id_mm, height_mm, hsn_id, reorder_basis, reorder_level) VALUES (pg_temp.g('EN31'), 'RING', 200, 100, 50, pg_temp.hsn('7228'), 'pcs', 4)$q$);
+SELECT pg_temp.refused('P13', 'A reorder level in pieces is a whole number', $q$UPDATE product SET reorder_level = 4.5 WHERE id = pg_temp.p('EN31 Ring OD 200 × ID 100 × H 50')$q$, 'product_reorder_whole');
+SELECT pg_temp.refused('P09', 'A ring has no mill length', $q$INSERT INTO product_mill_length (product_id, seq, length_mm) VALUES (pg_temp.p('EN31 Ring OD 200 × ID 100 × H 50'), 1, 3000)$q$, 'Only bars, pipes and blocks');
+SELECT pg_temp.ok('P13', 'Removing a reorder level clears both the unit and the level', $q$UPDATE product SET reorder_basis = NULL, reorder_level = NULL WHERE id = pg_temp.p('P20 Block 200 × 100')$q$);
 SELECT pg_temp.refused('P07', 'An "other" material without a density is refused', $q$WITH p AS (INSERT INTO product (grade_id, shape_code, dia_mm, hsn_id) VALUES (pg_temp.g('INCONEL 718'), 'ROUND', 40, pg_temp.hsn('7228')) RETURNING id)
      INSERT INTO product_mill_length (product_id, seq, length_mm) SELECT id, 1, 3000 FROM p$q$, 'Enter the density');
 SELECT pg_temp.ok('P07', 'Inconel 718 Round Ø40 with density 8.19 saves', $q$WITH p AS (INSERT INTO product (grade_id, shape_code, dia_mm, hsn_id, density) VALUES (pg_temp.g('INCONEL 718'), 'ROUND', 40, pg_temp.hsn('7228'), 8.19) RETURNING id)
@@ -244,6 +258,8 @@ SELECT pg_temp.act('DEMO PR Owner');
 SELECT pg_temp.ok('RM02', 'An Owner sets 100 mm for rounds', $q$UPDATE shape SET min_usable_mm = 100 WHERE code = 'ROUND'$q$);
 SELECT pg_temp.refused('RM02', 'A shape''s formula never changes on screen', $q$UPDATE shape SET formula = 'D × L' WHERE code = 'ROUND'$q$, 'come with the system');
 SELECT pg_temp.refused('RM02', 'A minimum of 0 mm is refused', $q$UPDATE shape SET min_usable_mm = 0 WHERE code = 'FLAT'$q$, 'shape_min_usable_mm_check');
+SELECT pg_temp.ok('RM02', 'An Owner sets a plate''s minimum usable size: width 100 × length 100 mm (owner, 28 Oct 2026)', $q$UPDATE shape SET min_usable_width_mm = 100, min_usable_mm = 100 WHERE code = 'PLATE'$q$);
+SELECT pg_temp.refused('RM02', 'Only plates have a minimum width', $q$UPDATE shape SET min_usable_width_mm = 100 WHERE code = 'ROUND'$q$, 'shape_min_width_plates');
 
 -- ---------- C16 import and Undo of grades and products ----------
 INSERT INTO import_batch (kind, source, file_name, rows_in_file, imported, already_existed, problems, created_by)
@@ -273,7 +289,7 @@ SELECT pg_temp.eq('C16', 'A grade import whose grade has a product is in use', i
 
 -- ---------- demo lock ----------
 SELECT pg_temp.eq('Demo lock', 'A DEMO material is found by the demo lock', (SELECT count(*) FROM demo_rows() WHERE kind = 'material'), 1::bigint);
-SELECT pg_temp.eq('Roles', 'grade.manage is held by the Owner role only [PENDING Q-2b2-1]', (SELECT string_agg(r.key, ',') FROM role_permission rp JOIN role r ON r.id = rp.role_id WHERE rp.permission_key = 'grade.manage'), 'owner');
+SELECT pg_temp.eq('Roles', 'grade.manage is held by the Owner role only (owner, 28 Oct 2026)', (SELECT string_agg(r.key, ',') FROM role_permission rp JOIN role r ON r.id = rp.role_id WHERE rp.permission_key = 'grade.manage'), 'owner');
 
 -- ---------- summary ----------
 SELECT rule, name, CASE WHEN ok THEN 'PASS' ELSE 'FAIL' END AS result, detail FROM t_result ORDER BY n;

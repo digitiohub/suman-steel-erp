@@ -29,6 +29,11 @@ export interface Shape {
   per: 'length' | 'piece';
   nestingAllowed: boolean;
   minUsableMm: number | null;
+  /** Plates only (RM02; owner, 28 Oct 2026). */
+  minUsableWidthMm: number | null;
+  millLengths: 'required' | 'optional' | 'none';
+  /** P13 (owner, 28 Oct 2026): the one unit of a product's reorder level, fixed by its shape. */
+  reorderUnit: 'mm' | 'pcs' | 'kg';
   dims: Dim[];
   pieceDims: Dim[];
 }
@@ -67,6 +72,7 @@ function useStockItems(): StockItemChoice[] {
 const UNIT_OPTIONS = ['kg', 'pcs', 'bar', 'm'].map((u) => ({ value: u, label: u }));
 const STOCK_UNIT_OPTIONS = ['kg', 'pcs', 'nos', 'mtr', 'set'].map((u) => ({ value: u, label: u }));
 const ALL_DIMS = ['dia', 'width', 'thickness', 'side', 'af', 'od', 'id', 'height', 'wall', 'length'];
+const UNIT_WORDS: Record<string, string> = { mm: 'mm', pcs: 'pieces', kg: 'kg' };
 
 /** "15.413 kg per metre". */
 function weightText(kg: string | null, per: 'length' | 'piece' | string): string {
@@ -85,6 +91,8 @@ interface Weight {
   material?: string | null;
   formula?: string;
   working?: string;
+  /** A block piece of the length typed: its weight too (owner, 28 Oct 2026). */
+  piece?: { lengthMm: string; weightKg: string; working: string } | null;
   problem?: string;
 }
 
@@ -119,6 +127,11 @@ function WeightPreview({ body }: { body: Record<string, unknown> | null }) {
           <div className="small muted">
             {w.working} = {w.weightKg} kg (density {w.density} g/cm³{w.densityFrom === 'material' && w.material ? `, the ${w.material.toLowerCase()} default` : ', this product’s own'}; rounded to 3 decimals, P08)
           </div>
+          {w.piece ? (
+            <div>
+              A piece of {w.piece.lengthMm} mm: <strong className="weight">{w.piece.weightKg} kg</strong> <span className="small muted">({w.piece.working} = {w.piece.weightKg} kg)</span>
+            </div>
+          ) : null}
         </>
       )}
     </div>
@@ -146,7 +159,7 @@ interface ProductRow {
   buyUnit: string;
   sellUnit: string;
   stockUnit: string;
-  reorderBasis: 'mm' | 'kg' | null;
+  reorderBasis: 'mm' | 'pcs' | 'kg' | null;
   reorderLevel: string | null;
   nesting: boolean;
   weight: string | null;
@@ -222,7 +235,6 @@ interface ProductForm {
   sellUnit: string;
   stockUnit: string;
   millLengths: string[];
-  reorderBasis: string;
   reorderLevel: string;
   nesting: boolean;
   stockItemId: string;
@@ -285,7 +297,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [piece, setPiece] = useState<Record<string, string>>({});
   const f = useForm<ProductForm>(
-    { grade: '', shapeCode: 'ROUND', dims: emptyDims(), density: '', hsnId: '', buyUnit: 'kg', sellUnit: 'kg', stockUnit: 'kg', millLengths: [''], reorderBasis: '', reorderLevel: '', nesting: false, stockItemId: '' },
+    { grade: '', shapeCode: 'ROUND', dims: emptyDims(), density: '', hsnId: '', buyUnit: 'kg', sellUnit: 'kg', stockUnit: 'kg', millLengths: [''], reorderLevel: '', nesting: false, stockItemId: '' },
     (v) => {
       const e: Record<string, string> = {};
       if (isNew && !v.grade.trim()) e.grade = 'Choose the grade.';
@@ -308,7 +320,6 @@ export function ProductFormScreen({ id }: { id?: number }) {
           sellUnit: p.sellUnit,
           stockUnit: p.stockUnit,
           millLengths: p.millLengths ? p.millLengths.split(', ') : [''],
-          reorderBasis: p.reorderBasis ?? '',
           reorderLevel: p.reorderLevel ?? '',
           nesting: p.nesting,
           stockItemId: p.stockItemId ? String(p.stockItemId) : '',
@@ -345,10 +356,9 @@ export function ProductFormScreen({ id }: { id?: number }) {
           buyUnit: v.buyUnit,
           sellUnit: v.sellUnit,
           stockUnit: v.stockUnit,
-          millLengths: shape?.per === 'length' ? v.millLengths.filter((m) => m.trim()) : [],
-          reorderBasis: v.reorderBasis,
-          // "No reorder level" removes it: the level box is hidden then, and its old value is not sent.
-          reorderLevel: v.reorderBasis ? v.reorderLevel : '',
+          millLengths: shape && shape.millLengths !== 'none' ? v.millLengths.filter((m) => m.trim()) : [],
+          // The unit is the shape's own (P13; owner, 28 Oct 2026). An empty box removes the reorder level, unit and all.
+          reorderLevel: v.reorderLevel,
           nesting: shape?.nestingAllowed ? v.nesting : false,
           stockItemId: v.stockItemId ? Number(v.stockItemId) : null,
         };
@@ -386,7 +396,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
         {shape && shape.pieceDims.length ? (
           <>
             <p className="small muted">
-              A {shape.name.toLowerCase()} is one product whatever its {shape.pieceDims.map((d) => d.label.toLowerCase()).join(' and ')}: each piece’s size is recorded in stock (Phase 3). Type a piece’s size here to see its weight; it is not saved.
+              A {shape.name.toLowerCase()} is one product whatever its {shape.pieceDims.map((d) => d.label.replace(/^./, (c) => c.toLowerCase())).join(' and ')}: each piece’s {shape.pieceDims.length > 1 ? 'size' : 'length'} is recorded in stock when it is received (Phase 3). Type a piece’s {shape.pieceDims.length > 1 ? 'size' : 'length'} here to see its weight; it is not saved.
             </p>
             <Fields>
               {shape.pieceDims.map((d) => (
@@ -410,11 +420,11 @@ export function ProductFormScreen({ id }: { id?: number }) {
           <SelectIn f={f} path="stockUnit" label="Stock unit (as in Tally)" options={STOCK_UNIT_OPTIONS} hint="The Tally stock item’s unit (P14)." />
         </Fields>
       </Section>
-      {shape?.per === 'length' ? (
-        <Section title="Mill lengths (P09)" aside="The first is the default on purchase orders">
+      {shape && shape.millLengths !== 'none' ? (
+        <Section title="Mill lengths (P09)" aside={shape.millLengths === 'optional' ? `Optional for a ${shape.name.toLowerCase()}; the first is the default on purchase orders` : 'The first is the default on purchase orders'}>
           {f.value.millLengths.map((m, i) => (
             <div className="row" key={i}>
-              <TextIn f={f} path={`millLengths.${i}`} label={i === 0 ? 'Mill length mm (default)' : `Mill length mm (${i + 1})`} required={i === 0} width={130} />
+              <TextIn f={f} path={`millLengths.${i}`} label={i === 0 ? 'Mill length mm (default)' : `Mill length mm (${i + 1})`} required={i === 0 && shape.millLengths === 'required'} width={130} />
               {i > 0 ? (
                 <button type="button" className="link-button" onClick={() => f.set('millLengths', f.value.millLengths.filter((_, j) => j !== i))}>
                   Remove
@@ -430,14 +440,15 @@ export function ProductFormScreen({ id }: { id?: number }) {
       ) : null}
       <Section title="Stock and Tally">
         <Fields>
-          <SelectIn
-            f={f}
-            path="reorderBasis"
-            label="Reorder level in"
-            options={[{ value: '', label: 'No reorder level' }, ...(shape?.per === 'length' ? [{ value: 'mm', label: 'mm (length)' }] : []), { value: 'kg', label: 'kg' }]}
-            hint="P13: one level per product, in length or kg."
-          />
-          {f.value.reorderBasis ? <TextIn f={f} path="reorderLevel" label={`Reorder level (${f.value.reorderBasis})`} required width={140} /> : null}
+          {shape ? (
+            <TextIn
+              f={f}
+              path="reorderLevel"
+              label={`Reorder level (${UNIT_WORDS[shape.reorderUnit]})`}
+              width={140}
+              hint={`P13: for a ${shape.name.toLowerCase()} in ${UNIT_WORDS[shape.reorderUnit]}${shape.reorderUnit === 'kg' ? ' (up to 3 decimals)' : ' (a whole number)'}. Empty: no reorder level.`}
+            />
+          ) : null}
         </Fields>
         {shape?.nestingAllowed ? <CheckIn f={f} path="nesting" label="Nesting: cut from a saved nest (CT12)" hint="Shapes are cut out of this plate only from a saved nest, unless the Owner skips it." /> : null}
         <SelectIn f={f} path="stockItemId" label="Tally stock item" options={itemOptions} hint="It must have the same HSN and unit as this product (P14)." />
@@ -526,14 +537,14 @@ export function ProductViewScreen({ id }: { id: number }) {
           <dd>
             Buy in {p.buyUnit}, sell in {p.sellUnit}, stock (Tally) in {p.stockUnit}
           </dd>
-          {p.per === 'length' ? (
+          {p.millLengths || ['ROUND', 'FLAT', 'SQUARE', 'HEX', 'ROUND_PIPE', 'SEAMLESS_TUBE', 'SQUARE_PIPE', 'RECT_PIPE'].includes(p.shapeCode) ? (
             <>
               <dt>Mill lengths</dt>
               <dd>{p.millLengths ? `${p.millLengths} mm (the first is the default)` : '—'}</dd>
             </>
           ) : null}
           <dt>Reorder level</dt>
-          <dd>{p.reorderBasis ? `${p.reorderLevel} ${p.reorderBasis}` : 'None'}</dd>
+          <dd>{p.reorderBasis ? `${p.reorderLevel} ${UNIT_WORDS[p.reorderBasis]}` : 'None'}</dd>
           <dt>Tally stock item</dt>
           <dd>{p.stockItem ?? 'Not linked yet'}</dd>
           <dt>Added</dt>
@@ -1047,27 +1058,39 @@ export function EquivalentApprovals() {
   );
 }
 
-// ---------- shapes (P06), the minimum usable length (RM02) and materials (P07) ----------
+// ---------- shapes (P06), the minimum usable size (RM02) and materials (P07) ----------
 
+/** RM02: one minimum length; for plates a minimum width × length (owner, 28 Oct 2026). Owners only, logged. */
 function MinUsable({ s, onDone }: { s: Shape; onDone: (t: string) => Promise<void> }) {
-  const [mm, setMm] = useState(s.minUsableMm === null ? '' : String(s.minUsableMm));
+  const plate = s.code === 'PLATE';
+  const text = (n: number | null) => (n === null ? '' : String(n));
+  const [mm, setMm] = useState(text(s.minUsableMm));
+  const [width, setWidth] = useState(text(s.minUsableWidthMm));
   const [problem, setProblem] = useState<string | null>(null);
   const first = useRef(true);
   useEffect(() => {
     if (first.current) first.current = false;
-    else setMm(s.minUsableMm === null ? '' : String(s.minUsableMm));
-  }, [s.minUsableMm]);
+    else {
+      setMm(text(s.minUsableMm));
+      setWidth(text(s.minUsableWidthMm));
+    }
+  }, [s.minUsableMm, s.minUsableWidthMm]);
   return (
     <span className="row">
-      <input type="text" aria-label={`Minimum usable length of ${s.name} (mm)`} value={mm} style={{ width: 90 }} onChange={(e) => setMm(e.target.value)} />
+      {plate ? (
+        <>
+          <input type="text" aria-label={`Minimum usable width of ${s.name} (mm)`} value={width} style={{ width: 70 }} onChange={(e) => setWidth(e.target.value)} /> ×
+        </>
+      ) : null}
+      <input type="text" aria-label={`Minimum usable length of ${s.name} (mm)`} value={mm} style={{ width: 70 }} onChange={(e) => setMm(e.target.value)} />
       <button
         type="button"
         className="secondary"
         onClick={async () => {
           setProblem(null);
           try {
-            await api('PUT', `/shapes/${s.code}/min-usable`, { mm });
-            await onDone(`${s.name}: minimum usable length ${mm ? `${mm} mm` : 'cleared'}.`);
+            await api('PUT', `/shapes/${s.code}/min-usable`, plate ? { mm, widthMm: width } : { mm });
+            await onDone(`${s.name}: minimum usable ${plate ? 'size' : 'length'} ${mm ? `${plate ? `${width} × ` : ''}${mm} mm` : 'cleared'}.`);
           } catch (err) {
             setProblem(problemText(err));
           }
@@ -1095,8 +1118,8 @@ export function ShapesScreen({ canHistory }: { canHistory: boolean }) {
       {notice ? <Notice>{notice}</Notice> : null}
       <Card title="Shapes and their weight (P06)" wide>
         <p className="small muted">
-          Every weight: volume in mm³ × density in g/cm³ ÷ 1,000,000 = kg, rounded to 3 decimals (P08). Bars and pipes are weighed per metre and bought in mill lengths; plates, blocks, rings and circles per piece. The minimum usable length (RM02) is set by an Owner: a
-          piece shorter than it is scrap (used when cutting, Phase 5).
+          Every weight: volume in mm³ × density in g/cm³ ÷ 1,000,000 = kg, rounded to 3 decimals (P08). Bars, pipes and blocks are weighed per metre (a block’s length is recorded per piece); plates, rings and circles per piece. The reorder level of each product is in its
+          shape’s unit (P13). The minimum usable size (RM02) is set by an Owner: a piece smaller than it is scrap (used when cutting, Phase 5); for plates it is a width × a length.
         </p>
         <table>
           <thead>
@@ -1105,8 +1128,10 @@ export function ShapesScreen({ canHistory }: { canHistory: boolean }) {
               <th>Sizes (mm)</th>
               <th>Formula</th>
               <th>Weighed</th>
+              <th>Mill lengths</th>
+              <th>Reorder level in</th>
               <th>Nesting</th>
-              <th>Minimum usable length (mm)</th>
+              <th>Minimum usable size (mm)</th>
             </tr>
           </thead>
           <tbody>
@@ -1123,8 +1148,18 @@ export function ShapesScreen({ canHistory }: { canHistory: boolean }) {
                   <code>{s.formula}</code>
                 </td>
                 <td>{s.per === 'length' ? 'per metre' : 'per piece'}</td>
+                <td>{s.millLengths === 'required' ? 'Yes' : s.millLengths === 'optional' ? 'Optional' : 'No'}</td>
+                <td>{UNIT_WORDS[s.reorderUnit]}</td>
                 <td>{s.nestingAllowed ? 'Offered' : ''}</td>
-                <td>{maySettings ? <MinUsable s={s} onDone={onDone} /> : (s.minUsableMm ?? <span className="muted">not set</span>)}</td>
+                <td>
+                  {maySettings ? (
+                    <MinUsable s={s} onDone={onDone} />
+                  ) : s.minUsableMm === null ? (
+                    <span className="muted">not set</span>
+                  ) : (
+                    `${s.minUsableWidthMm !== null ? `${s.minUsableWidthMm} × ` : ''}${s.minUsableMm}`
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

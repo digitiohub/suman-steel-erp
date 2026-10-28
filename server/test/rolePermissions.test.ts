@@ -48,7 +48,7 @@ beforeAll(async () => {
 afterAll(() => t.close());
 
 describe('Role permissions — the database matches docs/security/role_permissions.md', () => {
-  it('Roles — the 50 permissions, their wording, groups and order are exactly those of the owner-approved table (12 Oct 2026, changed 24 and 25 Oct 2026, step 2b1 included; grade.manage proposed 28 Oct 2026)', async () => {
+  it('Roles — the 50 permissions, their wording, groups and order are exactly those of the owner-approved table (12 Oct 2026, changed 24 and 25 Oct 2026, step 2b1 included; grade.manage added 28 Oct 2026)', async () => {
     const { rows, groups } = await readOwnerTable();
     expect(rows).toHaveLength(50);
     const db = await t.pool.query<{ key: string; description: string; group: string }>('SELECT key, description, "group" FROM erp.permission ORDER BY sort_order');

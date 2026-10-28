@@ -68,9 +68,8 @@ export const PRODUCT_FIELDS: Record<ProductKind, FieldDef[]> = {
     { key: 'buyUnit', label: 'Buying unit', required: false, help: `${TRADE_UNITS.join(', ')} (empty = kg). Fills purchase orders (P10).`, example: 'kg', synonyms: ['buying unit', 'purchase unit', 'buy unit'] },
     { key: 'sellUnit', label: 'Selling unit', required: false, help: `${TRADE_UNITS.join(', ')} (empty = kg). Fills sales orders (P10).`, example: 'kg', synonyms: ['selling unit', 'sales unit', 'sell unit'] },
     { key: 'stockUnit', label: 'Stock unit (as in Tally)', required: false, help: `${UNITS.join(', ')} (empty = kg). Must be the Tally stock item’s unit (P14).`, example: 'kg', synonyms: ['stock unit', 'tally unit', 'uom', 'unit'] },
-    { key: 'millLengths', label: 'Mill lengths mm (first = default)', required: false, help: 'Bars and pipes only: one or more, separated by “;”, for example 5500; 6000. The first fills purchase orders (P09). Empty for plates, blocks, rings and circles.', example: '5500; 6000', synonyms: ['mill lengths', 'mill length', 'lengths'] },
-    { key: 'reorderBasis', label: 'Reorder level in (mm or kg)', required: false, help: 'Optional: mm (bars and pipes) or kg (P13).', example: 'kg', synonyms: ['reorder in', 'reorder basis', 'reorder unit'] },
-    { key: 'reorderLevel', label: 'Reorder level', required: false, help: 'Optional: a whole number of mm, or kg with at most 3 decimals.', example: '500', synonyms: ['reorder level', 'reorder', 'minimum stock'] },
+    { key: 'millLengths', label: 'Mill lengths mm (first = default)', required: false, help: 'Bars and pipes: one or more, separated by “;”, for example 5500; 6000 — the first fills purchase orders (P09). Blocks: optional. Empty for plates, rings and circles.', example: '5500; 6000', synonyms: ['mill lengths', 'mill length', 'lengths'] },
+    { key: 'reorderLevel', label: 'Reorder level (mm, pieces or kg — by shape)', required: false, help: 'Optional. Its unit is fixed by the shape (P13): mm for bars, pipes and blocks (a whole number); pieces for rings and circles (a whole number); kg for plates (at most 3 decimals). See the Shapes sheet.', example: '30000', synonyms: ['reorder level', 'reorder', 'minimum stock'] },
     { key: 'nesting', label: 'Nesting (Yes/No)', required: false, help: 'Yes for plates that are cut from a nest (CT12). Empty = No.', example: 'No', synonyms: ['nesting'] },
     { key: 'stockItem', label: 'Tally stock item', required: false, help: 'Optional: the Tally stock item’s name, exactly as in Tally; it must have the same HSN and unit (P14).', example: '', synonyms: ['tally stock item', 'stock item', 'tally item'] },
   ],
@@ -119,9 +118,9 @@ export const PRODUCT_IMPORT_CHECK_RULES: Record<string, string> = {
   product_stock_unit_check: 'checkProduct: kg, pcs, nos, mtr or set (unitOf)',
   product_density_check: 'checkProduct: parseDensity (more than 0, below 100, 3 decimals)',
   product_inactive_reason: 'by construction: imported products are active',
-  product_reorder_basis_check: 'checkProduct: mm or kg',
+  product_reorder_basis_check: 'checkProduct: the unit is the shape\'s own reorder unit (mm, pcs or kg)',
   product_reorder_level_check: 'checkProduct: more than 0',
-  product_reorder_mm_whole: 'checkProduct: in mm a whole number',
+  product_reorder_whole: 'checkProduct: in mm or pieces a whole number',
   product_reorder_pair: 'checkProduct: both reorder boxes or neither',
   product_mill_length_length_mm_check: 'checkProduct: a whole number of mm from 100 to 20000',
   product_mill_length_seq_check: 'by construction: 1, 2, 3 … in the order given (setMillLengths)',
@@ -137,12 +136,12 @@ export const PRODUCT_IMPORT_TRIGGER_RULES: Record<string, string> = {
   product_alert: 'never refuses: it alerts the Owners to each new product (P11)',
   product_code_fixed: 'by construction: the import only adds new products',
   product_density: 'checkProduct: a density for an "Other" material',
-  product_guard: 'checkProduct: an active grade, a verified active HSN, Nesting only where the shape allows it, a reorder level in mm only for bars and pipes, a density different from the material\'s; sizeProblems (erp.size_problem, the database\'s own check); the products import needs product.create (route)',
-  product_mill_lengths_given: 'checkProduct: at least one mill length for a bar or pipe',
+  product_guard: 'checkProduct: an active grade, a verified active HSN, Nesting only where the shape allows it, a reorder level in its shape\'s unit, a density different from the material\'s; sizeProblems (erp.size_problem, the database\'s own check); the products import needs product.create (route)',
+  product_mill_lengths_given: 'checkProduct: at least one mill length for a bar or pipe (a block\'s are optional)',
   product_no_delete: 'by construction: the import never deletes',
   product_tally_link_matches: 'checkProduct: linkProblem (the stock item\'s HSN and unit); the import never changes a product afterwards',
   zz_product_row_version: 'never refuses: it raises the record’s version on a change (013); the import inserts',
-  product_mill_length_guard: 'checkProduct: mill lengths only for bars and pipes; product.create (route)',
+  product_mill_length_guard: 'checkProduct: no mill length for a plate, ring or circle; product.create (route)',
   product_mill_length_kept: 'by construction: the import never removes a mill length',
   product_tally_item_guard: 'checkProduct: an active stock item; product.create (route)',
   product_tally_item_match: 'checkProduct: linkProblem (the stock item\'s HSN and unit)',
@@ -364,12 +363,13 @@ export async function productTemplateWorkbook(kind: ProductKind, db: Db): Promis
       { header: 'Shape', key: 'name', width: 20 },
       { header: 'Size columns to fill', key: 'dims', width: 50 },
       { header: 'Weight formula (mm, kg = mm³ × density ÷ 1,000,000)', key: 'formula', width: 50 },
-      { header: 'Mill lengths?', key: 'mill', width: 16 },
+      { header: 'Mill lengths?', key: 'mill', width: 18 },
+      { header: 'Reorder level in', key: 'reorder', width: 16 },
     ];
     shapes.getRow(1).font = { bold: true };
     const l = await loadProductLookups(db);
     for (const s of l.shapes.values()) {
-      shapes.addRow({ name: s.name, dims: (s.dims as DimKey[]).map((k) => `${DIM_LABELS[k]} (mm)`).join(', '), formula: s.formula, mill: s.per === 'length' ? 'Yes' : 'No (by the piece)' });
+      shapes.addRow({ name: s.name, dims: (s.dims as DimKey[]).map((k) => `${DIM_LABELS[k]} (mm)`).join(', '), formula: s.formula, mill: s.millLengths === 'required' ? 'Yes' : s.millLengths === 'optional' ? 'Optional' : 'No (by the piece)', reorder: s.reorderUnit === 'pcs' ? 'pieces' : s.reorderUnit });
     }
     const lists = wb.addWorksheet('Lists');
     const columns: [string, string[]][] = [

@@ -45,7 +45,15 @@ export interface ShapeRow {
   per: 'length' | 'piece';
   nestingAllowed: boolean;
   minUsableMm: number | null;
+  /** Plates only: the minimum usable width (RM02; owner, 28 Oct 2026). */
+  minUsableWidthMm: number | null;
+  /** P09: 'required' bars and pipes, 'optional' blocks, 'none' plates, rings, circles. */
+  millLengths: 'required' | 'optional' | 'none';
+  /** P13 (owner, 28 Oct 2026): the one unit of a product's reorder level. */
+  reorderUnit: ReorderUnit;
 }
+export type ReorderUnit = 'mm' | 'pcs' | 'kg';
+export const REORDER_WORDS: Record<ReorderUnit, string> = { mm: 'mm', pcs: 'pieces', kg: 'kg' };
 export interface StockItemRow {
   id: number;
   name: string;
@@ -81,7 +89,8 @@ export async function loadProductLookups(db: Db): Promise<ProductLookups> {
   const grades = await db.query<GradeRow>(`SELECT id::int AS id, code, material_code AS "materialCode", din_number AS din, is_active AS "isActive" FROM erp.grade`);
   const spellings = await db.query<{ key: string; id: number }>(`SELECT alias_key AS key, grade_id::int AS id FROM erp.grade_alias`);
   const shapes = await db.query<ShapeRow>(
-    `SELECT code, name, formula, dims, piece_dims AS "pieceDims", per, nesting_allowed AS "nestingAllowed", min_usable_mm AS "minUsableMm" FROM erp.shape ORDER BY sort_order`,
+    `SELECT code, name, formula, dims, piece_dims AS "pieceDims", per, nesting_allowed AS "nestingAllowed", min_usable_mm AS "minUsableMm",
+            min_usable_width_mm AS "minUsableWidthMm", mill_lengths AS "millLengths", reorder_unit AS "reorderUnit" FROM erp.shape ORDER BY sort_order`,
   );
   const hsn = await db.query<HsnRow>(`SELECT id::int AS id, code, kind, status, is_active AS "isActive" FROM erp.hsn_code`);
   const items = await db.query<StockItemRow & { low: string }>(`SELECT id::int AS id, name, hsn_id::int AS "hsnId", unit, is_active AS "isActive", lower(name) AS low FROM erp.tally_stock_item`);
@@ -305,7 +314,7 @@ export interface Product {
   sellUnit: TradeUnit;
   stockUnit: Unit;
   millLengths: number[];
-  reorderBasis: 'mm' | 'kg' | null;
+  reorderBasis: ReorderUnit | null;
   reorderLevel: string | null;
   nesting: boolean;
   stockItemId: number | null;
@@ -381,8 +390,8 @@ export function checkProduct(
       if (!(DIM_KEYS as readonly string[]).includes(k)) continue;
       if (!(shape.dims as string[]).includes(k) && clean(given[k])) {
         errors[`dims.${k}`] = shape.pieceDims.includes(k)
-          ? `A ${shape.name.toLowerCase()} is one product whatever its ${DIM_LABELS[k as DimKey].toLowerCase()}: that is recorded per piece in stock.`
-          : `A ${shape.name.toLowerCase()} has no ${DIM_LABELS[k as DimKey].toLowerCase()}.`;
+          ? `A ${shape.name.toLowerCase()} is one product whatever its ${DIM_LABELS[k as DimKey].replace(/^./, (c) => c.toLowerCase())}: that is recorded per piece in stock.`
+          : `A ${shape.name.toLowerCase()} has no ${DIM_LABELS[k as DimKey].replace(/^./, (c) => c.toLowerCase())}.`;
       }
     }
   }
@@ -417,8 +426,8 @@ export function checkProduct(
   // Mill lengths (P09): bars and pipes only, at least one, the first the PO default.
   const millLengths: number[] = [];
   const lengths = listOf(input.millLengths);
-  if (shape && shape.per === 'piece' && lengths.length) errors.millLengths = `A ${shape.name.toLowerCase()} is kept by the piece: it has no mill length.`;
-  else if (shape && shape.per === 'length') {
+  if (shape && shape.millLengths === 'none' && lengths.length) errors.millLengths = `A ${shape.name.toLowerCase()} is kept by the piece: it has no mill length.`;
+  else if (shape && shape.millLengths !== 'none') {
     for (const t of lengths) {
       const m = parseDecimal(t, 0);
       if (!m || !m.ok || m.units < 100n || m.units > 20_000n) {
@@ -432,25 +441,28 @@ export function checkProduct(
       }
       millLengths.push(n);
     }
-    if (!lengths.length) errors.millLengths = 'Enter at least one mill length in mm (the first is the default on purchase orders), for example 6000.';
+    if (!lengths.length && shape.millLengths === 'required') errors.millLengths = 'Enter at least one mill length in mm (the first is the default on purchase orders), for example 6000.';
   }
 
-  // Reorder level (P13): in mm (bars and pipes, whole mm) or in kg (3 decimals), or none.
-  const basisText = clean(input.reorderBasis).toLowerCase();
+  // Reorder level (P13; owner, 28 Oct 2026): its unit is fixed by the shape — mm for bars, pipes and blocks, pieces
+  // for rings and circles, kg for plates. mm and pieces are whole numbers; kg has 3 decimals. Empty: no reorder level.
   const levelText = clean(input.reorderLevel);
-  let reorderBasis: 'mm' | 'kg' | null = null;
+  let reorderBasis: ReorderUnit | null = null;
   let reorderLevel: string | null = null;
-  if (basisText || levelText) {
-    reorderBasis = basisText === 'mm' || basisText === 'length' ? 'mm' : basisText === 'kg' || basisText === 'weight' ? 'kg' : null;
-    if (!reorderBasis) errors.reorderBasis = 'Reorder level: say whether it is in mm (length) or kg.';
-    else if (reorderBasis === 'mm' && shape && shape.per !== 'length') errors.reorderBasis = `A reorder level in mm is only for bars and pipes: set it in kg for a ${shape.name.toLowerCase()}.`;
-    const lv = parseDecimal(levelText, reorderBasis === 'mm' ? 0 : 3);
-    if (!levelText) errors.reorderLevel = 'Enter the reorder level, or leave both reorder boxes empty.';
+  if (levelText && shape) {
+    const unit = shape.reorderUnit;
+    const basisText = clean(input.reorderBasis).toLowerCase();
+    const said = basisText === 'mm' || basisText === 'length' ? 'mm' : basisText === 'kg' ? 'kg' : ['pcs', 'pc', 'pieces', 'nos'].includes(basisText) ? 'pcs' : basisText ? basisText : null;
+    const lv = parseDecimal(levelText, unit === 'kg' ? 3 : 0);
+    if (said && said !== unit) errors.reorderLevel = `The reorder level of a ${shape.name.toLowerCase()} is in ${REORDER_WORDS[unit]}.`;
     else if (typeof input.reorderLevel === 'number') errors.reorderLevel = 'The reorder level must be sent as text.';
-    else if (!lv || !lv.ok) errors.reorderLevel = reorderBasis === 'mm' ? 'A reorder level in mm is a whole number, for example 30000.' : 'A reorder level in kg has at most 3 decimals, for example 500 or 500.125.';
+    else if (!lv || !lv.ok) errors.reorderLevel = unit === 'kg' ? 'A reorder level in kg has at most 3 decimals, for example 500 or 500.125.' : `A reorder level in ${REORDER_WORDS[unit]} is a whole number, for example ${unit === 'mm' ? '30000' : '4'}.`;
     else if (lv.units === 0n) errors.reorderLevel = 'The reorder level must be more than 0.';
-    else if (lv.units >= (reorderBasis === 'mm' ? 1_000_000_000n : 1_000_000_000_000n)) errors.reorderLevel = 'The reorder level is too large.';
-    else reorderLevel = lv.value;
+    else if (lv.units >= (unit === 'kg' ? 1_000_000_000_000n : 1_000_000_000n)) errors.reorderLevel = 'The reorder level is too large.';
+    else {
+      reorderBasis = unit;
+      reorderLevel = lv.value;
+    }
   }
 
   // Nesting (CT12).
@@ -523,14 +535,14 @@ const trimZeros = (s: string) => (s.includes('.') ? s.replace(/\.?0+$/, '') : s)
  */
 export function workingText(shape: ShapeRow, dims: Record<string, string>, lengthMm: string | null, density: string): string {
   const v = (k: DimKey) => trimZeros(dims[k] ?? '?');
-  const L = shape.per === 'length' ? trimZeros(lengthMm ?? '1000') : v('length');
+  const L = shape.per === 'length' ? trimZeros(lengthMm ?? '1000') : v('length');  // a block's length is per piece, like a bar's
   const volume: Record<string, string> = {
     ROUND: `π/4 × ${v('dia')}² × ${L}`,
     FLAT: `${v('width')} × ${v('thickness')} × ${L}`,
     SQUARE: `${v('side')}² × ${L}`,
     HEX: `0.866 × ${v('af')}² × ${L}`,
     PLATE: `${v('thickness')} × ${v('width')} × ${v('length')}`,
-    BLOCK: `${v('width')} × ${v('thickness')} × ${v('length')}`,
+    BLOCK: `${v('width')} × ${v('thickness')} × ${L}`,
     RING: `π/4 × (${v('od')}² − ${v('id')}²) × ${v('height')}`,
     CIRCLE: `π/4 × ${v('dia')}² × ${v('thickness')}`,
     ROUND_PIPE: `π × (${v('od')} − ${v('wall')}) × ${v('wall')} × ${L}`,

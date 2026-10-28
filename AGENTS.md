@@ -9,6 +9,7 @@
 ### P1 — serious: the pull request must not be merged until fixed
 
 - A permission check done only in the screens (`web/`) and not on the server (`server/`).
+- A read or export route (list, detail, Excel or PDF export, picker, history) that does not require its view permission from `docs/security/role_permissions.md` on the server — `customer.view`, `vendor.view`, `product.view`, `user.view`, `activity.log.view`, `master.import` … — but only "signed in". "Everyone signed in" is allowed only where that file records the owner's decision (the editable lists, states and countries, and the tax and Tally masters). Every GET route is listed with its permission in `server/test/readPermissions.test.ts`, which fails for a new route until it is added there, with a test that a role without the permission gets 403 on its list, detail and export (owner, 28 Oct 2026).
 - SQL built by joining strings. Every value goes in as a parameter.
 - Any secret, password, key, token or real customer, vendor or financial data in the code, tests, configuration or history.
 - A master record or a posted document that can be deleted. They are deactivated or reversed, with a reason.

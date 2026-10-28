@@ -106,7 +106,7 @@ test('P03 / P04 — An Owner adds a grade with another spelling; Sales proposes 
   await saveGif(page, testInfo, 'flow-1-grade-alias-equivalent', OUT_2B2);
 });
 
-test('P02 / P06 / P08 — Sales adds a ring, a square pipe and a plate and watches the weight while typing; impossible sizes are explained', async ({ page }, testInfo) => {
+test('P02 / P06 / P08 / P13 — Sales adds a ring, a square pipe, a plate and a block and watches the weight while typing; impossible sizes are explained; the reorder level is in the shape’s unit', async ({ page }, testInfo) => {
   await startRecording(page);
   await step(page, 'Sales opens Products: EN31 Round Ø50 weighs 15.413 kg per metre');
   await actAs(page, 'sales', '/');
@@ -146,6 +146,7 @@ test('P02 / P06 / P08 — Sales adds a ring, a square pipe and a plate and watch
   await fill(page, { 'millLengths.0': '6000', hsnId: 'text:7228' });
   await page.getByRole('button', { name: 'Add another mill length' }).click();
   await fill(page, { 'millLengths.1': '3000' });
+  await weight(page).evaluate((e) => e.scrollIntoView({ block: 'center' })); // the weight in view, for the picture strip
   await snap(page, '10-square-pipe');
   await beat(page);
   await step(page, 'Saved: EN8 Square pipe 50 × 3 wall, mill lengths 6000 and 3000 mm');
@@ -153,27 +154,46 @@ test('P02 / P06 / P08 — Sales adds a ring, a square pipe and a plate and watch
   await expect(page.getByRole('heading', { name: /EN8 Square pipe 50 × 3 wall$/ })).toBeVisible();
   await expect(page.locator('dl.facts')).toContainText('6000, 3000 mm (the first is the default)');
 
-  await step(page, 'An H13 plate 25 thick: a piece of 1000 × 2000 weighs 392.500 kg; Nesting ticked');
+  await step(page, 'An H13 plate 25 thick: a piece of 1000 × 2000 weighs 392.500 kg; Nesting ticked; reorder level in kg');
   await menu(page, 'Products');
   await page.getByRole('button', { name: 'Add a product' }).click();
   await fill(page, { grade: 'H13', shapeCode: 'PLATE', 'dims.thickness': '25', 'piece.width': '1000', 'piece.length': '2000' });
   await expect(weight(page)).toContainText('392.500 kg per piece');
   await page.getByLabel('Nesting: cut from a saved nest (CT12)').check();
-  await fill(page, { hsnId: 'text:7225', reorderBasis: 'kg' });
-  await fill(page, { reorderLevel: '1000' });
+  await expect(page.getByLabel('Reorder level (kg)')).toBeVisible();
+  await fill(page, { hsnId: 'text:7225', reorderLevel: '1000' });
+  await weight(page).evaluate((e) => e.scrollIntoView({ block: 'center' })); // the weight in view, for the picture strip
   await snap(page, '11-plate');
   await beat(page);
   await step(page, 'Saved: H13 Plate 25 thick with Nesting; each plate’s own size and weight are recorded in stock');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByRole('heading', { name: /H13 Plate 25 thick$/ })).toBeVisible();
   await expect(page.locator('.view-head')).toContainText('Nesting');
+  await expect(page.locator('dl.facts')).toContainText('1000 kg');
 
-  await step(page, 'The list now has the three new products — the Owners get an alert for each (P11)');
+  await step(page, 'A P20 block 300 × 150: 353.250 kg per metre; a piece of 100 mm weighs 35.325 kg (each block’s length is recorded per piece)');
+  await menu(page, 'Products');
+  await page.getByRole('button', { name: 'Add a product' }).click();
+  await fill(page, { grade: 'P20', shapeCode: 'BLOCK', 'dims.width': '300', 'dims.thickness': '150', 'piece.length': '100' });
+  await expect(weight(page)).toContainText('353.250 kg per metre');
+  await expect(weight(page)).toContainText('A piece of 100 mm: 35.325 kg');
+  await expect(page.getByLabel('Reorder level (mm)')).toBeVisible();
+  await fill(page, { hsnId: 'text:7224', sellUnit: 'pcs', reorderLevel: '2000' });
+  await weight(page).evaluate((e) => e.scrollIntoView({ block: 'center' })); // the weight in view, for the picture strip
+  await snap(page, '12-block');
+  await beat(page);
+  await step(page, 'Saved: P20 Block 300 × 150, sold by the piece, reorder level 2000 mm');
+  await page.getByRole('button', { name: 'Save product' }).click();
+  await expect(page.getByRole('heading', { name: /P20 Block 300 × 150$/ })).toBeVisible();
+  await expect(page.locator('dl.facts')).toContainText('2000 mm');
+
+  await step(page, 'The list now has the four new products — the Owners get an alert for each (P11)');
   await menu(page, 'Products');
   await expect(page.getByRole('row', { name: /H13 Plate 25 thick/ })).toBeVisible();
-  await snap(page, '12-products-three-new');
+  await expect(page.getByRole('row', { name: /P20 Block 300 × 150/ })).toContainText('353.250 kg per metre');
+  await snap(page, '13-products-four-new');
   await beat(page, 1200);
-  await saveGif(page, testInfo, 'flow-2-three-shapes-weight', OUT_2B2);
+  await saveGif(page, testInfo, 'flow-2-four-shapes-weight', OUT_2B2);
 });
 
 test('P02 / P04 — The same product typed with another spelling of its grade (535A99, Ø50.00) is refused, naming the product', async ({ page }, testInfo) => {
@@ -183,13 +203,13 @@ test('P02 / P04 — The same product typed with another spelling of its grade (5
   await fill(page, { grade: '535A99', shapeCode: 'ROUND', 'dims.dia': '50.00', 'millLengths.0': '5500', hsnId: 'text:7228' });
   await expect(page.getByText('EN31 — Alloy steel, 7.85 g/cm³')).toBeVisible();
   await expect(weight(page)).toContainText('15.413 kg per metre');
-  await snap(page, '13-duplicate-typed');
+  await snap(page, '14-duplicate-typed');
   await beat(page);
 
   await step(page, 'Refused: it is EN31 Round Ø50, already in the ERP — nothing is saved twice (P02)');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByText(/This product already exists: P-\d{5} EN31 Round Ø50 \(the same grade, shape and size — P02\)\./).first()).toBeVisible();
-  await snap(page, '14-duplicate-refused');
+  await snap(page, '15-duplicate-refused');
   await beat(page, 1200);
   await saveGif(page, testInfo, 'flow-3-duplicate-alias-refused', OUT_2B2);
 });
@@ -203,14 +223,14 @@ test('P14 — Linking a product to a Tally stock item with another HSN is refuse
   await page.getByRole('row', { name: /EN31 Hex AF 20/ }).click();
   await expect(page.locator('.view-head')).toContainText('Not linked to Tally');
   await expect(page.locator('dl.facts')).toContainText('2.719 kg per metre');
-  await snap(page, '15-hex-not-linked');
+  await snap(page, '16-hex-not-linked');
 
   await step(page, 'Sales picks the stock item “DEMO Tool Steel Blocks 7224” (HSN 7224) and saves: refused');
   await page.getByRole('button', { name: 'Change', exact: true }).click();
   await fill(page, { stockItemId: 'text:DEMO Tool Steel Blocks 7224' });
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByText('The Tally stock item “DEMO Tool Steel Blocks 7224” has HSN 7224; this product has HSN 7228. Link a stock item with the same HSN (P14).').first()).toBeVisible();
-  await snap(page, '16-link-refused');
+  await snap(page, '17-link-refused');
 
   await step(page, 'Sales picks “DEMO Alloy Steel Bars 7228” (HSN 7228, kg): linked');
   await fill(page, { stockItemId: 'text:DEMO Alloy Steel Bars 7228' });
@@ -222,7 +242,7 @@ test('P14 — Linking a product to a Tally stock item with another HSN is refuse
   await step(page, 'The Owner sees the change on Alerts: who changed which product, and what');
   await actAs(page, 'owner', '/alerts');
   await expect(page.getByText(/EN31 Hex AF 20 changed by DEMO Sales: Tally stock item/)).toBeVisible();
-  await snap(page, '17-alert-changed');
+  await snap(page, '18-alert-changed');
   await beat(page, 1200);
   await saveGif(page, testInfo, 'flow-4-tally-link-wrong-hsn', OUT_2B2);
 });
@@ -256,7 +276,7 @@ test('C16 / P02 / P06 — The Accounts head imports products from the template: 
   await expect(page.getByText(/has HSN 7228; this product has HSN 7224/)).toBeVisible();
   await expect(page.getByText(/There is no grade “DEMO XYZ” in the ERP/)).toBeVisible();
   await page.getByText(/Same product as row 2/).scrollIntoViewIfNeeded();
-  await snap(page, '18-import-check');
+  await snap(page, '19-import-check');
 
   await step(page, 'Downloads the red rows to fix them in Excel, then imports the 2 good rows');
   const download = page.waitForEvent('download');
@@ -265,7 +285,7 @@ test('C16 / P02 / P06 — The Accounts head imports products from the template: 
   await page.getByRole('button', { name: 'Import 2 good rows' }).click();
   await expect(page.getByText(/^Imported 2 rows as import #\d+\./)).toBeVisible();
   await page.getByText(/^Imported 2 rows as import #\d+\./).scrollIntoViewIfNeeded();
-  await snap(page, '19-import-done');
+  await snap(page, '20-import-done');
 
   await step(page, 'The two new products are in the list, with their weight and Tally stock item');
   await menu(page, 'Products');
@@ -273,7 +293,7 @@ test('C16 / P02 / P06 — The Accounts head imports products from the template: 
   await expect(page.getByRole('row', { name: /D2 Round Ø80/ })).toContainText('DEMO Alloy Steel Bars 7228');
   await page.getByRole('searchbox', { name: 'Search products' }).fill('H13');
   await expect(page.getByRole('row', { name: /H13 Circle Ø300 × 25/ })).toContainText('13.872 kg per piece');
-  await snap(page, '20-imported-products');
+  await snap(page, '21-imported-products');
   await beat(page, 1200);
   await saveGif(page, testInfo, 'flow-5-import-products', OUT_2B2);
 });
@@ -343,9 +363,14 @@ test('Buttons — grades and products: change, deactivate and make active, remov
 
   // Shapes & materials: a minimum usable length and a new material (Owner).
   await page.locator('nav.menu').getByRole('button', { name: 'Shapes & materials', exact: true }).click();
+  // RM02: a plate's minimum usable size is a width × a length (owner, 28 Oct 2026).
+  await page.getByLabel('Minimum usable width of Plate (mm)').fill('150');
   await page.getByLabel('Minimum usable length of Plate (mm)').fill('200');
   await page.getByRole('row', { name: /^Plate/ }).getByRole('button', { name: 'Save' }).click();
-  await expect(page.getByText('Plate: minimum usable length 200 mm.')).toBeVisible();
+  await expect(page.getByText('Plate: minimum usable size 150 × 200 mm.')).toBeVisible();
+  await page.getByLabel('Minimum usable length of Round bar (mm)').fill('120');
+  await page.getByRole('row', { name: /^Round bar/ }).getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Round bar: minimum usable length 120 mm.')).toBeVisible();
   await fill(page, { name: 'DEMO Titanium', density: '4.51' });
   await page.getByRole('button', { name: 'Add material' }).click();
   await expect(page.getByText('Material “DEMO Titanium” added.')).toBeVisible();
@@ -357,7 +382,7 @@ test('Buttons — grades and products: change, deactivate and make active, remov
   await page.getByRole('row', { name: /P20 Flat 100 × 50/ }).click();
   await page.getByRole('button', { name: 'Change', exact: true }).click();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
-  await fill(page, { reorderBasis: '' }); // it had 20000 mm: "No reorder level" removes it
+  await fill(page, { reorderLevel: '' }); // it had 20000 mm: an empty reorder level removes it (Codex P2)
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.locator('dl.facts')).toContainText('2200 mm (the first is the default)');
   await expect(page.locator('dl.facts')).toContainText(/Reorder level\s*None/);
