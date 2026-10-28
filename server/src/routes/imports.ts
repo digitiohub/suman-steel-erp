@@ -31,9 +31,21 @@ import {
 } from '../tax/taxImport.js';
 import { may } from './customers.js';
 import { requireReviewed } from '../review.js';
+import {
+  checkProductSheet,
+  cleanProductMapping,
+  commitProductImport,
+  PRODUCT_FIELDS,
+  PRODUCT_KIND_PATHS,
+  productProblemsWorkbook,
+  productTemplateWorkbook,
+  proposeProductMapping,
+  readProductFile,
+  type ProductKind,
+} from '../products/productImport.js';
 
-type KindPath = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items';
-const kindParam = { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['customers', 'vendors', ...Object.keys(TAX_KIND_PATHS)] } } };
+type KindPath = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items' | 'grades' | 'products';
+const kindParam = { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['customers', 'vendors', ...Object.keys(TAX_KIND_PATHS), ...Object.keys(PRODUCT_KIND_PATHS)] } } };
 // 5 MB of file is about 6.7 MB of base64.
 const BODY_LIMIT = Math.ceil((MAX_FILE_BYTES * 4) / 3) + 64 * 1024;
 const fileBody = {
@@ -59,37 +71,51 @@ interface FileBody {
  * file itself and the cleaned column choices (shared values included), and Import is refused unless the
  * token it brings is the one its own inputs give.
  */
-function checkToken(kind: Kind | TaxKind, fileName: string, fileBase64: string, mapping: unknown): string {
+function checkToken(kind: Kind | TaxKind | ProductKind, fileName: string, fileBase64: string, mapping: unknown): string {
   const file = createHash('sha256').update(fileBase64).digest('hex');
   return createHash('sha256').update(JSON.stringify([kind, fileName, file, mapping])).digest('hex');
 }
 
 export const CHANGED_AFTER_CHECK = 'The file or the choices changed after Check — press Check the file again.';
 
-/** A party import (customers, vendors) or a tax / Tally import (Phase 2b1). */
-type Which = { party: Kind; tax?: never } | { tax: TaxKind; party?: never };
+/** A party import (customers, vendors), a tax / Tally import (Phase 2b1) or a grades / products import (Phase 2b2). */
+type Which = { party: Kind; tax?: never; product?: never } | { tax: TaxKind; party?: never; product?: never } | { product: ProductKind; party?: never; tax?: never };
 function whichOf(p: { kind: KindPath }): Which {
   if (p.kind === 'customers') return { party: 'customer' };
   if (p.kind === 'vendors') return { party: 'vendor' };
+  if (PRODUCT_KIND_PATHS[p.kind]) return { product: PRODUCT_KIND_PATHS[p.kind]! };
   return { tax: TAX_KIND_PATHS[p.kind]! };
 }
-const kindKey = (w: Which): Kind | TaxKind => (w.party ?? w.tax)!;
+const kindKey = (w: Which): Kind | TaxKind | ProductKind => (w.party ?? w.tax ?? w.product)!;
+
+/**
+ * Besides master.import: only an Owner adds grades (grade.manage, P03), and products are added by product.create
+ * holders (P11) — whether on the screen or from a file.
+ */
+function requireKindPermission(request: FastifyRequest, w: Which): void {
+  if (w.product === 'grade' && !may(request, 'grade.manage')) throw new FlowError(403, 'Only an Owner adds grades (P03), so only an Owner imports them.');
+  if (w.product === 'product' && !may(request, 'product.create')) throw new FlowError(403, 'You do not have permission to add products.');
+}
 
 async function sheetOf(request: FastifyRequest<{ Body: FileBody }>, w: Which): Promise<{ sheet: Sheet; fileName: string }> {
   const fileName = clean(request.body.fileName).replace(/[\\/]/g, '_');
   if (!/^[A-Za-z0-9+/=\s]*$/.test(request.body.fileBase64)) throw new FlowError(400, 'The file did not arrive in one piece. Choose it again.');
   const data = Buffer.from(request.body.fileBase64, 'base64');
+  requireKindPermission(request, w);
+  if (w.product) return { sheet: await readProductFile(fileName, data, w.product), fileName };
   return { sheet: w.party ? await readFile(fileName, data, w.party) : await readTaxFile(fileName, data, w.tax!), fileName };
 }
 
 function mappingOf(w: Which, sheet: Sheet, raw: unknown): ReturnType<typeof cleanMapping> {
   if (w.party) return cleanMapping(w.party, sheet, raw ?? proposeMapping(w.party, sheet));
+  if (w.product) return cleanProductMapping(w.product, sheet, raw ?? proposeProductMapping(w.product, sheet));
   return cleanTaxMapping(w.tax!, sheet, raw ?? proposeTaxMapping(w.tax!, sheet));
 }
 
 async function checkOf(app: FastifyInstance, request: FastifyRequest, w: Which, sheet: Sheet, mapping: ReturnType<typeof cleanMapping>) {
   const user = request.user!;
   if (w.party) return checkSheet(app.db, w.party, sheet, mapping, { userId: user.id, isOwner: user.isOwner });
+  if (w.product) return checkProductSheet(app.db, w.product, sheet, mapping);
   return checkTaxSheet(app.db, w.tax!, sheet, mapping, { userId: user.id, mayApprove: may(request, 'tax.approve'), mayConfirmCa: may(request, 'company.settings'), today: app.clock.now().toISOString().slice(0, 10) });
 }
 
@@ -99,7 +125,8 @@ export function registerImportRoutes(app: FastifyInstance): void {
     { config: { permission: 'master.import' }, schema: { params: kindParam } },
     async (request, reply) => {
       const w = whichOf(request.params);
-      const buffer = w.party ? await templateWorkbook(w.party, await loadLookups(app.db)) : await taxTemplateWorkbook(w.tax!, app.db);
+      requireKindPermission(request, w);
+      const buffer = w.party ? await templateWorkbook(w.party, await loadLookups(app.db)) : w.product ? await productTemplateWorkbook(w.product, app.db) : await taxTemplateWorkbook(w.tax!, app.db);
       return sendBuffer(reply, `${request.params.kind}-template.xlsx`, buffer);
     },
   );
@@ -111,14 +138,14 @@ export function registerImportRoutes(app: FastifyInstance): void {
     async (request) => {
       const w = whichOf(request.params);
       const { sheet } = await sheetOf(request, w);
-      const fields = w.party ? fieldsFor(w.party) : TAX_FIELDS[w.tax!];
+      const fields = w.party ? fieldsFor(w.party) : w.product ? PRODUCT_FIELDS[w.product] : TAX_FIELDS[w.tax!];
       return {
         source: sheet.source,
         headers: sheet.headers,
         rowCount: sheet.rows.length,
         sample: sheet.rows.slice(0, 5).map((r) => r.cells),
         fields: fields.map((f) => ({ key: f.key, label: f.label, required: f.required, help: f.help, tallyOnly: Boolean(f.tallyOnly) })),
-        mapping: w.party ? proposeMapping(w.party, sheet) : proposeTaxMapping(w.tax!, sheet),
+        mapping: w.party ? proposeMapping(w.party, sheet) : w.product ? proposeProductMapping(w.product, sheet) : proposeTaxMapping(w.tax!, sheet),
       };
     },
   );
@@ -151,7 +178,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
       const mapping = mappingOf(w, sheet, request.body.mapping);
       const outcome = await checkOf(app, request, w, sheet, mapping);
       const base = fileName.replace(/\.(xlsx|xml)$/i, '');
-      const buffer = w.party ? await problemsWorkbook(w.party, outcome.results) : await taxProblemsWorkbook(w.tax!, outcome.results);
+      const buffer = w.party ? await problemsWorkbook(w.party, outcome.results) : w.product ? await productProblemsWorkbook(w.product, outcome.results) : await taxProblemsWorkbook(w.tax!, outcome.results);
       return sendBuffer(reply, `${base}-problem-rows.xlsx`, buffer);
     },
   );
@@ -169,7 +196,9 @@ export function registerImportRoutes(app: FastifyInstance): void {
       const result = await withActor(app.db, actorOf(request), (db) =>
         w.party
           ? commitImport(db, w.party, sheet, mapping, { userId: user.id, isOwner: user.isOwner }, fileName)
-          : commitTaxImport(db, w.tax!, sheet, mapping, { userId: user.id, mayApprove: may(request, 'tax.approve'), mayConfirmCa: may(request, 'company.settings'), today: app.clock.now().toISOString().slice(0, 10) }, fileName, app.clock.now()),
+          : w.product
+            ? commitProductImport(db, w.product, sheet, mapping, { userId: user.id }, fileName)
+            : commitTaxImport(db, w.tax!, sheet, mapping, { userId: user.id, mayApprove: may(request, 'tax.approve'), mayConfirmCa: may(request, 'company.settings'), today: app.clock.now().toISOString().slice(0, 10) }, fileName, app.clock.now()),
       ).catch(rethrowDb);
       return reply.code(201).send(result);
     },
@@ -216,10 +245,10 @@ export function registerImportRoutes(app: FastifyInstance): void {
   // The template's columns, in order, for the guide on the import screen.
   app.get<{ Params: { kind: KindPath } }>('/imports/:kind/fields', { config: { permission: 'master.import' }, schema: { params: kindParam } }, async (request) => {
     const w = whichOf(request.params);
-    const fields = w.party ? templateFields(w.party) : taxTemplateFields(w.tax!);
+    const fields = w.party ? templateFields(w.party) : w.product ? PRODUCT_FIELDS[w.product] : taxTemplateFields(w.tax!);
     return {
       fields: fields.map((f) => ({ key: f.key, label: f.label, required: f.required, help: f.help })),
-      template: w.party ? true : TAX_TEMPLATES.includes(w.tax!),
+      template: w.party || w.product ? true : TAX_TEMPLATES.includes(w.tax!),
     };
   });
 }

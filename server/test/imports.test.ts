@@ -204,7 +204,7 @@ describe('C16 — Import customers: check, import, re-import, undo', () => {
     expect((await post(owner, `/import-batches/${second.id}/undo`, { reason: '', version: await t.version('import_batch', second.id) })).statusCode).toBe(400);
     const undo2 = await post(owner, `/import-batches/${second.id}/undo`, { reason: 'loaded by mistake', version: await t.version('import_batch', second.id) });
     expect(undo2.statusCode).toBe(200);
-    expect(undo2.json().removed).toEqual({ customers: 1, plants: 2, vendors: 0, codes: 0, charges: 0, ledgers: 0, stockItems: 0 });
+    expect(undo2.json().removed).toEqual({ customers: 1, plants: 2, vendors: 0, codes: 0, charges: 0, ledgers: 0, stockItems: 0, grades: 0, products: 0 });
   });
 
   it('C16 — Undo is refused once a record of the import is used on a document', async () => {

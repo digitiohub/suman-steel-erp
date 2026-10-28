@@ -48,9 +48,9 @@ beforeAll(async () => {
 afterAll(() => t.close());
 
 describe('Role permissions — the database matches docs/security/role_permissions.md', () => {
-  it('Roles — the 49 permissions, their wording, groups and order are exactly those of the owner-approved table (12 Oct 2026, changed 24 and 25 Oct 2026, step 2b1 included)', async () => {
+  it('Roles — the 50 permissions, their wording, groups and order are exactly those of the owner-approved table (12 Oct 2026, changed 24 and 25 Oct 2026, step 2b1 included; grade.manage proposed 28 Oct 2026)', async () => {
     const { rows, groups } = await readOwnerTable();
-    expect(rows).toHaveLength(49);
+    expect(rows).toHaveLength(50);
     const db = await t.pool.query<{ key: string; description: string; group: string }>('SELECT key, description, "group" FROM erp.permission ORDER BY sort_order');
     expect(db.rows).toEqual(rows.map((r) => ({ key: r.key, description: r.description, group: r.group })));
     expect([...new Set(db.rows.map((r) => r.group))]).toEqual(groups);
@@ -71,7 +71,7 @@ describe('Role permissions — the database matches docs/security/role_permissio
     const { rows } = await readOwnerTable();
     expect(rows.every((r) => r.ticks.has('owner'))).toBe(true);
     const me = await t.request({ method: 'GET', url: '/auth/me', cookie: ownerCookie });
-    expect(me.json().user.permissions).toHaveLength(49);
+    expect(me.json().user.permissions).toHaveLength(50);
   });
 });
 
@@ -82,12 +82,12 @@ describe('What each role may do (screen)', () => {
     expect((await t.request({ method: 'PUT', url: '/roles/sales/permissions', cookie, payload: { permissions: ['margin.view'] } })).statusCode).toBe(403);
   });
 
-  it('Roles — the grid shows the 49 permissions grouped as in the table, with each role\'s ticks', async () => {
+  it('Roles — the grid shows the 50 permissions grouped as in the table, with each role\'s ticks', async () => {
     const res = await t.request({ method: 'GET', url: '/roles/permissions', cookie: ownerCookie });
     expect(res.statusCode).toBe(200);
     const grid = res.json();
     expect(grid.groups.map((g: { name: string }) => g.name)).toEqual((await readOwnerTable()).groups);
-    expect(grid.groups.flatMap((g: { permissions: unknown[] }) => g.permissions)).toHaveLength(49);
+    expect(grid.groups.flatMap((g: { permissions: unknown[] }) => g.permissions)).toHaveLength(50);
     expect(grid.roles.find((r: { key: string }) => r.key === 'cutting_operator').permissions).toEqual(['product.view', 'stock.cut', 'stock.view']);
   });
 

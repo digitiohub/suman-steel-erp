@@ -72,6 +72,14 @@ const TABLE_WORDS: Record<string, string> = {
   charge: 'Charge',
   tally_stock_item: 'Tally stock item',
   tax_ledger_map: 'GST ledger',
+  material: 'Material',
+  grade: 'Grade',
+  grade_alias: 'Spelling',
+  grade_equivalent: 'Equivalent grades',
+  shape: 'Shape',
+  product: 'Product',
+  product_mill_length: 'Mill length',
+  product_tally_item: 'Tally stock item link',
 };
 
 export function tableWord(t: string): string {
@@ -137,6 +145,41 @@ const FIELD_WORDS: Record<string, string> = {
   ca_note: 'CA’s name or note',
   ca_date: 'CA’s date',
   tally_group: 'Tally group',
+  // Phase 2b2: grades and products
+  material_code: 'material',
+  din_number: 'DIN number',
+  alias_key: 'spelling (as compared)',
+  alias: 'spelling',
+  is_code: 'the grade’s own code',
+  grade_id: 'grade',
+  grade_a: 'grade',
+  grade_b: 'equivalent grade',
+  basis: 'equivalent by',
+  decision_note: 'note',
+  withdraw_reason: 'reason withdrawn',
+  shape_code: 'shape',
+  dia_mm: 'diameter D (mm)',
+  width_mm: 'width W (mm)',
+  thickness_mm: 'thickness T (mm)',
+  side_mm: 'side S (mm)',
+  af_mm: 'across flats AF (mm)',
+  od_mm: 'outer diameter OD (mm)',
+  id_mm: 'inner diameter ID (mm)',
+  height_mm: 'height H (mm)',
+  wall_mm: 'wall thickness t (mm)',
+  length_mm: 'length (mm)',
+  size_key: 'size',
+  density: 'density (g/cm³)',
+  buy_unit: 'buying unit',
+  sell_unit: 'selling unit',
+  stock_unit: 'stock unit (Tally)',
+  reorder_basis: 'reorder level in',
+  reorder_level: 'reorder level',
+  nesting: 'nesting',
+  product_id: 'product',
+  stock_item_id: 'Tally stock item',
+  seq: 'order',
+  min_usable_mm: 'minimum usable length (mm)',
 };
 
 /** Columns that hold a Tally ledger id. */
@@ -145,7 +188,7 @@ const HEAD_WORDS: Record<string, string> = {
   CGST_INPUT: 'CGST input', SGST_INPUT: 'SGST input', IGST_INPUT: 'IGST input', CGST_OUTPUT: 'CGST output', SGST_OUTPUT: 'SGST output', IGST_OUTPUT: 'IGST output',
   RCM_CGST: 'reverse-charge CGST', RCM_SGST: 'reverse-charge SGST', RCM_IGST: 'reverse-charge IGST', TDS_PAYABLE: 'TDS payable', TCS_PAYABLE: 'TCS payable', FREIGHT_INWARD: 'freight inward',
 };
-const HIDDEN = new Set(['id']);
+const HIDDEN = new Set(['id', 'size_key']);
 const PARTY_KEYS: Record<string, 'customer' | 'site' | 'vendor'> = {
   customer_id: 'customer',
   customer_site_id: 'site',
@@ -215,7 +258,7 @@ async function dateColumns(db: Db, tables: string[]): Promise<Map<string, DateKi
 
 /** Turns log entries into words; the order of the result follows the input. */
 export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
-  const ids = { code: new Set<number>(), user: new Set<number>(), customer: new Set<number>(), site: new Set<number>(), vendor: new Set<number>(), ledger: new Set<number>(), role: new Set<number>(), state: new Set<string>(), company: new Set<number>(), entry: new Set<number>(), country: new Set<string>(), bank: new Set<number>() };
+  const ids = { grade: new Set<number>(), product: new Set<number>(), item: new Set<number>(), material: new Set<string>(), shape: new Set<string>(), code: new Set<number>(), user: new Set<number>(), customer: new Set<number>(), site: new Set<number>(), vendor: new Set<number>(), ledger: new Set<number>(), role: new Set<number>(), state: new Set<string>(), company: new Set<number>(), entry: new Set<number>(), country: new Set<string>(), bank: new Set<number>() };
   const recordIds: Record<string, Set<string>> = {};
   for (const item of items) {
     (recordIds[item.table] ??= new Set()).add(item.record);
@@ -233,6 +276,11 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
         if (LIST_KEYS.has(k)) for (const x of Array.isArray(v) ? v : [v]) ids.entry.add(Number(x));
         if (k === 'country_code') ids.country.add(String(v));
         if (k === 'bank_account_id') ids.bank.add(Number(v));
+        if (k === 'grade_id' || k === 'grade_a' || k === 'grade_b') ids.grade.add(Number(v));
+        if (k === 'product_id') ids.product.add(Number(v));
+        if (k === 'stock_item_id') ids.item.add(Number(v));
+        if (k === 'material_code') ids.material.add(String(v));
+        if (k === 'shape_code') ids.shape.add(String(v));
       }
     }
   }
@@ -252,6 +300,23 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
   for (const n of num(recordIds.list_entry ?? new Set())) ids.entry.add(n);
   for (const n of num(recordIds.hsn_code ?? new Set())) ids.code.add(n);
   for (const n of num(recordIds.company ?? new Set())) ids.company.add(n);
+  for (const n of num(recordIds.grade ?? new Set())) ids.grade.add(n);
+  for (const n of num(recordIds.product ?? new Set())) ids.product.add(n);
+  for (const r of recordIds.product_mill_length ?? new Set()) if (/^\d+:/.test(r)) ids.product.add(Number(r.split(':')[0]));
+  for (const r of recordIds.product_tally_item ?? new Set()) if (/^\d+:\d+$/.test(r)) ids.product.add(Number(r.split(':')[1]));
+  for (const r of recordIds.material ?? new Set()) ids.material.add(r);
+  for (const r of recordIds.shape ?? new Set()) ids.shape.add(r);
+  const [grades, products, stockItemNames, materials, shapes, equivalents] = await Promise.all([
+    lookup('SELECT id::text AS k, code AS label FROM erp.grade WHERE id = ANY ($1)', [...ids.grade]),
+    lookup(`SELECT id::text AS k, code || ' ' || erp.product_label(id) AS label FROM erp.product WHERE id = ANY ($1)`, [...ids.product]),
+    lookup('SELECT id::text AS k, name AS label FROM erp.tally_stock_item WHERE id = ANY ($1)', [...ids.item]),
+    lookup('SELECT code AS k, name AS label FROM erp.material WHERE code = ANY ($1)', [...ids.material]),
+    lookup('SELECT code AS k, name AS label FROM erp.shape WHERE code = ANY ($1)', [...ids.shape]),
+    lookup(
+      `SELECT e.id::text AS k, 'Equivalent grades ' || a.code || ' = ' || b.code AS label FROM erp.grade_equivalent e JOIN erp.grade a ON a.id = e.grade_a JOIN erp.grade b ON b.id = e.grade_b WHERE e.id = ANY ($1)`,
+      num(recordIds.grade_equivalent ?? new Set()),
+    ),
+  ]);
   const [codes, rateLines, charges, stockItems, headRows] = await Promise.all([
     lookup(`SELECT id::text AS k, kind || ' ' || code AS label FROM erp.hsn_code WHERE id = ANY ($1)`, [...ids.code]),
     lookup(`SELECT r.id::text AS k, 'GST rate of ' || h.kind || ' ' || h.code AS label FROM erp.hsn_rate r JOIN erp.hsn_code h ON h.id = r.hsn_id WHERE r.id = ANY ($1)`, num(recordIds.hsn_rate ?? new Set())),
@@ -336,6 +401,22 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
         return headRows.get(r) ?? 'GST ledger';
       case 'company':
         return `Company ${companies.get(r) ?? ''}`.trim();
+      case 'material':
+        return `Material ${materials.get(r) ?? r}`;
+      case 'shape':
+        return `Shape ${shapes.get(r) ?? r}`;
+      case 'grade':
+        return `Grade ${grades.get(r) ?? ''}`.trim();
+      case 'grade_alias':
+        return `Spelling ${String(item.changes.alias?.new ?? item.changes.alias?.old ?? r)}`;
+      case 'grade_equivalent':
+        return equivalents.get(r) ?? 'Equivalent grades';
+      case 'product':
+        return `Product ${products.get(r) ?? ''}`.trim();
+      case 'product_mill_length':
+        return `Mill length of ${products.get(r.split(':')[0] ?? '') ?? 'a product'}`;
+      case 'product_tally_item':
+        return `Tally stock item of ${products.get(r.split(':')[1] ?? '') ?? 'a product'}`;
       default:
         return `${tableWord(item.table)} ${r}`;
     }
@@ -361,6 +442,12 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
     if (k === 'country_code') return countries.get(String(v)) ?? String(v);
     if (k === 'bank_account_id') return bankLabels.get(String(v)) ?? '—';
     if (k === 'list') return String(v).replace(/_/g, ' ');
+    if (k === 'grade_id' || k === 'grade_a' || k === 'grade_b') return grades.get(String(v)) ?? '—';
+    if (k === 'product_id') return products.get(String(v)) ?? 'a removed product';
+    if (k === 'stock_item_id') return stockItemNames.get(String(v)) ?? '—';
+    if (k === 'material_code') return materials.get(String(v)) ?? String(v);
+    if (k === 'shape_code') return shapes.get(String(v)) ?? String(v);
+    if (k === 'basis') return v === 'din' ? 'DIN number' : 'chosen pair';
     return plain(v, dates.get(`${item.table}.${k}`));
   };
   // One entry that cannot be put into words never stops the History or the activity log: it is shown as written.

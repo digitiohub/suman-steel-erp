@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSTRAINT_MESSAGES } from '../src/parties/common.js';
 import { IMPORT_CHECK_RULES, IMPORT_TABLES, IMPORT_TRIGGER_RULES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
 import { TAX_IMPORT_CHECK_RULES, TAX_IMPORT_TABLES, TAX_IMPORT_TRIGGER_RULES, TAX_IMPORT_UNIQUE_RULES } from '../src/tax/taxImport.js';
+import { PRODUCT_IMPORT_CHECK_RULES, PRODUCT_IMPORT_KEY_RULES, PRODUCT_IMPORT_TABLES, PRODUCT_IMPORT_TRIGGER_RULES, PRODUCT_IMPORT_UNIQUE_RULES } from '../src/products/productImport.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 import { address, customerBody, gstin, plant as plantBody } from './partyFixtures.js';
 
@@ -318,5 +319,109 @@ describe('TL05 / G04 / G08 — A green Check never fails at Import (HSN codes, c
   it('P14 — tally_stock_item_name_uq within the file and against the ERP', async () => {
     await taxCheckThenImport('stock-items', await taxFile('Stock items', ITEM, [{ 'Stock item name': 'DEMO Parity Item', 'HSN code': '7301', Unit: 'kg' }, { 'Stock item name': 'demo parity ITEM', 'HSN code': '7301', Unit: 'kg' }]), 3, /Same stock item as row 2/, 'p-items.xlsx');
     await taxCheckThenImport('stock-items', await taxFile('Stock items', ITEM, [{ 'Stock item name': 'DEMO PARITY ITEM', 'HSN code': '7301', Unit: 'kg' }]), 2, /already in the ERP/, 'e-items.xlsx', false);
+  });
+});
+
+describe('P02 / P03 / C16 — A green Check never fails at Import (grades and products)', () => {
+  let ownerCookie: string;
+  beforeAll(async () => {
+    const o = await t.createUser({ fullName: 'DEMO Parity Owner', email: 'parity-owner@example.test', roles: ['owner'] });
+    ownerCookie = await t.login(o);
+    await t.pool.query(`INSERT INTO erp.hsn_code (code, kind, description, status, verified_by, verified_at) VALUES ('7228', 'HSN', 'DEMO Alloy bars', 'verified', $1, now())`, [o.id]);
+  });
+  const ownerPost = async (url: string, body: Record<string, unknown>) => {
+    const send2 = (u: string, p: Record<string, unknown>) => t.request({ method: 'POST', url: u, cookie: ownerCookie, payload: p });
+    if (url.endsWith('/commit')) {
+      const check = await send2(url.replace(/\/commit$/, '/check'), body);
+      return send2(url, { ...body, checkToken: check.json().checkToken });
+    }
+    return send2(url, body);
+  };
+
+  const list = async (kind: 'u' | 'c' | 't') => {
+    const sql = {
+      u: `SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class c ON c.oid = x.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'erp' AND x.indisunique AND NOT x.indisprimary AND c.relname = ANY ($1) ORDER BY 1`,
+      c: `SELECT o.conname AS name FROM pg_constraint o JOIN pg_class c ON c.oid = o.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'erp' AND o.contype IN ('c', 'x') AND c.relname = ANY ($1) ORDER BY 1`,
+      t: `SELECT t.tgname AS name FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'erp' AND NOT t.tgisinternal AND c.relname = ANY ($1) AND t.tgname NOT LIKE '%\\_audit' ORDER BY 1`,
+    }[kind];
+    return (await t.pool.query<{ name: string }>(sql, [PRODUCT_IMPORT_TABLES])).rows.map((r) => r.name);
+  };
+
+  it('P02 / P03 — Every unique rule on the tables the grades and products import writes is checked by Check (the list matches the database)', async () => {
+    expect(await list('u')).toEqual(Object.keys(PRODUCT_IMPORT_UNIQUE_RULES).sort());
+    const { rows } = await t.pool.query<{ name: string }>(
+      `SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class c ON c.oid = x.indrelid
+        WHERE x.indisprimary AND c.relname = 'grade_alias' AND c.relnamespace = 'erp'::regnamespace`,
+    );
+    expect(rows.map((r) => r.name)).toEqual(Object.keys(PRODUCT_IMPORT_KEY_RULES));
+  });
+
+  it('P02 / P03 — Every CHECK constraint on those tables is covered by a shared rule (the list matches the database)', async () => {
+    expect(await list('c')).toEqual(Object.keys(PRODUCT_IMPORT_CHECK_RULES).sort());
+  });
+
+  it('P02 / P03 — Every trigger that can refuse a row on those tables is covered by Check (the list matches the database)', async () => {
+    expect(await list('t')).toEqual(Object.keys(PRODUCT_IMPORT_TRIGGER_RULES).sort());
+  });
+
+  async function sheet(name: string, headers: string[], rows: Record<string, string>[]): Promise<string> {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(name);
+    ws.addRow(headers);
+    for (const r of rows) ws.addRow(headers.map((h) => r[h] ?? null));
+    return Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+  }
+  async function checkThenImportAs(kind: string, fileBase64: string, badRow: number, reason: RegExp, fileName: string) {
+    const check = (await ownerPost(`/imports/${kind}/check`, { fileName, fileBase64 })).json();
+    const bad = check.rows.find((r: { rowNumber: number }) => r.rowNumber === badRow);
+    expect(bad.status, JSON.stringify(bad)).not.toBe('ready');
+    expect([...bad.reasons, bad.note ?? ''].join(' ')).toMatch(reason);
+    expect(check.counts.ready).toBeGreaterThan(0);
+    const commit = await ownerPost(`/imports/${kind}/commit`, { fileName, fileBase64 });
+    expect(commit.statusCode, JSON.stringify(commit.json())).toBe(201);
+    expect(commit.json().imported).toBe(check.counts.ready);
+  }
+  const GRADE = ['Grade code', 'Material', 'Other spellings (aliases)'];
+  const PRODUCT = ['Grade', 'Shape', 'Diameter D (mm)', 'HSN code', 'Mill lengths mm (first = default)'];
+
+  it('P03 — grade_code_uq and grade_alias_pkey within the file: the same grade or spelling twice is a problem row naming the earlier row', async () => {
+    await checkThenImportAs('grades', await sheet('Grades', GRADE, [
+      { 'Grade code': 'DEMO PAR 1', Material: 'Tool steel', 'Other spellings (aliases)': 'DEMO PAR ONE' },
+      { 'Grade code': 'demo-par-1', Material: 'Tool steel' },
+      { 'Grade code': 'DEMO PAR 2', Material: 'Tool steel', 'Other spellings (aliases)': 'DEMO-PAR-ONE' },
+      { 'Grade code': 'DEMO PAR 3', Material: 'Alloy steel' },
+    ]), 3, /Same grade as row 2/, 'p-grades.xlsx');
+    const again = (await ownerPost('/imports/grades/check', { fileName: 'p-grades-2.xlsx', fileBase64: await sheet('Grades', GRADE, [{ 'Grade code': 'DEMO PAR 2', Material: 'Tool steel', 'Other spellings (aliases)': 'DEMO-PAR-ONE' }]) })).json();
+    expect(again.rows[0].reasons.join(' ')).toMatch(/already belongs to DEMO PAR 1/);
+  });
+
+  it('P03 — grade_code_uq against the ERP: a code that is another grade’s alias is a problem row; the same code is "already in the ERP"', async () => {
+    await checkThenImportAs('grades', await sheet('Grades', GRADE, [
+      { 'Grade code': 'DEMO PAR ONE', Material: 'Tool steel' },
+      { 'Grade code': 'Demo Par 3', Material: 'Alloy steel' },
+      { 'Grade code': 'DEMO PAR 4', Material: 'Alloy steel' },
+    ]), 2, /the same grade as DEMO PAR 1/, 'e-grades.xlsx');
+  });
+
+  it('P02 — product_grade_size_uq within the file and against the ERP (by any spelling of the grade, Ø50 = Ø50.00)', async () => {
+    await checkThenImportAs('products', await sheet('Products', PRODUCT, [
+      { Grade: 'DEMO PAR 1', Shape: 'Round bar', 'Diameter D (mm)': '50', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000' },
+      { Grade: 'DEMO PAR ONE', Shape: 'Round', 'Diameter D (mm)': '50.00', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000' },
+      { Grade: 'DEMO PAR 3', Shape: 'Round', 'Diameter D (mm)': '50', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000' },
+    ]), 3, /Same product as row 2/, 'p-products.xlsx');
+    await checkThenImportAs('products', await sheet('Products', PRODUCT, [
+      { Grade: 'demo par one', Shape: 'Round bar', 'Diameter D (mm)': '50.0', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000' },
+      { Grade: 'DEMO PAR 4', Shape: 'Round', 'Diameter D (mm)': '50', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000' },
+    ]), 2, /Already in the ERP as P-\d{5} DEMO PAR 1 Round Ø50/, 'e-products.xlsx');
+  });
+
+  it('P09 — product_mill_length_product_id_length_mm_key: the same mill length twice is a problem row', async () => {
+    await checkThenImportAs('products', await sheet('Products', PRODUCT, [
+      { Grade: 'DEMO PAR 1', Shape: 'Round bar', 'Diameter D (mm)': '60', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000; 6000' },
+      { Grade: 'DEMO PAR 1', Shape: 'Round bar', 'Diameter D (mm)': '70', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000; 3000' },
+    ]), 2, /given twice/, 'p-mill.xlsx');
   });
 });

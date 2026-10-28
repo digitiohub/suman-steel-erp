@@ -74,6 +74,13 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   charge_name_uq: 'Another charge already has this name.',
   tally_stock_item_name_uq: 'A Tally stock item with this name already exists.',
   tax_ledger_map_uq: 'This head already has a Tally ledger.',
+  grade_code_uq: 'This grade is already in the ERP (the same spelling — P03).',
+  grade_alias_pkey: 'This spelling already belongs to a grade: a spelling belongs to one grade only (P03).',
+  grade_equivalent_pair_uq: 'These two grades are already equivalent, or waiting for an Owner.',
+  product_grade_size_uq: 'This product already exists: the same grade, shape and size (P02).',
+  product_code_key: 'Two products were given the same code at the same moment. Please save again.',
+  product_mill_length_product_id_length_mm_key: 'The same mill length is given twice.',
+  material_name_key: 'A material with this name is already in the list.',
 };
 
 export function dbRefusalMessage(err: unknown): string | null {
