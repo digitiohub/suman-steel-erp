@@ -333,6 +333,8 @@ test('Buttons — grades and products: change, deactivate and make active, remov
   await actAs(page, 'sales', d2);
   await fill(page, { other: 'EN8' });
   await page.getByRole('button', { name: 'Propose', exact: true }).click();
+  // Saving clears the form: wait for it before typing the next grade, or the clearing wipes it.
+  await expect(page.getByRole('row', { name: /^EN8/ })).toContainText('Waiting for an Owner');
   await fill(page, { other: 'SS 304' });
   await page.getByRole('button', { name: 'Propose', exact: true }).click();
   await expect(page.getByRole('row', { name: /^SS 304/ })).toContainText('Waiting for an Owner');
