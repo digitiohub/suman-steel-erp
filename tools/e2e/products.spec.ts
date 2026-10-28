@@ -129,6 +129,7 @@ test('P02 / P06 / P08 — Sales adds a ring, a square pipe and a plate and watch
   await fill(page, { hsnId: 'text:7228' });
   await snap(page, '09-ring-weight');
   await beat(page);
+  await step(page, 'Saved: product EN31 Ring OD 200 × ID 100 × H 50, 9.248 kg per piece — no approval needed');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByRole('heading', { name: /^P-\d{5} EN31 Ring OD 200 × ID 100 × H 50$/ })).toBeVisible();
   await expect(page.locator('dl.facts')).toContainText('9.248 kg per piece');
@@ -147,6 +148,7 @@ test('P02 / P06 / P08 — Sales adds a ring, a square pipe and a plate and watch
   await fill(page, { 'millLengths.1': '3000' });
   await snap(page, '10-square-pipe');
   await beat(page);
+  await step(page, 'Saved: EN8 Square pipe 50 × 3 wall, mill lengths 6000 and 3000 mm');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByRole('heading', { name: /EN8 Square pipe 50 × 3 wall$/ })).toBeVisible();
   await expect(page.locator('dl.facts')).toContainText('6000, 3000 mm (the first is the default)');
@@ -161,11 +163,12 @@ test('P02 / P06 / P08 — Sales adds a ring, a square pipe and a plate and watch
   await fill(page, { reorderLevel: '1000' });
   await snap(page, '11-plate');
   await beat(page);
+  await step(page, 'Saved: H13 Plate 25 thick with Nesting; each plate’s own size and weight are recorded in stock');
   await page.getByRole('button', { name: 'Save product' }).click();
   await expect(page.getByRole('heading', { name: /H13 Plate 25 thick$/ })).toBeVisible();
-
-  await step(page, 'Saved: three new products, no approval needed — the Owners get an alert for each (P11)');
   await expect(page.locator('.view-head')).toContainText('Nesting');
+
+  await step(page, 'The list now has the three new products — the Owners get an alert for each (P11)');
   await menu(page, 'Products');
   await expect(page.getByRole('row', { name: /H13 Plate 25 thick/ })).toBeVisible();
   await snap(page, '12-products-three-new');

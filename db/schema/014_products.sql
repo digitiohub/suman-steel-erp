@@ -466,7 +466,8 @@ BEGIN
        IS DISTINCT FROM (OLD.grade_id, OLD.shape_code, OLD.dia_mm, OLD.width_mm, OLD.thickness_mm, OLD.side_mm, OLD.af_mm, OLD.od_mm, OLD.id_mm, OLD.height_mm, OLD.wall_mm, OLD.length_mm) THEN
       RAISE EXCEPTION 'A product''s grade, shape and size never change: add the right product and deactivate this one (P02)' USING ERRCODE = 'restrict_violation';
     END IF;
-    IF (to_jsonb(NEW) - 'row_version') IS DISTINCT FROM (to_jsonb(OLD) - 'row_version') THEN
+    -- size_key is computed after this trigger (a generated column), so it is left out of the comparison.
+    IF (to_jsonb(NEW) - 'row_version' - 'size_key') IS DISTINCT FROM (to_jsonb(OLD) - 'row_version' - 'size_key') THEN
       PERFORM erp.require_actor('product.edit', 'change a product');
     END IF;
   END IF;

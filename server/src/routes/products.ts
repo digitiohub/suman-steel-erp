@@ -34,6 +34,7 @@ import {
   materialCodeOf,
   parseDensity,
   parseMm,
+  sameDecimal,
   sizeKey,
   sizeProblems,
   TRADE_UNITS,
@@ -629,7 +630,10 @@ export function registerProductRoutes(app: FastifyInstance): void {
       density: c.density, hsnId: c.hsn_id, buyUnit: c.buy_unit, sellUnit: c.sell_unit, stockUnit: c.stock_unit,
       reorderBasis: c.reorder_basis, reorderLevel: c.reorder_level, nesting: c.nesting,
     };
-    const changed = [...new Set(CHANGE_WORDS.filter(([k]) => String(before[k] ?? '') !== String(value[k] ?? '')).map(([, w]) => w))];
+    // Decimals compared by value ("30000" = "30000.000"), never as floating-point numbers.
+    const same = (k: keyof Product, a: unknown, b: unknown) =>
+      k === 'density' || k === 'reorderLevel' ? sameDecimal(a === null || a === undefined ? null : String(a), b === null || b === undefined ? null : String(b)) : String(a ?? '') === String(b ?? '');
+    const changed = [...new Set(CHANGE_WORDS.filter(([k]) => !same(k, before[k], value[k])).map(([, w]) => w))];
     await withActor(app.db, actorOf(request), async (db) => {
       await db.query(
         `UPDATE erp.product SET density = $2::numeric, hsn_id = $3, buy_unit = $4, sell_unit = $5, stock_unit = $6, reorder_basis = $7, reorder_level = $8::numeric, nesting = $9 WHERE id = $1`,

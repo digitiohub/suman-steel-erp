@@ -300,6 +300,13 @@ describe('P02, P06–P14 — Products', () => {
     expect((await put(stores, `/products/${id}`, body)).statusCode).toBe(403);
   });
 
+  it('P11 / P13 — Saving a product unchanged alerts nobody (30000 mm is 30000.000 mm); a real change names what changed', async () => {
+    const id = await one<number>(`SELECT id::int AS v FROM erp.product WHERE erp.product_label(id) = 'EN31 Round Ø50'`);
+    const body = { hsnId: await hsn('7228'), millLengths: ['5500', '6000'], reorderBasis: 'mm', reorderLevel: '30000' };
+    expect((await put(sales, `/products/${id}`, body)).json().changed).toEqual(['reorder level']);
+    expect((await put(sales, `/products/${id}`, body)).json().changed).toEqual([]);
+  });
+
   it('P02 — A product’s grade, shape and size never change: an edit cannot move it', async () => {
     const id = await one<number>(`SELECT id::int AS v FROM erp.product WHERE erp.product_label(id) = 'EN31 Round Ø70'`);
     const res = await put(sales, `/products/${id}`, { grade: 'P20', shapeCode: 'SQUARE', dims: { side: '10' }, hsnId: await hsn('7228'), millLengths: ['6000'] });
