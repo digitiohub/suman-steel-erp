@@ -245,8 +245,8 @@ SELECT pg_temp.ok('P03','Grades EN31 (alloy) and P20 (tool, DIN 1.2311) save',
   $q$INSERT INTO grade (code, material_code, din_number) VALUES ('EN31','ALLOY',NULL),('P20','TOOL','1.2311'),('INCONEL 718','OTHER',NULL)$q$);
 SELECT pg_temp.fails('P03','"EN-31" is the same grade as EN31 and is refused',
   $q$INSERT INTO grade (code, material_code) VALUES ('EN-31','ALLOY')$q$);
-SELECT pg_temp.ok('P04','Alias EN-31 → EN31 saves (stored normalised)',
-  $q$INSERT INTO grade_alias (alias_key, grade_id) SELECT 'EN31', id FROM grade WHERE code='EN31'$q$);
+SELECT pg_temp.ok('P04','Alias SAE 52100 → EN31 saves (stored normalised; EN31 itself is the grade''s own spelling since 014)',
+  $q$INSERT INTO grade_alias (alias_key, grade_id) SELECT 'SAE52100', id FROM grade WHERE code='EN31'$q$);
 SELECT pg_temp.fails('P04','A non-normalised alias key is refused',
   $q$INSERT INTO grade_alias (alias_key, grade_id) SELECT 'en-31', id FROM grade WHERE code='EN31'$q$);
 SELECT pg_temp.ok('P02','EN31 round 50 mm saves',
@@ -276,8 +276,8 @@ SELECT pg_temp.fails('P09','The same mill length twice is refused',
   $q$INSERT INTO product_mill_length SELECT (SELECT id FROM product WHERE shape_code='FLAT'),3,2200$q$);
 SELECT pg_temp.fails('P13','Reorder level without mm/kg is refused',
   $q$UPDATE product SET reorder_level = 500 WHERE id = (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50)$q$);
-SELECT pg_temp.ok('P13','Reorder level 500 kg saves',
-  $q$UPDATE product SET reorder_level = 500, reorder_basis = 'kg' WHERE id = (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50)$q$);
+SELECT pg_temp.ok('P13','Reorder level 30000 mm saves for a round bar (its unit is fixed by the shape since 014: owner, 28 Oct 2026)',
+  $q$UPDATE product SET reorder_level = 30000, reorder_basis = 'mm' WHERE id = (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50)$q$);
 SELECT pg_temp.fails('P01','Product code cannot be changed',
   $q$UPDATE product SET code = 'P-99999' WHERE id = (SELECT id FROM product WHERE shape_code='ROUND' AND dia_mm=50)$q$);
 SELECT pg_temp.fails('P12','Products cannot be deleted',

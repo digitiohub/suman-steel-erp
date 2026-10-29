@@ -164,6 +164,11 @@ function readXml(data: Buffer, tag: string, what: string, cells: (l: Record<stri
 }
 
 async function readExcel(data: Buffer, kind: TaxKind): Promise<Sheet> {
+  return readExcelWithFields(data, TAX_FIELDS[kind]);
+}
+
+/** An Excel sheet whose header names some of `fields` (the first row naming two of them; title lines above are skipped). Shared with the grades and products import. */
+export async function readExcelWithFields(data: Buffer, fields: FieldDef[]): Promise<Sheet> {
   const wb = new ExcelJS.Workbook();
   try {
     await wb.xlsx.load(data as unknown as ArrayBuffer);
@@ -172,7 +177,6 @@ async function readExcel(data: Buffer, kind: TaxKind): Promise<Sheet> {
   }
   const ws = wb.worksheets.find((w) => !/how to|lists/i.test(w.name)) ?? wb.worksheets[0];
   if (!ws) throw new FlowError(400, 'The Excel file has no sheet.');
-  const fields = TAX_FIELDS[kind];
   const known = new Set(fields.flatMap((f) => [norm(f.label), ...f.synonyms.map(norm)]));
   // Tally exports start with a few title lines; the header is the first row that names known columns.
   let headerRow = 0;
@@ -212,10 +216,15 @@ async function readExcel(data: Buffer, kind: TaxKind): Promise<Sheet> {
 // ---------- mapping ----------
 
 export function proposeTaxMapping(kind: TaxKind, sheet: Sheet): Mapping {
+  return proposeFieldMapping(TAX_FIELDS[kind], sheet);
+}
+
+/** Which column feeds which field, by the field's label or one of its synonyms. */
+export function proposeFieldMapping(fields: FieldDef[], sheet: Sheet): Mapping {
   const byNorm = new Map(sheet.headers.map((h) => [norm(h), h]));
   const used = new Set<string>();
   const mapping: Mapping = {};
-  for (const f of TAX_FIELDS[kind]) {
+  for (const f of fields) {
     const hit = [f.label, ...f.synonyms].map(norm).map((c) => byNorm.get(c)).find((h) => h && !used.has(h));
     mapping[f.key] = hit ? { column: hit } : null;
     if (hit) used.add(hit);
@@ -224,9 +233,14 @@ export function proposeTaxMapping(kind: TaxKind, sheet: Sheet): Mapping {
 }
 
 export function cleanTaxMapping(kind: TaxKind, sheet: Sheet, raw: unknown): Mapping {
+  return cleanFieldMapping(TAX_FIELDS[kind], sheet, raw);
+}
+
+/** The column choices as sent by the screen, kept only where they name a column of the file (or a short shared value). */
+export function cleanFieldMapping(fields: FieldDef[], sheet: Sheet, raw: unknown): Mapping {
   const out: Mapping = {};
   const given = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  for (const f of TAX_FIELDS[kind]) {
+  for (const f of fields) {
     const e = given[f.key] as Record<string, unknown> | null | undefined;
     if (e && typeof e.column === 'string' && sheet.headers.includes(e.column)) out[f.key] = { column: e.column };
     else if (e && typeof e.value === 'string' && e.value.trim() && e.value.length <= 200) out[f.key] = { value: e.value.trim() };
@@ -236,8 +250,12 @@ export function cleanTaxMapping(kind: TaxKind, sheet: Sheet, raw: unknown): Mapp
 }
 
 function valuesOf(kind: TaxKind, row: SheetRow, mapping: Mapping): Record<string, string> {
+  return valuesOfFields(TAX_FIELDS[kind], row, mapping);
+}
+
+export function valuesOfFields(fields: FieldDef[], row: SheetRow, mapping: Mapping): Record<string, string> {
   const v: Record<string, string> = {};
-  for (const f of TAX_FIELDS[kind]) {
+  for (const f of fields) {
     const m = mapping[f.key];
     v[f.key] = !m ? '' : 'column' in m ? clean(row.cells[m.column]) : clean(m.value);
   }

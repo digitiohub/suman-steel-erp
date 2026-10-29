@@ -34,7 +34,11 @@ export function hasTransactionControl(sql: string): boolean {
   return TRANSACTION_CONTROL.test(sql.replace(COMMENTS_AND_STRINGS, ' '));
 }
 
-export async function migrate(client: pg.Client, dir: string = SCHEMA_DIR): Promise<MigrationResult> {
+/**
+ * `before` stops at that file (e.g. '014' applies 001 … 013 only): upgrade tests build a database at the
+ * previous version, put realistic demo data in it, then run the rest.
+ */
+export async function migrate(client: pg.Client, dir: string = SCHEMA_DIR, options: { before?: string } = {}): Promise<MigrationResult> {
   await client.query('CREATE SCHEMA IF NOT EXISTS erp');
   await client.query(`
     CREATE TABLE IF NOT EXISTS erp.schema_migration (
@@ -49,7 +53,7 @@ export async function migrate(client: pg.Client, dir: string = SCHEMA_DIR): Prom
   );
   for (const row of rows) recorded.set(row.file_name, row.sha256);
 
-  const files = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort();
+  const files = (await readdir(dir)).filter((f) => f.endsWith('.sql') && (options.before === undefined || f < options.before)).sort();
   const result: MigrationResult = { applied: [], skipped: [] };
 
   for (const file of files) {

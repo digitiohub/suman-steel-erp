@@ -15,6 +15,11 @@ curl -fsS -H 'accept: text/html' "$web/" | grep -q '<div id="root">' || fail "th
 grep -lq 'DEMO — never enter real customer, vendor or price data here' web/dist/assets/*.js || fail "the DEMO banner is not in the screens"
 [ "$(psql -d "$DEMO_DB" -tAc 'SELECT current_database()')" = "suman_erp_demo" ] || fail "the database is not the _demo one"
 [ "$(psql -d "$DEMO_DB" -tAc 'SELECT count(*) > 0 FROM erp.demo_rows()')" = "t" ] || fail "no demo data"
+# Phase 2b2: the new screens' data reaches the server through the preview (a 401 from the server, not the app page), and the demo grades and products are there.
+for p in /products /grades /shapes /materials /grade-equivalents/waiting; do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'accept: application/json' "$web$p")" = "401" ] || fail "$p does not reach the server through the preview"
+done
+[ "$(psql -d "$DEMO_DB" -tAc 'SELECT count(*) >= 7 FROM erp.product')" = "t" ] || fail "no demo products"
 bash .devcontainer/owner-link.sh | grep -Eq "http://localhost:${DEMO_WEB_PORT}/setup/[A-Za-z0-9_-]+" || fail "no set-up link for DEMO Owner"
 
 echo "== 2. Restarted as a codespace (its name in the environment), the Owner's first login end to end, with the Origin rewritten as Codespaces does"

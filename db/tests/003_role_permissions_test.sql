@@ -18,7 +18,7 @@ CREATE FUNCTION pg_temp.has(role_key text, perm text) RETURNS boolean LANGUAGE s
   SELECT EXISTS (SELECT 1 FROM role_permission rp JOIN role r ON r.id = rp.role_id WHERE r.key = role_key AND rp.permission_key = perm)
 $$;
 
-SELECT pg_temp.eq('Roles', 'Exactly 49 permissions exist (owner-approved table, 12 Oct 2026; master.approve added 24 Oct 2026; master.list.manage added 25 Oct 2026; tax.approve and company.settings added 25 Oct 2026, step 2b1)', (SELECT count(*) FROM permission), 49::bigint);
+SELECT pg_temp.eq('Roles', 'Exactly 50 permissions exist (owner-approved table, 12 Oct 2026; master.approve added 24 Oct 2026; master.list.manage added 25 Oct 2026; tax.approve and company.settings added 25 Oct 2026, step 2b1; grade.manage added 28 Oct 2026, step 2b2)', (SELECT count(*) FROM permission), 50::bigint);
 SELECT pg_temp.eq('Roles', 'The first-draft keys are gone (sales.order.approve, stock.adjust)',
   (SELECT count(*) FROM permission WHERE key IN ('sales.order.approve', 'stock.adjust')), 0::bigint);
 SELECT pg_temp.eq('Roles', 'Every permission has a group from the table',

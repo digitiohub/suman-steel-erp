@@ -50,7 +50,7 @@ describe('Demo data — loaded only where it belongs', () => {
 
   it('Demo data — demo:load fills a _demo database with the small, tidy demo set', async () => {
     const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
-    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 6, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3 });
+    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 6, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 8, products: 7 });
     const c = clients.demo!;
     const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
     expect(twoPlants.rows[0].n).toBe(2);

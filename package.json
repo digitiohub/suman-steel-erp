@@ -15,6 +15,7 @@
     "typecheck": "npm run typecheck --workspaces && tsc -p tools/e2e/tsconfig.json",
     "lint": "eslint .",
     "test": "npm run test --workspaces",
+    "test:upgrade": "db/tests/upgrade/run.sh && npm run test:upgrade --workspace server",
     "db:test": "db/tests/run.sh",
     "migrate": "npm run migrate --workspace db",
     "dev:server": "npm run dev --workspace server",

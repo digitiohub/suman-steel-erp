@@ -6,6 +6,7 @@
     "dev": "node --env-file-if-exists=../.env --import=tsx src/index.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "test:upgrade": "ERP_TESTS=upgrade vitest run",
     "setup:owner": "node --env-file-if-exists=../.env --import=tsx src/cli/setupOwner.ts"
   },
   "dependencies": {

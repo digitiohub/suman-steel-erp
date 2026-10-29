@@ -52,6 +52,8 @@ describe('RP11 — Activity log', () => {
   });
 
   it('RP11 — search by date range, user, table/record and text; newest first; paged', async () => {
+    // Materials are changed by grade.manage holders since 2b2; this test only needs a logged change by a Sales user.
+    await t.pool.query(`INSERT INTO erp.role_permission (role_id, permission_key) SELECT id, 'grade.manage' FROM erp.role WHERE key = 'sales'`);
     await withActor(t.pool, { userId: sales.id, ip: '203.0.113.7', userAgent: 'test browser', reason: 'demo' }, async (db) => {
       await db.query(`INSERT INTO erp.material (code, name, default_density) VALUES ('DEMO', 'Demo alloy', 7.85)`);
       await db.query(`UPDATE erp.material SET default_density = 7.80 WHERE code = 'DEMO'`);
@@ -77,7 +79,7 @@ describe('RP11 — Activity log', () => {
     const byText = await t.request({ method: 'GET', url: '/activity-log?q=alloy', cookie: ownerCookie });
     expect(byText.json().total).toBe(1);
 
-    const byDate = await t.request({ method: 'GET', url: `/activity-log?from=${today}&to=${today}&table=material`, cookie: ownerCookie });
+    const byDate = await t.request({ method: 'GET', url: `/activity-log?from=${today}&to=${today}&table=material&record=DEMO`, cookie: ownerCookie }); // (014 renamed "Other" the same day)
     expect(byDate.json().total).toBe(2);
     const outside = await t.request({ method: 'GET', url: '/activity-log?from=2001-01-01&to=2001-01-02', cookie: ownerCookie });
     expect(outside.json().total).toBe(0);

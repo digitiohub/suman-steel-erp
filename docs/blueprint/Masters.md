@@ -2,7 +2,7 @@
 
 Written record of the Masters rules for the new SUMAN ERP, from the owner's review on the *ERP Blueprint Review* page.
 
-**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Built in step 2b1 (25 Oct 2026):** G01, G04–G06, G07–G13 (masters only; posting comes in Phases 3–4), C14 (ledger list), P14 (stock items; products are linked in 2b2) — see [`docs/data-model/tax_tally.md`](../data-model/tax_tally.md). **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule). **Owner's answers of 25 Oct 2026:** overseas vendors (V03), consignee in India (C04, C12), international phone numbers (C13), vehicle types from a list (T03), the country in duplicate checks (C04, V04). **Owner's answers of 26 Oct 2026:** G04/G05 (verifying and rate approval for Owners and the Accounts head; withdrawing a wrong rate line), G08 (CA columns in the charges import), G12 (reverse charge on its own ledgers).
+**Status (64 rules):** 49 agreed · 15 updated from owner's note. **Built in step 2b1 (25 Oct 2026):** G01, G04–G06, G07–G13 (masters only; posting comes in Phases 3–4), C14 (ledger list), P14 (stock items; products are linked in 2b2) — see [`docs/data-model/tax_tally.md`](../data-model/tax_tally.md). **Owner's field review of 25 Oct 2026:** C04, C13, V05, V08 and V11 changed, T03 removed (notes under each rule). **Owner's answers of 25 Oct 2026:** overseas vendors (V03), consignee in India (C04, C12), international phone numbers (C13), vehicle types from a list (T03), the country in duplicate checks (C04, V04). **Owner's answers of 26 Oct 2026:** G04/G05 (verifying and rate approval for Owners and the Accounts head; withdrawing a wrong rate line), G08 (CA columns in the charges import), G12 (reverse charge on its own ledgers). **Built in step 2b2 (28 Oct 2026):** P02–P14 (masters: grades, spellings, equivalent grades, the twelve shapes, products, weights, mill lengths, units, reorder level, Tally stock item link; P05 is stored now and used when cutting in Phase 5) — see [`docs/data-model/products.md`](../data-model/products.md); the owner's answers of 28 Oct 2026 are recorded there.
 
 References: C customers · V vendors · T transporters · P products · G tax.
 
@@ -238,6 +238,8 @@ Prototype today: There are no effective dates. “Finalized” only colours the 
 
 ## Products, grades & weight
 
+**Built 28 Oct 2026 (step 2b2):** materials and densities (P07), one grade list with every spelling of a grade (P03, P04; only an Owner adds grades — `grade.manage`, approved by the owner 28 Oct 2026), equivalent grades proposed by anyone who adds products and approved by an Owner on the version reviewed (P04, P05), the twelve shapes of the owner's list of 25 Oct 2026 with their formulas and impossible sizes refused (P06), products — grade + shape + size — with a live weight to 3 decimals in exact decimals (P02, P06–P08), mill lengths (P09), buying, selling and stock units (P10), an Owner alert on every new or changed product (P11), deactivation hidden from pickers (P12), the reorder level in the unit of its shape — mm, pieces or kg (P13) — and the Tally stock item link with the same HSN and unit (P14); grades and products imported from Excel templates. Owner's answers of 28 Oct 2026: plate = grade + thickness, block = grade + width × thickness (its length per piece), ring = grade + OD × ID × H, circle = grade + D × T; the reorder level's unit is fixed by the shape (P13). See [`docs/data-model/products.md`](../data-model/products.md).
+
 ### P01 — Bar numbering  
 Status: Updated from owner's note · Flag: problem  
 **Rule:** Every bar gets a number automatically when the GRN is posted, in your current format: year’s last digit + month + day + serial (61005001 = 2026, 5 Oct, bar 001). The product has its own code (P-00123). A remnant is the bar number + letter (61005001-A). The full date is stored too, so numbers stay unique when the year digit repeats.  
@@ -329,6 +331,7 @@ Prototype today: Deactivating needs owner approval, and inactive types are hidde
 
 ### P13 — Reorder level  
 Status: Updated from owner's note · Flag: decide  
+**Changed 28 Oct 2026 (owner, step 2b2):** the reorder level's unit is fixed by the product's shape — mm for bars, pipes and blocks, number of pieces for rings and circles, kg for plates. No choice on the form; mm and pieces are whole numbers, kg has 3 decimals.  
 **Rule:** One reorder level per product, set either in length (mm) or in kg — chosen per product. Falling below it raises a requisition.  
 Prototype today: Two systems: requisitions are raised automatically from a reorder level in kg, while the product master’s reorder level in bars is only displayed.  
 Owner's earlier note: “One reorder level per product, in Length or Kg”  

@@ -1,0 +1,198 @@
+// Every read and export of the ERP is checked on the server against its view permission from
+// docs/security/role_permissions.md — never only by hiding a menu entry (review, Codex P1; owner, 28 Oct 2026).
+//
+// 1. The server's own list of routes is compared with the table below: a new read route fails this test until
+//    its permission is written here, so no read can be added as "anyone logged in" by accident.
+// 2. For each group, a person whose role lacks the view permission gets 403 on its list, detail and export.
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
+
+/**
+ * Reads open to everyone signed in, each by a recorded owner's decision (role_permissions.md): the editable lists,
+ * the states and countries (the forms pick from them, 25 Oct 2026); the HSN/SAC codes, charges, Tally ledgers, stock
+ * items, GST ledger mapping and company settings (step 2b1, 25 Oct 2026: "later forms pick from them").
+ */
+const EVERYONE_SIGNED_IN = 'signed_in';
+
+/** Every GET route of the server and the permission it needs (a DEMO-preview-only page, /demo/diagnostics, exists only there). */
+const READS: Record<string, string> = {
+  '/health': 'public',
+  '/auth/me': 'session',
+  '/auth/password-rules': 'public',
+  '/auth/setup/:token': 'public',
+  // Customers (customer.view)
+  '/customers': 'customer.view',
+  '/customers/export.xlsx': 'customer.view',
+  '/customers/gstin-check': 'customer.view',
+  '/customers/check': 'customer.view',
+  '/customers/:id': 'customer.view',
+  '/lists/sales-people': 'customer.view',
+  // Vendors and transporters (vendor.view)
+  '/vendors': 'vendor.view',
+  '/vendors/export.xlsx': 'vendor.view',
+  '/vendors/check': 'vendor.view',
+  '/vendors/:id': 'vendor.view',
+  // A cheque copy: the approvers and the person who attached it (vendor.edit), checked again inside (V08).
+  '/bank-documents/:id/:fileName': 'any:vendor.bank.approve|vendor.edit',
+  // Products, grades, shapes and materials (product.view)
+  '/products': 'product.view',
+  '/products/export.xlsx': 'product.view',
+  '/products/choices': 'product.view',
+  '/products/:id': 'product.view',
+  '/grades': 'product.view',
+  '/grades/export.xlsx': 'product.view',
+  '/grades/choices': 'product.view',
+  '/grades/:id': 'product.view',
+  '/shapes': 'product.view',
+  '/materials': 'product.view',
+  '/grade-equivalents/waiting': 'grade.manage',
+  // Approvals: only those who approve something
+  '/approvals': 'any:customer.credit.override|vendor.bank.approve|master.approve|grade.manage',
+  // Histories and the activity log (activity.log.view)
+  '/activity-log': 'activity.log.view',
+  '/activity-log/tables': 'activity.log.view',
+  '/activity-log/export.xlsx': 'activity.log.view',
+  '/activity-log/export.pdf': 'activity.log.view',
+  '/customers/:id/history': 'activity.log.view',
+  '/vendors/:id/history': 'activity.log.view',
+  '/products/:id/history': 'activity.log.view',
+  '/grades/:id/history': 'activity.log.view',
+  '/shapes/history': 'activity.log.view',
+  '/hsn-codes/:id/history': 'activity.log.view',
+  '/charges/:id/history': 'activity.log.view',
+  '/stock-items/:id/history': 'activity.log.view',
+  '/gst-ledgers/history': 'activity.log.view',
+  '/company/history': 'activity.log.view',
+  // Imports (master.import)
+  '/import-batches': 'master.import',
+  '/imports/:kind/template.xlsx': 'master.import',
+  '/imports/:kind/fields': 'master.import',
+  // Users, roles, security
+  '/users': 'user.view',
+  '/roles': 'user.view',
+  '/roles/permissions': 'role.manage',
+  '/security-log': 'security.log.view',
+  '/settings/office-login': 'security.settings',
+  '/alerts': 'alerts.view',
+  '/numbering': 'owner',
+  '/settings/session-limits': 'owner',
+  // Everyone signed in, by the owner's decisions above
+  '/lists': EVERYONE_SIGNED_IN,
+  '/lists/countries': EVERYONE_SIGNED_IN,
+  '/parties/states': EVERYONE_SIGNED_IN,
+  '/company': EVERYONE_SIGNED_IN,
+  '/hsn-codes': EVERYONE_SIGNED_IN,
+  '/hsn-codes/export.xlsx': EVERYONE_SIGNED_IN,
+  '/hsn-codes/choices': EVERYONE_SIGNED_IN,
+  '/hsn-codes/:id': EVERYONE_SIGNED_IN,
+  '/hsn-codes/:id/rate-on': EVERYONE_SIGNED_IN,
+  '/charges': EVERYONE_SIGNED_IN,
+  '/charges/export.xlsx': EVERYONE_SIGNED_IN,
+  '/charges/:id': EVERYONE_SIGNED_IN,
+  '/tally-ledgers': EVERYONE_SIGNED_IN,
+  '/tally-ledgers/export.xlsx': EVERYONE_SIGNED_IN,
+  '/tally-ledgers/choices': EVERYONE_SIGNED_IN,
+  '/gst-ledgers': EVERYONE_SIGNED_IN,
+  '/stock-items': EVERYONE_SIGNED_IN,
+  '/stock-items/export.xlsx': EVERYONE_SIGNED_IN,
+  '/stock-items/choices': EVERYONE_SIGNED_IN,
+  '/stock-items/:id': EVERYONE_SIGNED_IN,
+};
+
+let t: TestApp;
+const cookies: Record<string, string> = {};
+let ids: { customer: number; vendor: number; product: number; grade: number };
+
+beforeAll(async () => {
+  t = await makeTestApp();
+  const users: [string, string][] = [['owner', 'owner'], ['sales', 'sales'], ['stores', 'stores_dispatch'], ['cutting', 'cutting_operator'], ['viewer', 'view_only'], ['purchase', 'purchase']];
+  for (const [name, role] of users) {
+    const u: DemoUser = await t.createUser({ fullName: `DEMO ${name}`, email: `${name}@example.test`, roles: [role] });
+    cookies[name] = await t.login(u);
+  }
+  // Records to ask for (setup, nobody acting).
+  await t.pool.query(`INSERT INTO erp.hsn_code (code, kind, description, status, verified_by, verified_at) VALUES ('7228', 'HSN', 'DEMO Bars', 'verified', 1, now())`);
+  await t.pool.query(`INSERT INTO erp.grade (code, material_code) VALUES ('DEMO EN31', 'ALLOY')`);
+  await t.pool.query(`INSERT INTO erp.product (grade_id, shape_code, dia_mm, hsn_id) SELECT g.id, 'ROUND', 50, h.id FROM erp.grade g, erp.hsn_code h`);
+  const one = async (sql: string) => (await t.pool.query<{ id: number }>(sql)).rows[0]?.id ?? 1;
+  ids = {
+    customer: await one('SELECT 1 AS id'),
+    vendor: await one('SELECT 1 AS id'),
+    product: await one('SELECT id::int FROM erp.product LIMIT 1'),
+    grade: await one('SELECT id::int FROM erp.grade LIMIT 1'),
+  };
+});
+afterAll(() => t.close());
+
+const get = (who: string, url: string) => t.request({ method: 'GET', url, cookie: cookies[who] });
+
+describe('Permissions — every read and export is checked on the server (review, Codex P1)', () => {
+  it('Permissions — every GET route of the server needs exactly the view permission written for it (role_permissions.md); a new read route must be added here', () => {
+    const declared = Object.fromEntries(
+      t.app.routeDeclarations
+        .filter((r) => (Array.isArray(r.method) ? r.method : [r.method]).includes('GET') && !r.url.startsWith('/__'))
+        .map((r) => [r.url, String(r.permission)]),
+    );
+    expect(declared).toEqual(READS);
+  });
+
+  it('Permissions — "everyone signed in" is used only where the owner decided so (lists, states, countries, tax and Tally masters)', () => {
+    const open = Object.entries(READS).filter(([, p]) => p === EVERYONE_SIGNED_IN).map(([u]) => u.split('/')[1]);
+    expect([...new Set(open)].sort()).toEqual(['charges', 'company', 'gst-ledgers', 'hsn-codes', 'lists', 'parties', 'stock-items', 'tally-ledgers']);
+  });
+
+  const refused = async (who: string, urls: string[]) => {
+    for (const url of urls) expect((await get(who, url)).statusCode, `${who} ${url}`).toBe(403);
+  };
+
+  it('Customers — without customer.view (Purchase, Cutting operator): list, detail, export, checks and sales people → 403', async () => {
+    for (const who of ['purchase', 'cutting']) await refused(who, ['/customers', `/customers/${ids.customer}`, '/customers/export.xlsx', '/customers/gstin-check?gstin=27AAACP1234Q1Z5', '/customers/check?name=x', '/lists/sales-people']);
+    expect((await get('viewer', '/customers')).statusCode).toBe(200);
+  });
+
+  it('Vendors and transporters — without vendor.view (Cutting operator): list, detail, export, checks → 403', async () => {
+    await refused('cutting', ['/vendors', '/vendors?transporters=1', `/vendors/${ids.vendor}`, '/vendors/export.xlsx', '/vendors/check?name=x']);
+    expect((await get('viewer', '/vendors')).statusCode).toBe(200);
+  });
+
+  it('Products — without product.view: list, detail, export, choices of products and grades, shapes, materials → 403', async () => {
+    await t.pool.query(`DELETE FROM erp.role_permission WHERE permission_key = 'product.view' AND role_id = (SELECT id FROM erp.role WHERE key = 'cutting_operator')`);
+    try {
+      await refused('cutting', ['/products', `/products/${ids.product}`, '/products/export.xlsx', '/products/choices', '/grades', `/grades/${ids.grade}`, '/grades/export.xlsx', '/grades/choices', '/shapes', '/materials']);
+    } finally {
+      await t.pool.query(`INSERT INTO erp.role_permission (role_id, permission_key) SELECT id, 'product.view' FROM erp.role WHERE key = 'cutting_operator'`);
+    }
+    expect((await get('cutting', '/products')).statusCode).toBe(200);
+  });
+
+  it('Approvals — someone who approves nothing (Sales, Stores) → 403; equivalents waiting → only grade.manage', async () => {
+    await refused('sales', ['/approvals', '/grade-equivalents/waiting']);
+    await refused('stores', ['/approvals']);
+    expect((await get('owner', '/approvals')).statusCode).toBe(200);
+  });
+
+  it('Activity log and Histories — without activity.log.view (Sales): the log, its exports and every History → 403', async () => {
+    await refused('sales', ['/activity-log', '/activity-log/tables', '/activity-log/export.xlsx', '/activity-log/export.pdf', `/customers/${ids.customer}/history`, `/vendors/${ids.vendor}/history`, `/products/${ids.product}/history`, `/grades/${ids.grade}/history`, '/shapes/history', '/hsn-codes/1/history', '/charges/1/history', '/stock-items/1/history', '/gst-ledgers/history', '/company/history']);
+  });
+
+  it('Imports — without master.import (Sales): past imports, templates and fields → 403', async () => {
+    await refused('sales', ['/import-batches', '/imports/customers/template.xlsx', '/imports/products/template.xlsx', '/imports/customers/fields']);
+  });
+
+  it('Users and security — without user.view, role.manage, security.log.view, alerts.view (Sales): → 403', async () => {
+    await refused('sales', ['/users', '/roles', '/roles/permissions', '/security-log', '/settings/office-login', '/alerts', '/numbering', '/settings/session-limits']);
+  });
+
+  it('Cheque copies — someone who neither approves bank accounts nor changes vendors (View only) → 403', async () => {
+    await refused('viewer', ['/bank-documents/1/cheque.pdf']);
+  });
+
+  it('Tax, Tally and lists — everyone signed in reads them, as the owner decided (View only, Cutting operator: 200)', async () => {
+    for (const who of ['viewer', 'cutting']) {
+      for (const url of ['/hsn-codes', '/charges', '/tally-ledgers', '/gst-ledgers', '/stock-items', '/company', '/lists', '/parties/states']) {
+        expect((await get(who, url)).statusCode, `${who} ${url}`).toBe(200);
+      }
+    }
+  });
+});

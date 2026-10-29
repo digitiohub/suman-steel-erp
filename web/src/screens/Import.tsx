@@ -8,7 +8,7 @@ import { api, downloadPost, message } from '../api';
 import { ActButton, Badge, ReasonAction, when } from '../masters/kit';
 import { Card, Notice, Problem } from '../ui';
 
-export type ImportKind = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items';
+export type ImportKind = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items' | 'grades' | 'products';
 type Kind = ImportKind;
 
 /** What each import is about (Phase 2b1 added HSN codes, charges, Tally ledgers and stock items: G04, G08, TL05, TL06). */
@@ -19,6 +19,8 @@ const KINDS: Record<Kind, { noun: string; batchKind: string; rowLabel: string; s
   charges: { noun: 'charges', batchKind: 'charge', rowLabel: 'Charge', showGstin: false, template: true, source: 'the SAC codes must already be in the ERP and verified; ledgers are named exactly as in Tally.' },
   'tally-ledgers': { noun: 'Tally ledgers', batchKind: 'tally_ledger', rowLabel: 'Ledger', showGstin: false, template: false, source: '' },
   'stock-items': { noun: 'Tally stock items', batchKind: 'tally_stock_item', rowLabel: 'Stock item', showGstin: false, template: false, source: '' },
+  grades: { noun: 'grades', batchKind: 'grade', rowLabel: 'Grade', showGstin: false, template: true, source: 'one row per grade, with its material, DIN number and other spellings. Only an Owner imports grades (P03).' },
+  products: { noun: 'products', batchKind: 'product', rowLabel: 'Product', showGstin: false, template: true, source: 'one row per product (grade + shape + size); fill only the size columns of its shape (the Shapes sheet says which). The grades, HSN codes and Tally stock items must already be in the ERP.' },
 };
 type MappingEntry = { column: string } | { value: string } | null;
 interface ImportBody {
