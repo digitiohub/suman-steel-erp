@@ -22,6 +22,16 @@ done
 [ "$(psql -d "$DEMO_DB" -tAc 'SELECT count(*) >= 7 FROM erp.product')" = "t" ] || fail "no demo products"
 bash .devcontainer/owner-link.sh | grep -Eq "http://localhost:${DEMO_WEB_PORT}/setup/[A-Za-z0-9_-]+" || fail "no set-up link for DEMO Owner"
 
+echo "== 1b. Restarted, already prepared: progress lines, no rebuild, quick"
+out="$(bash .devcontainer/start.sh 2>&1)" || { echo "$out"; fail "the preview did not restart"; }
+for n in 1 2 3 4 5 6; do echo "$out" | grep -q "Step $n of 6 (after [0-9]* s)" || { echo "$out"; fail "progress line $n of 6 missing"; }; done
+echo "$out" | grep -q "The screens are ready." || { echo "$out"; fail "a restart rebuilt the screens"; }
+restart="$(cat "$DEMO_STATE/Started-seconds")"
+echo "restart took ${restart} s (limit ${DEMO_RESTART_LIMIT:-60} s)"
+[ "$restart" -le "${DEMO_RESTART_LIMIT:-60}" ] || fail "a restart took ${restart} s; the limit is ${DEMO_RESTART_LIMIT:-60} s"
+[ -s "$DEMO_STATE/Prepared-seconds" ] || fail "prepare.sh did not run (updateContentCommand)"
+echo "ok  prepared in $(cat "$DEMO_STATE/Prepared-seconds") s; restarted in ${restart} s with every step shown"
+
 echo "== 2. Restarted as a codespace (its name in the environment), the Owner's first login end to end, with the Origin rewritten as Codespaces does"
 forwarded="https://ci-preview-check-${DEMO_WEB_PORT}.app.github.dev"
 out="$(CODESPACE_NAME=ci-preview-check GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=app.github.dev bash .devcontainer/start.sh 2>&1)" || { echo "$out"; fail "the preview did not restart as a codespace"; }
