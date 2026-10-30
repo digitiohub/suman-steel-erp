@@ -10,11 +10,14 @@ OWNER_NAME="DEMO Owner"
 OWNER_EMAIL="owner@example.test"
 LINK_FILE="$DEMO_STATE/owner-link.txt"
 
-# Wait for start.sh (it may still be running when a window opens).
-for _ in $(seq 1 150); do
-  curl -fsS "http://127.0.0.1:${DEMO_WEB_PORT}/health" 2>/dev/null | grep -q '"demo":true' && break
-  sleep 2
-done
+# Wait for start.sh (it may still be running when a window opens), at most OWNER_LINK_WAIT seconds.
+up() { curl -fsS --max-time 5 "http://127.0.0.1:${DEMO_WEB_PORT}/health" 2>/dev/null | grep -q '"demo":true'; }
+if ! up; then
+  demo_say "The preview is still starting (see the progress lines of the start-up). The login link follows when it is ready…"
+  waited=0
+  until up || [ "$waited" -ge "${OWNER_LINK_WAIT:-300}" ]; do sleep 5; waited=$((waited + 5)); done
+  up || { demo_say "The preview has not started after ${OWNER_LINK_WAIT:-300} s. Look at the start-up lines above, or see \"If it hangs\" in docs/ops/demo_preview.md."; exit 1; }
+fi
 
 ready="$(psql -d "$DEMO_DB" -tAc "SELECT count(*) FROM erp.app_user WHERE lower(email) = '$OWNER_EMAIL' AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL" 2>/dev/null || echo 0)"
 if [ "$ready" != "0" ]; then

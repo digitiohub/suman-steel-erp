@@ -142,9 +142,24 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - name: Build and start the DEMO preview the way Codespaces does
-        run: npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
-      - name: Health check, DEMO banner, _demo database with demo data, the Owner's set-up link
+      # A codespace must be usable within a few minutes (docs/ops/demo_preview.md). Without a prebuild,
+      # Codespaces does what this step does: build the image, prepare.sh, start.sh. It fails if that
+      # takes longer than DEMO_START_LIMIT seconds (it takes about 1–2 minutes), and never runs on forever.
+      - name: Build and start the DEMO preview the way Codespaces does (time limit)
+        timeout-minutes: 12
+        env:
+          DEMO_START_LIMIT: 300
+        run: |
+          start=$(date +%s)
+          npx --yes @devcontainers/cli@0.89.0 up --workspace-folder .
+          took=$(( $(date +%s) - start ))
+          echo "The DEMO preview was built, prepared and started in ${took} s (limit ${DEMO_START_LIMIT} s)."
+          if [ "$took" -gt "$DEMO_START_LIMIT" ]; then
+            echo "::error::The DEMO preview took ${took} s to build and start; the limit is ${DEMO_START_LIMIT} s. A codespace would keep the owner waiting."
+            exit 1
+          fi
+      - name: Health check, DEMO banner, _demo database with demo data, the Owner's set-up link, restart time
+        timeout-minutes: 10
         run: npx --yes @devcontainers/cli@0.89.0 exec --workspace-folder . bash .devcontainer/check.sh
 
   secret-scan:

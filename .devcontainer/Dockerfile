@@ -1,8 +1,9 @@
 # The DEMO preview in GitHub Codespaces (docs/ops/demo_preview.md).
 # Ubuntu 24.04 with PostgreSQL 16 from Ubuntu's own archive, and Node.js 24 (.nvmrc) from
-# nodejs.org with its checksum checked. The base image is pinned to a digest so it cannot
-# change unnoticed.
-FROM mcr.microsoft.com/devcontainers/base:noble@sha256:21e9e3275736cb3bc33a2904b279a2ab292c51fedd53c2963463627d4586c3e6
+# nodejs.org with its checksum checked. The base image (devcontainers/base:noble) is pinned to a
+# digest so it cannot change unnoticed; the digest alone, because the Dev Containers tools cannot
+# read a name with both a tag and a digest.
+FROM mcr.microsoft.com/devcontainers/base@sha256:21e9e3275736cb3bc33a2904b279a2ab292c51fedd53c2963463627d4586c3e6
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends postgresql-16 xz-utils \

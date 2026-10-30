@@ -15,9 +15,12 @@
     "5432": { "label": "PostgreSQL (demo database)", "onAutoForward": "silent" }
   },
   "otherPortsAttributes": { "onAutoForward": "silent" },
-  // Once, when the codespace is made: the libraries.
-  "postCreateCommand": "npm ci --no-audit --no-fund",
+  // When the codespace is made, after each update of its code, and in a prebuild: the libraries and the
+  // screens (prepare.sh). With a prebuild of main this is already done when a new codespace opens.
+  "updateContentCommand": "bash .devcontainer/prepare.sh",
+  "waitFor": "updateContentCommand",
   // Every time it starts: database, migrations, demo data, server and screens; then the Owner's set-up link.
+  // Each step prints a numbered progress line and has a time limit (start.sh).
   "postStartCommand": "bash .devcontainer/start.sh",
   // Every time a window opens on it: the set-up link again (a fresh one if the old one has expired).
   "postAttachCommand": "bash .devcontainer/owner-link.sh",

@@ -53,3 +53,31 @@ export APP_ENCRYPTION_KEY
 
 demo_say() { printf '\n\033[1;38;5;202m[DEMO preview]\033[0m %s\n' "$*"; }
 if [ -n "${demo_warn:-}" ]; then demo_say "WARNING: $demo_warn"; fi
+
+# Progress lines: "[DEMO preview] Step 2 of 6 (after 14 s): Bringing the database up to date…".
+DEMO_T0="$(date +%s)"
+DEMO_STEP=0
+DEMO_STEPS=0
+demo_steps() { DEMO_STEPS="$1"; }
+demo_elapsed() { echo $(( $(date +%s) - DEMO_T0 )); }
+demo_step() { DEMO_STEP=$((DEMO_STEP + 1)); demo_say "Step $DEMO_STEP of $DEMO_STEPS (after $(demo_elapsed) s): $*"; }
+# demo_run <seconds> <what> <command…>: the command with a time limit, so nothing waits forever.
+demo_run() {
+  local limit="$1" what="$2"; shift 2
+  local rc=0
+  timeout --kill-after=10 "$limit" "$@" </dev/null || rc=$?
+  if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then demo_say "STOPPED: $what took longer than $limit s. Delete this codespace and create a new one; if it happens again, send this screen to the developer."; exit 1; fi
+  if [ "$rc" != 0 ]; then demo_say "FAILED: $what (exit code $rc). Send this screen to the developer."; exit "$rc"; fi
+}
+demo_done() { echo "$(demo_elapsed)" > "$DEMO_STATE/${1// /-}-seconds"; demo_say "$1 in $(demo_elapsed) s."; }
+
+# The screens are built once per version of the code (prepare.sh); start.sh rebuilds them only
+# when the code has changed since, or the build is missing.
+demo_code_version() { git -C "$DEMO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown; }
+demo_mark_built() { demo_code_version > "$DEMO_STATE/web-built-for"; }
+demo_needs_build() {
+  [ -s "$DEMO_ROOT/web/dist/index.html" ] || return 0
+  [ "$(cat "$DEMO_STATE/web-built-for" 2>/dev/null)" = "$(demo_code_version)" ] || return 0
+  [ -z "$(git -C "$DEMO_ROOT" status --porcelain -- web 2>/dev/null)" ] || return 0
+  return 1
+}
