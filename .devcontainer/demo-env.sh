@@ -71,13 +71,27 @@ demo_run() {
 }
 demo_done() { echo "$(demo_elapsed)" > "$DEMO_STATE/${1// /-}-seconds"; demo_say "$1 in $(demo_elapsed) s."; }
 
-# The screens are built once per version of the code (prepare.sh); start.sh rebuilds them only
-# when the code has changed since, or the build is missing.
-demo_code_version() { git -C "$DEMO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown; }
-demo_mark_built() { demo_code_version > "$DEMO_STATE/web-built-for"; }
+# The screens are built once per version of their source (prepare.sh); start.sh rebuilds them only
+# when that source differs from what the last build was made from, or the build is missing.
+# The fingerprint is a hash of every file the build reads (web/ and the package files), as they are
+# on disk, edits not yet committed included, and new files too: a build made from an edit that was
+# then discarded no longer matches, so the screens are rebuilt.
+demo_web_fingerprint() {
+  (
+    cd "$DEMO_ROOT"
+    { git ls-files -z -co --exclude-standard -- web package.json package-lock.json 2>/dev/null \
+        || find web package.json package-lock.json -path web/node_modules -prune -o -path web/dist -prune -o -type f -print0; } \
+      | sort -zu \
+      | while IFS= read -r -d '' f; do
+          if [ -f "$f" ]; then printf '%s  %s\n' "$(sha256sum < "$f" | cut -c1-64)" "$f"; else printf 'missing  %s\n' "$f"; fi
+        done \
+      | sha256sum | cut -c1-64
+  )
+}
+# demo_mark_built <fingerprint taken before the build>: an edit made while the build ran then still counts.
+demo_mark_built() { echo "$1" > "$DEMO_STATE/web-built-from"; rm -f "$DEMO_STATE/web-built-for"; }
 demo_needs_build() {
   [ -s "$DEMO_ROOT/web/dist/index.html" ] || return 0
-  [ "$(cat "$DEMO_STATE/web-built-for" 2>/dev/null)" = "$(demo_code_version)" ] || return 0
-  [ -z "$(git -C "$DEMO_ROOT" status --porcelain -- web 2>/dev/null)" ] || return 0
+  [ "$(cat "$DEMO_STATE/web-built-from" 2>/dev/null)" = "$(demo_web_fingerprint)" ] || return 0
   return 1
 }

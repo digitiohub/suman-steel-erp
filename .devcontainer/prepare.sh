@@ -12,7 +12,8 @@ demo_step "Installing the libraries (npm ci)…"
 demo_run 600 "installing the libraries" npm ci --no-audit --no-fund --loglevel=error
 
 demo_step "Preparing the screens…"
+source_fp="$(demo_web_fingerprint)"
 demo_run 300 "preparing the screens" npm run --silent build --workspace web
-demo_mark_built
+demo_mark_built "$source_fp"
 
 demo_done "Prepared"
