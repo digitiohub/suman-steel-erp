@@ -50,7 +50,7 @@ describe('Demo data — loaded only where it belongs', () => {
 
   it('Demo data — demo:load fills a _demo database with the small, tidy demo set', async () => {
     const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
-    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 6, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 8, products: 7 });
+    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 8, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 8, products: 7, requisitions: 4, purchaseOrders: 5 });
     const c = clients.demo!;
     const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
     expect(twoPlants.rows[0].n).toBe(2);
@@ -66,6 +66,19 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT array_agg(DISTINCT e.name ORDER BY e.name) FROM erp.vendor v, unnest(v.type_ids) t JOIN erp.list_entry e ON e.id = t) AS types`);
     expect(kinds.rows[0]).toMatchObject({ unregistered: 1, blocked: 1, msme_micro: 1, overseas: 1, overseas_vendors: 1, consignee_in_india: 1, vehicles: 2 });
     expect(kinds.rows[0].types).toEqual(['Broker', 'Machining & Grinding', 'Supplier', 'Transporter']);
+  });
+
+  it('Demo data — 3a: requisitions and orders in several statuses; one order waits for the Owner, one is partly received, one vendor is on purchase hold', async () => {
+    const c = clients.demo!;
+    const { rows } = await c.query(`SELECT
+        (SELECT string_agg(erp.requisition_progress(id), ',' ORDER BY id) FROM erp.purchase_requisition) AS requisitions,
+        (SELECT string_agg(status || ':' || approval, ',' ORDER BY id) FROM erp.purchase_order) AS orders,
+        (SELECT count(*)::int FROM erp.vendor WHERE purchase_hold) AS held`);
+    expect(rows[0]).toEqual({
+      requisitions: 'partly_ordered,submitted,closed,draft',
+      orders: 'sent:not_needed,partially_received:not_needed,confirmed:pending,cancelled:not_needed,draft:not_needed',
+      held: 1,
+    });
   });
 
   it('Demo data — 2b1: HSN codes with rates, one provisional; charges, one confirmed by the CA; no GST head mapped yet', async () => {

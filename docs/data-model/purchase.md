@@ -1,0 +1,98 @@
+# Purchase requisition and purchase order — design notes (step 3a)
+
+**Status:** Phase 3, step 3a · 31 October 2026 · written by Claude, to be checked by the independent reviewer
+**Files:** [`db/schema/015_purchase.sql`](../../db/schema/015_purchase.sql) · tests in [`db/tests/015_purchase_test.sql`](../../db/tests/015_purchase_test.sql), `server/test/purchase.test.ts`, `server/test/readPermissions.test.ts`, upgrade tests `db/tests/upgrade/015_*` and `server/test/upgrade/015_purchase.test.ts`, browser flows `tools/e2e/purchase.spec.ts` · server code in `server/src/purchase/` and `server/src/routes/{requisitions,purchaseOrders}.ts` · screens in `web/src/screens/{Requisitions,PurchaseOrders}.tsx` · demo data in `db/tests/fixtures/demo_purchase.sql` · recordings in [`docs/screens/phase3a/`](../screens/phase3a/)
+**Rules:** R01, R02, R05–R07, O01–O16 ([`Purchase.md`](../blueprint/Purchase.md)); V05, V06, V09, P09, P10, P12, P13, G05, G13 ([`Masters.md`](../blueprint/Masters.md))
+
+## Owner's decisions that override the blueprint text
+
+- **Requisitions need no approval** while the Owners do the buying (role_permissions.md, 12 Oct 2026). R03 (who approves) and R04 (rejecting) are **not built**; a Purchase head role comes later. A requisition goes Draft → Submitted.
+- **Vendor types come from the editable list** (25 Oct 2026). Only a vendor whose type is marked "material purchase" may be used on a purchase order (V05).
+
+## In plain words
+
+### Requisition (R01, R02, R05–R07)
+
+- Anyone with `purchase.requisition.create` (Owners, Accounts head, Accounts, Sales, Purchase, Stores) raises one. It is saved as a **draft** (no number), can be changed, and is **submitted** without approval. At submit it takes **PR/26-27/0001** from the numbering service, inside the same transaction: a refused submit leaves no gap; the series restarts every 1 April (R07).
+- Each line needs an **active** product (P12), a quantity in the product's **buying unit** (P10: kg and metres to 3 decimals, pieces and bars whole), a **required-by** date (not in the past) and a **purpose**. The purpose field is ready for "a named sales order", but only **Stock** can be chosen until sales orders exist in Phase 4 (`[PENDING Phase 4]`, refused by the server and the database).
+- Each line shows **being ordered** (on draft orders), **ordered** (on confirmed orders, R06), **received** (by GRNs, step 3b), what was **closed**, and the **balance** still to order. The requisition reads *Submitted*, *Partly ordered* or *Ordered* from its lines.
+- A draft that is not wanted is **cancelled** with a reason; a submitted requisition's remaining balance is **closed** with a reason (R06). Nothing is ever deleted.
+- **Auto requisition (P13)** — `erp.reorder_proposal(product, stock)` and `proposeReorderLines()` (`server/src/purchase/reorder.ts`): given the stock in the reorder level's own unit (mm for bars, pipes and blocks; pieces for rings and circles; kg for plates), they propose the quantity, in the buying unit, that brings the product back to its level (EN31 Ø50, level 30,000 mm, 12,000 mm in stock → 18,000 mm = 277.442 kg). Stock arrives in step 3b, so step 3a uses a **stock stub** that proposes nothing (`NO_STOCK_YET`); tests use a fake stock. Step 3b passes the real stock and adds the button. No placeholder button now.
+
+### Purchase order (O01–O16)
+
+| Rule | What the system does |
+|---|---|
+| O03, V05, V06, V09 | The vendor must be active, not replaced, **not on purchase hold**, of a "material purchase" type and registered with a valid GSTIN (`erp.vendor_po_problem`). The vendor list on the form shows the ones that cannot be used, greyed, with the reason. |
+| R05 | Lines come from **one or more submitted requisitions** (any vendor: a requisition has no vendor) or are added directly. A requisition line can be **split across orders**. A line never takes more than is still free to order — drafts of other orders count as "being ordered" (server, and the database at the end of the transaction). A line from a requisition keeps its product and unit. |
+| O01 | The rate **starts blank**. Beside it: the last confirmed order of that product — vendor, rate, basis, date and number. **Repeat order** copies vendor, products, quantities and rates into a new draft. |
+| O02, P09, P10 | Six rate bases: per kg (approximate weight × rate), per piece, per bar, per metre (quantity × length × rate), per lot, per service. The basis is stored on the line for the GRN and bill (3b). A bar line fills the product's **first mill length**; its kg is worked out by the product's own weight functions (`erp.line_weight_kg`, 3 decimals). A plate by the piece has no weight until it is typed. |
+| O05, G05, G13 | GST per line from the product's **HSN** and the rate line in force on the order date; the line keeps that rate line (so it can never be withdrawn while used). **CGST + SGST** when the vendor is in Maharashtra, **IGST** otherwise (from the vendor's state against ours, decided by the database). Round-off to the nearest rupee, 50 paise up. |
+| O06 | Delivery date defaults to the **next working day**; a Sunday moves to Monday. Later than a requisition's required-by date needs a **reason**. |
+| O07, O08 | Payment days from the vendor's credit days (can be changed); freight **Paid / To-Pay / Ex-works**; **MTC required** tick (printed on the order; the GRN warns in 3b). |
+| O03 | **Confirm runs one set of checks**, in one place: `erp.po_confirm_problems()`. The order page lists them before Confirm; the server refuses with the same list; the database refuses the confirmation while the list is not empty. Checks: vendor (as above), every line has a rate, a basis that fits its unit, and — for a kg line — its weight; the product is active; the HSN has a usable GST rate on the order date; the requisition is still open; the delivery-date reason. |
+| O09 | Draft → Confirmed → Sent → Partially received → Received → Closed; Short-closed; Cancelled. The number **PO/26-27/0001** is taken only at Confirm, gap-free. **Receipt statuses and received quantities are set only by a GRN** (step 3b; the database refuses them otherwise). |
+| O04 | An order whose total with GST is **above the Owner's limit** (purchase settings; ₹5 lakh until he sets it) is confirmed with "Waiting for the Owner": it **cannot be sent** until an Owner (`purchase.order.approve`) approves **exactly the version on his screen** (013: a changed order is refused, "This was changed after you opened it — please review again"). Within the limit Purchase confirms and sends on its own. |
+| O10, O15 | **Download PDF** (our company's name, GSTIN and state; the logo comes with the design step), **WhatsApp text** (with a link that opens WhatsApp), **Mark as sent** with how (email, WhatsApp, by hand, other), when and a note — who, how and when are kept on the order, each time. The PDF and text never show a customer, a sales order or a requisition number. Email from the ERP itself waits for an e-mail server (see questions). |
+| O13 | **Revise**: saved as Rev 1, Rev 2 … with a reason; the earlier version is kept exactly (`purchase_order_revision`, opened from "Earlier versions"); the **vendor never changes** after Confirm; a line with goods received keeps its product and never goes below what was received. A **higher rate or quantity** (or a new line) on an order above the limit waits for the Owner again; a sent order goes back to Confirmed, to be sent again. |
+| O11 | **Cancel** with a reason; the number is kept (marked cancelled); refused once anything is received. |
+| O12, R06 | **Short-close** only from Partially received, with a reason, choosing: **send the unreceived balance back to the requisition** (it is free to order again) or **close it completely**. |
+| O14 | Two Owner limits are stored for the GRN of step 3b: up to *x*% extra may be accepted by Purchase or an Owner; above that and up to *y*% only an Owner (empty: no upper limit). |
+| O16 | **Order register** with search, status, approval and date filters, and Excel export of every matching row. One company for now. |
+
+## Money and weights
+
+Quantities, lengths, weights and rates travel as text and are counted on the text (kg 3 decimals, rupees 2); a JSON number is refused. Every weight, value, GST amount and total is worked out **in the database** (`erp.line_weight_kg`, `erp.po_line_amount`, `erp.gst_split`, `erp.po_totals`, view `purchase_order_line_calc`) in `numeric`; values are never stored, so they can never go stale. Metres become mm by dividing by 0.001 (exact). The screens only format the text (`exactMoney.test.ts` scans the code).
+
+## What the database itself refuses (second line of defence)
+
+| The database refuses … | Rule |
+|---|---|
+| A requisition raised or changed without `purchase.requisition.create`; an order made or changed without `purchase.order.create`; approved without `purchase.order.approve` | R01, O04 |
+| A requisition or order deleted | — |
+| A requisition or order created already numbered; a number, date or maker changed | R07, O09 |
+| A submitted requisition's lines changed; a requisition submitted with no line; a line with a deactivated product; a line for a sales order (until Phase 4) | R01, R02, P12 |
+| An order to a vendor that is blocked, inactive, replaced, on purchase hold, not of a material-purchase type, overseas or without a valid GSTIN | V05, V06, V09, O03 |
+| A line whose HSN is not its product's, or whose GST rate line is not of that HSN | G05 |
+| A requisition line ordered beyond its quantity (drafts included) | R05 |
+| Confirm while `po_confirm_problems` is not empty, or without saying which version was reviewed; above the limit without "Waiting for the Owner" | O03, O04, 013 |
+| Sending (or a send record) while the Owner's approval is pending | O04 |
+| A receipt status or received quantity set without a GRN | O09 |
+| A confirmed order's lines or terms changed outside a revision; a revision without keeping the earlier version first; the vendor changed after Confirm; a higher rate or quantity above the limit kept "approved" or "not needed" | O13 |
+| Cancelling an order with goods received; a cancelled or short-closed order changed | O11, O12 |
+| A balance sent back to the requisition outside a short-close | O12 |
+| A send record or kept revision changed or deleted | O10, O13 |
+| The purchase settings changed without `company.settings`; the Owner's over-receipt limit below Purchase's | O04, O14 |
+
+## Permissions (role_permissions.md, unchanged)
+
+| Action | Permission |
+|---|---|
+| Raise, change a draft, submit, cancel a draft, close a balance | `purchase.requisition.create` |
+| Make, change a draft, confirm, send, revise, cancel, short-close, repeat | `purchase.order.create` (Owners, Purchase) |
+| Approve an order above the limit | `purchase.order.approve` (Owners) |
+| Set the approval limit and the over-receipt limits | `company.settings` (Owners) |
+| See rates, values, totals and the last-rate hint; download the PDF | `cost.view` (and, for the PDF, making or approving orders) |
+| Read requisitions | `purchase.requisition.create`, `purchase.order.create`, `purchase.order.approve` or `report.view` — **proposed, Q-3a-2** |
+| Read orders and the register | `purchase.order.create`, `purchase.order.approve` or `report.view` — **proposed, Q-3a-2**; without `cost.view` the amounts are blank |
+| History of a requisition, order or the settings | `activity.log.view` |
+
+Every route declares its permission and `readPermissions.test.ts` lists every read route with a 403 test.
+
+## A green import Check never fails at Import
+
+No import writes these tables, so `IMPORT_*_RULES` are unchanged.
+
+## Upgrade (CLAUDE.md)
+
+Migration 015 adds tables and replaces two functions (`review_version`, `review_guard`, extended with the new kind only); it changes no existing column or constraint. Its one backfill is a row of purchase settings for our company. The upgrade tests build a database at 014 with a supplier, a transporter, a product with its mill length and reorder level, an HSN rate line and an open approval version; after 015 the supplier and product are used on a requisition and a confirmed order, the transporter is refused, the approval version is unchanged, and the vendor is still "not in use" for a GSTIN correction.
+
+## Questions for the owner
+
+- **Q-3a-1 — Limits.** The approval limit starts at **₹5,00,000** and over-receipt at **5%** for Purchase with **no upper limit** for an Owner — the blueprint's examples. Please set your own figures on *Purchase settings*. Should an Owner's own large order also wait for an explicit Approve (built so), or count as approved at Confirm?
+- **Q-3a-2 — Who may read purchase documents.** The permission table has no "view" permission for requisitions and orders. Built: those who raise requisitions, make or approve orders, or see operational reports (`report.view`, which includes View only) may read them; rates and amounts only with `cost.view`. Say if you want a separate permission.
+- **Q-3a-3 — Unregistered and overseas suppliers.** O03 says "GSTIN valid", so an order to an unregistered supplier is refused, and imports wait for your answers on customs and currency (Q-2a2-10, Q-2a2-11). Do you buy from unregistered suppliers? If yes, they would be allowed with no GST charged.
+- **Q-3a-4 — Ordering more than requested.** A line from a requisition never takes more than its balance; extra is ordered as a line of its own. Is that right, or may an order line exceed its requisition (for a mill's minimum)?
+- **Q-3a-5 — Email.** "Mark as sent — by email" is built; sending the email from the ERP itself needs an e-mail server (SMTP) account, which you create with the hosting. Until then the PDF is downloaded and sent from your own email.
+- **Q-3a-6 — Holidays.** "Next working day" skips Sundays only. Should public holidays be skipped too (a holiday list)?
+- **O13 and O14 in the blueprint** are marked "Missing something" by you: please write what is missing.

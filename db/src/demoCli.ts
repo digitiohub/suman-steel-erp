@@ -12,7 +12,7 @@ const client = new pg.Client({ connectionString: databaseUrl });
 await client.connect();
 try {
   const r = await loadDemo(client);
-  console.log(`Demo data loaded into ${r.database}: ${r.customers} customers (${r.plants} plants), ${r.vendors} vendors, ${r.freightContracts} freight contracts.`);
+  console.log(`Demo data loaded into ${r.database}: ${r.customers} customers (${r.plants} plants), ${r.vendors} vendors, ${r.freightContracts} freight contracts, ${r.requisitions} requisitions, ${r.purchaseOrders} purchase orders.`);
 } catch (err) {
   console.error(err instanceof DemoRefused ? err.message : err);
   process.exitCode = 1;
