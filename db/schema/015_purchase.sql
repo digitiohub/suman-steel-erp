@@ -390,7 +390,9 @@ $$;
 -- -----------------------------------------------------------------------------
 -- The server asks for this list before confirming and shows every problem; the guard below asks again and
 -- refuses the confirmation while it is not empty. Lines are named "Line 2 (EN31 Round Ø50)".
-CREATE FUNCTION po_confirm_problems(p_po bigint) RETURNS text[] LANGUAGE plpgsql STABLE AS $$
+-- p_confirm = false: the checks a revision must pass too (Codex review): every line complete and its GST in force;
+-- the vendor and the requisitions' status are checked when the order is confirmed (O13 keeps the vendor).
+CREATE FUNCTION po_problems(p_po bigint, p_confirm boolean) RETURNS text[] LANGUAGE plpgsql STABLE AS $$
 DECLARE
   o erp.purchase_order;
   l record;
@@ -400,8 +402,10 @@ DECLARE
 BEGIN
   SELECT * INTO o FROM erp.purchase_order WHERE id = p_po;
   IF o.id IS NULL THEN RETURN ARRAY['No such purchase order.']; END IF;
-  v := erp.vendor_po_problem(o.vendor_id);
-  IF v IS NOT NULL THEN out := out || v; END IF;
+  IF p_confirm THEN
+    v := erp.vendor_po_problem(o.vendor_id);
+    IF v IS NOT NULL THEN out := out || v; END IF;
+  END IF;
   IF NOT EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = p_po) THEN
     out := out || 'Add at least one line.'::text;
   END IF;
@@ -429,7 +433,7 @@ BEGIN
     ELSIF l.hsn_rate_id IS DISTINCT FROM l.rate_line_now THEN
       out := out || format('Line %s (%s): its GST rate is not the one in force on %s — open the order again.', l.line_no, l.label, to_char(o.po_date, 'DD Mon YYYY'));
     END IF;
-    IF l.requisition_line_id IS NOT NULL AND l.requisition_status <> 'submitted' THEN
+    IF p_confirm AND l.requisition_line_id IS NOT NULL AND l.requisition_status <> 'submitted' THEN
       out := out || format('Line %s (%s): its requisition is %s, so nothing more is ordered from it.', l.line_no, l.label, l.requisition_status);
     END IF;
     IF l.required_by IS NOT NULL AND o.delivery_date > l.required_by THEN late := true; END IF;
@@ -440,12 +444,20 @@ BEGIN
   RETURN out;
 END $$;
 
+CREATE FUNCTION po_confirm_problems(p_po bigint) RETURNS text[] LANGUAGE sql STABLE AS $$
+  SELECT erp.po_problems(p_po, true)
+$$;
+
 -- O13: does the revision raise a rate or a quantity (or add a line) compared with the version it replaces?
 CREATE FUNCTION po_revision_raises(p_po bigint, p_before jsonb) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (
     SELECT 1 FROM erp.purchase_order_line l
-      LEFT JOIN jsonb_to_recordset(p_before->'lines') AS b(id bigint, quantity numeric, rate numeric) ON b.id = l.id
-     WHERE l.po_id = p_po AND (b.id IS NULL OR l.quantity > b.quantity OR l.rate > coalesce(b.rate, 0)))
+      JOIN erp.purchase_order_line_calc c ON c.id = l.id
+      LEFT JOIN jsonb_to_recordset(p_before->'lines') AS b(id bigint, quantity numeric, rate numeric, "rateBasis" text, amount numeric) ON b.id = l.id
+     -- A new line, a higher quantity or rate, another rate basis, or a higher line value (a weight, length or unit
+     -- that raises it) all count as raising the order (Codex review: a basis change can multiply the value).
+     WHERE l.po_id = p_po AND (b.id IS NULL OR l.quantity > b.quantity OR l.rate > coalesce(b.rate, 0)
+                               OR l.rate_basis IS DISTINCT FROM b."rateBasis" OR coalesce(c.amount, 0) > coalesce(b.amount, 0)))
 $$;
 
 -- The version as it was, for the revision history (header, lines with their values, totals).
@@ -684,6 +696,9 @@ CREATE FUNCTION purchase_order_revision_check() RETURNS trigger LANGUAGE plpgsql
 DECLARE before jsonb; lim numeric; total numeric;
 BEGIN
   IF NEW.revision = OLD.revision THEN RETURN NULL; END IF;
+  IF cardinality(erp.po_problems(NEW.id, false)) > 0 THEN
+    RAISE EXCEPTION 'The revised order is not complete: %', array_to_string(erp.po_problems(NEW.id, false), ' ') USING ERRCODE = 'restrict_violation';
+  END IF;
   SELECT snapshot INTO before FROM erp.purchase_order_revision WHERE po_id = NEW.id AND revision = OLD.revision;
   SELECT po_approval_limit INTO lim FROM erp.purchase_settings WHERE company_id = NEW.company_id;
   SELECT grand_total INTO total FROM erp.po_totals(NEW.id);
@@ -778,6 +793,9 @@ CREATE TRIGGER purchase_order_line_guard BEFORE INSERT OR UPDATE OR DELETE ON pu
 CREATE FUNCTION requisition_line_not_overordered(p_line bigint) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE r record; taken numeric;
 BEGIN
+  -- Lock the requisition line first (Codex review): two orders taking from it at the same moment queue here, and
+  -- the second then counts the first's committed lines, so together they never order more than it asks.
+  PERFORM 1 FROM erp.purchase_requisition_line WHERE id = p_line FOR NO KEY UPDATE;   -- not FOR UPDATE: the lines' own foreign-key locks must not block it
   SELECT l.quantity, l.closed_qty, l.unit, l.line_no, q.number INTO r
     FROM erp.purchase_requisition_line l JOIN erp.purchase_requisition q ON q.id = l.requisition_id WHERE l.id = p_line;
   SELECT coalesce(sum(ol.quantity - ol.returned_qty), 0) INTO taken

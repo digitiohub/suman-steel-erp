@@ -168,7 +168,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
                 (SELECT trim_scale(m.length_mm)::text FROM erp.product_mill_length m WHERE m.product_id = p.id ORDER BY m.seq LIMIT 1) AS "millLength"
            FROM erp.product p JOIN erp.shape s ON s.code = p.shape_code
           WHERE p.is_active AND ($1 = '' OR p.code ILIKE $2 OR erp.product_label(p.id) ILIKE $2)
-          ORDER BY erp.product_label(p.id) LIMIT 100`,
+          ORDER BY erp.product_label(p.id)`, // every active product: the forms pick from the whole list (Codex review)
         [q, likePattern(q)],
       );
       return { products: rows.map((r) => ({ ...r, unitWord: UNIT_WORDS[r.buyUnit as Unit], defaultBasis: DEFAULT_BASIS[r.buyUnit as Unit] })) };
@@ -187,7 +187,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
            FROM erp.vendor v JOIN erp.gst_state s ON s.code = v.state_code
           WHERE v.status = 'active' AND EXISTS (SELECT 1 FROM unnest(v.type_ids) t JOIN erp.list_entry e ON e.id = t WHERE 'material_purchase' = ANY (e.uses))
             AND ($1 = '' OR v.legal_name ILIKE $2 OR v.code ILIKE $2 OR v.gstin ILIKE $2)
-          ORDER BY erp.vendor_po_problem(v.id) IS NOT NULL, v.legal_name LIMIT 100`,
+          ORDER BY erp.vendor_po_problem(v.id) IS NOT NULL, v.legal_name`,
         [q, likePattern(q)],
       );
       return { vendors: rows };
@@ -402,7 +402,10 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
   app.get<{ Params: { id: number } }>(
     '/purchase-orders/:id/whatsapp',
     { config: { permission: 'purchase.order.create' }, schema: { params: idParams } },
-    async (request) => ({ text: await whatsappText(app.db, request.params.id) }),
+    async (request) => {
+      if (!may(request, 'cost.view')) throw new FlowError(403, 'The order shows purchase rates: you do not have permission to see them.');
+      return { text: await whatsappText(app.db, request.params.id) };
+    },
   );
 
   // ---------- make, change ----------
@@ -582,6 +585,9 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         const snap = (await db.query<{ s: unknown }>('SELECT erp.po_snapshot($1) AS s', [request.params.id])).rows[0]!.s;
         await db.query('INSERT INTO erp.purchase_order_revision (po_id, revision, snapshot, reason, created_by) VALUES ($1, $2, $3, $4, $5)', [request.params.id, cur.revision, snap, reason, request.user!.id]);
         await saveOrderLines(db, request.params.id, lines, cur.poDate);
+        // A revised order stays confirmed, so every line must be as complete as at Confirm (O03, O13).
+        const problems = (await db.query<{ p: string[] }>('SELECT erp.po_problems($1, false) AS p', [request.params.id])).rows[0]!.p;
+        if (problems.length) throw new FieldsError({ confirm: problems.join('\n') }, 'The revised order is not complete:');
         const check = (
           await db.query<{ raises: boolean; above: boolean }>(
             `SELECT erp.po_revision_raises($1, $2::jsonb) AS raises, t.grand_total > s.po_approval_limit AS above FROM erp.po_totals($1) t, erp.purchase_settings s WHERE s.company_id = $3`,

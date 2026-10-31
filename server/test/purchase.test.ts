@@ -359,6 +359,66 @@ describe('Purchase order (O01–O16)', () => {
     expect((await send('purchase', 'POST', `/purchase-orders/${id}/send`, { via: 'email' })).statusCode).toBe(409);
   });
 
+  it('O13 — A revision that changes the rate basis (per lot → per kg) and so crosses the limit needs the Owner\'s approval (Codex review)', async () => {
+    const id = await draft('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '10000', unit: 'kg', rate: '100', rateBasis: 'per_lot' }]);
+    expect((await confirm(id)).json().approval).toBe('not_needed');
+    const d = await detail(id);
+    const rev = await send('purchase', 'POST', `/purchase-orders/${id}/revise`, { ...order('DEMO Mumbai Alloys', [{ id: d.lines[0].id, productId: p['EN31 Round Ø50'], quantity: '10000', unit: 'kg', rate: '100', rateBasis: 'per_kg' }]), reason: 'DEMO priced per kg after all', version: d.order.version });
+    expect(rev.json()).toMatchObject({ revision: 1, approval: 'pending' });
+    expect((await send('purchase', 'POST', `/purchase-orders/${id}/send`, { via: 'email' })).statusCode).toBe(409);
+  });
+
+  it('O13 / O03 — A revision cannot leave a line without its rate or basis: a confirmed order stays complete (Codex review)', async () => {
+    const id = await draft('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '10', unit: 'kg', rate: '90', rateBasis: 'per_kg' }]);
+    await confirm(id);
+    const d = await detail(id);
+    const rev = await send('purchase', 'POST', `/purchase-orders/${id}/revise`, { ...order('DEMO Mumbai Alloys', [{ id: d.lines[0].id, productId: p['EN31 Round Ø50'], quantity: '10', unit: 'kg', rate: '', rateBasis: 'per_kg' }]), reason: 'DEMO', version: d.order.version });
+    expect(rev.statusCode).toBe(400);
+    expect(rev.json().fields.confirm).toMatch(/enter the rate/);
+    expect((await detail(id)).order).toMatchObject({ revision: 0 });
+    expect((await detail(id)).lines[0].rate).toBe('90.00');
+  });
+
+  it('O10 — Without cost.view the WhatsApp text (it carries the rates) is refused, like the PDF (Codex review)', async () => {
+    const id = await draft('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '10', unit: 'kg', rate: '90', rateBasis: 'per_kg' }]);
+    await confirm(id);
+    await t.pool.query(`DELETE FROM erp.role_permission WHERE permission_key = 'cost.view' AND role_id = (SELECT id FROM erp.role WHERE key = 'purchase')`);
+    try {
+      expect((await send('purchase', 'GET', `/purchase-orders/${id}/whatsapp`)).statusCode).toBe(403);
+      expect((await send('purchase', 'GET', `/purchase-orders/${id}/order.pdf`)).statusCode).toBe(403);
+    } finally {
+      await t.pool.query(`INSERT INTO erp.role_permission (role_id, permission_key) SELECT id, 'cost.view' FROM erp.role WHERE key = 'purchase'`);
+    }
+    expect((await send('purchase', 'GET', `/purchase-orders/${id}/whatsapp`)).statusCode).toBe(200);
+  });
+
+  it('R05 — Two orders taking from the same requisition line at the same moment never order more than it asks (Codex review)', async () => {
+    const r = await requisition('stores', [{ product: 'EN31 Round Ø50', quantity: '100' }]);
+    const line = (await reqLines(r))[0]!.id as number;
+    const a = await draft('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '1', unit: 'kg' }]);
+    const b = await draft('DEMO Gujarat Mills', [{ productId: p['EN31 Round Ø50'], quantity: '1', unit: 'kg' }]);
+    const ca = await t.pool.connect();
+    const cb = await t.pool.connect();
+    const take = `INSERT INTO erp.purchase_order_line (po_id, line_no, product_id, requisition_line_id, quantity, unit, hsn_id)
+                  SELECT $1, 2, product_id, id, 80, unit, (SELECT hsn_id FROM erp.product WHERE id = product_id) FROM erp.purchase_requisition_line WHERE id = $2`;
+    try {
+      await ca.query('BEGIN');
+      await cb.query('BEGIN');
+      await ca.query(take, [a, line]);
+      await cb.query(take, [b, line]);
+      await ca.query('SET CONSTRAINTS ALL IMMEDIATE');
+      const second = cb.query('COMMIT').then(() => 'committed', (e: Error) => e.message);
+      await ca.query('COMMIT');
+      expect(await second).toMatch(/would come to 160 kg .*R05/);
+    } finally {
+      await ca.query('ROLLBACK').catch(() => undefined);
+      await cb.query('ROLLBACK').catch(() => undefined);
+      ca.release();
+      cb.release();
+    }
+    expect((await reqLines(r))[0]).toMatchObject({ beingOrdered: '80', free: '20' });
+  });
+
   it('O11 — Cancel needs a reason and keeps the number; refused once anything is received', async () => {
     const id = await draft('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '10', unit: 'kg', rate: '90', rateBasis: 'per_kg' }]);
     await confirm(id);
