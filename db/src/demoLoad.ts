@@ -13,7 +13,7 @@ import type pg from 'pg';
 import { migrate } from './migrate.js';
 
 /** Loaded in this order, in one transaction: the parties, then (Phase 2b1) HSN codes, charges, Tally ledgers and stock items, then (2b2) grades and products. */
-export const DEMO_FIXTURES = ['demo_parties.sql', 'demo_tax.sql', 'demo_products.sql'].map((f) => path.resolve(import.meta.dirname, '../tests/fixtures', f));
+export const DEMO_FIXTURES = ['demo_parties.sql', 'demo_tax.sql', 'demo_products.sql', 'demo_purchase.sql'].map((f) => path.resolve(import.meta.dirname, '../tests/fixtures', f));
 
 export class DemoRefused extends Error {}
 

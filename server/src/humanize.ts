@@ -80,6 +80,14 @@ const TABLE_WORDS: Record<string, string> = {
   product: 'Product',
   product_mill_length: 'Mill length',
   product_tally_item: 'Tally stock item link',
+  // Phase 3a
+  purchase_settings: 'Purchase settings',
+  purchase_requisition: 'Requisition',
+  purchase_requisition_line: 'Requisition line',
+  purchase_order: 'Purchase order',
+  purchase_order_line: 'Order line',
+  purchase_order_send: 'Sent to the vendor',
+  purchase_order_revision: 'Earlier version kept',
 };
 
 export function tableWord(t: string): string {
@@ -180,6 +188,38 @@ const FIELD_WORDS: Record<string, string> = {
   stock_item_id: 'Tally stock item',
   seq: 'order',
   min_usable_mm: 'minimum usable length (mm)',
+  // Phase 3a: requisitions and purchase orders
+  po_approval_limit: 'approval limit (₹)',
+  over_receipt_staff_pct: 'extra Purchase may accept (%)',
+  over_receipt_owner_pct: 'extra only an Owner may accept (%)',
+  requisition_id: 'requisition',
+  requisition_line_id: 'requisition line',
+  requisition_date: 'requisition date',
+  document_number_id: 'number record',
+  line_no: 'line',
+  required_by: 'required by',
+  sales_order_id: 'sales order',
+  closed_qty: 'balance closed',
+  po_id: 'purchase order',
+  po_date: 'order date',
+  inter_state: 'IGST (another state)',
+  delivery_date: 'delivery date',
+  delivery_late_reason: 'reason for the later delivery',
+  payment_days: 'payment days',
+  freight_terms: 'freight',
+  mtc_required: 'MTC required',
+  revision_reason: 'reason for the revision',
+  approval_note: 'approval note',
+  sent_via: 'sent',
+  short_close_choice: 'short-close balance',
+  repeat_of: 'repeat of',
+  weight_kg: 'weight (kg)',
+  weight_typed: 'weight typed',
+  rate_basis: 'rate basis',
+  hsn_rate_id: 'GST rate line',
+  received_qty: 'received',
+  returned_qty: 'back to the requisition',
+  via: 'sent',
 };
 
 /** Columns that hold a Tally ledger id. */
@@ -349,6 +389,16 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
     lookup(`SELECT id::text AS k, 'Bank account •••• ' || right(account_number, 4) AS label FROM erp.vendor_bank_account WHERE id = ANY ($1)`, [...ids.bank]),
   ]);
 
+  // Phase 3a: requisitions and orders by their number ("Draft" before it has one); a line by its order and line number.
+  const [requisitions, orders, reqLines, orderLines] = await Promise.all([
+    lookup(`SELECT id::text AS k, coalesce(number, 'draft #' || id) AS label FROM erp.purchase_requisition WHERE id = ANY ($1)`, num(recordIds.purchase_requisition ?? new Set())),
+    lookup(`SELECT id::text AS k, coalesce(number, 'draft #' || id) AS label FROM erp.purchase_order WHERE id = ANY ($1)`, num(recordIds.purchase_order ?? new Set())),
+    lookup(`SELECT l.id::text AS k, 'Line ' || l.line_no || ' of requisition ' || coalesce(q.number, 'draft #' || q.id) AS label FROM erp.purchase_requisition_line l JOIN erp.purchase_requisition q ON q.id = l.requisition_id WHERE l.id = ANY ($1)`,
+      num(recordIds.purchase_requisition_line ?? new Set())),
+    lookup(`SELECT l.id::text AS k, 'Line ' || l.line_no || ' of order ' || coalesce(o.number, 'draft #' || o.id) AS label FROM erp.purchase_order_line l JOIN erp.purchase_order o ON o.id = l.po_id WHERE l.id = ANY ($1)`,
+      num(recordIds.purchase_order_line ?? new Set())),
+  ]);
+
   const recordLabel = (item: LogItem): string => {
     const r = item.record;
     switch (item.table) {
@@ -415,6 +465,20 @@ export async function readable(db: Db, items: LogItem[]): Promise<Readable[]> {
         return `Product ${products.get(r) ?? ''}`.trim();
       case 'product_mill_length':
         return `Mill length of ${products.get(r.split(':')[0] ?? '') ?? 'a product'}`;
+      case 'purchase_requisition':
+        return `Requisition ${requisitions.get(r) ?? ''}`.trim();
+      case 'purchase_order':
+        return `Purchase order ${orders.get(r) ?? ''}`.trim();
+      case 'purchase_requisition_line':
+        return reqLines.get(r) ?? 'Requisition line (removed from the draft)';
+      case 'purchase_order_line':
+        return orderLines.get(r) ?? 'Order line (removed)';
+      case 'purchase_order_send':
+        return 'Sent to the vendor';
+      case 'purchase_order_revision':
+        return `Earlier version kept (Rev ${String(item.changes.revision?.new ?? '')})`;
+      case 'purchase_settings':
+        return 'Purchase settings';
       case 'product_tally_item':
         return `Tally stock item of ${products.get(r.split(':')[1] ?? '') ?? 'a product'}`;
       default:

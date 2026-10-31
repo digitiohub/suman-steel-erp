@@ -47,6 +47,27 @@ const READS: Record<string, string> = {
   '/shapes': 'product.view',
   '/materials': 'product.view',
   '/grade-equivalents/waiting': 'grade.manage',
+  // Purchase requisitions and orders (Phase 3a): no separate view permission exists for purchase documents, so the
+  // reads go to those who raise requisitions, make or approve orders, or see the operational reports (report.view).
+  // Rates and values also need cost.view (checked inside). Proposed in docs/data-model/purchase.md, Q-3a-2.
+  '/requisitions': 'any:purchase.requisition.create|purchase.order.create|purchase.order.approve|report.view',
+  '/requisitions/export.xlsx': 'any:purchase.requisition.create|purchase.order.create|purchase.order.approve|report.view',
+  '/requisitions/:id': 'any:purchase.requisition.create|purchase.order.create|purchase.order.approve|report.view',
+  '/requisitions/open-lines': 'purchase.order.create',
+  '/purchase-orders': 'any:purchase.order.create|purchase.order.approve|report.view',
+  '/purchase-orders/export.xlsx': 'any:purchase.order.create|purchase.order.approve|report.view',
+  '/purchase-orders/:id': 'any:purchase.order.create|purchase.order.approve|report.view',
+  '/purchase-orders/:id/revisions/:revision': 'any:purchase.order.create|purchase.order.approve|report.view',
+  '/purchase-orders/:id/order.pdf': 'any:purchase.order.create|purchase.order.approve',
+  '/purchase-orders/:id/whatsapp': 'purchase.order.create',
+  '/purchase-orders/vendor-choices': 'purchase.order.create',
+  '/purchase-orders/defaults': 'purchase.order.create',
+  '/purchase-orders/last-rate': 'cost.view',
+  '/purchase/products': 'any:purchase.requisition.create|purchase.order.create',
+  '/purchase-settings': 'any:purchase.order.create|purchase.order.approve|company.settings',
+  '/requisitions/:id/history': 'activity.log.view',
+  '/purchase-orders/:id/history': 'activity.log.view',
+  '/purchase-settings/history': 'activity.log.view',
   // Approvals: only those who approve something
   '/approvals': 'any:customer.credit.override|vendor.bank.approve|master.approve|grade.manage',
   // Histories and the activity log (activity.log.view)
@@ -186,6 +207,19 @@ describe('Permissions — every read and export is checked on the server (review
 
   it('Cheque copies — someone who neither approves bank accounts nor changes vendors (View only) → 403', async () => {
     await refused('viewer', ['/bank-documents/1/cheque.pdf']);
+  });
+
+  it('Purchase — without any purchase permission or report.view (Cutting operator): requisitions, orders, their exports, PDF, pickers and settings → 403', async () => {
+    await refused('cutting', ['/requisitions', '/requisitions/1', '/requisitions/export.xlsx', '/requisitions/open-lines', '/purchase-orders', '/purchase-orders/1',
+      '/purchase-orders/export.xlsx', '/purchase-orders/1/revisions/0', '/purchase-orders/1/order.pdf', '/purchase-orders/1/whatsapp', '/purchase-orders/vendor-choices',
+      '/purchase-orders/defaults', '/purchase-orders/last-rate?productId=1', '/purchase/products', '/purchase-settings']);
+    // View only reads the register (report.view) but makes nothing and sees no rates (cost.view).
+    expect((await get('viewer', '/purchase-orders')).statusCode).toBe(200);
+    expect((await get('viewer', '/requisitions')).statusCode).toBe(200);
+    await refused('viewer', ['/purchase-orders/1/order.pdf', '/purchase-orders/last-rate?productId=1', '/requisitions/open-lines', '/purchase/products']);
+    // Sales raises requisitions and reads the register (report.view) but makes no orders.
+    await refused('sales', ['/purchase-orders/vendor-choices', '/requisitions/open-lines', '/requisitions/1/history', '/purchase-orders/1/history', '/purchase-settings/history']);
+    expect((await get('sales', '/requisitions')).statusCode).toBe(200);
   });
 
   it('Tax, Tally and lists — everyone signed in reads them, as the owner decided (View only, Cutting operator: 200)', async () => {
