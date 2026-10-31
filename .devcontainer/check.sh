@@ -32,6 +32,22 @@ echo "restart took ${restart} s (limit ${DEMO_RESTART_LIMIT:-60} s)"
 [ -s "$DEMO_STATE/Prepared-seconds" ] || fail "prepare.sh did not run (updateContentCommand)"
 echo "ok  prepared in $(cat "$DEMO_STATE/Prepared-seconds") s; restarted in ${restart} s with every step shown"
 
+echo "== 1c. A screens build follows the source on disk: edit a web file → start → discard the edit → restart → rebuilt"
+page=web/index.html
+cp "$page" "$DEMO_STATE/index.html.orig"
+marker="ci-fingerprint-check-$(date +%s)"
+sed -i "s|</body>|<!-- $marker --></body>|" "$page"
+out="$(bash .devcontainer/start.sh 2>&1)" || { cp "$DEMO_STATE/index.html.orig" "$page"; echo "$out"; fail "the preview did not restart after an edit"; }
+echo "$out" | grep -q "preparing them again" || { cp "$DEMO_STATE/index.html.orig" "$page"; echo "$out"; fail "an edited web file did not rebuild the screens"; }
+grep -q "$marker" web/dist/index.html || { cp "$DEMO_STATE/index.html.orig" "$page"; fail "the rebuilt screens do not hold the edit"; }
+cp "$DEMO_STATE/index.html.orig" "$page"   # the edit is discarded
+out="$(bash .devcontainer/start.sh 2>&1)" || { echo "$out"; fail "the preview did not restart after the edit was discarded"; }
+echo "$out" | grep -q "preparing them again" || { echo "$out"; fail "after the edit was discarded the old edited screens were kept"; }
+! grep -q "$marker" web/dist/index.html || fail "the screens still show the discarded edit"
+out="$(bash .devcontainer/start.sh 2>&1)" || { echo "$out"; fail "the preview did not restart"; }
+echo "$out" | grep -q "The screens are ready." || { echo "$out"; fail "an unchanged restart rebuilt the screens"; }
+echo "ok  edit → rebuilt with the edit; edit discarded → rebuilt without it; unchanged → not rebuilt"
+
 echo "== 2. Restarted as a codespace (its name in the environment), the Owner's first login end to end, with the Origin rewritten as Codespaces does"
 forwarded="https://ci-preview-check-${DEMO_WEB_PORT}.app.github.dev"
 out="$(CODESPACE_NAME=ci-preview-check GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN=app.github.dev bash .devcontainer/start.sh 2>&1)" || { echo "$out"; fail "the preview did not restart as a codespace"; }

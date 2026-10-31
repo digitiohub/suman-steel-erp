@@ -37,9 +37,10 @@ fi
 
 demo_step "Checking the screens…"
 if demo_needs_build; then
-  demo_say "The code changed since the screens were prepared: preparing them again (about a minute)…"
+  demo_say "The screens' code changed since they were prepared: preparing them again (about a minute)…"
+  source_fp="$(demo_web_fingerprint)"
   demo_run 300 "preparing the screens" npm run --silent build --workspace web
-  demo_mark_built
+  demo_mark_built "$source_fp"
 else
   demo_say "The screens are ready."
 fi
