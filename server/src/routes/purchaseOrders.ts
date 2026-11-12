@@ -24,6 +24,8 @@ import {
   BASIS_WORDS,
   checkOrderLines,
   DEFAULT_BASIS,
+  DRAFT_RATE_WORDINGS,
+  DRAFT_RATE_WORDS,
   FREIGHT_TERMS,
   FREIGHT_WORDS,
   idOf,
@@ -38,6 +40,7 @@ import {
   UNIT_WORDS,
   UNITS,
   VIA_WORDS,
+  type DraftRateWording,
   type OrderLineInput,
   type RateBasis,
   type Unit,
@@ -79,6 +82,8 @@ export const STATUS_WORDS: Record<string, string> = {
   cancelled: 'Cancelled',
 };
 export const APPROVAL_WORDS: Record<string, string> = { not_needed: '', pending: 'Waiting for the Owner', approved: 'Approved by the Owner' };
+/** The approval note when an Owner's own Confirm (or revision) approves an order above the limit (owner, 12 Nov 2026). */
+export const OWNER_CONFIRM_NOTE = 'Confirmed by an Owner: no separate approval needed (O04).';
 
 /** Money fields hidden from a reader without cost.view (role_permissions.md: purchase rates are cost.view). */
 const MONEY_KEYS = ['rate', 'amount', 'cgst', 'sgst', 'igst', 'taxable', 'roundOff', 'grandTotal', 'gstTotal'];
@@ -156,6 +161,45 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
     },
   );
 
+  // ---------- O06 holidays (owner, 12 Nov 2026): kept by the Owners; the next working day skips them ----------
+  app.get('/purchase-settings/holidays', { config: { permission: 'any:purchase.order.create|purchase.order.approve|company.settings' } }, async (request) => {
+    const { rows } = await app.db.query(
+      `SELECT h.id::int AS id, to_char(h.holiday_date, 'YYYY-MM-DD') AS date, h.name, h.is_active AS "isActive", h.status_reason AS "statusReason", u.full_name AS "addedBy"
+         FROM erp.public_holiday h LEFT JOIN erp.app_user u ON u.id = h.created_by WHERE h.company_id = $1 ORDER BY h.holiday_date DESC, h.id DESC`,
+      [await companyId(app.db)],
+    );
+    return { holidays: rows, may: { edit: may(request, 'company.settings') } };
+  });
+
+  app.post<{ Body: { date?: unknown; name?: unknown } }>('/purchase-settings/holidays', { config: { permission: 'company.settings' }, schema: { body: anyObject } }, async (request, reply) => {
+    const errors: Record<string, string> = {};
+    const date = isoDate(request.body.date);
+    if (!date) errors.date = 'Enter the date of the holiday.';
+    const name = clean(request.body.name);
+    if (!name) errors.name = 'Enter the name of the holiday, for example Diwali.';
+    else if (name.length > 100) errors.name = 'The name is longer than 100 characters.';
+    if (Object.keys(errors).length) throw new FieldsError(errors);
+    const company = await companyId(app.db);
+    const newId = await withActor(app.db, actorOf(request), async (db) => {
+      const { rows } = await db.query<{ id: number }>('INSERT INTO erp.public_holiday (company_id, holiday_date, name, created_by) VALUES ($1, $2::date, $3, $4) RETURNING id::int AS id', [company, date, name, request.user!.id]);
+      return rows[0]!.id;
+    }).catch(rethrowDb);
+    return reply.code(201).send({ id: newId });
+  });
+
+  app.post<{ Params: { id: number }; Body: { reason?: string } }>(
+    '/purchase-settings/holidays/:id/deactivate',
+    { config: { permission: 'company.settings' }, schema: { params: idParams, body: anyObject } },
+    async (request) => {
+      const reason = needReason(request.body.reason, 'removing the holiday');
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        const { rowCount } = await db.query('UPDATE erp.public_holiday SET is_active = false, status_reason = $2 WHERE id = $1 AND is_active', [request.params.id, reason]);
+        if (!rowCount) throw new FlowError(409, 'This holiday is not on the list any more.');
+      }).catch(rethrowDb);
+      return { ok: true };
+    },
+  );
+
   // ---------- pickers ----------
   // Active products for a requisition or order line, with what the line needs (buying unit, default mill length).
   app.get<{ Querystring: { q?: string } }>(
@@ -183,7 +227,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
       const q = clean(request.query.q);
       const { rows } = await app.db.query(
         `SELECT v.id::int AS id, v.code, v.legal_name AS name, v.gstin, v.state_code AS "stateCode", s.name AS state, v.credit_days AS "creditDays",
-                erp.vendor_po_problem(v.id) AS problem
+                erp.vendor_po_problem(v.id) AS problem, v.is_unregistered AS unregistered
            FROM erp.vendor v JOIN erp.gst_state s ON s.code = v.state_code
           WHERE v.status = 'active' AND EXISTS (SELECT 1 FROM unnest(v.type_ids) t JOIN erp.list_entry e ON e.id = t WHERE 'material_purchase' = ANY (e.uses))
             AND ($1 = '' OR v.legal_name ILIKE $2 OR v.code ILIKE $2 OR v.gstin ILIKE $2)
@@ -217,7 +261,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
          o.inter_state AS "interState", t.taxable::text AS taxable, (t.cgst + t.sgst + t.igst)::text AS "gstTotal", t.grand_total::text AS "grandTotal",
          (SELECT count(*)::int FROM erp.purchase_order_line l WHERE l.po_id = o.id) AS lines,
          (SELECT string_agg(erp.product_label(l.product_id), ', ' ORDER BY l.line_no) FROM erp.purchase_order_line l WHERE l.po_id = o.id) AS products,
-         o.sent_via AS "sentVia", u.full_name AS "createdBy"`;
+         o.sent_via AS "sentVia", u.full_name AS "createdBy", o.draft_number AS "draftNumber", v.is_unregistered AS "vendorUnregistered"`;
 
   for (const all of [false, true]) {
     app.get<{ Querystring: { q?: string; status?: string; approval?: string; from?: string; to?: string; page?: number; pageSize?: number } }>(
@@ -290,7 +334,8 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
               au.full_name AS "approvedBy", o.approved_at AS "approvedAt", o.approval_note AS "approvalNote", cu.full_name AS "confirmedBy", o.confirmed_at AS "confirmedAt",
               su.full_name AS "sentBy", o.sent_at AS "sentAt", o.repeat_of::int AS "repeatOf", (SELECT r.number FROM erp.purchase_order r WHERE r.id = o.repeat_of) AS "repeatOfNumber",
               t.cgst::text AS cgst, t.sgst::text AS sgst, t.igst::text AS igst, t.round_off::text AS "roundOff", t.complete,
-              erp.review_version('purchase_order', o.id) AS version
+              erp.review_version('purchase_order', o.id) AS version, o.draft_rate_wording AS "draftRateWording",
+              erp.vendor_po_problem(o.vendor_id) AS "vendorProblem"
          FROM erp.purchase_order o JOIN erp.vendor v ON v.id = o.vendor_id JOIN erp.gst_state vs ON vs.code = v.state_code JOIN erp.app_user u ON u.id = o.created_by
          LEFT JOIN erp.app_user au ON au.id = o.approved_by LEFT JOIN erp.app_user cu ON cu.id = o.confirmed_by LEFT JOIN erp.app_user su ON su.id = o.sent_by
         CROSS JOIN LATERAL erp.po_totals(o.id) t WHERE o.id = $1`,
@@ -311,7 +356,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         [orderId],
       ),
       app.db.query(
-        `SELECT s.id::int AS id, s.revision, s.via, s.sent_at AS "sentAt", s.note, u.full_name AS "recordedBy", s.recorded_at AS "recordedAt"
+        `SELECT s.id::int AS id, s.revision, s.via, s.sent_at AS "sentAt", s.note, s.draft, u.full_name AS "recordedBy", s.recorded_at AS "recordedAt"
            FROM erp.purchase_order_send s LEFT JOIN erp.app_user u ON u.id = s.recorded_by WHERE s.po_id = $1 ORDER BY s.id DESC`,
         [orderId],
       ),
@@ -335,6 +380,9 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
       approvalLimit: settings.rows[0]!.limit,
       aboveLimit: settings.rows[0]!.above,
       confirmProblems: problems?.rows[0]?.p ?? [],
+      draftRateWordingLabel: o.draftRateWording ? DRAFT_RATE_WORDS[o.draftRateWording as DraftRateWording] : null,
+      // O04 (owner, 12 Nov 2026): an Owner's own Confirm of an order above the limit is his approval.
+      ownerConfirmApproves: may(request, 'purchase.order.approve'),
     };
     const shownLines = lines.rows.map((l) => {
       const row = { ...l, quantityText: qty(l.quantity), unitWord: UNIT_WORDS[l.unit as Unit], basisWord: l.rateBasis ? BASIS_WORDS[l.rateBasis as RateBasis] : null, received: qty(l.received), returned: qty(l.returned) };
@@ -352,6 +400,9 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         approve: o.approval === 'pending' && may(request, 'purchase.order.approve'),
         send: ['confirmed', 'sent', 'partially_received'].includes(status) && o.approval !== 'pending' && canMake,
         pdf: status !== 'draft' && status !== 'cancelled' && (canMake || may(request, 'purchase.order.approve')) && money,
+        // 2r1 (owner, 12 Nov 2026): a draft is sent before its rates are final; its PDF once it has its DPO reference.
+        sendDraft: status === 'draft' && canMake && !o.vendorProblem && lines.rows.length > 0,
+        draftPdf: status === 'draft' && o.draftNumber !== null && (canMake || may(request, 'purchase.order.approve')) && money,
         revise: ['confirmed', 'sent', 'partially_received'].includes(status) && canMake,
         cancel: ['draft', 'confirmed', 'sent'].includes(status) && canMake && !lines.rows.some((l) => l.received !== '0.000'),
         shortClose: status === 'partially_received' && canMake,
@@ -407,6 +458,24 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
       return { text: await whatsappText(app.db, request.params.id) };
     },
   );
+
+  /** How, when and with what note an order (or a draft) went to the vendor (O10). */
+  function sendDetails(body: { via?: unknown; sentAt?: unknown; note?: unknown }): { via: string; sentAt: Date; note: string | null } {
+    const via = clean(body.via);
+    if (!(SEND_VIA as readonly string[]).includes(via)) throw new FieldsError({ via: 'Say how it was sent: by email, on WhatsApp, by hand or other.' });
+    const now = app.clock.now();
+    let sentAt = now;
+    const typed = clean(body.sentAt);
+    if (typed) {
+      const d = new Date(typed);
+      if (Number.isNaN(d.getTime()) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(typed)) throw new FieldsError({ sentAt: 'When it was sent: a date and time.' });
+      if (d.getTime() > now.getTime() + 60_000) throw new FieldsError({ sentAt: 'The time it was sent cannot be in the future.' });
+      sentAt = d;
+    }
+    const note = clean(body.note) || null;
+    if (note && note.length > 300) throw new FieldsError({ note: 'The note is longer than 300 characters.' });
+    return { via, sentAt, note };
+  }
 
   // ---------- make, change ----------
   async function checkHeader(body: Record<string, unknown>, today: string, fixedVendor?: number): Promise<Header> {
@@ -503,11 +572,17 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         if (problems.length) throw new FieldsError({ confirm: problems.join('\n') }, 'The order cannot be confirmed yet:');
         const above = (await db.query<{ above: boolean }>('SELECT t.grand_total > s.po_approval_limit AS above FROM erp.po_totals($1) t, erp.purchase_settings s WHERE s.company_id = $2', [request.params.id, cur.companyId])).rows[0]!.above;
         const doc = await nextDocumentNumber(db, 'purchase_order', 'purchase_order', today, request.user!.id);
+        // O04 (owner, 12 Nov 2026): an Owner who confirms his own order above the limit approves it in the same step;
+        // the activity log shows him as the approver. Anyone else's large order waits for an Owner.
+        const approval = !above ? 'not_needed' : may(request, 'purchase.order.approve') ? 'approved' : 'pending';
         await db.query(
-          `UPDATE erp.purchase_order SET status = 'confirmed', number = $2, document_number_id = $3, confirmed_by = $4, confirmed_at = now(), approval = $5 WHERE id = $1`,
-          [request.params.id, doc.formatted, doc.id, request.user!.id, above ? 'pending' : 'not_needed'],
+          `UPDATE erp.purchase_order SET status = 'confirmed', number = $2, document_number_id = $3, confirmed_by = $4, confirmed_at = now(), approval = $5,
+                  approved_by = CASE WHEN $5 = 'approved' THEN $4::bigint END, approved_at = CASE WHEN $5 = 'approved' THEN now() END,
+                  approval_note = CASE WHEN $5 = 'approved' THEN $6 END
+            WHERE id = $1`,
+          [request.params.id, doc.formatted, doc.id, request.user!.id, approval, OWNER_CONFIRM_NOTE],
         );
-        return { number: doc.formatted, approval: above ? 'pending' : 'not_needed' };
+        return { number: doc.formatted, approval };
       }).catch(rethrowDb);
       return result;
     },
@@ -534,19 +609,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
     '/purchase-orders/:id/send',
     { config: { permission: 'purchase.order.create' }, schema: { params: idParams, body: anyObject } },
     async (request) => {
-      const via = clean(request.body.via);
-      if (!(SEND_VIA as readonly string[]).includes(via)) throw new FieldsError({ via: 'Say how it was sent: by email, on WhatsApp, by hand or other.' });
-      const now = app.clock.now();
-      let sentAt = now;
-      const typed = clean(request.body.sentAt);
-      if (typed) {
-        const d = new Date(typed);
-        if (Number.isNaN(d.getTime()) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(typed)) throw new FieldsError({ sentAt: 'When it was sent: a date and time.' });
-        if (d.getTime() > now.getTime() + 60_000) throw new FieldsError({ sentAt: 'The time it was sent cannot be in the future.' });
-        sentAt = d;
-      }
-      const note = clean(request.body.note) || null;
-      if (note && note.length > 300) throw new FieldsError({ note: 'The note is longer than 300 characters.' });
+      const { via, sentAt, note } = sendDetails(request.body);
       await withActor(app.db, actorOf(request), async (db) => {
         const cur = await lockOrder(db, request.params.id);
         if (cur.approval === 'pending') throw new FlowError(409, `This order is above the Owner’s limit: it waits for an Owner’s approval before it can be sent (O04).`);
@@ -559,6 +622,40 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         );
       }).catch(rethrowDb);
       return { ok: true };
+    },
+  );
+
+  // ---------- Send a draft before its rates are final (owner, 12 Nov 2026; O10, O13) ----------
+  // The first draft send gives the draft its permanent reference DPO/26-27/0001 (gap-free: in this transaction);
+  // every draft send is recorded (who, how, when). The draft stays a draft: rates are entered, then Confirm as usual.
+  app.post<{ Params: { id: number }; Body: { via?: unknown; sentAt?: unknown; note?: unknown; rateWording?: unknown } }>(
+    '/purchase-orders/:id/send-draft',
+    { config: { permission: 'purchase.order.create' }, schema: { params: idParams, body: anyObject } },
+    async (request) => {
+      const { via, sentAt, note } = sendDetails(request.body);
+      const wording = clean(request.body.rateWording);
+      if (!(DRAFT_RATE_WORDINGS as readonly string[]).includes(wording)) {
+        throw new FieldsError({ rateWording: 'Say what the rate column shows for lines without a rate: “As negotiated” or “Through broker”.' });
+      }
+      const today = todayIn(app);
+      return withActor(app.db, actorOf(request), async (db) => {
+        const cur = await lockOrder(db, request.params.id);
+        if (cur.status !== 'draft') throw new FlowError(409, 'Only a draft is sent as a draft; a confirmed order is sent as the order (O10).');
+        const problem = (await db.query<{ p: string | null }>('SELECT erp.vendor_po_problem(vendor_id) AS p FROM erp.purchase_order WHERE id = $1', [request.params.id])).rows[0]!.p;
+        if (problem) throw new FlowError(409, problem);
+        const lineCount = (await db.query('SELECT 1 FROM erp.purchase_order_line WHERE po_id = $1', [request.params.id])).rowCount;
+        if (!lineCount) throw new FlowError(409, 'Add at least one line before sending the draft.');
+        let draftNumber = cur.draftNumber;
+        if (!draftNumber) {
+          const doc = await nextDocumentNumber(db, 'purchase_order_draft', 'purchase_order_draft', today, request.user!.id);
+          draftNumber = doc.formatted;
+          await db.query('UPDATE erp.purchase_order SET draft_number = $2, draft_document_number_id = $3, draft_rate_wording = $4 WHERE id = $1', [request.params.id, doc.formatted, doc.id, wording]);
+        } else {
+          await db.query('UPDATE erp.purchase_order SET draft_rate_wording = $2 WHERE id = $1 AND draft_rate_wording IS DISTINCT FROM $2', [request.params.id, wording]);
+        }
+        await db.query('INSERT INTO erp.purchase_order_send (po_id, revision, via, sent_at, note, recorded_by, draft) VALUES ($1, 0, $2, $3, $4, $5, true)', [request.params.id, via, sentAt, note, request.user!.id]);
+        return { draftNumber };
+      }).catch(rethrowDb);
     },
   );
 
@@ -595,15 +692,17 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
           )
         ).rows[0]!;
         // O13 + O04: a higher rate or quantity above the limit waits for the Owner again; within the limit nothing waits.
-        const approval = check.raises && check.above ? 'pending' : !check.above && cur.approval === 'pending' ? 'not_needed' : cur.approval;
+        const ownerApproves = check.raises && check.above && may(request, 'purchase.order.approve');
+        const approval = ownerApproves ? 'approved' : check.raises && check.above ? 'pending' : !check.above && cur.approval === 'pending' ? 'not_needed' : cur.approval;
         await db.query(
           `UPDATE erp.purchase_order SET revision = revision + 1, revision_reason = $2, delivery_date = $3::date, delivery_late_reason = $4, payment_days = $5, freight_terms = $6,
                   mtc_required = $7, note = $8, approval = $9,
-                  approved_by = CASE WHEN $9 = 'approved' THEN approved_by END, approved_at = CASE WHEN $9 = 'approved' THEN approved_at END,
-                  approval_note = CASE WHEN $9 = 'approved' THEN approval_note END,
+                  approved_by = CASE WHEN $10 THEN $11::bigint WHEN $9 = 'approved' THEN approved_by END,
+                  approved_at = CASE WHEN $10 THEN now() WHEN $9 = 'approved' THEN approved_at END,
+                  approval_note = CASE WHEN $10 THEN $12 WHEN $9 = 'approved' THEN approval_note END,
                   status = CASE WHEN status = 'sent' THEN 'confirmed' ELSE status END
             WHERE id = $1`,
-          [request.params.id, reason, header.deliveryDate, header.deliveryLateReason, header.paymentDays, header.freightTerms, header.mtcRequired, header.note, approval],
+          [request.params.id, reason, header.deliveryDate, header.deliveryLateReason, header.paymentDays, header.freightTerms, header.mtcRequired, header.note, approval, ownerApproves, request.user!.id, OWNER_CONFIRM_NOTE],
         );
         await db.query(`SELECT set_config('erp.po_revision', '', true)`);
         return { revision: cur.revision + 1, approval };
@@ -625,6 +724,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         if (!['draft', 'confirmed', 'sent'].includes(cur.status)) throw new FlowError(409, `A ${STATUS_WORDS[cur.status]!.toLowerCase()} order cannot be cancelled (O11).`);
         await db.query(`UPDATE erp.purchase_order SET status = 'cancelled', status_reason = $2 WHERE id = $1`, [request.params.id, reason]);
         if (cur.documentNumberId) await cancelDocumentNumber(db, cur.documentNumberId);
+        if (cur.draftDocumentNumberId && !cur.documentNumberId) await cancelDocumentNumber(db, cur.draftDocumentNumberId);
       }).catch(rethrowDb);
       return { ok: true };
     },
@@ -706,11 +806,14 @@ interface Locked {
   poDate: string;
   documentNumberId: number | null;
   confirmedAt: Date | null;
+  draftNumber: string | null;
+  draftDocumentNumberId: number | null;
 }
 
 async function lockOrder(db: pg.PoolClient, orderId: number): Promise<Locked> {
   const { rows } = await db.query<Locked>(
-    `SELECT status, approval, revision, company_id AS "companyId", to_char(po_date, 'YYYY-MM-DD') AS "poDate", document_number_id::int AS "documentNumberId", confirmed_at AS "confirmedAt"
+    `SELECT status, approval, revision, company_id AS "companyId", to_char(po_date, 'YYYY-MM-DD') AS "poDate", document_number_id::int AS "documentNumberId", confirmed_at AS "confirmedAt",
+            draft_number AS "draftNumber", draft_document_number_id::int AS "draftDocumentNumberId"
        FROM erp.purchase_order WHERE id = $1 FOR UPDATE`,
     [orderId],
   );

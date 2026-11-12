@@ -101,6 +101,7 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   address_india_or_abroad: 'An address in India has a state and a 6-digit PIN; an address abroad has a country and, if any, a postal code.',
   vendor_bank_default_uq: 'Another account of this vendor was made the default at the same moment. Please save again.',
   vendor_bank_replacement_uq: 'This account is already being replaced by a new one that waits for approval.',
+  public_holiday_date_uq: 'This day is already on the holiday list.',
   bank_document_content: 'Only a PDF, JPG or PNG file can be attached.',
   bank_document_size: 'The file is larger than 5 MB.',
   hsn_code_code_key: 'This HSN or SAC code is already in the ERP.',

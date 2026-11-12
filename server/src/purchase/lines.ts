@@ -31,6 +31,10 @@ export const DEFAULT_BASIS: Record<Unit, RateBasis> = { kg: 'per_kg', pcs: 'per_
 export const FREIGHT_TERMS = ['paid', 'to_pay', 'ex_works'] as const;
 export const FREIGHT_WORDS: Record<(typeof FREIGHT_TERMS)[number], string> = { paid: 'Paid', to_pay: 'To-Pay', ex_works: 'Ex-works' };
 export const SEND_VIA = ['email', 'whatsapp', 'hand', 'other'] as const;
+/** What the rate column of a draft sent before its rates are final shows (owner, 12 Nov 2026), chosen per order. */
+export const DRAFT_RATE_WORDINGS = ['as_negotiated', 'through_broker'] as const;
+export type DraftRateWording = (typeof DRAFT_RATE_WORDINGS)[number];
+export const DRAFT_RATE_WORDS: Record<DraftRateWording, string> = { as_negotiated: 'As negotiated', through_broker: 'Through broker' };
 export const VIA_WORDS: Record<(typeof SEND_VIA)[number], string> = { email: 'By email', whatsapp: 'On WhatsApp', hand: 'By hand', other: 'Other' };
 
 export const MAX_LINES = 200;

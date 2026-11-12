@@ -74,6 +74,8 @@ const trimmed = (s: string | null | undefined) =>
 interface OrderRow {
   id: number;
   number: string | null;
+  draftNumber: string | null;
+  vendorUnregistered: boolean;
   status: string;
   statusLabel: string;
   approval: string;
@@ -139,11 +141,33 @@ export function PurchaseOrdersScreen({ canCreate }: { canCreate: boolean }) {
                   {r.revision ? ` Rev ${r.revision}` : ""}
                 </code>
               ) : (
-                <span className="muted">Draft</span>
+                <span className="muted">
+                  Draft
+                  {r.draftNumber ? (
+                    <>
+                      {" "}
+                      · <code>{r.draftNumber}</code>
+                    </>
+                  ) : null}
+                </span>
               ),
           },
           { key: "date", label: "Date", render: (r) => dayText(r.poDate) },
-          { key: "vendor", label: "Vendor", render: (r) => r.vendor },
+          {
+            key: "vendor",
+            label: "Vendor",
+            render: (r) => (
+              <>
+                {r.vendor}
+                {r.vendorUnregistered ? (
+                  <>
+                    {" "}
+                    <Badge kind="plain">Unregistered</Badge>
+                  </>
+                ) : null}
+              </>
+            ),
+          },
           { key: "products", label: "Products", render: (r) => r.products },
           {
             key: "delivery",
@@ -234,6 +258,7 @@ interface VendorChoice {
   state: string;
   creditDays: number;
   problem: string | null;
+  unregistered: boolean;
 }
 interface Preview {
   lines: {
@@ -457,7 +482,9 @@ export function PurchaseOrderFormScreen({
         ...body(),
         orderId: id ?? null,
       })
-        .then(setPreview)
+        // While a line is still incomplete (e.g. just added, no product yet) the server answers with the
+        // problems instead of the working: show no totals then, never a blank page (found in step 2r1).
+        .then((r) => setPreview(Array.isArray(r?.lines) ? r : null))
         .catch(() => setPreview(null));
     }, 300);
     return () => clearTimeout(h);
@@ -540,6 +567,7 @@ export function PurchaseOrderFormScreen({
               {vendors.map((v) => (
                 <option key={v.id} value={v.id} disabled={Boolean(v.problem)}>
                   {v.name}
+                  {v.unregistered ? " (Unregistered)" : ""}
                   {v.problem ? " — cannot be used" : ""}
                 </option>
               ))}
@@ -989,11 +1017,16 @@ interface OrderView {
     grandTotal: string | null;
     approvalLimit: string;
     aboveLimit: boolean;
+    draftNumber: string | null;
+    draftRateWordingLabel: string | null;
+    ownerConfirmApproves: boolean;
+    vendorUnregistered: boolean;
   };
   lines: OrderLineView[];
   sends: {
     id: number;
     revision: number;
+    draft: boolean;
     viaLabel: string;
     sentAt: string;
     note: string | null;
@@ -1012,11 +1045,19 @@ interface OrderView {
 function SendBox({
   order,
   onDone,
+  draft = false,
 }: {
   order: OrderView["order"];
   onDone: (t: string) => Promise<void>;
+  /** A draft sent before its rates are final (owner, 12 Nov 2026): it takes its DPO reference at the first send. */
+  draft?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [wording, setWording] = useState(
+    order.draftRateWordingLabel === "Through broker"
+      ? "through_broker"
+      : "as_negotiated",
+  );
   const [via, setVia] = useState("email");
   const [sentAt, setSentAt] = useState("");
   const [note, setNote] = useState("");
@@ -1024,43 +1065,100 @@ function SendBox({
   const [text, setText] = useState<string | null>(null);
   if (!open)
     return (
-      <button type="button" className="primary" onClick={() => setOpen(true)}>
-        Mark as sent
+      <button
+        type="button"
+        className={draft ? "secondary" : "primary"}
+        onClick={() => setOpen(true)}
+      >
+        {draft ? "Send draft to vendor" : "Mark as sent"}
       </button>
     );
+  const canShare = !draft || Boolean(order.draftNumber);
   return (
     <div className="send-box card">
-      <p className="small">
-        Download the PDF or share the WhatsApp text, send it from your own email
-        or phone, then record how and when it went (O10). Sending by email from
-        the ERP comes when the e-mail server is set up.
-      </p>
-      <div className="row">
-        <button
-          type="button"
-          className="secondary"
-          onClick={() =>
-            api<{ text: string }>(
-              "GET",
-              `/purchase-orders/${order.id}/whatsapp`,
-            )
-              .then((r) => setText(r.text))
-              .catch((err) => setProblem(message(err)))
-          }
-        >
-          WhatsApp text
-        </button>
-        {text ? (
-          <a
-            className="button-link"
-            href={`https://wa.me/?text=${encodeURIComponent(text)}`}
-            target="_blank"
-            rel="noreferrer"
+      {draft ? (
+        <>
+          <p className="small">
+            The vendor gets a{" "}
+            <strong>DRAFT PURCHASE ORDER — rate to be confirmed</strong>,
+            without totals.{" "}
+            {order.draftNumber ? (
+              <>
+                This draft is <code>{order.draftNumber}</code>.
+              </>
+            ) : (
+              <>
+                The first send gives it its permanent draft reference (DPO);
+                then download the draft PDF or share the WhatsApp text.
+              </>
+            )}{" "}
+            Enter the rates later and Confirm as usual: the purchase order then
+            says “against draft”.
+          </p>
+          <FormField label="Where a line has no rate yet, the rate column shows">
+            <span
+              className="checks"
+              role="radiogroup"
+              aria-label="Rate column of the draft"
+            >
+              <label>
+                <input
+                  type="radio"
+                  name="rateWording"
+                  value="as_negotiated"
+                  checked={wording === "as_negotiated"}
+                  onChange={() => setWording("as_negotiated")}
+                />{" "}
+                As negotiated
+              </label>{" "}
+              <label>
+                <input
+                  type="radio"
+                  name="rateWording"
+                  value="through_broker"
+                  checked={wording === "through_broker"}
+                  onChange={() => setWording("through_broker")}
+                />{" "}
+                Through broker
+              </label>
+            </span>
+          </FormField>
+        </>
+      ) : (
+        <p className="small">
+          Download the PDF or share the WhatsApp text, send it from your own
+          email or phone, then record how and when it went (O10). Sending by
+          email from the ERP comes when the e-mail server is set up.
+        </p>
+      )}
+      {canShare ? (
+        <div className="row">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() =>
+              api<{ text: string }>(
+                "GET",
+                `/purchase-orders/${order.id}/whatsapp`,
+              )
+                .then((r) => setText(r.text))
+                .catch((err) => setProblem(message(err)))
+            }
           >
-            Open WhatsApp
-          </a>
-        ) : null}
-      </div>
+            WhatsApp text
+          </button>
+          {text ? (
+            <a
+              className="button-link"
+              href={`https://wa.me/?text=${encodeURIComponent(text)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open WhatsApp
+            </a>
+          ) : null}
+        </div>
+      ) : null}
       {text ? (
         <textarea aria-label="WhatsApp text" readOnly rows={7} value={text} />
       ) : null}
@@ -1095,19 +1193,35 @@ function SendBox({
       </Fields>
       <div className="row">
         <ActButton
-          label="Record as sent"
+          label={draft ? "Record the draft as sent" : "Record as sent"}
           kind="primary"
           run={() =>
-            api("POST", `/purchase-orders/${order.id}/send`, {
-              via,
-              sentAt: sentAt ? new Date(sentAt).toISOString() : "",
-              note,
-            }).then(async () => {
-              setOpen(false);
-              await onDone(
-                "Recorded as sent: who, how and when are on the order (O10).",
-              );
-            })
+            draft
+              ? api<{ draftNumber: string }>(
+                  "POST",
+                  `/purchase-orders/${order.id}/send-draft`,
+                  {
+                    via,
+                    sentAt: sentAt ? new Date(sentAt).toISOString() : "",
+                    note,
+                    rateWording: wording,
+                  },
+                ).then(async (r) => {
+                  setOpen(false);
+                  await onDone(
+                    `Draft ${r.draftNumber} recorded as sent: who, how and when are on the order. It stays a draft until the rates are entered and it is confirmed.`,
+                  );
+                })
+              : api("POST", `/purchase-orders/${order.id}/send`, {
+                  via,
+                  sentAt: sentAt ? new Date(sentAt).toISOString() : "",
+                  note,
+                }).then(async () => {
+                  setOpen(false);
+                  await onDone(
+                    "Recorded as sent: who, how and when are on the order (O10).",
+                  );
+                })
           }
         />
         <button
@@ -1297,9 +1411,22 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
             </a>
           </div>
           <h2>
-            {o.number ? <code>{o.number}</code> : "Draft purchase order"}
+            {o.number ? (
+              <code>{o.number}</code>
+            ) : o.draftNumber ? (
+              <>
+                Draft purchase order <code>{o.draftNumber}</code>
+              </>
+            ) : (
+              "Draft purchase order"
+            )}
             {o.revision ? ` Rev ${o.revision}` : ""}
           </h2>
+          {o.number && o.draftNumber ? (
+            <div className="small">
+              Against draft <code>{o.draftNumber}</code>
+            </div>
+          ) : null}
           <div>
             <Badge kind={STATUS_KIND[o.status] ?? "plain"}>
               {o.statusLabel}
@@ -1313,6 +1440,12 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
             <span className="small muted">
               {o.vendor} · {String(o.gstKind)}
             </span>
+            {o.vendorUnregistered ? (
+              <>
+                {" "}
+                <Badge kind="plain">Unregistered</Badge>
+              </>
+            ) : null}
           </div>
           {o.statusReason ? (
             <div className="small">
@@ -1353,7 +1486,9 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
                   done(
                     r.approval === "pending"
                       ? `Confirmed as ${r.number}. It is above the Owner’s limit: an Owner approves it before it can be sent.`
-                      : `Confirmed as ${r.number}. It can be sent now.`,
+                      : r.approval === "approved"
+                        ? `Confirmed as ${r.number}. As an Owner, your Confirm also approves it (O04): it can be sent now. This is in the History.`
+                        : `Confirmed as ${r.number}. It can be sent now.`,
                   ),
                 )
               }
@@ -1377,6 +1512,17 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
             >
               Download PDF
             </a>
+          ) : null}
+          {data.may.draftPdf ? (
+            <a
+              className="button-link"
+              href={`/purchase-orders/${id}/order.pdf`}
+            >
+              Download draft PDF
+            </a>
+          ) : null}
+          {data.may.sendDraft ? (
+            <SendBox order={o} onDone={done} draft />
           ) : null}
           {data.may.send ? <SendBox order={o} onDone={done} /> : null}
           {data.may.revise ? (
@@ -1417,6 +1563,13 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
         </div>
       </div>
       {notice ? <Notice>{notice}</Notice> : null}
+      {o.status === "draft" && o.aboveLimit && o.ownerConfirmApproves ? (
+        <div className="notice" role="note" aria-label="Owner's own order">
+          This order is above the Owner’s limit. As an Owner, your Confirm also
+          approves it — no separate Approve step (O04). It is recorded in the
+          History.
+        </div>
+      ) : null}
       {o.status === "draft" && o.confirmProblems.length ? (
         <div
           className="notice notice-warn"
@@ -1575,6 +1728,11 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
           <ul className="status-list">
             {data.sends.map((s) => (
               <li key={s.id}>
+                {s.draft ? (
+                  <>
+                    <Badge kind="plain">Draft</Badge>{" "}
+                  </>
+                ) : null}
                 {s.viaLabel}, {when(s.sentAt)} — recorded by {s.recordedBy}
                 {s.revision ? ` (Rev ${s.revision})` : ""}
                 {s.note ? `: ${s.note}` : ""}
@@ -1744,11 +1902,139 @@ export function PurchaseSettingsScreen() {
         )}
         {notice ? <Notice>{notice}</Notice> : null}
       </Card>
+      <HolidayList />
       {data.may.history ? (
         <Card title="History" wide>
           <History key={key} endpoint="/purchase-settings/history" />
         </Card>
       ) : null}
     </>
+  );
+}
+
+/** O06 (owner, 12 Nov 2026): public holidays kept by the Owners; "next working day" skips Sundays and these days. */
+function HolidayList() {
+  const [data, setData] = useState<{
+    holidays: {
+      id: number;
+      date: string;
+      name: string;
+      isActive: boolean;
+      statusReason: string | null;
+      addedBy: string | null;
+    }[];
+    may: { edit: boolean };
+  } | null>(null);
+  const [form, setForm] = useState({ date: "", name: "" });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    setData(await api("GET", "/purchase-settings/holidays"));
+  }, []);
+  useEffect(() => {
+    load().catch((err) => setProblem(message(err)));
+  }, [load]);
+  if (!data) return <Problem message={problem ?? "Loading…"} />;
+  return (
+    <Card title="Holidays (O06)" wide>
+      <p>
+        The delivery date of a new purchase order starts at the next working
+        day: Sundays and the holidays below are skipped.
+      </p>
+      {data.holidays.length ? (
+        <table className="list" aria-label="Holidays">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Holiday</th>
+              <th>Added by</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data.holidays.map((h) => (
+              <tr key={h.id}>
+                <td>{dayText(h.date)}</td>
+                <td>
+                  {h.name}{" "}
+                  {h.isActive ? null : <Badge kind="off">Removed</Badge>}
+                  {h.statusReason ? (
+                    <span className="muted"> — {h.statusReason}</span>
+                  ) : null}
+                </td>
+                <td>{h.addedBy ?? "—"}</td>
+                <td>
+                  {data.may.edit && h.isActive ? (
+                    <ReasonAction
+                      label="Remove"
+                      placeholder="Why is it no longer a holiday?"
+                      onConfirm={(reason) =>
+                        api(
+                          "POST",
+                          `/purchase-settings/holidays/${h.id}/deactivate`,
+                          { reason },
+                        ).then(async () => {
+                          setNotice(
+                            `${h.name} removed from the holiday list. The change is in the History.`,
+                          );
+                          await load();
+                        })
+                      }
+                    />
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="muted">No holidays yet: only Sundays are skipped.</p>
+      )}
+      {data.may.edit ? (
+        <>
+          <Fields>
+            <FormField label="Date" error={errors.date}>
+              <input
+                type="date"
+                name="holidayDate"
+                value={form.date}
+                onChange={(e) => setForm({ ...form, date: e.target.value })}
+              />
+            </FormField>
+            <FormField label="Holiday" error={errors.name}>
+              <input
+                name="holidayName"
+                placeholder="e.g. Diwali"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+            </FormField>
+          </Fields>
+          <ActButton
+            label="Add the holiday"
+            run={async () => {
+              setErrors({});
+              try {
+                await api("POST", "/purchase-settings/holidays", form);
+                setNotice(
+                  `${form.name} added. New purchase orders skip that day.`,
+                );
+                setForm({ date: "", name: "" });
+                await load();
+              } catch (err) {
+                if (err instanceof ApiError) setErrors(err.fields);
+                throw err;
+              }
+            }}
+          />
+        </>
+      ) : (
+        <p className="small muted">
+          Only an Owner keeps the holiday list (company settings).
+        </p>
+      )}
+      {notice ? <Notice>{notice}</Notice> : null}
+    </Card>
   );
 }

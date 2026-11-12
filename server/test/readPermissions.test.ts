@@ -65,6 +65,7 @@ const READS: Record<string, string> = {
   '/purchase-orders/last-rate': 'cost.view',
   '/purchase/products': 'any:purchase.requisition.create|purchase.order.create',
   '/purchase-settings': 'any:purchase.order.create|purchase.order.approve|company.settings',
+  '/purchase-settings/holidays': 'any:purchase.order.create|purchase.order.approve|company.settings',
   '/requisitions/:id/history': 'activity.log.view',
   '/purchase-orders/:id/history': 'activity.log.view',
   '/purchase-settings/history': 'activity.log.view',
@@ -212,7 +213,7 @@ describe('Permissions — every read and export is checked on the server (review
   it('Purchase — without any purchase permission or report.view (Cutting operator): requisitions, orders, their exports, PDF, pickers and settings → 403', async () => {
     await refused('cutting', ['/requisitions', '/requisitions/1', '/requisitions/export.xlsx', '/requisitions/open-lines', '/purchase-orders', '/purchase-orders/1',
       '/purchase-orders/export.xlsx', '/purchase-orders/1/revisions/0', '/purchase-orders/1/order.pdf', '/purchase-orders/1/whatsapp', '/purchase-orders/vendor-choices',
-      '/purchase-orders/defaults', '/purchase-orders/last-rate?productId=1', '/purchase/products', '/purchase-settings']);
+      '/purchase-orders/defaults', '/purchase-orders/last-rate?productId=1', '/purchase/products', '/purchase-settings', '/purchase-settings/holidays']);
     // View only reads the register (report.view) but makes nothing and sees no rates (cost.view).
     expect((await get('viewer', '/purchase-orders')).statusCode).toBe(200);
     expect((await get('viewer', '/requisitions')).statusCode).toBe(200);

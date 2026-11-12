@@ -150,6 +150,84 @@ test('2R1 flow 2 — V08: a vendor with 2 contacts and a bank account in one sav
   await saveGif(page, testInfo, 'flow-2r1-2-vendor-contacts-bank-approval', OUT_2R1);
 });
 
+async function pick(page: Page, name: string, textStart: string): Promise<void> {
+  const el = page.locator(`[name="${name}"]`);
+  await el.locator('option').filter({ hasText: textStart }).first().waitFor({ state: 'attached' });
+  const options = await el.locator('option').evaluateAll((os) => os.map((o) => ({ value: (o as HTMLOptionElement).value, text: o.textContent ?? '' })));
+  const hit = options.find((o) => o.text.startsWith(textStart));
+  if (!hit) throw new Error(`no option starting “${textStart}” in ${name}`);
+  await el.selectOption(hit.value);
+}
+
+test('2R1 flow 4 — O13 (owner, 12 Nov 2026): a draft PO is sent before the rate is final, then the rate is entered, confirmed and sent', async ({ page }, testInfo) => {
+  await startRecording(page);
+  await step(page, 'Purchase starts an order for DEMO Mumbai Alloys: 1,500 kg of P20 flat 100 × 50, the rate still being settled through a broker');
+  await actAs(page, 'purchase', '/purchase-orders/new');
+  await pick(page, 'vendorId', 'DEMO Mumbai Alloys');
+  await page.getByRole('button', { name: 'Add a line' }).click();
+  // A pause with the new line still empty must not blank the form (Phase 3a bug, fixed in 2r1).
+  await page.waitForTimeout(800);
+  await expect(page.locator('[name="lines.0.productId"]')).toBeVisible();
+  await pick(page, 'lines.0.productId', 'P20 Flat 100 × 50');
+  await page.locator('[name="lines.0.quantity"]').fill('1500');
+  await expect(page.locator('[name="lines.0.rate"]')).toHaveValue('');
+  await beat(page);
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('heading', { name: 'Draft purchase order' })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Before it can be confirmed' })).toContainText('enter the rate');
+
+  await step(page, 'Purchase clicks “Send draft to vendor”, chooses “Through broker” for the rate column and records it as sent on WhatsApp');
+  await page.getByRole('button', { name: 'Send draft to vendor' }).click();
+  await page.getByRole('radio', { name: 'Through broker' }).check();
+  await page.locator('[name="via"]').selectOption('whatsapp');
+  await page.locator('[name="sendNote"]').fill('DEMO quantity confirmed, rate via broker');
+  await snap(page, '09-draft-send-box');
+  await page.getByRole('button', { name: 'Record the draft as sent' }).click();
+  await expect(page.locator('.notice').first()).toContainText(/Draft DPO\/\d\d-\d\d\/\d{4} recorded as sent/);
+
+  await step(page, 'The draft now has its permanent reference DPO/26-27/…, and the send is recorded (who, how, when); it is still a draft');
+  await expect(page.locator('.view-head h2')).toHaveText(/^Draft purchase order DPO\/\d\d-\d\d\/\d{4}$/);
+  await expect(page.getByText(/Draft\s*On WhatsApp, .* — recorded by DEMO Purchase: DEMO quantity confirmed, rate via broker/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Download draft PDF' })).toHaveAttribute('href', /order\.pdf$/);
+  const pdf = await page.request.get((await page.getByRole('link', { name: 'Download draft PDF' }).getAttribute('href')) ?? '');
+  expect(pdf.headers()['content-disposition']).toMatch(/DPO-\d\d-\d\d-\d{4}\.pdf/);
+
+  await step(page, 'The WhatsApp text for the vendor says DRAFT — rate to be confirmed, with “Through broker” for the rate and no total');
+  await page.getByRole('button', { name: 'Send draft to vendor' }).click();
+  await page.getByRole('button', { name: 'WhatsApp text' }).click();
+  await expect(page.getByRole('textbox', { name: 'WhatsApp text' })).toHaveValue(/^DRAFT purchase order DPO\/\d\d-\d\d\/\d{4} from SUMAN STEELS INDIA LLP .* rate to be confirmed/);
+  await expect(page.getByRole('textbox', { name: 'WhatsApp text' })).toHaveValue(/rate: Through broker/);
+  await snap(page, '10-draft-whatsapp-text');
+  await beat(page, 1200);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await step(page, 'The broker settles the rate at ₹96.50 per kg: Purchase changes the draft and types the rate');
+  await page.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.locator('[name="lines.0.rate"]').fill('96.50');
+  await expect(page.getByLabel('Totals')).toContainText('₹1,70,805');
+  await beat(page);
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('status', { name: 'Before it can be confirmed' })).toHaveCount(0);
+
+  await step(page, 'Purchase confirms: the usual checks pass, the order takes its PO number and says “Against draft DPO/…”');
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.locator('.notice').first()).toContainText(/Confirmed as PO\/\d\d-\d\d\/\d{4}\. It can be sent now\./);
+  await expect(page.locator('.view-head h2')).toHaveText(/^PO\/\d\d-\d\d\/\d{4}$/);
+  await expect(page.locator('.view-head')).toContainText(/Against draft DPO\/\d\d-\d\d\/\d{4}/);
+  await snap(page, '11-confirmed-against-draft');
+
+  await step(page, 'Purchase sends the final order again and records it: both the draft send and the order send are on the order');
+  await page.getByRole('button', { name: 'Mark as sent' }).click();
+  await page.locator('[name="via"]').selectOption('email');
+  await page.getByRole('button', { name: 'Record as sent' }).click();
+  await expect(page.locator('.notice').first()).toContainText('Recorded as sent');
+  await expect(page.getByText(/^By email, .* — recorded by DEMO Purchase/)).toBeVisible();
+  await expect(page.getByText(/Draft\s*On WhatsApp/)).toBeVisible();
+  await snap(page, '12-final-order-sent');
+  await beat(page, 1500);
+  await saveGif(page, testInfo, 'flow-2r1-4-draft-po-sent-before-rate', OUT_2R1);
+});
+
 // The style of saved values before step 2r1, re-applied on top of the new one only to show the difference.
 const OLD_STYLE = `
   table { font-size: 0.92rem !important; }
@@ -202,6 +280,8 @@ const MASTER_PAGES: [string, string | null][] = [
   ['/tally-ledgers', null],
   ['/gst-ledgers', null],
   ['/stock-items', null],
+  ['/requisitions', null],
+  ['/purchase-orders', null],
 ];
 
 /** Every saved value on the page that is shown smaller than the form's input boxes. */

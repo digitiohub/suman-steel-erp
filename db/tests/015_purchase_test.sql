@@ -162,8 +162,9 @@ SELECT pg_temp.refused('V09', 'A vendor on purchase hold is refused on a new ord
   $q$INSERT INTO purchase_order (company_id, vendor_id, po_date, delivery_date, payment_days, freight_terms, created_by, inter_state) VALUES (1, pg_temp.v('DEMO PO Held Supplier'), DATE '2026-10-31', DATE '2026-11-02', 0, 'paid', pg_temp.uid('DEMO PO Purchase'), false)$q$, 'on purchase hold');
 SELECT pg_temp.refused('V05', 'A Machining & Grinding vendor is not a material-purchase type',
   $q$INSERT INTO purchase_order (company_id, vendor_id, po_date, delivery_date, payment_days, freight_terms, created_by, inter_state) VALUES (1, pg_temp.v('DEMO PO Grinders'), DATE '2026-10-31', DATE '2026-11-02', 0, 'paid', pg_temp.uid('DEMO PO Purchase'), false)$q$, 'material purchase');
-SELECT pg_temp.refused('O03', 'An unregistered vendor has no GSTIN to check [PENDING Q-3a-3]',
-  $q$INSERT INTO purchase_order (company_id, vendor_id, po_date, delivery_date, payment_days, freight_terms, created_by, inter_state) VALUES (1, pg_temp.v('DEMO PO Unregistered Trader'), DATE '2026-10-31', DATE '2026-11-02', 0, 'paid', pg_temp.uid('DEMO PO Purchase'), false)$q$, 'no valid GSTIN');
+-- Changed by 017 (owner, 12 Nov 2026): unregistered suppliers in India are used; db/tests/017_po_followups_test.sql.
+SELECT pg_temp.eq('O03', 'An unregistered vendor is usable on an order (owner''s answer of 12 Nov 2026, migration 017)',
+  vendor_po_problem(pg_temp.v('DEMO PO Unregistered Trader')), NULL::text);
 SELECT pg_temp.refused('O03', 'An overseas vendor waits for the owner''s answers on imports [PENDING Q-3a-3]',
   $q$INSERT INTO purchase_order (company_id, vendor_id, po_date, delivery_date, payment_days, freight_terms, created_by, inter_state) VALUES (1, pg_temp.v('DEMO PO Nordic Steel'), DATE '2026-10-31', DATE '2026-11-02', 0, 'paid', pg_temp.uid('DEMO PO Purchase'), false)$q$, 'overseas');
 SELECT pg_temp.ok('O05', 'Purchase makes a draft order to the Mumbai vendor',
