@@ -13,6 +13,12 @@
   --ok-bg: #e9f6ee;
   --ok: #1e6b3a;
   --warn-bg: #fff6e5;
+  /* Step 2r1 (owner's review): saved values and their labels on every view page, list and summary.
+     Change --value here to recolour every value in the ERP at once. Red is kept for errors, Blocked and
+     warnings: a red value would be read as a problem. */
+  --value: #0b2a5b;
+  --value-weight: 500;
+  --label: #5b6676;
 }
 
 * {
@@ -351,7 +357,8 @@ code {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.92rem;
+  /* Step 2r1: list values at the size of the form's inputs. */
+  font-size: 1em;
 }
 th,
 td {
@@ -689,10 +696,27 @@ dl.facts {
   margin: 0 0 1rem;
 }
 dl.facts dt {
-  color: var(--muted);
+  color: var(--label);
 }
+/* Values at the same size as the form's inputs (they inherit the page's size), never smaller. */
 dl.facts dd {
   margin: 0;
+  font-size: 1em;
+  color: var(--value);
+  font-weight: var(--value-weight);
+}
+dl.facts dd .small,
+dl.facts dd .muted {
+  font-size: 1em;
+}
+/* A saved value outside a label : value list (contact lines, bank details, plant facts): same size and colour. */
+.value-line,
+.value-sub {
+  font-size: 1em;
+  color: var(--value);
+}
+.value-line {
+  font-weight: var(--value-weight);
 }
 .details h3 {
   margin-top: 1.25rem;
@@ -901,4 +925,49 @@ ul.spellings {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 1.25rem;
+}
+
+/* Step 2r1: "+ Add contact", "+ Add address", "+ Add bank account" rows on the forms. */
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin: 0.5rem 0 1rem;
+}
+.row-box {
+  border: 1px dashed var(--line);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+}
+.row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+.rows > button {
+  align-self: flex-start;
+}
+td {
+  color: var(--value);
+}
+/* Saved values inside lists and label : value rows are never smaller than the form's inputs (step 2r1);
+   .small stays for hints and notes outside them. */
+td.small,
+td .small,
+dl.facts dd .small {
+  font-size: 1em;
+}
+td .muted,
+td.muted {
+  color: var(--label);
+}
+/* Codes shown as values (GSTIN, HSN, product codes) are not smaller either. */
+td code,
+dl.facts dd code,
+.value-sub code,
+.value-line code {
+  font-size: 1em;
+  color: var(--value);
 }

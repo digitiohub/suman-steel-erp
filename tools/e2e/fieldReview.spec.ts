@@ -141,9 +141,9 @@ test('2A2-OVERSEAS / 2A2-CUST / 2A2-CONTACT — Sales adds an overseas customer 
     'plants.0.billing.line1': 'Building 12, Street 24, Industrial Area',
     'plants.0.billing.city': 'Doha',
     'plants.0.billing.postalCode': 'PO Box 4321',
-    'plants.0.contact.name': 'DEMO Doha Buyer',
-    'plants.0.contact.designationId': 'label:Purchase',
-    'plants.0.contact.email': 'doha@example.test',
+    'plants.0.contacts.0.name': 'DEMO Doha Buyer',
+    'plants.0.contacts.0.designationId': 'label:Purchase',
+    'plants.0.contacts.0.email': 'doha@example.test',
   });
   await expect(field(page, 'plants.0.billing.pincode')).toHaveCount(0);
   await expect(field(page, 'plants.0.billing.countryCode').locator('option:checked')).toHaveText('Same as the customer (Qatar)');
@@ -269,9 +269,9 @@ test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a 
     'address.line1': 'DEMO 2-1 Umeda, Kita-ku',
     'address.city': 'Osaka',
     'address.postalCode': '530-0001',
-    'contact.name': 'DEMO Osaka Export Desk',
-    'contact.designationId': 'label:Sales',
-    'contact.mobile': '+819000000003',
+    'contacts.0.name': 'DEMO Osaka Export Desk',
+    'contacts.0.designationId': 'label:Sales',
+    'contacts.0.mobile': '+819000000003',
   });
   await expect(field(page, 'address.pincode')).toHaveCount(0);
   await expect(field(page, 'address.countryCode').locator('option:checked')).toHaveText('Same as the vendor (Japan)');

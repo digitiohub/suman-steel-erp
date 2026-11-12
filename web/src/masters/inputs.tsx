@@ -162,8 +162,20 @@ export interface ContactState {
   whatsappSame: boolean;
   whatsapp: string;
   email: string;
+  /** Step 2r1, customers only: invoices and delivery challans go to this person … */
+  forInvoice: boolean;
+  /** … and/or the outstanding reminders and the ledger. */
+  forOutstanding: boolean;
+  /** A saved contact (the edit form); null for a row added now, which may still be removed. */
+  id: number | null;
 }
-export const emptyContact = (): ContactState => ({ name: '', designationId: '', mobile: '', whatsappSame: true, whatsapp: '', email: '' });
+export const emptyContact = (): ContactState => ({ name: '', designationId: '', mobile: '', whatsappSame: true, whatsapp: '', email: '', forInvoice: false, forOutstanding: false, id: null });
+
+/** A saved contact as the edit form starts from it. */
+export function contactState(c: { id: number; name: string; designationId: number | null; mobile: string | null; whatsapp: string | null; email: string | null; forInvoice?: boolean; forOutstanding?: boolean }): ContactState {
+  const same = !c.whatsapp || c.whatsapp === c.mobile;
+  return { id: c.id, name: c.name, designationId: c.designationId ? String(c.designationId) : '', mobile: c.mobile ?? '', whatsappSame: same, whatsapp: same ? '' : (c.whatsapp ?? ''), email: c.email ?? '', forInvoice: Boolean(c.forInvoice), forOutstanding: Boolean(c.forOutstanding) };
+}
 
 /** + and the country code (or 00), then the number: an overseas party's contact (the server checks it exactly). */
 export const INTERNATIONAL = /^(\+|00)[1-9][0-9\s()-]{6,20}$/;
@@ -173,7 +185,7 @@ export function contactErrors(c: ContactState, at: string, e: Record<string, str
   const phoneOk = (n: string) => MOBILE.test(n) || (international && INTERNATIONAL.test(n));
   const phoneMessage = (what: string) =>
     international ? `A ${what} number has 10 digits (India), or + and the country code, for example +971501234567.` : `A ${what} number has 10 digits and starts with 6, 7, 8 or 9.`;
-  const blank = !c.name.trim() && !c.mobile.trim() && !c.email.trim() && !c.designationId && (c.whatsappSame || !c.whatsapp.trim());
+  const blank = !c.name.trim() && !c.mobile.trim() && !c.email.trim() && !c.designationId && (c.whatsappSame || !c.whatsapp.trim()) && !c.forInvoice && !c.forOutstanding && c.id === null;
   if (blank) return;
   if (!c.name.trim()) e[`${at}.name`] = 'Enter the contact person’s name.';
   if (c.mobile.trim() && !phoneOk(c.mobile.trim())) e[`${at}.mobile`] = phoneMessage('mobile');
@@ -184,10 +196,10 @@ export function contactErrors(c: ContactState, at: string, e: Record<string, str
 
 /** What the server is sent for a contact. */
 export function contactBody(c: ContactState) {
-  return { name: c.name, designationId: idOrNull(c.designationId), mobile: c.mobile, whatsappSameAsMobile: c.whatsappSame, whatsapp: c.whatsappSame ? null : c.whatsapp, email: c.email };
+  return { id: c.id, name: c.name, designationId: idOrNull(c.designationId), mobile: c.mobile, whatsappSameAsMobile: c.whatsappSame, whatsapp: c.whatsappSame ? null : c.whatsapp, email: c.email, forInvoice: c.forInvoice, forOutstanding: c.forOutstanding };
 }
 
-export function ContactFields({ f, at, lists, international }: { f: Any; at: string; lists: ListsReply | null; international?: boolean }) {
+export function ContactFields({ f, at, lists, international, purposes }: { f: Any; at: string; lists: ListsReply | null; international?: boolean; purposes?: boolean }) {
   const placeholder = international ? '+971501234567 or 10 digits' : '10 digits';
   const c = getAt(f.value, at) as ContactState;
   return (
@@ -201,8 +213,89 @@ export function ContactFields({ f, at, lists, international }: { f: Any; at: str
       <Fields>
         <CheckIn f={f} path={`${at}.whatsappSame`} label="WhatsApp: same as mobile" />
         {c.whatsappSame ? null : <TextIn f={f} path={`${at}.whatsapp`} label="WhatsApp number" inputMode="tel" placeholder={placeholder} width={international ? 200 : 150} />}
+        {purposes ? (
+          <>
+            <CheckIn f={f} path={`${at}.forInvoice`} label="Invoice & DC" hint="Invoices and delivery challans go to this person." />
+            <CheckIn f={f} path={`${at}.forOutstanding`} label="Outstanding & Ledger" hint="Outstanding reminders and the ledger go to this person." />
+          </>
+        ) : null}
       </Fields>
     </>
+  );
+}
+
+/**
+ * "+ Add contact" (step 2r1): as many contacts as needed, each a row of the same form, saved together with the record.
+ * A row added now can be removed before saving; a saved contact is deactivated on the record's page instead.
+ */
+export function ContactRows({ f, at, lists, international, purposes, noun = 'contact' }: { f: Any; at: string; lists: ListsReply | null; international?: boolean; purposes?: boolean; noun?: string }) {
+  const rows = (getAt(f.value, at) as ContactState[] | undefined) ?? [];
+  return (
+    <div className="rows">
+      {rows.map((c, j) => (
+        <div key={j} className="row-box" aria-label={`Contact ${j + 1}`}>
+          <div className="row-head">
+            <strong>
+              Contact {j + 1}
+              {j === 0 ? ' (main)' : ''}
+            </strong>
+            {c.id === null ? (
+              <button type="button" className="link-button" onClick={() => f.set(at, rows.filter((_, k) => k !== j))}>
+                Remove this {noun}
+              </button>
+            ) : (
+              <span className="small muted">Saved — deactivate it on the record’s page</span>
+            )}
+          </div>
+          <ContactFields f={f} at={`${at}.${j}`} lists={lists} international={international} purposes={purposes} />
+        </div>
+      ))}
+      <button type="button" className="secondary" onClick={() => f.set(at, [...rows, emptyContact()])}>
+        + Add contact
+      </button>
+    </div>
+  );
+}
+
+export interface ExtraAddressState {
+  kind: '' | 'billing' | 'delivery';
+  address: AddressState;
+}
+
+export function extraAddressErrors(rows: ExtraAddressState[], at: string, e: Record<string, string>, abroad: boolean): void {
+  rows.forEach((x, j) => {
+    const blank = !x.address.line1.trim() && !x.address.city.trim() && !x.address.pincode.trim();
+    if (blank && !x.kind) return;
+    if (!x.kind) e[`${at}.${j}.kind`] = 'Choose whether this is a billing or a delivery address.';
+    addressErrors(x.address, `${at}.${j}.address`, e, true, abroad && x.address.countryCode !== 'IN');
+  });
+}
+
+export function extraAddressBody(rows: ExtraAddressState[], abroad: boolean) {
+  return rows.map((x) => ({ kind: x.kind || null, address: addressBody(x.address, abroad) }));
+}
+
+/** "+ Add address" (step 2r1): more billing or delivery addresses of a plant, besides its default ones. */
+export function AddressRows({ f, at, states, abroad, countries, ownCountry }: { f: Any; at: string; states: State[]; abroad?: boolean; countries?: Country[]; ownCountry?: string }) {
+  const rows = (getAt(f.value, at) as ExtraAddressState[] | undefined) ?? [];
+  return (
+    <div className="rows">
+      {rows.map((_, j) => (
+        <div key={j} className="row-box" aria-label={`Address ${j + 1}`}>
+          <div className="row-head">
+            <strong>More address {j + 1}</strong>
+            <button type="button" className="link-button" onClick={() => f.set(at, rows.filter((__, k) => k !== j))}>
+              Remove this address
+            </button>
+          </div>
+          <SelectIn f={f} path={`${at}.${j}.kind`} label="Kind" required options={[{ value: '', label: 'Choose…' }, { value: 'billing', label: 'Billing' }, { value: 'delivery', label: 'Delivery' }]} />
+          <AddressFields f={f} at={`${at}.${j}.address`} states={states} required showState abroad={abroad} countries={countries} ownCountry={ownCountry} consignee />
+        </div>
+      ))}
+      <button type="button" className="secondary" onClick={() => f.set(at, [...rows, { kind: '', address: emptyAddress() }])}>
+        + Add address
+      </button>
+    </div>
   );
 }
 

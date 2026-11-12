@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
 import { CheckIn, SelectIn, TextIn } from '../masters/inputs';
-import { ActButton, Badge, changedSinceOpened, FormField, Fields, History, ListPage, ProblemNote, problemText, ReasonAction, Section, when } from '../masters/kit';
+import { ActButton, Badge, changedSinceOpened, FormField, Fields, History, ListPage, ProblemNote, problemText, ReasonAction, Section, when , Fact, Facts } from '../masters/kit';
 import { rateLabel, useCodeChoices } from '../masters/tax';
 import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
@@ -515,44 +515,34 @@ export function ProductViewScreen({ id }: { id: number }) {
       </div>
       {notice ? <Notice>{notice}</Notice> : null}
       <Card title="Details" wide>
-        <dl className="facts">
-          <dt>Grade</dt>
-          <dd>
+        <Facts>
+          <Fact label={"Grade"}>
             <a href={`/grades/${p.gradeId}`} onClick={(e) => (e.preventDefault(), navigate(`/grades/${p.gradeId}`))}>
               {p.grade}
             </a>{' '}
             ({p.material})
-          </dd>
-          <dt>Shape and size</dt>
-          <dd>{p.size}</dd>
-          <dt>Weight</dt>
-          <dd>{p.weight ? weightText(p.weight, p.per) : 'Each plate’s weight comes from its own width × length in stock (Phase 3).'}</dd>
-          <dt>Density</dt>
-          <dd>{p.density} g/cm³ {p.ownDensity ? '(this product’s own)' : `(the ${p.material.toLowerCase()} default)`}</dd>
-          <dt>HSN</dt>
-          <dd>
+          </Fact>
+          <Fact label={"Shape and size"}>{p.size}</Fact>
+          <Fact label={"Weight"}>{p.weight ? weightText(p.weight, p.per) : 'Each plate’s weight comes from its own width × length in stock (Phase 3).'}</Fact>
+          <Fact label={"Density"}>{p.density} g/cm³ {p.ownDensity ? '(this product’s own)' : `(the ${p.material.toLowerCase()} default)`}</Fact>
+          <Fact label={"HSN"}>
             <code>{p.hsnCode}</code> {p.hsnDescription}
-          </dd>
-          <dt>Units</dt>
-          <dd>
+          </Fact>
+          <Fact label={"Units"}>
             Buy in {p.buyUnit}, sell in {p.sellUnit}, stock (Tally) in {p.stockUnit}
-          </dd>
+          </Fact>
           {p.millLengths || ['ROUND', 'FLAT', 'SQUARE', 'HEX', 'ROUND_PIPE', 'SEAMLESS_TUBE', 'SQUARE_PIPE', 'RECT_PIPE'].includes(p.shapeCode) ? (
             <>
-              <dt>Mill lengths</dt>
-              <dd>{p.millLengths ? `${p.millLengths} mm (the first is the default)` : '—'}</dd>
+              <Fact label={"Mill lengths"}>{p.millLengths ? `${p.millLengths} mm (the first is the default)` : '—'}</Fact>
             </>
           ) : null}
-          <dt>Reorder level</dt>
-          <dd>{p.reorderBasis ? `${p.reorderLevel} ${UNIT_WORDS[p.reorderBasis]}` : 'None'}</dd>
-          <dt>Tally stock item</dt>
-          <dd>{p.stockItem ?? 'Not linked yet'}</dd>
-          <dt>Added</dt>
-          <dd>
+          <Fact label={"Reorder level"}>{p.reorderBasis ? `${p.reorderLevel} ${UNIT_WORDS[p.reorderBasis]}` : 'None'}</Fact>
+          <Fact label={"Tally stock item"}>{p.stockItem ?? 'Not linked yet'}</Fact>
+          <Fact label={"Added"}>
             {when(p.createdAt)}
             {p.createdBy ? ` by ${p.createdBy}` : ''}
-          </dd>
-        </dl>
+          </Fact>
+        </Facts>
       </Card>
       {data.may.history ? (
         <Card title="History" wide>
@@ -845,17 +835,14 @@ export function GradeViewScreen({ id }: { id: number }) {
         </form>
       ) : (
         <Card title="Details" wide>
-          <dl className="facts">
-            <dt>Description</dt>
-            <dd>{g.description ?? '—'}</dd>
-            <dt>Products</dt>
-            <dd>{g.products}</dd>
-            <dt>Added</dt>
-            <dd>
+          <Facts>
+            <Fact label={"Description"}>{g.description ?? '—'}</Fact>
+            <Fact label={"Products"}>{g.products}</Fact>
+            <Fact label={"Added"}>
               {g.createdAt ? when(g.createdAt) : 'Before update 014 (date not recorded)'}
               {g.createdBy ? ` by ${g.createdBy}` : ''}
-            </dd>
-          </dl>
+            </Fact>
+          </Facts>
         </Card>
       )}
       <Card title="Spellings (P04)" wide>

@@ -93,6 +93,8 @@ Prototype today: The primary contact fills “Purchaser” on the sales order. C
 
 **Owner's answer, 25 Oct 2026:** a contact of an overseas customer or vendor may have international numbers: + and the country code (for example +971501234567). Indian contacts keep the 10-digit rule.
 
+**Owner's review, step 2r1 (Nov 2026):** contacts, plants and addresses are added on the create and edit forms ("+ Add contact", "+ Add plant", "+ Add address") and saved with one Save, all or nothing; a refused row is named ("Plant 2 › contact 3 › mobile"). A customer's contact has two ticks: **Invoice & DC** and **Outstanding & Ledger** (both, one or neither). A soft warning (never a block) when a plant has no Invoice & DC contact or the customer has no Outstanding & Ledger contact. The ticks are stored now; sending documents to these people comes later. The import has the two columns (Yes/No). Vendors have no ticks (open question in the step 2r1 pull request).
+
 ### C14 — Link to Tally  
 Status: Agreed · Flag: problem  
 **Rule:** Each customer is linked to its Tally ledger once, and every voucher uses that link.  
@@ -163,6 +165,8 @@ Status: Agreed · Flag: keep
 **Rule:** Same — keep. This protects you against fake “we have changed our bank” requests.  
 Prototype today: A new or changed bank account needs approval, and no payment can go to an unapproved account.  
 **Changed 25 Oct 2026:** bank name and branch are required (typed; the screen suggests the bank's name from the IFSC's first 4 letters, without any outside service). A copy of the cancelled cheque or bank letter is **optional** — approval is possible without it. When attached (with the account or later): PDF, JPG or PNG, at most 5 MB, file type checked on its content, kept in the database (so it is in every backup). Only those who approve bank accounts and the person who attached it may open it; every opening is in the activity log. Approvals shows it, or "No cheque copy attached".
+
+**Owner's review, step 2r1 (Nov 2026):** bank accounts are also added on the vendor's create and edit form ("+ Add bank account", one marked default for payments), with the same checks (IFSC, bank, branch, account number typed twice, optional cheque copy). Every new account waits for an Owner (another Owner if an Owner entered it); the vendor can be saved and used for purchases meanwhile; no payment to an account until approved. Changing an approved account's number or IFSC makes a new pending account that replaces the old one only when approved — never a silent edit. The vendor import has optional bank columns; imported accounts always wait for approval.
 
 ### V09 — Purchase hold and payment hold  
 Status: Agreed · Flag: keep  

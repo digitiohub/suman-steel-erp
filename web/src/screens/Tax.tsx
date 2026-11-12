@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
 import { CheckIn, SelectIn, TextIn } from '../masters/inputs';
-import { ActButton, Badge, changedSinceOpened, FormField, Fields, History, ListPage, problemText, ProblemNote, ReasonAction, Section, Tabs, when } from '../masters/kit';
+import { ActButton, Badge, changedSinceOpened, FormField, Fields, History, ListPage, problemText, ProblemNote, ReasonAction, Section, Tabs, when , Fact, Facts } from '../masters/kit';
 import { dayText, GST_RATES, ledgerOptions, rateLabel, todayInIndia, useCodeChoices, useLedgerChoices } from '../masters/tax';
 import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
@@ -60,16 +60,14 @@ export function CompanyScreen() {
   const c = data.company;
   const details = (
     <>
-      <dl className="facts">
-        <dt>GSTIN</dt>
-        <dd>
+      <Facts>
+        <Fact label={"GSTIN"}>
           <code>{c.gstin}</code> <span className="small muted">— set when the system was set up; never typed by staff (G01)</span>
-        </dd>
-        <dt>Our state</dt>
-        <dd>
+        </Fact>
+        <Fact label={"Our state"}>
           {c.stateName} ({c.stateCode}) <span className="small muted">— taken from the GSTIN</span>
-        </dd>
-      </dl>
+        </Fact>
+      </Facts>
       {data.may.edit ? (
         <form
           onSubmit={async (e) => {
@@ -103,14 +101,11 @@ export function CompanyScreen() {
           </div>
         </form>
       ) : (
-        <dl className="facts">
-          <dt>Company name</dt>
-          <dd>{c.name}</dd>
-          <dt>Round-off ledger</dt>
-          <dd>{c.roundOffLedger ?? <Badge kind="missing">Not set</Badge>}</dd>
-          <dt>GST ledgers</dt>
-          <dd>{c.gstLedgersRateWise ? 'Rate-wise' : 'One ledger per head'}</dd>
-        </dl>
+        <Facts>
+          <Fact label={"Company name"}>{c.name}</Fact>
+          <Fact label={"Round-off ledger"}>{c.roundOffLedger ?? <Badge kind="missing">Not set</Badge>}</Fact>
+          <Fact label={"GST ledgers"}>{c.gstLedgersRateWise ? 'Rate-wise' : 'One ledger per head'}</Fact>
+        </Facts>
       )}
     </>
   );
@@ -335,13 +330,10 @@ export function HsnViewScreen({ id }: { id: number }) {
   };
   const details = (
     <>
-      <dl className="facts">
-        <dt>Kind</dt>
-        <dd>{c.kind === 'HSN' ? 'HSN — goods' : 'SAC — services'}</dd>
-        <dt>Description</dt>
-        <dd>{c.description}</dd>
-        <dt>Status</dt>
-        <dd>
+      <Facts>
+        <Fact label={"Kind"}>{c.kind === 'HSN' ? 'HSN — goods' : 'SAC — services'}</Fact>
+        <Fact label={"Description"}>{c.description}</Fact>
+        <Fact label={"Status"}>
           <CodeStatus c={c} />{' '}
           {c.status === 'verified' ? (
             <span className="small muted">
@@ -351,14 +343,13 @@ export function HsnViewScreen({ id }: { id: number }) {
             <span className="small muted">no usable rate until an Owner or the Accounts head verifies it (G06)</span>
           )}
           {!c.isActive && c.statusReason ? <div className="small muted">{c.statusReason}</div> : null}
-        </dd>
-        <dt>Added</dt>
-        <dd className="small">
+        </Fact>
+        <Fact label={"Added"}>
           {when(c.createdAt)}
           {c.createdBy ? ` by ${c.createdBy}` : ''}
           {c.importBatchId ? ` (import #${c.importBatchId})` : ''}
-        </dd>
-      </dl>
+        </Fact>
+      </Facts>
       {may.edit ? <EditDescription id={c.id} description={c.description} onDone={done('Description saved.')} /> : null}
     </>
   );
@@ -728,14 +719,11 @@ export function ChargeFormScreen({ id }: { id?: number }) {
           <TextIn f={f} path="name" label="Name" required wide />
         </Fields>
         {locked ? (
-          <dl className="facts">
-            <dt>SAC</dt>
-            <dd>{current ? `${current.sacCode} — ${current.sacDescription}` : ''}</dd>
-            <dt>Used on</dt>
-            <dd>{USE_WORDS[v.appliesTo as ChargeRow['appliesTo']]}</dd>
-            <dt>GST</dt>
-            <dd>{[v.itcBlocked ? 'GST not claimable' : 'GST claimable', v.reverseCharge ? 'reverse charge' : null].filter(Boolean).join(', ')}</dd>
-          </dl>
+          <Facts>
+            <Fact label={"SAC"}>{current ? `${current.sacCode} — ${current.sacDescription}` : ''}</Fact>
+            <Fact label={"Used on"}>{USE_WORDS[v.appliesTo as ChargeRow['appliesTo']]}</Fact>
+            <Fact label={"GST"}>{[v.itcBlocked ? 'GST not claimable' : 'GST claimable', v.reverseCharge ? 'reverse charge' : null].filter(Boolean).join(', ')}</Fact>
+          </Facts>
         ) : (
           <>
             <Fields>
@@ -827,28 +815,20 @@ export function ChargeViewScreen({ id }: { id: number }) {
       {notice ? <Notice>{notice}</Notice> : null}
       {confirming ? <ConfirmByCa id={c.id} version={c.version} onCancel={() => setConfirming(false)} onDone={async () => (setConfirming(false), await done('Recorded as confirmed by the CA: the SAC and the GST settings are locked.')())} /> : null}
       <Card title="Details" wide>
-        <dl className="facts">
-          <dt>Code</dt>
-          <dd>
+        <Facts>
+          <Fact label={"Code"}>
             <code>{c.code}</code>
-          </dd>
-          <dt>SAC</dt>
-          <dd>
+          </Fact>
+          <Fact label={"SAC"}>
             <code>{c.sacCode}</code> {c.sacDescription} · GST today {rateLabel(c.rateToday)}
-          </dd>
-          <dt>Used on</dt>
-          <dd>{USE_WORDS[c.appliesTo]}</dd>
-          <dt>Add to landed cost</dt>
-          <dd>{c.addToLandedCost ? 'Yes — spread over the bill’s kg' : 'No — booked as an expense'}</dd>
-          <dt>GST not claimable</dt>
-          <dd>{c.itcBlocked ? 'Yes — expense bill, GST included (G11)' : 'No'}</dd>
-          <dt>Reverse charge</dt>
-          <dd>{c.reverseCharge ? 'Yes (G10)' : 'No'}</dd>
-          <dt>Tally ledgers</dt>
-          <dd>{[c.purchaseLedger ? `Purchase: ${c.purchaseLedger}` : null, c.salesLedger ? `Sales: ${c.salesLedger}` : null].filter(Boolean).join(' · ') || 'Not linked'}</dd>
-          <dt>CA</dt>
-          <dd>{c.confirmedAt ? `${c.caNote} — ${dayText(c.caDate)} (recorded by ${c.confirmedBy}, ${when(c.confirmedAt)})` : 'Waiting for the CA'}</dd>
-        </dl>
+          </Fact>
+          <Fact label={"Used on"}>{USE_WORDS[c.appliesTo]}</Fact>
+          <Fact label={"Add to landed cost"}>{c.addToLandedCost ? 'Yes — spread over the bill’s kg' : 'No — booked as an expense'}</Fact>
+          <Fact label={"GST not claimable"}>{c.itcBlocked ? 'Yes — expense bill, GST included (G11)' : 'No'}</Fact>
+          <Fact label={"Reverse charge"}>{c.reverseCharge ? 'Yes (G10)' : 'No'}</Fact>
+          <Fact label={"Tally ledgers"}>{[c.purchaseLedger ? `Purchase: ${c.purchaseLedger}` : null, c.salesLedger ? `Sales: ${c.salesLedger}` : null].filter(Boolean).join(' · ') || 'Not linked'}</Fact>
+          <Fact label={"CA"}>{c.confirmedAt ? `${c.caNote} — ${dayText(c.caDate)} (recorded by ${c.confirmedBy}, ${when(c.confirmedAt)})` : 'Waiting for the CA'}</Fact>
+        </Facts>
       </Card>
       {may.history ? (
         <Card title="History" wide>
