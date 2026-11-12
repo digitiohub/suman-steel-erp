@@ -306,9 +306,12 @@ export function ProductFormScreen({ id }: { id?: number }) {
     },
   );
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     if (isNew) return;
     api<{ product: ProductRow & { dims: Record<string, string> } }>('GET', `/products/${id}`)
       .then(({ product: p }) => {
+        if (!live) return;
         setProduct(p);
         f.replace({
           grade: p.grade,
@@ -325,7 +328,10 @@ export function ProductFormScreen({ id }: { id?: number }) {
           stockItemId: p.stockItemId ? String(p.stockItemId) : '',
         });
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id, isNew]);
   const shape = shapes.find((s) => s.code === f.value.shapeCode);
   if (!isNew && !product) return <Problem message={problem ?? 'Loading…'} />;

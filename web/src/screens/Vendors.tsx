@@ -336,9 +336,12 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
   const [info, setInfo] = useState<{ problem: string | null; stateName?: string; pan?: string; existing?: { id: number; code: string; legalName: string; message: string } | null; samePan?: { id: number; code: string; legalName: string; stateName: string; gstin: string }[] } | null>(null);
 
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     if (isNew) return;
     api<{ vendor: VendorFull }>('GET', `/vendors/${id}`)
       .then(({ vendor: v }) => {
+        if (!live) return;
         setLoaded(v);
         f.replace({
           ...f.value,
@@ -361,7 +364,10 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
             .map((b) => ({ ...emptyBankRow(b.isDefault && b.status === 'approved'), id: b.id, replacesId: b.replacesId, replacesEnding: b.replacesEnding, status: b.status, shown: `${b.bankName}, ${b.branch} · ${b.accountName} · ${b.accountNumber} · ${b.ifsc}`, bankName: b.bankName, branch: b.branch, accountName: b.accountName })),
         });
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id]);
 
   // GSTIN check and similar names (V04: a warning, never a refusal).

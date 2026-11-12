@@ -667,14 +667,20 @@ export function ChargeFormScreen({ id }: { id?: number }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [current, setCurrent] = useState<{ sacCode: string; sacDescription: string } | null>(null);
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     if (isNew) return;
     api<{ charge: ChargeRow }>('GET', `/charges/${id}`)
       .then(({ charge: c }) => {
+        if (!live) return;
         setLocked(Boolean(c.confirmedAt));
         setCurrent({ sacCode: c.sacCode, sacDescription: c.sacDescription });
         f.replace({ code: c.code, name: c.name, sacId: String(c.sacId), appliesTo: c.appliesTo, addToLandedCost: c.addToLandedCost, itcBlocked: c.itcBlocked, reverseCharge: c.reverseCharge, purchaseLedgerId: c.purchaseLedgerId ? String(c.purchaseLedgerId) : '', salesLedgerId: c.salesLedgerId ? String(c.salesLedgerId) : '' });
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id]);
   const v = f.value;
   const sacOptions = [{ value: '', label: 'Choose…' }, ...sacs.map((s) => ({ value: String(s.id), label: `${s.code} — ${s.description}${s.rateToday ? ` (${rateLabel(s.rateToday)})` : ''}` }))];

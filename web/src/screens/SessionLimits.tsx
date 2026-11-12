@@ -18,13 +18,19 @@ export function SessionLimitsScreen() {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     api<Limits>('GET', '/settings/session-limits')
       .then((l) => {
+        if (!live) return;
         setLimits(l);
         setIdle(String(l.idleMinutes));
         setAbsolute(String(l.absoluteHours));
       })
-      .catch((err) => setProblem(err instanceof ApiError ? err.message : 'Something went wrong.'));
+      .catch((err) => live && setProblem(err instanceof ApiError ? err.message : 'Something went wrong.'));
+    return () => {
+      live = false;
+    };
   }, []);
 
   async function submit(e: FormEvent) {

@@ -396,6 +396,8 @@ export function PurchaseOrderFormScreen({
   }, [open, fromRequisition, id, lines.length]);
 
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     if (!id) return;
     api<{
       order: Record<string, unknown> & {
@@ -405,6 +407,7 @@ export function PurchaseOrderFormScreen({
       lines: Record<string, unknown>[];
     }>("GET", `/purchase-orders/${id}`)
       .then((r) => {
+        if (!live) return;
         const o = r.order;
         setHeader({
           vendorId: String(o.vendorId),
@@ -437,7 +440,10 @@ export function PurchaseOrderFormScreen({
         setNumber(o.number);
         setLoaded(true);
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id]);
 
   function lineFromOpen(o: OpenLine): Line {

@@ -50,15 +50,21 @@ export function ActivityLogScreen() {
   }, []);
 
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     const p = query();
     p.set('page', String(page));
     p.set('pageSize', String(pageSize));
     api<{ entries: Entry[]; total: number }>('GET', `/activity-log?${p}`)
       .then((r) => {
+        if (!live) return;
         setData(r);
         setProblem(null);
       })
-      .catch((err) => setProblem(err instanceof ApiError ? err.message : 'Something went wrong.'));
+      .catch((err) => live && setProblem(err instanceof ApiError ? err.message : 'Something went wrong.'));
+    return () => {
+      live = false;
+    };
   }, [query, page]);
 
   function search(e: FormEvent) {

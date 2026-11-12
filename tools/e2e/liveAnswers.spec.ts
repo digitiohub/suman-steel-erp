@@ -75,3 +75,40 @@ test('V-LIVE — The vendor form never shows “already belongs” for a GSTIN t
   await expect(page.getByText(/This GSTIN already belongs to/)).toHaveCount(0);
   await expect(page.getByText('State: Maharashtra')).toBeVisible();
 });
+
+/**
+ * Holds back the second load of a record (the screens load it twice in development: React's StrictMode does that to
+ * find exactly this kind of fault, and a slow server or a repeat does it in real use) until well after typing.
+ */
+async function holdSecondLoad(page: Page, url: RegExp): Promise<{ count: () => number }> {
+  let n = 0;
+  await page.route(url, async (route: Route) => {
+    if (route.request().method() !== 'GET' || route.request().resourceType() === 'document') return route.continue();
+    const me = ++n;
+    const answer = await route.fetch();
+    if (me === 2) setTimeout(() => void route.fulfill({ response: answer }).catch(() => undefined), 1500);
+    else await route.fulfill({ response: answer });
+  });
+  return { count: () => n };
+}
+
+const editForms: [name: string, who: 'owner' | 'purchase', list: string, key: string, edit: (id: number) => string, record: RegExp, field: string, typed: string][] = [
+  ['purchase order (draft)', 'purchase', '/purchase-orders?status=draft&pageSize=5', 'orders', (id) => `/purchase-orders/${id}/edit`, /\/purchase-orders\/\d+$/, 'lines.0.rate', '96.50'],
+  ['customer', 'owner', '/customers?status=active&pageSize=5', 'customers', (id) => `/customers/${id}/edit`, /\/customers\/\d+$/, 'legalName', 'DEMO Typed While Loading Pvt Ltd'],
+  ['vendor', 'owner', '/vendors?status=active&pageSize=5', 'vendors', (id) => `/vendors/${id}/edit`, /\/vendors\/\d+$/, 'creditDays', '61'],
+];
+
+for (const [name, who, list, key, edit, record, field, typed] of editForms) {
+  test(`LOAD-LIVE — Editing a ${name}: what is typed stays when a late copy of the record arrives (CI on PR #24)`, async ({ page }) => {
+    await actAs(page, who, '/');
+    const rows = ((await (await page.request.get(list)).json()) as Record<string, { id: number }[]>)[key]!;
+    expect(rows.length, `a demo ${name}`).toBeGreaterThan(0);
+    const loads = await holdSecondLoad(page, record);
+    await page.goto(edit(rows[0]!.id));
+    await page.locator(`[name="${field}"]`).fill(typed);
+    await expect.poll(() => loads.count(), { message: 'the record was loaded a second time' }).toBe(2);
+    await page.waitForTimeout(2000);
+    await expect(page.locator(`[name="${field}"]`)).toHaveValue(typed);
+    // Nothing is saved: the record is left as it was.
+  });
+}

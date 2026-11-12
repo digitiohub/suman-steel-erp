@@ -1172,8 +1172,11 @@ export function CustomerEditScreen({ id }: { id: number }) {
   );
   const similar = useSimilarCustomers(c && f.value.legalName !== c.legalName ? f.value.legalName : '', id);
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     api<{ customer: CustomerFull }>('GET', `/customers/${id}`)
       .then((r) => {
+        if (!live) return;
         setC(r.customer);
         const t = r.customer;
         setTransporter(t.preferredTransporterId ? { id: t.preferredTransporterId, code: t.preferredTransporterCode ?? '', legalName: t.preferredTransporterName ?? '' } : null);
@@ -1187,7 +1190,10 @@ export function CustomerEditScreen({ id }: { id: number }) {
             .map((p) => ({ ...emptyPlant(p.plantName), id: p.id, siteNo: p.siteNo, contacts: p.contacts.filter((k) => k.isActive).map(contactState), addresses: [] })),
         });
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id]);
   if (!c) return <Problem message={problem ?? 'Loading…'} />;
   const valid = Object.keys(f.clientErrors).length === 0;
