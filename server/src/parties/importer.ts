@@ -82,6 +82,8 @@ export const FIELDS: Record<Kind, FieldDef[]> = {
     common.mobile,
     common.whatsapp,
     common.email,
+    { key: 'forInvoice', label: 'Invoice & DC contact (Yes/No)', required: false, help: 'Yes when invoices and delivery challans go to this contact person (step 2r1). The person may be ticked for both columns, one, or neither.', example: 'Yes', synonyms: ['invoice & dc contact', 'invoice and dc contact', 'invoice contact', 'dc contact'] },
+    { key: 'forOutstanding', label: 'Outstanding & Ledger contact (Yes/No)', required: false, help: 'Yes when outstanding reminders and the ledger go to this contact person.', example: 'No', synonyms: ['outstanding & ledger contact', 'outstanding and ledger contact', 'outstanding contact', 'ledger contact', 'accounts contact'] },
     { key: 'creditDays', label: 'Credit days (or Advance)', required: true, help: 'A number from 1 to 365, or the word Advance for customers who pay before delivery (C10).', example: '30', synonyms: ['credit days', 'credit period', 'billcreditperiod', 'default credit period', 'payment terms', 'days'] },
     { key: 'creditLimit', label: 'Credit limit (₹)', required: false, help: 'Amount in rupees, for example 300000. Needed before the first order (C09). “No limit” can be set by an Owner only.', example: '300000', synonyms: ['credit limit', 'creditlimit', 'limit'] },
     common.tallyLedger,
@@ -105,6 +107,11 @@ export const FIELDS: Record<Kind, FieldDef[]> = {
     common.mobile,
     common.whatsapp,
     common.email,
+    { key: 'bankName', label: 'Bank name', required: false, help: 'Optional bank account (V08): bank name, branch, name on the account, account number and IFSC go together. An imported account always waits for an Owner’s approval before any payment.', example: '', synonyms: ['bank name', 'bank'] },
+    { key: 'bankBranch', label: 'Bank branch', required: false, help: 'Needed with a bank account.', example: '', synonyms: ['bank branch', 'branch'] },
+    { key: 'accountName', label: 'Name on the bank account', required: false, help: 'Needed with a bank account: as on the cancelled cheque.', example: '', synonyms: ['account name', 'name on account', 'account holder', 'beneficiary name'] },
+    { key: 'accountNumber', label: 'Bank account number', required: false, help: 'Needed with a bank account: 9 to 18 digits. Format the Excel column as Text so no digit is lost.', example: '', synonyms: ['account number', 'account no', 'bank account number', 'a/c no', 'ac no'] },
+    { key: 'ifsc', label: 'IFSC', required: false, help: 'Needed with a bank account: 11 characters, for example HDFC0001234.', example: '', synonyms: ['ifsc', 'ifsc code', 'ifsccode'] },
     { key: 'creditDays', label: 'Credit days', required: false, help: 'Days from the vendor’s invoice date to payment (V07). Empty means 0.', example: '30', synonyms: ['credit days', 'credit period', 'billcreditperiod', 'default credit period', 'payment terms', 'days'] },
     { key: 'msmeUdyam', label: 'Udyam number', required: false, help: 'For MSME vendors, for example UDYAM-MH-26-0000001. With it, give size and activity too (V11).', example: '', synonyms: ['udyam', 'udyam number', 'udyam no', 'msme number', 'msme no', 'udyam registration number'] },
     { key: 'msmeSize', label: 'MSME size (Micro/Small/Medium)', required: false, help: 'Micro, Small or Medium.', example: '', synonyms: ['msme size', 'size', 'enterprise type', 'msme type'] },
@@ -470,7 +477,16 @@ function contactOf(v: Record<string, string>, l: Lookups, tally: boolean) {
     whatsappSameAsMobile: !v.whatsapp,
     whatsapp: v.whatsapp || null,
     email: v.email!,
+    // Step 2r1: the purposes of a customer's contact (Yes/No columns; checked as Yes or No before this).
+    forInvoice: yesNo(v.forInvoice ?? '', false) === true,
+    forOutstanding: yesNo(v.forOutstanding ?? '', false) === true,
   };
+}
+
+/** The optional bank columns of a vendor row (step 2r1): one account, pending approval like one from the form. */
+function bankOf(v: Record<string, string>) {
+  const any = [v.bankName, v.bankBranch, v.accountName, v.accountNumber, v.ifsc].some((x) => (x ?? '').trim());
+  return any ? [{ bankName: v.bankName, branch: v.bankBranch, accountName: v.accountName, accountNumber: v.accountNumber, ifsc: v.ifsc, isDefault: true }] : [];
 }
 
 /** The old fixed types of Phase 2a, as the owner mapped them on 25 Oct 2026, so an older file still reads. */
@@ -502,7 +518,8 @@ function vendorInput(v: Record<string, string>, states: State[], l: Lookups, tal
     msmeSize: v.msmeSize,
     msmeActivity: v.msmeActivity,
     address: { line1: v.line1, line2: v.line2, city: v.city, pincode: v.pincode },
-    contact: contactOf(v, l, tally),
+    contact: { ...contactOf(v, l, tally), forInvoice: false, forOutstanding: false },
+    bankAccounts: bankOf(v),
     tallyLedger: v.tallyLedger || null,
   };
 }
@@ -539,7 +556,10 @@ function reasonsFrom(errors: FieldErrors, kind: Kind, v: Record<string, string>,
     if (path === 'countryCode' && !(v.country ?? '').trim()) m = `Country missing: an overseas ${kind} needs its country.`;
     if (path.endsWith('creditBasis')) m = 'Credit days missing: write the number of days, or Advance.';
     if (path.endsWith('creditLimit')) m = m.replace(' — round it to ', ' — round it in Excel to ');
-    if (path.endsWith('contact.name') && !v.contactName) m = 'Contact person missing for the mobile or email given.';
+    if (path.endsWith('contact.name') && !v.contactName) {
+      m = (v.mobile || v.email || v.whatsapp) ? 'Contact person missing for the mobile or email given.' : 'Contact person missing: a contact ticked Yes for Invoice & DC or Outstanding & Ledger needs a name and a mobile or email.';
+    }
+    if (/^bankAccounts\.0\./.test(path)) m = `Bank account: ${m.charAt(0).toLowerCase()}${m.slice(1)}`;
     if (path === 'categoryId' && /from the list/.test(m)) m = notInList(l, 'customer_category', v.category ?? '');
     if (path.endsWith('designationId') && /from the list/.test(m)) m = notInList(l, 'contact_designation', v.designation ?? '');
     if (path === 'salesPersonId' && /from the list/.test(m)) {
@@ -574,9 +594,13 @@ export interface RowResult {
  * Every unique rule on the tables the import writes, and how Check keeps Import from ever hitting it
  * (a green Check never fails at Import). The test "C16 / V12 — Every unique rule …" compares this list
  * with the database: a new unique index on these tables fails the tests until it is checked here.
- * Bank accounts are never imported, so vendor_bank_account is not written by the import.
+ * Step 2r1: a vendor row may bring one bank account (vendor_bank_account), always pending approval.
  */
 export const IMPORT_UNIQUE_RULES: Record<string, { checkedAgainstErp: string; checkedInFile: string }> = {
+  // Step 2r1: a vendor row's bank account belongs to a new vendor, so it can clash with nothing in the ERP.
+  vendor_bank_account_live_uq: { checkedAgainstErp: 'by construction: the account belongs to the new vendor of its row', checkedInFile: 'by construction: one account per vendor row' },
+  vendor_bank_default_uq: { checkedAgainstErp: 'by construction: the new vendor’s one account is its default', checkedInFile: 'by construction: one account per vendor row' },
+  vendor_bank_replacement_uq: { checkedAgainstErp: 'by construction: an imported account replaces nothing', checkedInFile: 'by construction' },
   customer_gstin_uq: { checkedAgainstErp: 'joins the existing customer as a plant; a different name is a problem row', checkedInFile: 'rows join one customer; a different name is a problem row ("Same GSTIN as row N")' },
   customer_site_name_uq: { checkedAgainstErp: '"already in the ERP"', checkedInFile: 'problem row ("Same GSTIN and plant name as row N")' },
   customer_ledger_one_party: { checkedAgainstErp: 'problem row ("already linked to …")', checkedInFile: 'problem row ("Same Tally ledger as row N" / "named on two plants")' },
@@ -593,7 +617,7 @@ export const IMPORT_UNIQUE_RULES: Record<string, { checkedAgainstErp: string; ch
   address_default_vendor_uq: { checkedAgainstErp: 'by construction: one default address per new vendor', checkedInFile: 'by construction' },
   contact_primary_vendor_uq: { checkedAgainstErp: 'by construction: one main contact per new vendor', checkedInFile: 'by construction' },
 };
-export const IMPORT_TABLES = ['customer', 'customer_site', 'vendor', 'address', 'contact', 'tally_ledger', 'customer_ledger', 'vendor_ledger'];
+export const IMPORT_TABLES = ['customer', 'customer_site', 'vendor', 'address', 'contact', 'tally_ledger', 'customer_ledger', 'vendor_ledger', 'vendor_bank_account'];
 
 /**
  * Every CHECK constraint on the same tables, and the shared rule in rules.ts (the same for the form and the
@@ -601,6 +625,16 @@ export const IMPORT_TABLES = ['customer', 'customer_site', 'vendor', 'address', 
  * same test: a new CHECK fails the tests until it is listed here and checked.
  */
 export const IMPORT_CHECK_RULES: Record<string, string> = {
+  bank_branch_given: 'checkBankAccount: the branch, at most 100 characters',
+  bank_decided: 'by construction: an imported account is pending (not decided)',
+  bank_maker_checker: 'by construction: an imported account is not decided, so no one approves it at import',
+  bank_name_given: 'checkBankAccount: the bank’s name, at most 100 characters',
+  bank_replaces_other: 'by construction: an imported account replaces nothing',
+  bank_retired: 'by construction: an imported account is pending, never retired',
+  contact_purposes_customer_only: 'checkContact: the Invoice & DC and Outstanding & Ledger ticks only on a customer’s contact (a vendor row never carries them)',
+  vendor_bank_account_account_number_check: 'checkBankAccount: 9 to 18 digits',
+  vendor_bank_account_ifsc_check: 'checkBankAccount: 4 letters, a zero, 6 letters or digits',
+  vendor_bank_account_status_check: 'by construction: pending',
   address_india_or_abroad: 'checkAddress: in India a state and a 6-digit PIN; abroad (overseas customers and vendors) a country and a postal code of at most 20 characters',
   address_kind_check: 'by construction: billing or delivery',
   address_line1_check: 'checkAddress: line 1 required',
@@ -660,6 +694,11 @@ export const IMPORT_CHECK_RULES: Record<string, string> = {
  * owner's field review of 25 Oct 2026 added triggers that refuse inactive list entries).
  */
 export const IMPORT_TRIGGER_RULES: Record<string, string> = {
+  bank_replacement_approved: 'never refuses: it acts when a replacement account is approved; the import inserts',
+  vendor_bank_account_no_delete: 'by construction: the import never deletes',
+  vendor_bank_guard: 'by construction: an imported account is new and pending, replaces nothing and is not changed afterwards',
+  zz_vendor_bank_account_review_guard: 'never refuses an insert: it acts on approvals (013)',
+  zz_vendor_bank_account_row_version: 'never refuses: it raises the record’s version on a change, for approvals (013); the import inserts',
   address_country_guard: 'checkCustomer / checkVendor: an overseas party’s addresses abroad (an overseas customer’s delivery address may be in India); every other address in India (checkAddress)',
   address_no_delete: 'by construction: the import never deletes',
   address_unregistered_twin: 'unregisteredClashes(): an unregistered or overseas row whose name and state match another is a problem row',
@@ -788,6 +827,12 @@ async function checkCustomers(db: Db, sheet: Sheet, mapping: Mapping, ctx: Ctx, 
     if (yesNo(v.unregistered ?? '', sheet.source !== 'excel') === undefined) {
       result.status = 'problem';
       result.reasons = [`Unregistered must be Yes or No, not “${v.unregistered}”.`];
+      continue;
+    }
+    const purposeProblem = (['forInvoice', 'forOutstanding'] as const).find((k) => yesNo(v[k] ?? '', false) === undefined);
+    if (purposeProblem) {
+      result.status = 'problem';
+      result.reasons = [`${purposeProblem === 'forInvoice' ? 'Invoice & DC contact' : 'Outstanding & Ledger contact'} must be Yes or No, not “${v[purposeProblem]}”.`];
       continue;
     }
     const overseasProblem = overseasColumnsProblem('customer', v, sheet.source === 'excel');

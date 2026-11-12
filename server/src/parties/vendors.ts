@@ -4,9 +4,9 @@
 import type { Db } from '../db.js';
 import { exactChanges, readable } from '../humanize.js';
 import { FieldsError, likePattern, linkTallyLedger, maskAccount, paging, tallyLedgerOwner } from './common.js';
-import { insertAddress, insertContact, type Ctx } from './customers.js';
+import { atRow, insertAddress, insertContact, type Ctx } from './customers.js';
 import { sameUnregistered } from './identity.js';
-import type { FieldErrors, Vendor } from './rules.js';
+import type { BankAccountEntry, DocumentFile, FieldErrors, Vendor } from './rules.js';
 
 export interface ExistingVendor {
   id: number;
@@ -60,12 +60,65 @@ export async function insertVendor(db: Db, v: Vendor, ctx: Ctx): Promise<{ id: n
   );
   const vendor = rows[0]!;
   if (v.address) await insertAddress(db, { vendorId: vendor.id }, 'billing', v.address, true, ctx.batchId ?? null);
-  if (v.contact) await insertContact(db, { vendorId: vendor.id }, v.contact, true, ctx.batchId ?? null);
+  for (const [i, c] of v.contacts.entries()) {
+    await atRow(`Contact ${i + 1}`, () => insertContact(db, { vendorId: vendor.id }, c, i === 0, ctx.batchId ?? null));
+  }
+  await saveBankAccounts(db, vendor.id, v.bankAccounts, ctx);
   if (v.tallyLedger) {
     const ledgerId = await linkTallyLedger(db, { name: v.tallyLedger, group: 'Sundry Creditors', batchId: ctx.batchId ?? null });
     await db.query(`INSERT INTO erp.vendor_ledger (company_id, vendor_id, ledger_id) SELECT company_id, $1, id FROM erp.tally_ledger WHERE id = $2`, [vendor.id, ledgerId]);
   }
   return vendor;
+}
+
+/** Stores a copy of the cancelled cheque or bank letter, in the database (it is in every backup). */
+export async function insertDocument(db: Db, bankAccountId: number, doc: DocumentFile, userId: number, at: Date = new Date()): Promise<number> {
+  const { rows } = await db.query<{ id: number }>(
+    'INSERT INTO erp.vendor_bank_document (bank_account_id, file_name, content_type, content, uploaded_by, uploaded_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+    [bankAccountId, doc.fileName, doc.contentType, doc.content, userId, at],
+  );
+  return rows[0]!.id;
+}
+
+/**
+ * The bank-account rows of the vendor form or an imported row (step 2r1, V08). A new account is always pending, entered
+ * by this person; an approved account is never edited — a new number or IFSC is a new pending account that replaces it
+ * once an Owner approves it. One account is the default: the one ticked, else the vendor's first account.
+ */
+export async function saveBankAccounts(db: Db, vendorId: number, entries: BankAccountEntry[], ctx: Ctx): Promise<void> {
+  if (entries.length === 0) return;
+  const { rows: live } = await db.query<{ id: number; status: string; is_default: boolean; account_number: string; ifsc: string }>(
+    `SELECT id, status, is_default, account_number, ifsc FROM erp.vendor_bank_account WHERE vendor_id = $1 AND status IN ('pending', 'approved') FOR UPDATE`,
+    [vendorId],
+  );
+  const wantsDefault = entries.some((e) => e.isDefault);
+  if (wantsDefault) await db.query('UPDATE erp.vendor_bank_account SET is_default = false WHERE vendor_id = $1 AND is_default', [vendorId]);
+  let hasDefault = wantsDefault || live.some((b) => b.is_default);
+  for (const [j, e] of entries.entries()) {
+    const label = `Bank account ${j + 1}`;
+    if (e.kind === 'existing') {
+      if (!live.some((b) => b.id === e.id)) throw new FieldsError({ [`bankAccounts.${j}.accountNumber`]: 'This account is no longer in use for the vendor: open the form again.' });
+      if (e.isDefault) await atRow(label, () => db.query('UPDATE erp.vendor_bank_account SET is_default = true WHERE id = $1', [e.id]));
+      continue;
+    }
+    if (e.replacesId !== null && !live.some((b) => b.id === e.replacesId && b.status === 'approved')) {
+      throw new FieldsError({ [`bankAccounts.${j}.accountNumber`]: 'Only an approved account of this vendor is replaced by a new one (V08): open the form again.' });
+    }
+    if (live.some((b) => b.account_number === e.value.accountNumber && b.ifsc === e.value.ifsc)) {
+      throw new FieldsError({ [`bankAccounts.${j}.accountNumber`]: 'This account is already recorded for this vendor (waiting for approval or approved).' });
+    }
+    const makeDefault = e.isDefault || (!hasDefault && e.replacesId === null);
+    if (makeDefault) hasDefault = true;
+    const id = await atRow(label, async () => {
+      const r = await db.query<{ id: number }>(
+        `INSERT INTO erp.vendor_bank_account (vendor_id, bank_name, branch, account_name, account_number, ifsc, requested_by, is_default, replaces_id, import_batch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [vendorId, e.value.bankName, e.value.branch, e.value.accountName, e.value.accountNumber, e.value.ifsc, ctx.userId, makeDefault, e.replacesId, ctx.batchId ?? null],
+      );
+      return r.rows[0]!.id;
+    });
+    if (e.document) await insertDocument(db, id, e.document, ctx.userId);
+  }
 }
 
 export async function createVendor(db: Db, v: Vendor, ctx: Ctx): Promise<{ id: number; code: string }> {
@@ -186,6 +239,8 @@ export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, 
             b.requested_at AS "requestedAt", ru.full_name AS "requestedBy", b.requested_by AS "requestedById",
             b.decided_at AS "decidedAt", du.full_name AS "decidedBy", b.decision_note AS "decisionNote",
             b.retired_at AS "retiredAt", tu.full_name AS "retiredBy", b.retire_reason AS "retireReason",
+            b.is_default AS "isDefault", b.replaces_id AS "replacesId",
+            (SELECT right(x.account_number, 4) FROM erp.vendor_bank_account x WHERE x.id = b.replaces_id) AS "replacesEnding",
             erp.review_version('bank_account', b.id) AS version
        FROM erp.vendor_bank_account b JOIN erp.app_user ru ON ru.id = b.requested_by
        LEFT JOIN erp.app_user du ON du.id = b.decided_by LEFT JOIN erp.app_user tu ON tu.id = b.retired_by

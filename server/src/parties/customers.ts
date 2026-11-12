@@ -3,7 +3,8 @@
 
 import type { Db } from '../db.js';
 import { exactChanges, readable } from '../humanize.js';
-import { FieldsError, likePattern, linkTallyLedger, paging, tallyLedgerOwner } from './common.js';
+import { FlowError } from '../auth/flows.js';
+import { dbRefusalMessage, FieldsError, likePattern, linkTallyLedger, paging, tallyLedgerOwner } from './common.js';
 import { sameUnregistered } from './identity.js';
 import type { Address, Contact, Customer, FieldErrors, Plant } from './rules.js';
 
@@ -11,6 +12,8 @@ export interface Ctx {
   userId: number;
   isOwner: boolean;
   batchId?: number | null;
+  /** How the row being saved is named in a refusal: "Plant 2" (step 2r1). */
+  rowLabel?: string;
 }
 
 // ---------- checks that need the database ----------
@@ -82,11 +85,35 @@ export { insertAddress };
 
 export async function insertContact(db: Db, owner: { siteId?: number; vendorId?: number }, c: Contact, isPrimary: boolean, batchId: number | null = null): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO erp.contact (customer_site_id, vendor_id, name, designation_id, mobile, whatsapp, email, is_primary, import_batch_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-    [owner.siteId ?? null, owner.vendorId ?? null, c.name, c.designationId, c.mobile, c.whatsapp, c.email, isPrimary, batchId],
+    `INSERT INTO erp.contact (customer_site_id, vendor_id, name, designation_id, mobile, whatsapp, email, is_primary, import_batch_id, for_invoice_dc, for_outstanding)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+    [owner.siteId ?? null, owner.vendorId ?? null, c.name, c.designationId, c.mobile, c.whatsapp, c.email, isPrimary, batchId, c.forInvoice, c.forOutstanding],
   );
   return rows[0]!.id;
+}
+
+/** An existing contact changed on the edit form (step 2r1): its name, designation, numbers, email and purposes. */
+export async function updateContact(db: Db, owner: { siteId?: number; vendorId?: number }, c: Contact & { id: number }): Promise<void> {
+  const r = await db.query(
+    `UPDATE erp.contact SET name = $3, designation_id = $4, mobile = $5, whatsapp = $6, email = $7, for_invoice_dc = $8, for_outstanding = $9
+      WHERE id = $1 AND is_active AND (customer_site_id = $2 OR vendor_id = $10)`,
+    [c.id, owner.siteId ?? null, c.name, c.designationId, c.mobile, c.whatsapp, c.email, c.forInvoice, c.forOutstanding, owner.vendorId ?? null],
+  );
+  if (r.rowCount === 0) throw new FieldsError({}, 'A contact on the form was removed or changed by someone else meanwhile: open the record again.');
+}
+
+/**
+ * Runs one row's save and, when the database refuses it, says which row it was: "Plant 2, contact 3: …".
+ * The whole save is one transaction, so nothing of it is kept (step 2r1).
+ */
+export async function atRow<T>(label: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    const m = dbRefusalMessage(err);
+    if (m) throw new FlowError(409, `${label}: ${m} Nothing was saved.`);
+    throw err;
+  }
 }
 
 export async function insertPlant(db: Db, customerId: number, siteNo: number, p: Plant, ctx: Ctx): Promise<number> {
@@ -98,7 +125,12 @@ export async function insertPlant(db: Db, customerId: number, siteNo: number, p:
   const siteId = rows[0]!.id;
   await insertAddress(db, { siteId }, 'billing', p.billing, true, ctx.batchId ?? null);
   await insertAddress(db, { siteId }, 'delivery', p.delivery, true, ctx.batchId ?? null);
-  if (p.contact) await insertContact(db, { siteId }, p.contact, true, ctx.batchId ?? null);
+  for (const [i, x] of p.extraAddresses.entries()) {
+    await atRow(`${ctx.rowLabel ?? 'Plant'}, address ${i + 1}`, () => insertAddress(db, { siteId }, x.kind, x.address, false, ctx.batchId ?? null));
+  }
+  for (const [i, c] of p.contacts.entries()) {
+    await atRow(`${ctx.rowLabel ?? 'Plant'}, contact ${i + 1}`, () => insertContact(db, { siteId }, c, i === 0, ctx.batchId ?? null));
+  }
   if (p.tallyLedger) {
     const ledgerId = await linkTallyLedger(db, { name: p.tallyLedger, group: 'Sundry Debtors', batchId: ctx.batchId ?? null });
     await db.query(`INSERT INTO erp.customer_ledger (company_id, customer_id, customer_site_id, ledger_id) SELECT company_id, $1, $2, id FROM erp.tally_ledger WHERE id = $3`, [customerId, siteId, ledgerId]);
@@ -120,7 +152,7 @@ export async function insertCustomer(db: Db, c: Customer, ctx: Ctx): Promise<{ i
     [c.legalName, c.unregistered, c.overseas, c.gstin, c.pan, c.stateCode, c.countryCode, c.categoryId, c.salesPersonId, c.preferredTransporterId, ctx.userId, ctx.batchId ?? null],
   );
   const customer = rows[0]!;
-  for (const [i, p] of c.plants.entries()) await insertPlant(db, customer.id, i + 1, p, ctx);
+  for (const [i, p] of c.plants.entries()) await insertPlant(db, customer.id, i + 1, p, { ...ctx, rowLabel: `Plant ${i + 1}` });
   if (c.tallyLedger) {
     const ledgerId = await linkTallyLedger(db, { name: c.tallyLedger, group: 'Sundry Debtors', batchId: ctx.batchId ?? null });
     await db.query(`INSERT INTO erp.customer_ledger (company_id, customer_id, ledger_id) SELECT company_id, $1, id FROM erp.tally_ledger WHERE id = $2`, [customer.id, ledgerId]);
@@ -306,7 +338,7 @@ export async function getCustomer(db: Db, id: number): Promise<Record<string, un
   );
   const contacts = await db.query(
     `SELECT ct.id, ct.customer_site_id AS "siteId", ct.name, ct.designation_id AS "designationId", d.name AS designation, ct.mobile, ct.whatsapp, ct.email::text,
-            ct.is_primary AS "isPrimary", ct.is_active AS "isActive"
+            ct.is_primary AS "isPrimary", ct.is_active AS "isActive", ct.for_invoice_dc AS "forInvoice", ct.for_outstanding AS "forOutstanding"
        FROM erp.contact ct LEFT JOIN erp.list_entry d ON d.id = ct.designation_id WHERE ct.customer_site_id = ANY ($1) ORDER BY ct.is_primary DESC, ct.id`,
     [siteIds],
   );
@@ -324,8 +356,10 @@ export async function getCustomer(db: Db, id: number): Promise<Record<string, un
        FROM erp.customer o JOIN erp.gst_state s ON s.code = o.state_code WHERE o.pan = $1 AND o.id <> $2 ORDER BY o.code`,
     [customer.pan, id],
   );
+  const plantList = plants.rows.map((p) => ({ ...p, contacts: contacts.rows.filter((c) => c.siteId === p.id) }));
   return {
     ...customer,
+    purposeWarnings: purposeWarnings(plantList as PlantPurposes[]),
     plants: plants.rows.map((p) => ({
       ...p,
       addresses: addresses.rows.filter((a) => a.siteId === p.id),
@@ -336,6 +370,26 @@ export async function getCustomer(db: Db, id: number): Promise<Record<string, un
     replaces: (await db.query(`SELECT id, code, legal_name AS "legalName" FROM erp.customer WHERE replaced_by_id = $1 ORDER BY code`, [id])).rows,
     inUse: (await db.query<{ why: string | null }>(`SELECT erp.party_in_use('customer', $1) AS why`, [id])).rows[0]!.why,
   };
+}
+
+export interface PlantPurposes {
+  plantName: string;
+  isActive: boolean;
+  contacts: { isActive: boolean; forInvoice: boolean; forOutstanding: boolean }[];
+}
+
+/**
+ * Step 2r1 (soft warnings, never a block): an active plant with no active "Invoice & DC" contact, and a customer
+ * with no active "Outstanding & Ledger" contact on any plant. The form shows the same (web/src/masters/purposes.ts).
+ */
+export function purposeWarnings(plants: PlantPurposes[]): string[] {
+  const out: string[] = [];
+  const active = plants.filter((p) => p.isActive);
+  for (const p of active) {
+    if (!p.contacts.some((c) => c.isActive && c.forInvoice)) out.push(`${p.plantName}: no contact is ticked for Invoice & DC.`);
+  }
+  if (active.length && !active.some((p) => p.contacts.some((c) => c.isActive && c.forOutstanding))) out.push('No contact of this customer is ticked for Outstanding & Ledger.');
+  return out;
 }
 
 /** The customer's history from the activity log: the customer, its plants, addresses, contacts and requests. */

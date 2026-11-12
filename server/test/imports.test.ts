@@ -34,7 +34,7 @@ async function post(u: DemoUser, url: string, payload: unknown) {
 
 const CUSTOMER_HEADERS = ['Customer name', 'Unregistered (Yes/No)', 'GSTIN', 'State (for unregistered)', 'Overseas / export (Yes/No)', 'Country (overseas only)', 'Customer category', 'Sales person',
   'Plant name', 'Address line 1', 'Address line 2', 'City', 'PIN code', 'Delivery address line 1', 'Delivery address line 2', 'Delivery city', 'Delivery PIN code', 'Delivery state', 'Delivery country (overseas only)',
-  'Contact person', 'Contact designation', 'Mobile', 'WhatsApp (if not the mobile)', 'Email', 'Credit days (or Advance)', 'Credit limit (₹)', 'Tally ledger name'];
+  'Contact person', 'Contact designation', 'Mobile', 'WhatsApp (if not the mobile)', 'Email', 'Invoice & DC contact (Yes/No)', 'Outstanding & Ledger contact (Yes/No)', 'Credit days (or Advance)', 'Credit limit (₹)', 'Tally ledger name'];
 
 type Row = Partial<Record<(typeof CUSTOMER_HEADERS)[number], string | number | ExcelJS.CellFormulaValue>>;
 

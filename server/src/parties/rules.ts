@@ -182,6 +182,12 @@ export interface ContactInput {
   whatsappSameAsMobile?: boolean | null;
   whatsapp?: string | null;
   email?: string | null;
+  /** Step 2r1 (customers only): this person gets invoices and delivery challans … */
+  forInvoice?: boolean | null;
+  /** … and/or the outstanding reminders and the ledger. A person may have both, one or neither. */
+  forOutstanding?: boolean | null;
+  /** An existing contact changed on the edit form. */
+  id?: number | null;
 }
 export interface Contact {
   name: string;
@@ -189,15 +195,37 @@ export interface Contact {
   mobile: string | null;
   whatsapp: string | null;
   email: string | null;
+  forInvoice: boolean;
+  forOutstanding: boolean;
+  id: number | null;
 }
 
+/** The two purposes a customer's contact may have (step 2r1), as the screens and the import name them. */
+export const PURPOSE_WORDS = { forInvoice: 'Invoice & DC', forOutstanding: 'Outstanding & Ledger' } as const;
+
 export function contactIsBlank(c: ContactInput | null | undefined): boolean {
-  return !clean(c?.name) && !clean(c?.mobile) && !clean(c?.whatsapp) && !clean(c?.email) && (c?.designationId === null || c?.designationId === undefined);
+  return !clean(c?.name) && !clean(c?.mobile) && !clean(c?.whatsapp) && !clean(c?.email) && (c?.designationId === null || c?.designationId === undefined)
+    && c?.forInvoice !== true && c?.forOutstanding !== true && (c?.id === null || c?.id === undefined);
 }
 
 /** `international`: the contact of an overseas customer or vendor, whose numbers may be +country code (E.164). */
-export function checkContact(c: ContactInput | null | undefined, at: string, errors: FieldErrors, lookups: Lookups, international = false): Contact | null {
+/**
+ * `purposes`: a customer's contact may be ticked for Invoice & DC and for Outstanding & Ledger (step 2r1); a vendor's
+ * contact has neither (the database refuses it too: contact_purposes_customer_only).
+ */
+export function checkContact(c: ContactInput | null | undefined, at: string, errors: FieldErrors, lookups: Lookups, international = false, purposes = false): Contact | null {
   const name = clean(c?.name);
+  const forInvoice = c?.forInvoice === true;
+  const forOutstanding = c?.forOutstanding === true;
+  if (!purposes && (forInvoice || forOutstanding)) {
+    errors[`${at}.forInvoice`] = 'Only a customer’s contact is ticked for Invoice & DC or Outstanding & Ledger.';
+    return null;
+  }
+  const id = c?.id === null || c?.id === undefined ? null : isPartyId(c.id) ? c.id! : -1;
+  if (id === -1) {
+    errors[`${at}.name`] = 'This contact is not one of the record’s contacts: open the record again.';
+    return null;
+  }
   const mobile = c?.mobile ? normaliseMobile(clean(c.mobile)) : '';
   const same = c?.whatsappSameAsMobile !== false;
   const whatsapp = same ? mobile : c?.whatsapp ? normaliseMobile(clean(c.whatsapp)) : '';
@@ -234,7 +262,7 @@ export function checkContact(c: ContactInput | null | undefined, at: string, err
     errors[`${at}.mobile`] = 'Give a mobile number or an email for the contact.';
     ok = false;
   }
-  return ok ? { name, designationId, mobile: mobile || null, whatsapp: whatsapp || null, email: email || null } : null;
+  return ok ? { name, designationId, mobile: mobile || null, whatsapp: whatsapp || null, email: email || null, forInvoice, forOutstanding, id } : null;
 }
 
 // ---------- registration: GSTIN, unregistered + state, or overseas + country ----------
@@ -382,15 +410,83 @@ export interface PlantInput extends CreditInput {
   billing?: AddressInput | null;
   deliverySameAsBilling?: boolean | null;
   delivery?: AddressInput | null;
+  /** One contact (the import, older screens) … */
   contact?: ContactInput | null;
+  /** … or as many as needed ("+ Add contact", step 2r1). */
+  contacts?: ContactInput[] | null;
+  /** More addresses besides the default billing and delivery ones ("+ Add address", step 2r1). */
+  addresses?: ExtraAddressInput[] | null;
   tallyLedger?: string | null;
+}
+export interface ExtraAddressInput {
+  kind?: string | null;
+  address?: AddressInput | null;
+}
+export interface ExtraAddress {
+  kind: 'billing' | 'delivery';
+  address: Address;
 }
 export interface Plant extends Credit {
   plantName: string;
   billing: Address;
   delivery: Address;
-  contact: Contact | null;
+  /** The first is the plant's main contact. */
+  contacts: Contact[];
+  extraAddresses: ExtraAddress[];
   tallyLedger: string | null;
+}
+
+/** Rows a form may add in one save (step 2r1): plenty for any real party, and a bound on the request. */
+export const MAX_ROWS_PER_SAVE = 50;
+
+/**
+ * The contacts of a plant or a vendor: `contacts` when given (each "+ Add contact" row), else the one `contact`
+ * (the import, older screens). Blank rows are left out. Errors are keyed by the row: plants.0.contacts.2.mobile.
+ */
+export function checkContacts(one: ContactInput | null | undefined, many: unknown, at: string, errors: FieldErrors, lookups: Lookups, international: boolean, purposes: boolean): Contact[] | null {
+  const pre = at ? `${at}.` : '';
+  if (Array.isArray(many)) {
+    if (many.length > MAX_ROWS_PER_SAVE) {
+      errors[`${pre}contacts`] = `At most ${MAX_ROWS_PER_SAVE} contacts in one save.`;
+      return null;
+    }
+    const out: Contact[] = [];
+    let ok = true;
+    many.forEach((c: ContactInput, j) => {
+      if (contactIsBlank(c)) return;
+      const checked = checkContact(c, `${pre}contacts.${j}`, errors, lookups, international, purposes);
+      if (checked) out.push(checked);
+      else ok = false;
+    });
+    return ok ? out : null;
+  }
+  if (contactIsBlank(one)) return [];
+  const c = checkContact(one, `${pre}contact`, errors, lookups, international, purposes);
+  return c ? [c] : null;
+}
+
+/** "+ Add address" rows of a plant: billing or delivery, each a full address (blank rows are left out). */
+export function checkExtraAddresses(many: unknown, at: string, errors: FieldErrors, ctx: RuleContext, stateCode: string | null, abroad: string | null): ExtraAddress[] | null {
+  if (!Array.isArray(many)) return [];
+  if (many.length > MAX_ROWS_PER_SAVE) {
+    errors[`${at}.addresses`] = `At most ${MAX_ROWS_PER_SAVE} addresses in one save.`;
+    return null;
+  }
+  const out: ExtraAddress[] = [];
+  let ok = true;
+  many.forEach((x: ExtraAddressInput, j) => {
+    if (addressIsBlank(x?.address)) return;
+    const kind = x?.kind === 'billing' || x?.kind === 'delivery' ? x.kind : null;
+    if (!kind) {
+      errors[`${at}.addresses.${j}.kind`] = 'Choose whether this is a billing or a delivery address.';
+      ok = false;
+      return;
+    }
+    const a = checkAddress(x.address, `${at}.addresses.${j}.address`, errors, ctx, stateCode, abroad, kind === 'delivery');
+    if (a) out.push({ kind, address: a });
+    else ok = false;
+  });
+  return ok ? out : null;
 }
 
 export interface CustomerInput {
@@ -424,12 +520,12 @@ export function checkPlant(p: PlantInput, at: string, errors: FieldErrors, ctx: 
   const billing = checkAddress(p.billing, `${at}.billing`, errors, ctx, stateCode, abroad);
   const sameAsBilling = p.deliverySameAsBilling !== false && addressIsBlank(p.delivery);
   const delivery = sameAsBilling ? billing : checkAddress(p.delivery, `${at}.delivery`, errors, ctx, stateCode, abroad, true);
-  const contact = contactIsBlank(p.contact) ? null : checkContact(p.contact, `${at}.contact`, errors, ctx.lookups, abroad !== null);
-  const contactOk = contactIsBlank(p.contact) || contact !== null;
+  const contacts = checkContacts(p.contact, p.contacts, at, errors, ctx.lookups, abroad !== null, true);
+  const extraAddresses = checkExtraAddresses(p.addresses, at, errors, ctx, stateCode, abroad);
   const tallyLedger = clean(p.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors[`${at}.tallyLedger`] = 'The Tally ledger name is too long (200 characters at most).';
-  if (!plantName || plantName.length > 200 || !credit || !billing || !delivery || !contactOk || (tallyLedger && tallyLedger.length > 200)) return null;
-  return { plantName, ...credit, billing, delivery, contact, tallyLedger };
+  if (!plantName || plantName.length > 200 || !credit || !billing || !delivery || !contacts || !extraAddresses || (tallyLedger && tallyLedger.length > 200)) return null;
+  return { plantName, ...credit, billing, delivery, contacts, extraAddresses, tallyLedger };
 }
 
 /** The sales person: an active ERP user (one who was chosen earlier may stay after leaving). */
@@ -494,6 +590,10 @@ export interface VendorInput {
   msmeActivity?: string | null;
   address?: AddressInput | null;
   contact?: ContactInput | null;
+  /** As many contacts as needed ("+ Add contact", step 2r1). */
+  contacts?: ContactInput[] | null;
+  /** Bank accounts entered on the vendor form or imported (step 2r1): each waits for an Owner's approval (V08). */
+  bankAccounts?: BankAccountInput[] | null;
   tallyLedger?: string | null;
 }
 export interface Vendor extends Registration {
@@ -504,7 +604,8 @@ export interface Vendor extends Registration {
   msmeSize: 'micro' | 'small' | 'medium' | null;
   msmeActivity: 'manufacturing' | 'services' | 'trading' | null;
   address: Address | null;
-  contact: Contact | null;
+  contacts: Contact[];
+  bankAccounts: BankAccountEntry[];
   tallyLedger: string | null;
 }
 
@@ -535,7 +636,8 @@ export function checkVendorTypes(raw: unknown, errors: FieldErrors, lookups: Loo
 }
 
 /** MSME (V11, owner 25 Oct 2026): information only — Udyam number, size and activity. No payment-days rule. */
-export function checkVendor(input: VendorInput, ctx: RuleContext, keepTypeIds: readonly number[] = []): { errors: FieldErrors; value: Vendor | null } {
+/** `opts.form`: on the vendor form the account number is typed twice; an imported row brings it once. */
+export function checkVendor(input: VendorInput, ctx: RuleContext, keepTypeIds: readonly number[] = [], opts: { form?: boolean } = {}): { errors: FieldErrors; value: Vendor | null } {
   const errors: FieldErrors = {};
   const legalName = clean(input.legalName);
   if (!legalName) errors.legalName = 'Enter the vendor’s name.';
@@ -561,7 +663,8 @@ export function checkVendor(input: VendorInput, ctx: RuleContext, keepTypeIds: r
 
   // A vendor's address is optional: in India, or abroad for an overseas vendor.
   const address = addressIsBlank(input.address) ? null : checkAddress(input.address, 'address', errors, ctx, reg?.stateCode ?? null, abroad);
-  const contact = contactIsBlank(input.contact) ? null : checkContact(input.contact, 'contact', errors, ctx.lookups, abroad !== null);
+  const contacts = checkContacts(input.contact, input.contacts, '', errors, ctx.lookups, abroad !== null, false);
+  const bankAccounts = checkBankAccounts(input.bankAccounts, errors, opts);
   const tallyLedger = clean(input.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors.tallyLedger = 'The Tally ledger name is too long (200 characters at most).';
 
@@ -577,7 +680,8 @@ export function checkVendor(input: VendorInput, ctx: RuleContext, keepTypeIds: r
       msmeSize: (size || null) as Vendor['msmeSize'],
       msmeActivity: (activity || null) as Vendor['msmeActivity'],
       address,
-      contact,
+      contacts: contacts ?? [],
+      bankAccounts: bankAccounts ?? [],
       tallyLedger,
     },
   };
@@ -609,6 +713,97 @@ export function checkBankAccount(input: { bankName?: string | null; branch?: str
   if (!/^[0-9]{9,18}$/.test(accountNumber)) errors.accountNumber = 'An account number has 9 to 18 digits.';
   if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) errors.ifsc = 'An IFSC has 11 characters: 4 letters, a zero, then 6 letters or digits (for example HDFC0001234).';
   return Object.keys(errors).length ? { errors, value: null } : { errors, value: { bankName, branch, accountName, accountNumber, ifsc } };
+}
+
+/**
+ * A bank account row of the vendor form or the import (step 2r1). A new account (no id) has every field and, on the
+ * form, the account number typed twice; an existing account (id) is never edited — only made the default, or
+ * replaced (replacesId) by a new account with the new number or IFSC, which waits for approval (V08).
+ */
+export interface BankAccountInput {
+  id?: number | null;
+  replacesId?: number | null;
+  bankName?: string | null;
+  branch?: string | null;
+  accountName?: string | null;
+  accountNumber?: string | null;
+  accountNumberConfirm?: string | null;
+  ifsc?: string | null;
+  isDefault?: boolean | null;
+  document?: { fileName?: unknown; fileBase64?: unknown } | null;
+}
+export type BankAccountEntry =
+  | { kind: 'existing'; id: number; isDefault: boolean }
+  | { kind: 'new'; replacesId: number | null; value: BankAccountValue; isDefault: boolean; document: DocumentFile | null };
+
+/** Cheque copies attached in one save of the vendor form (each at most 5 MB). */
+export const MAX_COPIES_PER_SAVE = 3;
+
+export function bankAccountIsBlank(b: BankAccountInput | null | undefined): boolean {
+  return !b?.id && !b?.replacesId && !clean(b?.bankName) && !clean(b?.branch) && !clean(b?.accountName) && !clean(b?.accountNumber) && !clean(b?.ifsc) && !b?.document;
+}
+
+export function checkBankAccounts(raw: unknown, errors: FieldErrors, opts: { form?: boolean } = {}): BankAccountEntry[] | null {
+  if (raw === null || raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    errors.bankAccounts = 'The bank accounts could not be read: open the form again.';
+    return null;
+  }
+  if (raw.length > MAX_ROWS_PER_SAVE) {
+    errors.bankAccounts = `At most ${MAX_ROWS_PER_SAVE} bank accounts in one save.`;
+    return null;
+  }
+  const out: BankAccountEntry[] = [];
+  const seen = new Map<string, number>();
+  let ok = true;
+  let copies = 0;
+  raw.forEach((b: BankAccountInput, j) => {
+    if (bankAccountIsBlank(b)) return;
+    const at = `bankAccounts.${j}`;
+    const isDefault = b.isDefault === true;
+    if (b.id !== null && b.id !== undefined) {
+      if (!isPartyId(b.id)) {
+        errors[`${at}.accountNumber`] = 'This account is not one of the vendor’s: open the form again.';
+        ok = false;
+        return;
+      }
+      out.push({ kind: 'existing', id: b.id, isDefault });
+      return;
+    }
+    if (b.replacesId !== null && b.replacesId !== undefined && !isPartyId(b.replacesId)) {
+      errors[`${at}.accountNumber`] = 'The account it replaces is not one of the vendor’s: open the form again.';
+      ok = false;
+      return;
+    }
+    const sub: FieldErrors = {};
+    const { value, errors: checked } = checkBankAccount(b);
+    for (const [k, m] of Object.entries(checked)) sub[`${at}.${k}`] = m;
+    if (opts.form && value && clean(b.accountNumberConfirm).replace(/\s/g, '') !== value.accountNumber) {
+      sub[`${at}.accountNumberConfirm`] = 'The account number typed again does not match: type it again, carefully.';
+    }
+    const doc = b.document ? checkDocument(b.document, `${at}.document`, sub) : null;
+    if (doc) copies += 1;
+    if (value) {
+      const key = `${value.accountNumber}/${value.ifsc}`;
+      if (seen.has(key)) sub[`${at}.accountNumber`] = `The same account is entered twice (bank account ${seen.get(key)! + 1} and ${j + 1}).`;
+      else seen.set(key, j);
+    }
+    Object.assign(errors, sub);
+    if (!value || Object.keys(sub).length) {
+      ok = false;
+      return;
+    }
+    out.push({ kind: 'new', replacesId: b.replacesId ?? null, value, isDefault: isDefault && !b.replacesId, document: doc });
+  });
+  if (copies > MAX_COPIES_PER_SAVE) {
+    errors.bankAccounts = `Attach at most ${MAX_COPIES_PER_SAVE} cheque copies in one save; attach the others from the vendor’s page.`;
+    ok = false;
+  }
+  if (out.filter((e) => e.isDefault).length > 1) {
+    errors.bankAccounts = 'Mark only one bank account as the default.';
+    ok = false;
+  }
+  return ok ? out : null;
 }
 
 /** The largest copy of a cheque or bank letter: 5 MB (the database checks it too). */
