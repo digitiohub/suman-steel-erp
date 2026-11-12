@@ -31,6 +31,10 @@ export const DEFAULT_BASIS: Record<Unit, RateBasis> = { kg: 'per_kg', pcs: 'per_
 export const FREIGHT_TERMS = ['paid', 'to_pay', 'ex_works'] as const;
 export const FREIGHT_WORDS: Record<(typeof FREIGHT_TERMS)[number], string> = { paid: 'Paid', to_pay: 'To-Pay', ex_works: 'Ex-works' };
 export const SEND_VIA = ['email', 'whatsapp', 'hand', 'other'] as const;
+/** What the rate column of a draft sent before its rates are final shows (owner, 12 Nov 2026), chosen per order. */
+export const DRAFT_RATE_WORDINGS = ['as_negotiated', 'through_broker'] as const;
+export type DraftRateWording = (typeof DRAFT_RATE_WORDINGS)[number];
+export const DRAFT_RATE_WORDS: Record<DraftRateWording, string> = { as_negotiated: 'As negotiated', through_broker: 'Through broker' };
 export const VIA_WORDS: Record<(typeof SEND_VIA)[number], string> = { email: 'By email', whatsapp: 'On WhatsApp', hand: 'By hand', other: 'Other' };
 
 export const MAX_LINES = 200;
@@ -329,7 +333,7 @@ export async function refreshGst(db: pg.PoolClient, orderId: number, onDate: str
 }
 
 /** Lines as they would be saved, with weight, value and GST worked out by the database — nothing is saved (the live form). */
-export async function previewLines(db: Db, lines: OrderLineInput[], interState: boolean, onDate: string) {
+export async function previewLines(db: Db, lines: OrderLineInput[], interState: boolean, onDate: string, noGst = false) {
   const { rows } = await db.query(
     `SELECT x.n, w.weight::text AS "weightKg", a.amount::text AS amount, r.gst_rate::text AS "gstRate", t.cgst::text AS cgst, t.sgst::text AS sgst, t.igst::text AS igst,
             erp.rate_basis_fits(x.basis, x.unit, x.len) AS fits
@@ -338,12 +342,14 @@ export async function previewLines(db: Db, lines: OrderLineInput[], interState: 
       CROSS JOIN LATERAL (SELECT coalesce(x.weight, erp.line_weight_kg(x.product, x.unit, x.qty, x.len)) AS weight) w
       CROSS JOIN LATERAL (SELECT erp.gst_rate_on(p.hsn_id, $3::date) AS gst_rate) r
       CROSS JOIN LATERAL (SELECT erp.po_line_amount(x.basis, x.unit, x.qty, w.weight, x.len, x.rate) AS amount) a
-      CROSS JOIN LATERAL erp.gst_split(a.amount, r.gst_rate, $2) t
+      -- An Unregistered supplier charges no GST (owner, 13 Nov 2026); the rate line still shows what applies.
+      CROSS JOIN LATERAL erp.gst_split(a.amount, CASE WHEN $4 THEN 0 ELSE r.gst_rate END, $2) t
       ORDER BY x.n`,
     [
       JSON.stringify(lines.map((l, i) => ({ n: i + 1, product: l.productId, unit: l.unit, qty: l.quantity, len: l.lengthMm, weight: l.weightKg, rate: l.rate, basis: l.rateBasis }))),
       interState,
       onDate,
+      noGst,
     ],
   );
   const totals = await db.query(

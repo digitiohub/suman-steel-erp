@@ -4,14 +4,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
-import { AddressFields, addressBody, addressErrors, addressText, contactBody, ContactFields, contactErrors, contactLine, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
+import { AddressFields, addressBody, addressErrors, addressText, contactBody, contactErrors, contactLine, ContactRows, contactState, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
 import { bankFromIfsc, choices, idOrNull, useCountries, useLists } from '../masters/lists';
-import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, problemText, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when } from '../masters/kit';
+import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, problemText, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when , Fact, Facts } from '../masters/kit';
 import { CorrectGstin, ReplaceAction, ReplaceLinks, type PartyRef } from '../masters/party';
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
 import { Notice, Problem } from '../ui';
-import { AddAddress, AddContact, GstinBlock, Registration, RegistrationChoice, RequestList, type ChangeRequest } from './Customers';
+import { AddAddress, AddContact, GstinBlock, PurposeWarnings, Registration, RegistrationChoice, RequestList, type ChangeRequest } from './Customers';
+import { vendorPurposeWarnings } from '../masters/purposes';
 
 const BASIS: Record<string, string> = { per_kg: 'per kg', per_tonne: 'per tonne', per_trip: 'per trip' };
 
@@ -152,8 +153,67 @@ interface VendorState {
   msmeSize: string;
   msmeActivity: string;
   address: AddressState;
-  contact: ContactState;
+  /** "+ Add contact" (step 2r1): the first is the main contact. */
+  contacts: ContactState[];
+  /** "Bank details" (step 2r1): each new or changed account waits for an Owner's approval (V08). */
+  bankAccounts: BankRow[];
   tallyLedger: string;
+}
+
+/**
+ * A bank account on the vendor form (step 2r1): a saved account (id; never edited — made the default, or replaced),
+ * or a new one (no id), possibly replacing an approved account (replacesId) with a new number or IFSC.
+ */
+interface BankRow {
+  id: number | null;
+  replacesId: number | null;
+  /** How a saved account (or the one being replaced) is shown. */
+  shown: string;
+  status: string;
+  bankName: string;
+  branch: string;
+  accountName: string;
+  accountNumber: string;
+  accountNumberConfirm: string;
+  ifsc: string;
+  isDefault: boolean;
+  file: File | null;
+  /** A saved replacement waiting for approval: the last digits of the account it replaces. */
+  replacesEnding?: string | null;
+}
+const emptyBankRow = (isDefault = false): BankRow => ({ id: null, replacesId: null, shown: '', status: '', bankName: '', branch: '', accountName: '', accountNumber: '', accountNumberConfirm: '', ifsc: '', isDefault, file: null });
+
+function bankRowErrors(rows: BankRow[], e: Record<string, string>): void {
+  rows.forEach((b, j) => {
+    if (b.id !== null) return;
+    const at = `bankAccounts.${j}`;
+    const blank = !b.bankName.trim() && !b.branch.trim() && !b.accountName.trim() && !b.accountNumber.trim() && !b.ifsc.trim() && !b.file && b.replacesId === null;
+    if (blank) return;
+    if (!b.bankName.trim()) e[`${at}.bankName`] = 'Enter the bank’s name, as on the cancelled cheque.';
+    if (!b.branch.trim()) e[`${at}.branch`] = 'Enter the branch, as on the cancelled cheque.';
+    if (!b.accountName.trim()) e[`${at}.accountName`] = 'Enter the name on the account, as on the cancelled cheque.';
+    const n = b.accountNumber.replace(/\s/g, '');
+    if (!/^[0-9]{9,18}$/.test(n)) e[`${at}.accountNumber`] = 'An account number has 9 to 18 digits.';
+    else if (b.accountNumberConfirm.replace(/\s/g, '') !== n) e[`${at}.accountNumberConfirm`] = 'The account number typed again does not match: type it again, carefully.';
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(b.ifsc.trim().toUpperCase())) e[`${at}.ifsc`] = 'An IFSC has 11 characters: 4 letters, a zero, then 6 letters or digits.';
+    if (b.file && b.file.size > MAX_COPY_BYTES) e[`${at}.document`] = 'The copy is larger than 5 MB. Scan it again at a lower resolution.';
+  });
+  if (rows.filter((b) => b.isDefault).length > 1) e.bankAccounts = 'Mark only one bank account as the default.';
+}
+
+async function bankRowBody(b: BankRow) {
+  if (b.id !== null) return { id: b.id, isDefault: b.isDefault };
+  return {
+    replacesId: b.replacesId,
+    bankName: b.bankName,
+    branch: b.branch,
+    accountName: b.accountName,
+    accountNumber: b.accountNumber,
+    accountNumberConfirm: b.accountNumberConfirm,
+    ifsc: b.ifsc,
+    isDefault: b.isDefault,
+    document: b.file ? { fileName: b.file.name, fileBase64: await readFileBase64(b.file) } : null,
+  };
 }
 
 function vendorErrors(v: VendorState, isNew: boolean): Record<string, string> {
@@ -170,8 +230,9 @@ function vendorErrors(v: VendorState, isNew: boolean): Record<string, string> {
     else if (v.gstin.trim().length !== 15) e.gstin = `A GSTIN has 15 characters; this one has ${v.gstin.trim().length}.`;
     else if (!gstinLooksRight(v.gstin.trim())) e.gstin = 'GSTIN check digit wrong — please look for a typing mistake.';
     addressErrors(v.address, 'address', e, false, v.registration === 'overseas');
-    contactErrors(v.contact, 'contact', e, v.registration === 'overseas');
   }
+  v.contacts.forEach((c, j) => contactErrors(c, `contacts.${j}`, e, v.registration === 'overseas'));
+  bankRowErrors(v.bankAccounts, e);
   const d = Number(v.creditDays || '0');
   if (!Number.isInteger(d) || d < 0 || d > 365) e.creditDays = 'Credit days must be a whole number from 0 to 365.';
   const any = v.msmeUdyam || v.msmeSize || v.msmeActivity;
@@ -209,6 +270,10 @@ interface BankAccount {
   retiredBy: string | null;
   retireReason: string | null;
   documents: BankDocument[];
+  /** Step 2r1: the vendor's default account for payments, and the account a new one replaces. */
+  isDefault: boolean;
+  replacesId: number | null;
+  replacesEnding: string | null;
 }
 
 interface VendorFull extends Omit<VendorRow, 'vehicles'> {
@@ -222,7 +287,9 @@ interface VendorFull extends Omit<VendorRow, 'vehicles'> {
   createdBy: string | null;
   importBatchId: number | null;
   addresses: { id: number; kind: string; isDefault: boolean; line1: string; line2: string | null; city: string; pincode: string; stateName: string; isActive: boolean }[];
-  contacts: { id: number; name: string; designation: string | null; mobile: string | null; whatsapp: string | null; email: string | null; isPrimary: boolean; isActive: boolean }[];
+  contacts: { id: number; name: string; designationId: number | null; designation: string | null; mobile: string | null; whatsapp: string | null; email: string | null; isPrimary: boolean; isActive: boolean; forPurchaseOrders: boolean; forPayments: boolean }[];
+  /** Owner, 13 Nov 2026: soft warnings about contact purposes. */
+  purposeWarnings?: string[];
   bankAccounts: BankAccount[];
   vehicles: { id: number; vehicleNo: string; vehicleType: string; isActive: boolean; deactivatedReason: string | null; createdBy: string | null; createdAt: string }[];
   freightContracts: { id: number; fromCity: string; toCity: string; vehicleType: string; rateBasis: string; rate: string; minimumCharge: string | null; effectiveFrom: string; effectiveTo: string | null; status: string; finalizedBy: string | null; finalizedAt: string | null; version: string }[];
@@ -252,7 +319,8 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
       msmeSize: '',
       msmeActivity: '',
       address: emptyAddress(),
-      contact: emptyContact(),
+      contacts: [emptyContact()],
+      bankAccounts: [],
       tallyLedger: '',
     },
     (v) => vendorErrors(v, isNew),
@@ -286,6 +354,11 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
           msmeSize: v.msmeSize ?? '',
           msmeActivity: v.msmeActivity ?? '',
           tallyLedger: v.tallyLedger ?? '',
+          contacts: v.contacts.filter((c) => c.isActive).map(contactState),
+          bankAccounts: v.bankAccounts
+            .filter((b) => b.status === 'pending' || b.status === 'approved')
+            // A saved replacement keeps its replacesId, so it is never offered as the default before approval (Codex review, V08).
+            .map((b) => ({ ...emptyBankRow(b.isDefault && b.status === 'approved'), id: b.id, replacesId: b.replacesId, replacesEnding: b.replacesEnding, status: b.status, shown: `${b.bankName}, ${b.branch} · ${b.accountName} · ${b.accountNumber} · ${b.ifsc}`, bankName: b.bankName, branch: b.branch, accountName: b.accountName })),
         });
       })
       .catch((err) => setProblem(message(err)));
@@ -336,7 +409,8 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
       msmeSize: v.msmeSize || null,
       msmeActivity: v.msmeActivity || null,
       address: isNew ? addressBody(v.address, v.registration === 'overseas') : null,
-      contact: isNew ? contactBody(v.contact) : null,
+      contacts: v.contacts.map(contactBody),
+      bankAccounts: await Promise.all(v.bankAccounts.map(bankRowBody)),
       tallyLedger: v.tallyLedger || null,
     };
     try {
@@ -418,11 +492,15 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
         </Fields>
       </Section>
       {isNew ? (
-        <Section title="Address and contact (optional)">
+        <Section title="Address (optional)">
           <AddressFields f={f} at="address" states={states} abroad={v.registration === 'overseas'} countries={countries} ownCountry={v.countryCode || undefined} party="vendor" />
-          <ContactFields f={f} at="contact" lists={lists} international={v.registration === 'overseas'} />
         </Section>
       ) : null}
+      <Section title="Contacts" aside={isNew ? 'Optional. Add as many as you need.' : 'Change a contact or add more; a contact is deactivated on the vendor’s page.'}>
+        <ContactRows f={f} at="contacts" lists={lists} international={v.registration === 'overseas'} purposes="vendor" />
+        <PurposeWarnings warnings={vendorPurposeWarnings(v.contacts)} />
+      </Section>
+      <BankRows f={f} />
       <Section title="Tally">
         {loaded?.tallyLedger ? (
           <FormField label="Tally ledger" hint="Linked once (C14).">
@@ -443,6 +521,99 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
         {!valid ? <span className="small muted">{blocked ? 'This GSTIN already belongs to a vendor.' : 'Fill the fields marked * to save.'}</span> : null}
       </div>
     </form>
+  );
+}
+
+/**
+ * "Bank details" on the vendor form (step 2r1, V08): optional; "+ Add bank account" for more; one is the default.
+ * Every new account — and a new number or IFSC for an approved one — is saved "Pending Owner approval": no payment
+ * goes to it until an Owner (another Owner if you are one) approves it on Approvals. The vendor itself can be used
+ * for purchases meanwhile.
+ */
+function BankRows({ f }: { f: ReturnType<typeof useForm<VendorState>> }) {
+  const rows = f.value.bankAccounts;
+  const setDefault = (j: number) => f.set('bankAccounts', rows.map((b, k) => ({ ...b, isDefault: k === j && b.id !== null && b.status === 'approved' })));
+  return (
+    <Section title="Bank details (optional)" aside="Each new or changed account waits for an Owner’s approval; no payment goes to it until then (V08).">
+      {f.error('bankAccounts') ? <p className="field-error">{f.error('bankAccounts')}</p> : null}
+      <div className="rows">
+        {rows.map((b, j) => {
+          const at = `bankAccounts.${j}`;
+          const suggested = b.id === null ? bankFromIfsc(b.ifsc) : null;
+          return (
+            <div key={j} className="row-box" aria-label={`Bank account ${j + 1}`}>
+              <div className="row-head">
+                <strong>
+                  Bank account {j + 1}
+                  {b.id !== null ? <Badge kind={BANK_STATUS[b.status]?.kind}>{BANK_STATUS[b.status]?.label ?? b.status}</Badge> : <Badge kind="warn">Will wait for an Owner’s approval</Badge>}
+                </strong>
+                {b.id === null ? (
+                  <button type="button" className="link-button" onClick={() => f.set('bankAccounts', rows.filter((_, k) => k !== j))}>
+                    Remove this bank account
+                  </button>
+                ) : null}
+              </div>
+              {b.id !== null ? (
+                <>
+                  <p className="value-line">{b.shown}</p>
+                  {b.replacesId !== null ? (
+                    <p className="small">
+                      Replaces the account ending {b.replacesEnding ?? '…'} once an Owner approves it; payments go to the old account until then. It becomes the default only then.
+                    </p>
+                  ) : null}
+                  {b.status === 'approved' && !rows.some((x) => x.replacesId === b.id) ? (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => f.set('bankAccounts', [...rows, { ...emptyBankRow(), replacesId: b.id, shown: b.shown, bankName: b.bankName, branch: b.branch, accountName: b.accountName }])}
+                    >
+                      Change number or IFSC
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {b.replacesId !== null ? <p className="small">Replaces {b.shown} once an Owner approves it; payments go to the old account until then.</p> : null}
+                  <Fields>
+                    <TextIn f={f} path={`${at}.ifsc`} label="IFSC" required upper width={160} />
+                    <TextIn f={f} path={`${at}.bankName`} label="Bank name" required />
+                    <TextIn f={f} path={`${at}.branch`} label="Branch" required />
+                  </Fields>
+                  {suggested && suggested !== b.bankName ? (
+                    <p className="small">
+                      IFSC {b.ifsc.trim().toUpperCase().slice(0, 4)} is {suggested}.{' '}
+                      <button type="button" className="link-button" onClick={() => f.set(`${at}.bankName`, suggested)}>
+                        Use “{suggested}”
+                      </button>
+                    </p>
+                  ) : null}
+                  <Fields>
+                    <TextIn f={f} path={`${at}.accountName`} label="Name on the account" required />
+                    <TextIn f={f} path={`${at}.accountNumber`} label="Account number" required inputMode="numeric" />
+                    <TextIn f={f} path={`${at}.accountNumberConfirm`} label="Account number again" required inputMode="numeric" hint="Typed twice, so a slip is caught." />
+                  </Fields>
+                  <ChooseCopy label="Copy of the cancelled cheque or bank letter (optional)" onChosen={(file) => f.set(`${at}.file`, file)} problem={f.error(`${at}.document`)} />
+                </>
+              )}
+              {/* Owner, 13 Nov 2026 (V08): only an approved account can be the default; a pending one (new or a
+                  replacement) becomes the default only through an Owner's approval. */}
+              {b.id !== null && b.status === 'approved' ? (
+                <label className="check">
+                  <input type="radio" name="bankDefault" checked={b.isDefault} onChange={() => setDefault(j)} /> Default account for payments
+                </label>
+              ) : (
+                <p className="small muted" role="note" aria-label="Default account">
+                  Pending Owner approval — can become default after approval
+                </p>
+              )}
+            </div>
+          );
+        })}
+        <button type="button" className="secondary" onClick={() => f.set('bankAccounts', [...rows, emptyBankRow()])}>
+          + Add bank account
+        </button>
+      </div>
+    </Section>
   );
 }
 
@@ -589,34 +760,25 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
   const base = `/vendors/${v.id}`;
   return (
     <div className="details">
-      <dl className="facts">
-        <dt>Code</dt>
-        <dd>
+      <Facts>
+        <Fact label={"Code"}>
           <code>{v.code}</code>
-        </dd>
-        <dt>Types</dt>
-        <dd>{v.types.join(', ')}</dd>
-        <dt>GSTIN</dt>
-        <dd>
+        </Fact>
+        <Fact label={"Types"}>{v.types.join(', ')}</Fact>
+        <Fact label={"GSTIN"}>
           <Registration r={v} />
-        </dd>
-        <dt>PAN</dt>
-        <dd>{v.pan ?? '—'}</dd>
-        <dt>{v.overseas ? 'Country' : 'State'}</dt>
-        <dd>{v.overseas ? `${v.countryName} (GST state code 96, foreign country)` : v.stateName}</dd>
-        <dt>Credit days</dt>
-        <dd>{v.creditDays}</dd>
-        <dt>MSME</dt>
-        <dd>{v.msmeUdyam ? `${v.msmeUdyam} · ${v.msmeSize} · ${v.msmeActivity} (information only)` : '—'}</dd>
-        <dt>Tally ledger</dt>
-        <dd>{v.tallyLedger ?? '—'}</dd>
-        <dt>Added</dt>
-        <dd>
+        </Fact>
+        <Fact label={"PAN"}>{v.pan ?? '—'}</Fact>
+        <Fact label={v.overseas ? 'Country' : 'State'}>{v.overseas ? `${v.countryName} (GST state code 96, foreign country)` : v.stateName}</Fact>
+        <Fact label={"Credit days"}>{v.creditDays}</Fact>
+        <Fact label={"MSME"}>{v.msmeUdyam ? `${v.msmeUdyam} · ${v.msmeSize} · ${v.msmeActivity} (information only)` : '—'}</Fact>
+        <Fact label={"Tally ledger"}>{v.tallyLedger ?? '—'}</Fact>
+        <Fact label={"Added"}>
           {when(v.createdAt)}
           {v.createdBy ? ` by ${v.createdBy}` : ''}
           {v.importBatchId ? ` · from import #${v.importBatchId}` : ''}
-        </dd>
-      </dl>
+        </Fact>
+      </Facts>
       {v.requests.length ? (
         <>
           <h3>Requests</h3>
@@ -664,8 +826,8 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
           <li key={ct.id} className={ct.isActive ? '' : 'greyed'}>
             {ct.name}
             {ct.isPrimary ? <Badge kind="ok">Main</Badge> : null}
-            {ct.isActive ? null : <Badge kind="off">Inactive</Badge>}
-            <span className="small muted"> {contactLine(ct)}</span>
+            {ct.isActive ? null : <Badge kind="off">Inactive</Badge>} <VendorPurposeBadges c={ct} />
+            <span className="value-sub"> {contactLine(ct)}</span>
             {may.edit && ct.isActive ? (
               <span className="inline-actions">
                 <ReasonAction label="Deactivate" placeholder="Why?" onConfirm={(reason) => api('POST', `${base}/contacts/${ct.id}/deactivate`, { reason }).then(onChanged)} />
@@ -675,7 +837,8 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
         ))}
         {v.contacts.length === 0 ? <li className="muted small">No contact yet.</li> : null}
       </ul>
-      {may.edit ? addingContact ? <AddContact path={`${base}/contacts`} international={v.overseas} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
+      <PurposeWarnings warnings={v.purposeWarnings ?? []} />
+      {may.edit ? addingContact ? <AddContact path={`${base}/contacts`} international={v.overseas} purposes="vendor" onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
         <button type="button" className="secondary" onClick={() => setAddingContact(true)}>
           Add a contact
         </button>
@@ -805,7 +968,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
             <tr key={b.id} className={b.status === 'retired' || b.status === 'rejected' ? 'greyed' : ''}>
               <td>
                 {b.bankName}
-                <div className="small muted">{b.branch}</div>
+                <div className="value-sub">{b.branch}</div>
               </td>
               <td>{b.accountName}</td>
               <td>
@@ -820,6 +983,8 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
               </td>
               <td>
                 <Badge kind={BANK_STATUS[b.status]?.kind}>{BANK_STATUS[b.status]?.label ?? b.status}</Badge>
+                {b.isDefault ? <Badge kind="ok">Default</Badge> : null}
+                {b.replacesEnding ? <div className="small muted">Replaces the account ending {b.replacesEnding} once approved</div> : null}
                 {b.decidedBy ? (
                   <div className="small muted">
                     {b.decidedBy}
@@ -1156,5 +1321,14 @@ function ContractForm({ vendorId, contract, onDone, onCancel }: { vendorId: numb
         </button>
       </div>
     </div>
+  );
+}
+
+/** "Purchase orders" and "Payments & ledger" badges of a vendor's contact (owner, 13 Nov 2026). */
+export function VendorPurposeBadges({ c }: { c: { forPurchaseOrders?: boolean; forPayments?: boolean } }) {
+  return (
+    <>
+      {c.forPurchaseOrders ? <Badge kind="info">Purchase orders</Badge> : null} {c.forPayments ? <Badge kind="info">Payments & ledger</Badge> : null}
+    </>
   );
 }

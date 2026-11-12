@@ -4,9 +4,9 @@
 import type { Db } from '../db.js';
 import { exactChanges, readable } from '../humanize.js';
 import { FieldsError, likePattern, linkTallyLedger, maskAccount, paging, tallyLedgerOwner } from './common.js';
-import { insertAddress, insertContact, type Ctx } from './customers.js';
+import { atRow, insertAddress, insertContact, type Ctx } from './customers.js';
 import { sameUnregistered } from './identity.js';
-import type { FieldErrors, Vendor } from './rules.js';
+import { PENDING_NOT_DEFAULT, type BankAccountEntry, type DocumentFile, type FieldErrors, type Vendor } from './rules.js';
 
 export interface ExistingVendor {
   id: number;
@@ -60,12 +60,72 @@ export async function insertVendor(db: Db, v: Vendor, ctx: Ctx): Promise<{ id: n
   );
   const vendor = rows[0]!;
   if (v.address) await insertAddress(db, { vendorId: vendor.id }, 'billing', v.address, true, ctx.batchId ?? null);
-  if (v.contact) await insertContact(db, { vendorId: vendor.id }, v.contact, true, ctx.batchId ?? null);
+  for (const [i, c] of v.contacts.entries()) {
+    await atRow(`Contact ${i + 1}`, () => insertContact(db, { vendorId: vendor.id }, c, i === 0, ctx.batchId ?? null));
+  }
+  await saveBankAccounts(db, vendor.id, v.bankAccounts, ctx);
   if (v.tallyLedger) {
     const ledgerId = await linkTallyLedger(db, { name: v.tallyLedger, group: 'Sundry Creditors', batchId: ctx.batchId ?? null });
     await db.query(`INSERT INTO erp.vendor_ledger (company_id, vendor_id, ledger_id) SELECT company_id, $1, id FROM erp.tally_ledger WHERE id = $2`, [vendor.id, ledgerId]);
   }
   return vendor;
+}
+
+/** Stores a copy of the cancelled cheque or bank letter, in the database (it is in every backup). */
+export async function insertDocument(db: Db, bankAccountId: number, doc: DocumentFile, userId: number, at: Date = new Date()): Promise<number> {
+  const { rows } = await db.query<{ id: number }>(
+    'INSERT INTO erp.vendor_bank_document (bank_account_id, file_name, content_type, content, uploaded_by, uploaded_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+    [bankAccountId, doc.fileName, doc.contentType, doc.content, userId, at],
+  );
+  return rows[0]!.id;
+}
+
+/**
+ * The bank-account rows of the vendor form or an imported row (step 2r1, V08). A new account is always pending, entered
+ * by this person; an approved account is never edited — a new number or IFSC is a new pending account that replaces it
+ * once an Owner approves it. One account is the default: the one ticked, else the vendor's first account.
+ */
+export async function saveBankAccounts(db: Db, vendorId: number, entries: BankAccountEntry[], ctx: Ctx): Promise<void> {
+  if (entries.length === 0) return;
+  const { rows: live } = await db.query<{ id: number; status: string; is_default: boolean; account_number: string; ifsc: string; replaces_id: number | null }>(
+    `SELECT id, status, is_default, account_number, ifsc, replaces_id::int AS replaces_id FROM erp.vendor_bank_account WHERE vendor_id = $1 AND status IN ('pending', 'approved') FOR UPDATE`,
+    [vendorId],
+  );
+  // Owner, 13 Nov 2026 (Codex review, V08): only an APPROVED account is ever the default. An account waiting for
+  // approval — new or a replacement — is refused, so an approved default is never cleared in favour of a pending one.
+  // The default moves to a pending account only through an Owner's approval (bank_replacement_approved, 019).
+  // Checked before anything is changed.
+  for (const [j, e] of entries.entries()) {
+    if (!e.isDefault) continue;
+    const saved = e.kind === 'existing' ? live.find((b) => b.id === e.id) : undefined;
+    if (e.kind === 'new' || (saved && saved.status !== 'approved')) throw new FieldsError({ [`bankAccounts.${j}.isDefault`]: PENDING_NOT_DEFAULT });
+  }
+  const wantsDefault = entries.some((e) => e.isDefault);
+  if (wantsDefault) await db.query('UPDATE erp.vendor_bank_account SET is_default = false WHERE vendor_id = $1 AND is_default', [vendorId]);
+  for (const [j, e] of entries.entries()) {
+    const label = `Bank account ${j + 1}`;
+    if (e.kind === 'existing') {
+      if (!live.some((b) => b.id === e.id)) throw new FieldsError({ [`bankAccounts.${j}.accountNumber`]: 'This account is no longer in use for the vendor: open the form again.' });
+      if (e.isDefault) await atRow(label, () => db.query('UPDATE erp.vendor_bank_account SET is_default = true WHERE id = $1', [e.id]));
+      continue;
+    }
+    if (e.replacesId !== null && !live.some((b) => b.id === e.replacesId && b.status === 'approved')) {
+      throw new FieldsError({ [`bankAccounts.${j}.accountNumber`]: 'Only an approved account of this vendor is replaced by a new one (V08): open the form again.' });
+    }
+    if (live.some((b) => b.account_number === e.value.accountNumber && b.ifsc === e.value.ifsc)) {
+      throw new FieldsError({ [`bankAccounts.${j}.accountNumber`]: 'This account is already recorded for this vendor (waiting for approval or approved).' });
+    }
+    const makeDefault = false; // pending until an Owner approves it; the approval makes it the default if there is none
+    const id = await atRow(label, async () => {
+      const r = await db.query<{ id: number }>(
+        `INSERT INTO erp.vendor_bank_account (vendor_id, bank_name, branch, account_name, account_number, ifsc, requested_by, is_default, replaces_id, import_batch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+        [vendorId, e.value.bankName, e.value.branch, e.value.accountName, e.value.accountNumber, e.value.ifsc, ctx.userId, makeDefault, e.replacesId, ctx.batchId ?? null],
+      );
+      return r.rows[0]!.id;
+    });
+    if (e.document) await insertDocument(db, id, e.document, ctx.userId);
+  }
 }
 
 export async function createVendor(db: Db, v: Vendor, ctx: Ctx): Promise<{ id: number; code: string }> {
@@ -177,7 +237,8 @@ export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, 
     [id],
   );
   const contacts = await db.query(
-    `SELECT ct.id, ct.name, ct.designation_id AS "designationId", d.name AS designation, ct.mobile, ct.whatsapp, ct.email::text, ct.is_primary AS "isPrimary", ct.is_active AS "isActive"
+    `SELECT ct.id, ct.name, ct.designation_id AS "designationId", d.name AS designation, ct.mobile, ct.whatsapp, ct.email::text, ct.is_primary AS "isPrimary", ct.is_active AS "isActive",
+            ct.for_purchase_orders AS "forPurchaseOrders", ct.for_payments AS "forPayments"
        FROM erp.contact ct LEFT JOIN erp.list_entry d ON d.id = ct.designation_id WHERE ct.vendor_id = $1 ORDER BY ct.is_primary DESC, ct.id`,
     [id],
   );
@@ -186,6 +247,8 @@ export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, 
             b.requested_at AS "requestedAt", ru.full_name AS "requestedBy", b.requested_by AS "requestedById",
             b.decided_at AS "decidedAt", du.full_name AS "decidedBy", b.decision_note AS "decisionNote",
             b.retired_at AS "retiredAt", tu.full_name AS "retiredBy", b.retire_reason AS "retireReason",
+            b.is_default AS "isDefault", b.replaces_id AS "replacesId",
+            (SELECT right(x.account_number, 4) FROM erp.vendor_bank_account x WHERE x.id = b.replaces_id) AS "replacesEnding",
             erp.review_version('bank_account', b.id) AS version
        FROM erp.vendor_bank_account b JOIN erp.app_user ru ON ru.id = b.requested_by
        LEFT JOIN erp.app_user du ON du.id = b.decided_by LEFT JOIN erp.app_user tu ON tu.id = b.retired_by
@@ -213,6 +276,7 @@ export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, 
     ...present(vendor),
     addresses: addresses.rows,
     contacts: contacts.rows,
+    purposeWarnings: vendorPurposeWarnings(contacts.rows as { isActive: boolean; forPurchaseOrders: boolean; forPayments: boolean }[]),
     bankAccounts: banks.rows.map((b) => ({
       ...b,
       accountNumber: canSeeFullAccount && b.status === 'pending' ? b.accountNumber : maskAccount(b.accountNumber as string),
@@ -288,4 +352,16 @@ export async function bankDocuments(db: Db, accountIds: number[], mayApprove: bo
     [accountIds],
   );
   return rows.map((d) => ({ ...d, canOpen: mayApprove || d.uploadedById === me }));
+}
+
+/**
+ * Soft warnings on a vendor's contacts (owner, 13 Nov 2026), never a block: nobody active is ticked for Purchase
+ * orders, or for Payments & ledger. The same words on the form (web/src/masters/purposes.ts).
+ */
+export function vendorPurposeWarnings(contacts: { isActive?: boolean; forPurchaseOrders: boolean; forPayments: boolean }[]): string[] {
+  const active = contacts.filter((c) => c.isActive !== false);
+  const out: string[] = [];
+  if (!active.some((c) => c.forPurchaseOrders)) out.push('No contact of this vendor is ticked for Purchase orders.');
+  if (!active.some((c) => c.forPayments)) out.push('No contact of this vendor is ticked for Payments & ledger.');
+  return out;
 }

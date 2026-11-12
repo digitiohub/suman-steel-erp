@@ -5,13 +5,12 @@ import type { FastifyInstance } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { MakerCheckerError } from '../auth/makerChecker.js';
-import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, ruleContext, stateCodes, tallyLedgerOwner } from '../parties/common.js';
-import { insertAddress, insertContact } from '../parties/customers.js';
+import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, ruleContext, savedDesignations, stateCodes, tallyLedgerOwner } from '../parties/common.js';
+import { atRow, insertAddress, insertContact, updateContact } from '../parties/customers.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { twinMessage, unregisteredTwinAfterChange } from '../parties/identity.js';
-import { checkAddress, checkBankAccount, checkContact, checkDocument, checkFreight, checkVehicle, checkVendor, clean, gstinProblem, MAX_DOCUMENT_BYTES, normaliseGstin, type DocumentFile, type FieldErrors, type VendorInput } from '../parties/rules.js';
-import { bankDocuments, createVendor, exportVendors, getVendor, listVendors, samePanVendors, vendorByGstin, vendorHistory, type VendorListFilter } from '../parties/vendors.js';
-import type { Db } from '../db.js';
+import { checkAddress, checkBankAccount, checkContact, checkDocument, checkFreight, checkVehicle, checkVendor, clean, gstinProblem, MAX_COPIES_PER_SAVE, MAX_DOCUMENT_BYTES, normaliseGstin, type FieldErrors, type VendorInput } from '../parties/rules.js';
+import { bankDocuments, createVendor, exportVendors, getVendor, insertDocument, listVendors, samePanVendors, saveBankAccounts, vendorByGstin, vendorHistory, type VendorListFilter } from '../parties/vendors.js';
 import { may } from './customers.js';
 import { replacedMatches } from '../parties/customers.js';
 import { similarParties } from '../parties/identity.js';
@@ -47,15 +46,9 @@ function reasonOf(body: { reason: string }): string {
 
 // 5 MB of file is about 6.7 MB of base64, plus the account's own fields.
 const DOCUMENT_BODY_LIMIT = Math.ceil((MAX_DOCUMENT_BYTES * 4) / 3) + 64 * 1024;
+/** The vendor form with its bank accounts: up to MAX_COPIES_PER_SAVE cheque copies in one save (step 2r1). */
+const FORM_BODY_LIMIT = DOCUMENT_BODY_LIMIT * MAX_COPIES_PER_SAVE + 256 * 1024;
 
-/** Stores a copy of the cancelled cheque or bank letter, in the database (it is in every backup). */
-async function insertDocument(db: Db, bankAccountId: number, doc: DocumentFile, userId: number, at: Date): Promise<number> {
-  const { rows } = await db.query<{ id: number }>(
-    'INSERT INTO erp.vendor_bank_document (bank_account_id, file_name, content_type, content, uploaded_by, uploaded_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-    [bankAccountId, doc.fileName, doc.contentType, doc.content, userId, at],
-  );
-  return rows[0]!.id;
-}
 
 async function vendorExists(app: FastifyInstance, vendorId: number): Promise<{ isTransporter: boolean; state_code: string; abroad: string | null }> {
   const { rows } = await app.db.query<{ isTransporter: boolean; state_code: string; abroad: string | null }>(
@@ -131,8 +124,9 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     entries: await vendorHistory(app.db, request.params.id),
   }));
 
-  app.post<{ Body: VendorInput }>('/vendors', { config: { permission: 'vendor.create' }, schema: { body: anyObject } }, async (request, reply) => {
-    const { errors, value } = checkVendor(request.body, await ruleContext(app.db));
+  // Step 2r1: the form brings every contact and bank account at once (each account with its optional cheque copy).
+  app.post<{ Body: VendorInput }>('/vendors', { config: { permission: 'vendor.create' }, bodyLimit: FORM_BODY_LIMIT, schema: { body: anyObject } }, async (request, reply) => {
+    const { errors, value } = checkVendor(request.body, await ruleContext(app.db), [], { form: true });
     if (!value) throw new FieldsError(errors);
     const user = request.user!;
     const created = await withActor(app.db, actorOf(request), (db) => createVendor(db, value, { userId: user.id, isOwner: user.isOwner })).catch(rethrowDb);
@@ -140,7 +134,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
   });
 
   // Everything except the GSTIN, which identifies the vendor (V04).
-  app.put<{ Params: { id: number }; Body: VendorInput }>('/vendors/:id', { config: { permission: 'vendor.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } }, async (request) => {
+  app.put<{ Params: { id: number }; Body: VendorInput }>('/vendors/:id', { config: { permission: 'vendor.edit' }, bodyLimit: FORM_BODY_LIMIT, schema: { params: { type: 'object', properties: { id } }, body: anyObject } }, async (request) => {
     const current = await app.db.query<{ is_unregistered: boolean; is_overseas: boolean; country_code: string | null; gstin: string | null; state_code: string; pan: string | null; type_ids: number[] }>(
       'SELECT is_unregistered, is_overseas, country_code, gstin, state_code, pan, type_ids::int[] AS type_ids FROM erp.vendor WHERE id = $1',
       [request.params.id],
@@ -148,7 +142,9 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     const cur = current.rows[0];
     if (!cur) throw new FlowError(404, 'No such vendor.');
     const input: VendorInput = { ...request.body, unregistered: cur.is_unregistered, overseas: cur.is_overseas, countryCode: cur.country_code, gstin: cur.gstin, stateCode: cur.state_code, pan: cur.is_unregistered ? request.body.pan : null, address: null, contact: null };
-    const { errors, value } = checkVendor(input, await ruleContext(app.db), cur.type_ids);
+    const ctx = await ruleContext(app.db);
+    ctx.lookups.savedDesignations = await savedDesignations(app.db, { vendorId: request.params.id });
+    const { errors, value } = checkVendor(input, ctx, cur.type_ids, { form: true });
     if (!value) throw new FieldsError(errors);
     if (value.tallyLedger) {
       const owner = await tallyLedgerOwner(app.db, value.tallyLedger);
@@ -163,6 +159,14 @@ export function registerVendorRoutes(app: FastifyInstance): void {
       );
       const twin = await unregisteredTwinAfterChange(db, 'vendor', request.params.id);
       if (twin) throw new FieldsError({ legalName: twinMessage('vendor', twin) });
+      // Step 2r1: contacts changed or added, and bank accounts added, made the default or replaced — in this one save.
+      const hasPrimary = (await db.query('SELECT 1 FROM erp.contact WHERE vendor_id = $1 AND is_primary AND is_active', [request.params.id])).rows.length > 0;
+      for (const [i, c] of value.contacts.entries()) {
+        const label = `Contact ${i + 1}`;
+        if (c.id !== null) await atRow(label, () => updateContact(db, { vendorId: request.params.id }, { ...c, id: c.id! }));
+        else await atRow(label, () => insertContact(db, { vendorId: request.params.id }, c, !hasPrimary && i === 0));
+      }
+      await saveBankAccounts(db, request.params.id, value.bankAccounts, { userId: request.user!.id, isOwner: request.user!.isOwner });
       const now = await db.query<{ name: string }>('SELECT t.name FROM erp.vendor_ledger vl JOIN erp.tally_ledger t ON t.id = vl.ledger_id WHERE vl.vendor_id = $1', [request.params.id]);
       const linked = now.rows[0];
       if (linked && (!value.tallyLedger || linked.name.toLowerCase() !== value.tallyLedger.toLowerCase())) {
@@ -274,7 +278,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const v = await vendorExists(app, request.params.id);
       const errors: FieldErrors = {};
-      const c = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, v.abroad !== null);
+      const c = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, v.abroad !== null, 'vendor');
       if (!c) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const has = await db.query('SELECT 1 FROM erp.contact WHERE vendor_id = $1 AND is_primary AND is_active', [request.params.id]);

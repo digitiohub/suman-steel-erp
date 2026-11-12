@@ -33,6 +33,26 @@ export function Badge({ children, kind = 'plain', title }: { children: ReactNode
   );
 }
 
+// ---------- label : value (step 2r1: one style for every view page) ----------
+
+/**
+ * The saved values of a record, as "label : value" rows. Labels grey, values dark navy and medium-bold, at the same
+ * size as the form's inputs (owner's review, step 2r1). The colours live in styles.css (--label, --value), so one
+ * change there recolours every view page.
+ */
+export function Facts({ children }: { children: ReactNode }) {
+  return <dl className="facts">{children}</dl>;
+}
+
+export function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </>
+  );
+}
+
 // ---------- list page ----------
 
 export interface ListColumn<T> {

@@ -10,10 +10,43 @@ import { FOREIGN_STATE, type FieldErrors, type RuleContext } from './rules.js';
 export class FieldsError extends FlowError {
   constructor(
     readonly fields: FieldErrors,
-    message = 'Some details need correcting. They are marked next to each field.',
+    message = fieldsMessage(fields),
   ) {
     super(400, message);
   }
+}
+
+const ROW_WORDS: Record<string, string> = { plants: 'Plant', contacts: 'contact', addresses: 'address', bankAccounts: 'Bank account' };
+const FIELD_WORDS: Record<string, string> = {
+  name: 'name', mobile: 'mobile', whatsapp: 'WhatsApp', email: 'email', designationId: 'designation', forInvoice: 'Invoice & DC tick', isDefault: 'default account', forPurchaseOrders: 'Purchase orders tick',
+  line1: 'address line 1', line2: 'address line 2', city: 'city', pincode: 'PIN code', stateCode: 'state', countryCode: 'country', postalCode: 'postal code', kind: 'billing or delivery',
+  plantName: 'plant name', creditBasis: 'payment', creditDays: 'credit days', creditLimit: 'credit limit', noLimit: 'no limit', tallyLedger: 'Tally ledger',
+  bankName: 'bank name', branch: 'branch', accountName: 'name on the account', accountNumber: 'account number', accountNumberConfirm: 'account number typed again', ifsc: 'IFSC', document: 'cheque copy',
+  billing: 'billing address', delivery: 'delivery address', address: 'address',
+};
+
+/** "plants.1.contacts.2.mobile" → "Plant 2 › contact 3 › mobile" (step 2r1: a refusal names the exact row and field). */
+export function rowPath(key: string): string | null {
+  const parts = key.split('.');
+  if (!parts.some((p) => /^\d+$/.test(p))) return null;
+  const words: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]!;
+    const next = parts[i + 1];
+    if (ROW_WORDS[p] && next !== undefined && /^\d+$/.test(next)) {
+      words.push(`${ROW_WORDS[p]} ${Number(next) + 1}`);
+      i++;
+    } else words.push(FIELD_WORDS[p] ?? p);
+  }
+  return words.join(' › ');
+}
+
+/** The form's refusal in one sentence: rows by number, at most three, then "and N more". */
+export function fieldsMessage(fields: FieldErrors): string {
+  const rows = Object.entries(fields).map(([k, m]) => [rowPath(k), m] as const).filter((x): x is readonly [string, string] => x[0] !== null);
+  if (rows.length === 0) return 'Some details need correcting. They are marked next to each field.';
+  const shown = rows.slice(0, 3).map(([where, m]) => `${where}: ${m.replace(/\.$/, '')}`);
+  return `Some details need correcting — ${shown.join('; ')}${rows.length > 3 ? `; and ${rows.length - 3} more` : ''}. They are marked next to each field.`;
 }
 
 export interface State {
@@ -35,6 +68,20 @@ export async function stateCodes(db: Db): Promise<Set<string>> {
 export async function ruleContext(db: Db): Promise<RuleContext> {
   const [states, lookups] = await Promise.all([stateCodes(db), loadLookups(db)]);
   return { states, lookups };
+}
+
+/**
+ * The designations the saved contacts of one customer or vendor have now, so that the edit form may keep a
+ * designation deactivated since (step 2r1, Codex review). Only this record's contacts are listed.
+ */
+export async function savedDesignations(db: Db, of: { customerId: number } | { vendorId: number }): Promise<Map<number, number>> {
+  const { rows } = await db.query<{ id: number; d: number }>(
+    'customerId' in of
+      ? 'SELECT k.id::int AS id, k.designation_id::int AS d FROM erp.contact k JOIN erp.customer_site s ON s.id = k.customer_site_id WHERE s.customer_id = $1 AND k.designation_id IS NOT NULL'
+      : 'SELECT k.id::int AS id, k.designation_id::int AS d FROM erp.contact k WHERE k.vendor_id = $1 AND k.designation_id IS NOT NULL',
+    ['customerId' in of ? of.customerId : of.vendorId],
+  );
+  return new Map(rows.map((r) => [r.id, r.d]));
 }
 
 /** One company for now (owner, 3 Oct 2026: "Mostly 1 company"). */
@@ -66,6 +113,9 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   customer_registration: 'A customer is either registered (GSTIN), unregistered or overseas — one of the three.',
   customer_overseas: 'An overseas customer has a country and no GSTIN or PAN; a customer in India has a state and no country.',
   address_india_or_abroad: 'An address in India has a state and a 6-digit PIN; an address abroad has a country and, if any, a postal code.',
+  vendor_bank_default_uq: 'Another account of this vendor was made the default at the same moment. Please save again.',
+  vendor_bank_replacement_uq: 'This account is already being replaced by a new one that waits for approval.',
+  public_holiday_date_uq: 'This day is already on the holiday list.',
   bank_document_content: 'Only a PDF, JPG or PNG file can be attached.',
   bank_document_size: 'The file is larger than 5 MB.',
   hsn_code_code_key: 'This HSN or SAC code is already in the ERP.',

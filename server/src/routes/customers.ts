@@ -5,9 +5,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { assertDifferentPerson } from '../auth/makerChecker.js';
-import { FieldsError, linkTallyLedger, loadStates, rethrowDb, ruleContext, stateCodes, tallyLedgerOwner } from '../parties/common.js';
-import { createCustomer, customerHistory, replacedMatches, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
-import { checkAddress, checkChoice, checkContact, checkCredit, checkCustomer, checkPlant, checkSalesPerson, clean, gstinProblem, isPartyId, MAX_PLANTS, normaliseGstin, type CustomerInput, type FieldErrors, type PlantInput } from '../parties/rules.js';
+import { FieldsError, linkTallyLedger, loadStates, rethrowDb, ruleContext, savedDesignations, stateCodes, tallyLedgerOwner } from '../parties/common.js';
+import { atRow, createCustomer, customerHistory, replacedMatches, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, updateContact, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
+import { checkAddress, checkChoice, checkContact, checkContacts, checkCredit, checkCustomer, checkExtraAddresses, checkPlant, checkSalesPerson, clean, gstinProblem, isPartyId, MAX_PLANTS, normaliseGstin, type Contact, type CustomerInput, type ExtraAddress, type FieldErrors, type Plant, type PlantInput } from '../parties/rules.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { twinMessage, unregisteredTwinAfterChange } from '../parties/identity.js';
 import { decisionBody, lockRequestTarget, requireReviewed } from '../review.js';
@@ -132,7 +132,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
 
   // Name, category and sales person (owner, 25 Oct 2026), preferred transporter (C17) and the customer's Tally
   // ledger (C14). The GSTIN — or, for an overseas customer, the country — never changes (C06).
-  app.put<{ Params: { id: number }; Body: { legalName?: string; categoryId?: number | null; salesPersonId?: number | null; preferredTransporterId?: number | null; tallyLedger?: string | null } }>(
+  app.put<{ Params: { id: number }; Body: { legalName?: string; categoryId?: number | null; salesPersonId?: number | null; preferredTransporterId?: number | null; tallyLedger?: string | null; plants?: unknown } }>(
     '/customers/:id',
     { config: { permission: 'customer.edit' }, schema: { params: { type: 'object', properties: { id } }, body: anyObject } },
     async (request) => {
@@ -152,8 +152,10 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
         const owner = await tallyLedgerOwner(app.db, ledger);
         if (owner && !(owner.kind === 'customer' && owner.id === request.params.id)) errors.tallyLedger = `The Tally ledger “${ledger}” is already linked to ${owner.label}.`;
       }
+      const plantChanges = await checkPlantChanges(request.params.id, request.body.plants, errors, request.user!.isOwner);
       if (Object.keys(errors).length) throw new FieldsError(errors);
       await withActor(app.db, actorOf(request), async (db) => {
+        await savePlantChanges(db, request.params.id, plantChanges, { userId: request.user!.id, isOwner: request.user!.isOwner });
         const r = await db.query('UPDATE erp.customer SET legal_name = $2, preferred_transporter_id = $3, category_id = $4, sales_person_id = $5 WHERE id = $1', [
           request.params.id,
           legalName,
@@ -180,6 +182,78 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
       return { ok: true };
     },
   );
+
+  // ---------- step 2r1: plants, contacts and addresses changed on the edit form, in one save ----------
+
+  type PlantChange = { kind: 'existing'; siteId: number; label: string; contacts: Contact[]; addresses: ExtraAddress[] } | { kind: 'new'; label: string; plant: Plant };
+
+  /** Each "plants" row of the edit form: an existing plant (id) with its contacts and new addresses, or a new plant. */
+  async function checkPlantChanges(customerId: number, raw: unknown, errors: FieldErrors, isOwner: boolean): Promise<PlantChange[]> {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) {
+      errors.plants = 'The plants could not be read: open the form again.';
+      return [];
+    }
+    const c = await app.db.query<{ state_code: string; country_code: string | null }>('SELECT state_code, country_code FROM erp.customer WHERE id = $1', [customerId]);
+    if (!c.rows[0]) throw new FlowError(404, 'No such customer.');
+    const ctx = await ruleContext(app.db);
+    ctx.lookups.savedDesignations = await savedDesignations(app.db, { customerId });
+    const { rows: sites } = await app.db.query<{ id: number; site_no: number; plant_name: string }>('SELECT id, site_no, plant_name FROM erp.customer_site WHERE customer_id = $1', [customerId]);
+    const names = new Set(sites.map((x) => x.plant_name.trim().toLowerCase()));
+    let nextNo = Math.max(0, ...sites.map((x) => x.site_no)) + 1;
+    const out: PlantChange[] = [];
+    (raw as (PlantInput & { id?: unknown })[]).forEach((p, i) => {
+      const at = `plants.${i}`;
+      if (p?.id !== undefined && p?.id !== null) {
+        const site = sites.find((x) => x.id === p.id);
+        if (!site) {
+          errors[`${at}.plantName`] = 'This plant is not one of the customer’s: open the form again.';
+          return;
+        }
+        const label = `Plant ${String(site.site_no).padStart(2, '0')} (${site.plant_name})`;
+        const contacts = checkContacts(null, p.contacts ?? [], at, errors, ctx.lookups, c.rows[0]!.country_code !== null, true);
+        const addresses = checkExtraAddresses(p.addresses, at, errors, ctx, c.rows[0]!.state_code, c.rows[0]!.country_code);
+        if (contacts && addresses) out.push({ kind: 'existing', siteId: site.id, label, contacts, addresses });
+        return;
+      }
+      const plant = checkPlant(p, at, errors, ctx, c.rows[0]!.state_code, '', c.rows[0]!.country_code);
+      if (!plant) return;
+      const key = plant.plantName.trim().toLowerCase();
+      if (names.has(key)) errors[`${at}.plantName`] = `This customer already has a plant called “${plant.plantName}”. Give the new plant its own name.`;
+      names.add(key);
+      if (plant.noLimit && !isOwner) errors[`${at}.noLimit`] = 'Only an Owner can set “No limit”.';
+      if (nextNo > MAX_PLANTS) errors[`${at}.plantName`] = `This customer already has ${MAX_PLANTS} plants, the most it can have.`;
+      out.push({ kind: 'new', label: `New plant ${i + 1} (${plant.plantName})`, plant });
+      nextNo += 1;
+    });
+    for (const [i, ch] of out.entries()) {
+      if (ch.kind === 'new' && ch.plant.tallyLedger) {
+        const owner = await tallyLedgerOwner(app.db, ch.plant.tallyLedger);
+        if (owner) errors[`plants.${i}.tallyLedger`] = `The Tally ledger “${ch.plant.tallyLedger}” is already linked to ${owner.label}.`;
+      }
+    }
+    return out;
+  }
+
+  async function savePlantChanges(db: import('pg').PoolClient, customerId: number, changes: PlantChange[], who: { userId: number; isOwner: boolean }): Promise<void> {
+    for (const ch of changes) {
+      if (ch.kind === 'new') {
+        await insertPlant(db, customerId, await nextSiteNo(db, customerId), ch.plant, { ...who, rowLabel: ch.label });
+        continue;
+      }
+      const hasPrimary = (await db.query('SELECT 1 FROM erp.contact WHERE customer_site_id = $1 AND is_primary AND is_active', [ch.siteId])).rows.length > 0;
+      for (const [j, x] of ch.addresses.entries()) {
+        await atRow(`${ch.label}, new address ${j + 1}`, () => insertAddress(db, { siteId: ch.siteId }, x.kind, x.address, false));
+      }
+      for (const [j, k] of ch.contacts.entries()) {
+        const label = `${ch.label}, contact ${j + 1}`;
+        if (k.id !== null) await atRow(label, () => updateContact(db, { siteId: ch.siteId }, { ...k, id: k.id! }));
+        else await atRow(label, () => insertContact(db, { siteId: ch.siteId }, k, !hasPrimary && j === 0));
+      }
+    }
+    const twin = await unregisteredTwinAfterChange(db, 'customer', customerId);
+    if (twin) throw new FieldsError({ legalName: twinMessage('customer', twin) });
+  }
 
   // C07: Blocked or Inactive, with a reason. Nobody can pick it on a new document.
   app.post<{ Params: { id: number }; Body: { status: 'inactive' | 'blocked'; reason: string } }>(
@@ -420,7 +494,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const site = await loadSite(app, request.params.id, request.params.siteId);
       const errors: FieldErrors = {};
-      const contact = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, site.abroad !== null);
+      const contact = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, site.abroad !== null, true);
       if (!contact) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const hasPrimary = await db.query('SELECT 1 FROM erp.contact WHERE customer_site_id = $1 AND is_primary AND is_active', [site.id]);

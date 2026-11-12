@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
 import { SelectIn, TextIn } from '../masters/inputs';
-import { ActButton, Badge, Fields, History, ListPage, problemText, ReasonAction, Section, when } from '../masters/kit';
+import { ActButton, Badge, Fields, History, ListPage, problemText, ReasonAction, Section, when , Fact, Facts } from '../masters/kit';
 import { ledgerOptions, rateLabel, useCodeChoices, useLedgerChoices } from '../masters/tax';
 import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
@@ -222,7 +222,7 @@ function HeadLine({ h, may, ledgers, onDone }: { h: HeadRow; may: Mapping['may']
           </span>
         ) : h.ledger ? (
           <>
-            {h.ledger} <span className="small muted">— {h.group}</span>
+            {h.ledger} <span className="value-sub">— {h.group}</span>
           </>
         ) : (
           <span className="muted">not picked</span>
@@ -426,14 +426,12 @@ export function StockItemScreen({ id, canEdit, canHistory }: { id?: number; canE
         </form>
       ) : item ? (
         <Card title="Details" wide>
-          <dl className="facts">
-            <dt>HSN</dt>
-            <dd>
+          <Facts>
+            <Fact label={"HSN"}>
               <code>{item.hsnCode}</code> {item.hsnDescription}
-            </dd>
-            <dt>Unit</dt>
-            <dd>{item.unit}</dd>
-          </dl>
+            </Fact>
+            <Fact label={"Unit"}>{item.unit}</Fact>
+          </Facts>
         </Card>
       ) : null}
       {item && canHistory ? (

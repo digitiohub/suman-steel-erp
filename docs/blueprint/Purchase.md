@@ -67,11 +67,13 @@ Prototype today: Six rate bases: ₹ per kg (approximate weight × rate), per pi
 Status: Agreed · Flag: problem  
 **Rule:** One set of checks wherever an order is confirmed: vendor active and not on hold, GSTIN valid, and every line has rate, basis, unit and (for kg lines) weight.  
 Prototype today: Confirming from the order screen checks rate, basis, unit and weight. The “Confirm” button on the order card skips the vendor-on-hold, GSTIN and unit checks.  
+**Owner's answer, 12 Nov 2026 (step 2r1):** we buy from unregistered suppliers in India — an order to a vendor marked Unregistered (no GSTIN) is allowed and shows an "Unregistered" badge. Overseas suppliers stay refused until the import questions are answered. **Owner, 13 Nov 2026:** an order to an Unregistered supplier shows **no GST** — rate and amount without tax; the PDF and WhatsApp text say "Unregistered supplier — no GST charged". Reverse charge stays an open question for the CA in step 3c (Q-2r1-RCM).  
 
 ### O04 — Approval of large orders  
 Status: Agreed · Flag: decide  
 **Rule:** Orders above a value you set (for example ₹5 lakh) need the Owner’s approval before they can be sent. Below it, Purchase can confirm on its own.  
 Prototype today: No approval and no value limit — any order of any value can be confirmed and sent.  
+**Owner's answer, 12 Nov 2026 (step 2r1):** an Owner's own order above the limit needs no separate Approve step: his Confirm (or revision) approves it, as elsewhere where Owners are exempt. It is still recorded in the activity log, with him as the approver.  
 
 ### O05 — GST on the order  
 Status: Agreed · Flag: problem  
@@ -84,6 +86,7 @@ Status: Updated from owner's note · Flag: decide
 Prototype today: Delivery date defaults to the next day. A date later than the requisition’s required-by date only gives a warning.  
 Owner's earlier note: “Default is next day. If next day is sunday then automatically monday”  
 Earlier wording: ~~Delivery date must be entered — no default. If it is later than the required-by date, a reason is asked for.~~
+**Owner's answer, 12 Nov 2026 (step 2r1):** the Owners keep a list of public holidays (Purchase settings); the next working day skips Sundays and these holidays.  
 
 ### O07 — Payment and freight terms  
 Status: Agreed · Flag: problem  
@@ -124,6 +127,7 @@ Status: Agreed · Flag: problem
 **Rule:** Example: you ordered 500 kg EN31 Ø50 at ₹95 from Demo Mills and need 600 kg at ₹98. You revise the order: it is saved as Rev 1 with your reason, and the earlier version is kept. The vendor cannot be changed once the order is confirmed — cancel and raise a new order instead. A higher rate or quantity needs the same approval as a new large order (O04). The revised order is sent to the vendor again. You marked this “Missing something” — please write what is missing.  
 Prototype today: Each revision is saved as Rev 1, Rev 2 … with a reason, and received lines are locked. But the vendor and the rates can be changed with no approval.  
 Earlier wording: ~~Revisions keep their full history. The vendor cannot be changed once an order is Confirmed — cancel and raise a new one. A rate or quantity increase needs the same approval as a new order above the limit (O04).~~
+**Owner 12 Nov 2026 — draft PO may be sent without rates; rates finalised before Confirm.** Rates are often settled later, through a broker or after negotiation. A draft is sent with its lines and no rates: the first send gives it a permanent draft reference DPO/26-27/0001 (gap-free, never reused); the PDF is titled "DRAFT PURCHASE ORDER — rate to be confirmed", the rate column shows "As negotiated" or "Through broker" (chosen per order), and there are no totals. Every draft send is recorded and the draft can be changed and sent again. When the rates are entered, Confirm works as before (O03 checks, the PO number, O04 approval at Confirm); the order's PDF says "against draft DPO/…" and is sent again. A GRN may later be made against a sent draft (N04, step 3b).  
 
 ### O14 — Receiving more than ordered  
 Status: Agreed · Flag: keep  

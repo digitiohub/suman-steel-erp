@@ -42,11 +42,11 @@ test('Flow 1 — C06: add a customer with two plants', async ({ page }, testInfo
     'plants.0.billing.line1': 'F-12, MIDC Satpur',
     'plants.0.billing.city': 'Nashik',
     'plants.0.billing.pincode': '422007',
-    'plants.0.contact.name': 'DEMO Rahul Joshi',
-    'plants.0.contact.mobile': '9000000005',
+    'plants.0.contacts.0.name': 'DEMO Rahul Joshi',
+    'plants.0.contacts.0.mobile': '9000000005',
   });
   await step(page, 'Sales adds a second plant with its own credit terms');
-  await page.getByRole('button', { name: 'Add another plant' }).click();
+  await page.getByRole('button', { name: '+ Add plant' }).click();
   await fill(page, {
     'plants.1.plantName': 'DEMO Nashik Tool Room — Ambad Plant',
     'plants.1.creditBasis': 'credit',
@@ -149,7 +149,7 @@ test('Flow 4 — V08: add a vendor with a bank account; only an Owner approves t
   await page.getByRole('button', { name: 'Add a vendor' }).click();
   await fill(page, { legalName: 'DEMO Satara Bright Bars' });
   await page.getByRole('checkbox', { name: 'Supplier' }).check();
-  await fill(page, { gstin: gstin('27AAECS5002Q1Z'), creditDays: '30', 'address.line1': 'Plot 4, Satara MIDC', 'address.city': 'Satara', 'address.pincode': '415004', 'contact.name': 'DEMO Desk', 'contact.mobile': '9000000006' });
+  await fill(page, { gstin: gstin('27AAECS5002Q1Z'), creditDays: '30', 'address.line1': 'Plot 4, Satara MIDC', 'address.city': 'Satara', 'address.pincode': '415004', 'contacts.0.name': 'DEMO Desk', 'contacts.0.mobile': '9000000006' });
   await expect(page.getByText('State: Maharashtra')).toBeVisible();
   await beat(page);
   await step(page, 'Sales saves the vendor');

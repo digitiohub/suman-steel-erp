@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
-import { AddressFields, addressBody, addressErrors, addressText, CheckIn, contactBody, ContactFields, contactErrors, contactLine, emptyAddress, emptyContact, SelectIn, TextIn, type AddressState, type ContactState } from '../masters/inputs';
+import { AddressFields, addressBody, addressErrors, AddressRows, addressText, CheckIn, contactBody, ContactFields, contactErrors, contactLine, ContactRows, contactState, emptyAddress, emptyContact, extraAddressBody, extraAddressErrors, SelectIn, TextIn, type AddressState, type ContactState, type ExtraAddressState, type Purposes } from '../masters/inputs';
+import { purposeWarnings } from '../masters/purposes';
 import { choices, idOrNull, useCountries, useLists, useSalesPeople, type Country, type ListsReply } from '../masters/lists';
-import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when, type State } from '../masters/kit';
+import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when, type State , Fact, Facts } from '../masters/kit';
 import { CorrectGstin, PartyPicker, ReplaceAction, ReplaceLinks, SimilarNames, useSimilarCustomers, type PartyRef } from '../masters/party';
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
@@ -144,7 +145,10 @@ interface PlantState {
   billing: AddressState;
   deliverySame: boolean;
   delivery: AddressState;
-  contact: ContactState;
+  /** "+ Add contact" (step 2r1): the first is the plant's main contact. */
+  contacts: ContactState[];
+  /** "+ Add address": more billing or delivery addresses besides the default ones. */
+  addresses: ExtraAddressState[];
   tallyLedger: string;
 }
 
@@ -199,7 +203,8 @@ const emptyPlant = (name = ''): PlantState => ({
   billing: emptyAddress(),
   deliverySame: true,
   delivery: emptyAddress(),
-  contact: emptyContact(),
+  contacts: [emptyContact()],
+  addresses: [],
   tallyLedger: '',
 });
 
@@ -220,7 +225,8 @@ function plantErrors(p: PlantState, at: string, e: Record<string, string>, abroa
   creditErrors(p, at, e);
   addressErrors(p.billing, `${at}.billing`, e, true, abroad);
   if (!p.deliverySame) addressErrors(p.delivery, `${at}.delivery`, e, true, abroad);
-  contactErrors(p.contact, `${at}.contact`, e, abroad);
+  p.contacts.forEach((c, j) => contactErrors(c, `${at}.contacts.${j}`, e, abroad));
+  extraAddressErrors(p.addresses, `${at}.addresses`, e, abroad);
 }
 
 function customerErrors(c: CustomerState): Record<string, string> {
@@ -253,7 +259,8 @@ function plantBody(p: PlantState, abroad: boolean) {
     billing: addressBody(p.billing, abroad),
     deliverySameAsBilling: p.deliverySame,
     delivery: p.deliverySame ? null : addressBody(p.delivery, abroad),
-    contact: contactBody(p.contact),
+    contacts: p.contacts.map(contactBody),
+    addresses: extraAddressBody(p.addresses, abroad),
     tallyLedger: p.tallyLedger || null,
   };
 }
@@ -311,6 +318,9 @@ export function GstinBlock({ f, info, kind }: { f: ReturnType<typeof useForm<any
   );
 }
 
+/** A plant on the customer's edit form (step 2r1): saved (id) — its contacts and new addresses — or new (id null). */
+type EditPlant = PlantState & { id: number | null; siteNo: number };
+
 interface Abroad {
   /** The overseas customer's country, or null for a customer in India. */
   country: string | null;
@@ -346,8 +356,10 @@ function PlantFields({ f, at, states, isOwner, onRemove, index, abroad, lists }:
           <AddressFields f={f} at={`${at}.delivery`} states={states} required showState abroad={abroad.country !== null} countries={abroad.countries} ownCountry={abroad.country ?? undefined} consignee />
         </>
       ) : null}
-      <h4>Contact</h4>
-      <ContactFields f={f} at={`${at}.contact`} lists={lists} international={abroad.country !== null} />
+      <h4>Other addresses</h4>
+      <AddressRows f={f} at={`${at}.addresses`} states={states} abroad={abroad.country !== null} countries={abroad.countries} ownCountry={abroad.country ?? undefined} />
+      <h4>Contacts</h4>
+      <ContactRows f={f} at={`${at}.contacts`} lists={lists} international={abroad.country !== null} purposes />
       <TextIn f={f} path={`${at}.tallyLedger`} label="Tally ledger for this plant (only if you keep plant-wise ledgers)" />
     </div>
   );
@@ -452,8 +464,9 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
           />
         ))}
         <button type="button" className="secondary" onClick={() => f.set('plants', [...f.value.plants, emptyPlant()])}>
-          Add another plant
+          + Add plant
         </button>
+        <PurposeWarnings warnings={purposeWarnings(f.value.plants.map((p, i) => ({ plantName: p.plantName || `Plant ${i + 1}`, contacts: p.contacts })))} />
       </Section>
       <Section title="Other">
         <Fields>
@@ -472,6 +485,30 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
         {!valid ? <span className="small muted">{blocked ? 'This GSTIN already belongs to a customer.' : 'Fill the fields marked * to save.'}</span> : null}
       </div>
     </form>
+  );
+}
+
+/** Step 2r1: a soft warning about contact purposes — never stops a save. */
+export function PurposeWarnings({ warnings }: { warnings: string[] }) {
+  if (!warnings.length) return null;
+  return (
+    <div className="notice notice-warn" role="status" aria-label="Contact purposes">
+      <strong>Please check (you can still save):</strong>
+      <ul>
+        {warnings.map((w) => (
+          <li key={w}>{w}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** "Invoice & DC" and "Outstanding & Ledger" badges of a customer's contact (step 2r1). */
+export function PurposeBadges({ c }: { c: { forInvoice?: boolean; forOutstanding?: boolean } }) {
+  return (
+    <>
+      {c.forInvoice ? <Badge kind="info">Invoice & DC</Badge> : null} {c.forOutstanding ? <Badge kind="info">Outstanding & Ledger</Badge> : null}
+    </>
   );
 }
 
@@ -494,6 +531,9 @@ interface Address {
 interface Contact {
   id: number;
   name: string;
+  designationId: number | null;
+  forInvoice: boolean;
+  forOutstanding: boolean;
   designation: string | null;
   mobile: string | null;
   whatsapp: string | null;
@@ -550,6 +590,8 @@ interface CustomerFull extends Omit<CustomerRow, 'plants'> {
   linked: { id: number; code: string; legalName: string; gstin: string; stateName: string; status: string }[];
   replaces: PartyRef[];
   inUse: string | null;
+  /** Step 2r1: soft warnings about contact purposes. */
+  purposeWarnings?: string[];
 }
 interface Can {
   edit: boolean;
@@ -677,6 +719,7 @@ export function CustomerViewScreen({ id }: { id: number }) {
         </div>
       ) : null}
       {notice ? <Notice>{notice}</Notice> : null}
+      <PurposeWarnings warnings={c.purposeWarnings ?? []} />
       <Problem message={problem} />
       <div className="card card-wide">
         <Tabs
@@ -757,34 +800,25 @@ export function RequestList({
 function CustomerDetails({ c, may, me, onChanged }: { c: CustomerFull; may: Can; me: number; onChanged: () => Promise<void>; setNotice: (s: string) => void }) {
   return (
     <div className="details">
-      <dl className="facts">
-        <dt>Code</dt>
-        <dd>
+      <Facts>
+        <Fact label={"Code"}>
           <code>{c.code}</code>
-        </dd>
-        <dt>GSTIN</dt>
-        <dd>
+        </Fact>
+        <Fact label={"GSTIN"}>
           <Registration r={c} />
-        </dd>
-        <dt>PAN</dt>
-        <dd>{c.pan ?? '—'}</dd>
-        <dt>{c.overseas ? 'Country' : 'State'}</dt>
-        <dd>{c.overseas ? `${c.countryName} (GST state code 96, foreign country)` : c.stateName}</dd>
-        <dt>Category</dt>
-        <dd>{c.categoryName ?? '—'}</dd>
-        <dt>Sales person</dt>
-        <dd>{c.salesPersonName ?? '—'}</dd>
-        <dt>Preferred transporter</dt>
-        <dd>{c.preferredTransporterName ? `${c.preferredTransporterName} (${c.preferredTransporterCode})` : '—'}</dd>
-        <dt>Tally ledger</dt>
-        <dd>{c.tallyLedger ?? '—'}</dd>
-        <dt>Added</dt>
-        <dd>
+        </Fact>
+        <Fact label={"PAN"}>{c.pan ?? '—'}</Fact>
+        <Fact label={c.overseas ? 'Country' : 'State'}>{c.overseas ? `${c.countryName} (GST state code 96, foreign country)` : c.stateName}</Fact>
+        <Fact label={"Category"}>{c.categoryName ?? '—'}</Fact>
+        <Fact label={"Sales person"}>{c.salesPersonName ?? '—'}</Fact>
+        <Fact label={"Preferred transporter"}>{c.preferredTransporterName ? `${c.preferredTransporterName} (${c.preferredTransporterCode})` : '—'}</Fact>
+        <Fact label={"Tally ledger"}>{c.tallyLedger ?? '—'}</Fact>
+        <Fact label={"Added"}>
           {when(c.createdAt)}
           {c.createdBy ? ` by ${c.createdBy}` : ''}
           {c.importBatchId ? ` · from import #${c.importBatchId}` : ''}
-        </dd>
-      </dl>
+        </Fact>
+      </Facts>
       <h3>Same PAN in other states (linked)</h3>
       {c.linked.length === 0 ? (
         <p className="muted small">None.</p>
@@ -877,7 +911,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
       <header className="plant-head">
         <div>
           <h3>{p.plantName}</h3>
-          <span className="small muted">
+          <span className="value-sub">
             {c.code}/{String(p.siteNo).padStart(2, '0')}
           </span>{' '}
           {p.isActive ? null : <Badge kind="off">Inactive</Badge>}
@@ -899,7 +933,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
           <h4>Credit terms</h4>
           <p>
             {creditText(p)}
-            {p.noLimit && p.noLimitApprovedBy ? <span className="small muted"> (approved by {p.noLimitApprovedBy})</span> : null}
+            {p.noLimit && p.noLimitApprovedBy ? <span className="value-sub"> (approved by {p.noLimitApprovedBy})</span> : null}
           </p>
           {pending ? (
             <p className="small">
@@ -955,8 +989,9 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               <li key={ct.id} className={ct.isActive ? '' : 'greyed'}>
                 {ct.name}
                 {ct.isPrimary ? <Badge kind="ok">Main</Badge> : null}
+                <PurposeBadges c={ct} />
                 {ct.isActive ? null : <Badge kind="off">Inactive</Badge>}
-                <span className="small muted"> {contactLine(ct)}</span>
+                <span className="value-sub"> {contactLine(ct)}</span>
                 {may.edit && ct.isActive ? (
                   <span className="inline-actions">
                     <ReasonAction label="Deactivate" placeholder="Why? e.g. left the company" onConfirm={(reason) => api('POST', `${base}/contacts/${ct.id}/deactivate`, { reason }).then(onChanged)} />
@@ -965,7 +1000,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               </li>
             ))}
           </ul>
-          {may.edit ? addingContact ? <AddContact path={`${base}/plants/${p.id}/contacts`} international={c.overseas} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
+          {may.edit ? addingContact ? <AddContact path={`${base}/plants/${p.id}/contacts`} international={c.overseas} purposes onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
             <button type="button" className="secondary" onClick={() => setAddingContact(true)}>
               Add a contact
             </button>
@@ -1070,7 +1105,7 @@ export function AddAddress({ base, onDone, onCancel, vendor, abroad = null, cons
 }
 
 /** `international`: the contact of an overseas customer or vendor (numbers with a country code allowed). */
-export function AddContact({ path, onDone, onCancel, international = false }: { path: string; onDone: () => Promise<void>; onCancel: () => void; international?: boolean }) {
+export function AddContact({ path, onDone, onCancel, international = false, purposes = false }: { path: string; onDone: () => Promise<void>; onCancel: () => void; international?: boolean; purposes?: Purposes }) {
   const { data: lists } = useLists();
   const f = useForm({ contact: emptyContact(), isPrimary: false }, (v) => {
     const e: Record<string, string> = {};
@@ -1081,7 +1116,7 @@ export function AddContact({ path, onDone, onCancel, international = false }: { 
   const [problem, setProblem] = useState<string | null>(null);
   return (
     <div className="add-box">
-      <ContactFields f={f} at="contact" lists={lists} international={international} />
+      <ContactFields f={f} at="contact" lists={lists} international={international} purposes={purposes} />
       <CheckIn f={f} path="isPrimary" label="Main contact" />
       <Problem message={problem} />
       <div className="form-actions">
@@ -1117,7 +1152,24 @@ export function CustomerEditScreen({ id }: { id: number }) {
   const [problem, setProblem] = useState<string | null>(null);
   const { data: lists } = useLists();
   const people = useSalesPeople();
-  const f = useForm({ legalName: '', tallyLedger: '', categoryId: '', salesPersonId: '' }, (v): Record<string, string> => (v.legalName.trim() ? {} : { legalName: 'Enter the customer’s name.' }));
+  const states = useStates();
+  const countries = useCountries();
+  // Step 2r1: the plants on the edit form — a saved plant (id) with its contacts and new addresses, or a new plant.
+  const f = useForm<{ legalName: string; tallyLedger: string; categoryId: string; salesPersonId: string; plants: EditPlant[] }>(
+    { legalName: '', tallyLedger: '', categoryId: '', salesPersonId: '', plants: [] },
+    (v): Record<string, string> => {
+      const e: Record<string, string> = v.legalName.trim() ? {} : { legalName: 'Enter the customer’s name.' };
+      const abroad = Boolean(c?.overseas);
+      v.plants.forEach((p, i) => {
+        if (p.id === null) plantErrors(p, `plants.${i}`, e, abroad);
+        else {
+          p.contacts.forEach((k, j) => contactErrors(k, `plants.${i}.contacts.${j}`, e, abroad));
+          extraAddressErrors(p.addresses, `plants.${i}.addresses`, e, abroad);
+        }
+      });
+      return e;
+    },
+  );
   const similar = useSimilarCustomers(c && f.value.legalName !== c.legalName ? f.value.legalName : '', id);
   useEffect(() => {
     api<{ customer: CustomerFull }>('GET', `/customers/${id}`)
@@ -1125,7 +1177,15 @@ export function CustomerEditScreen({ id }: { id: number }) {
         setC(r.customer);
         const t = r.customer;
         setTransporter(t.preferredTransporterId ? { id: t.preferredTransporterId, code: t.preferredTransporterCode ?? '', legalName: t.preferredTransporterName ?? '' } : null);
-        f.replace({ legalName: t.legalName, tallyLedger: t.tallyLedger ?? '', categoryId: t.categoryId ? String(t.categoryId) : '', salesPersonId: t.salesPersonId ? String(t.salesPersonId) : '' });
+        f.replace({
+          legalName: t.legalName,
+          tallyLedger: t.tallyLedger ?? '',
+          categoryId: t.categoryId ? String(t.categoryId) : '',
+          salesPersonId: t.salesPersonId ? String(t.salesPersonId) : '',
+          plants: t.plants
+            .filter((p) => p.isActive)
+            .map((p) => ({ ...emptyPlant(p.plantName), id: p.id, siteNo: p.siteNo, contacts: p.contacts.filter((k) => k.isActive).map(contactState), addresses: [] })),
+        });
       })
       .catch((err) => setProblem(message(err)));
   }, [id]);
@@ -1137,12 +1197,16 @@ export function CustomerEditScreen({ id }: { id: number }) {
       onSubmit={async (e) => {
         e.preventDefault();
         try {
+          const abroad = c.overseas;
           await api('PUT', `/customers/${id}`, {
             legalName: f.value.legalName,
             categoryId: idOrNull(f.value.categoryId),
             salesPersonId: idOrNull(f.value.salesPersonId),
             preferredTransporterId: transporter?.id ?? null,
             tallyLedger: f.value.tallyLedger || null,
+            plants: f.value.plants.map((p) =>
+              p.id === null ? plantBody(p, abroad) : { id: p.id, contacts: p.contacts.map(contactBody), addresses: extraAddressBody(p.addresses, abroad) },
+            ),
           });
           navigate(`/customers/${id}`);
         } catch (err) {
@@ -1177,6 +1241,39 @@ export function CustomerEditScreen({ id }: { id: number }) {
             <TextIn f={f} path="tallyLedger" label="Tally ledger name" hint="Exactly as in Tally. Linked once (C14)." />
           )}
         </Fields>
+      </Section>
+      <Section title={`Plants (${f.value.plants.length})`} aside="Add contacts and addresses to a plant, or add a new plant — all saved together. Credit terms, renaming and deactivating stay on the Plants tab.">
+        {f.value.plants.map((p, i) =>
+          p.id === null ? (
+            <PlantFields
+              key={`new${i}`}
+              f={f}
+              at={`plants.${i}`}
+              index={i}
+              states={states}
+              isOwner={false}
+              abroad={{ country: c.overseas ? c.countryCode : null, countries }}
+              lists={lists}
+              onRemove={() => f.set('plants', f.value.plants.filter((__, j) => j !== i))}
+            />
+          ) : (
+            <div key={p.id} className="plant-box">
+              <div className="plant-head">
+                <strong>
+                  Plant {String(p.siteNo).padStart(2, '0')} — {p.plantName}
+                </strong>
+              </div>
+              <h4>Contacts</h4>
+              <ContactRows f={f} at={`plants.${i}.contacts`} lists={lists} international={c.overseas} purposes />
+              <h4>New addresses</h4>
+              <AddressRows f={f} at={`plants.${i}.addresses`} states={states} abroad={c.overseas} countries={countries} ownCountry={c.countryCode ?? undefined} />
+            </div>
+          ),
+        )}
+        <button type="button" className="secondary" onClick={() => f.set('plants', [...f.value.plants, { ...emptyPlant(), id: null, siteNo: 0 }])}>
+          + Add plant
+        </button>
+        <PurposeWarnings warnings={purposeWarnings(f.value.plants.map((p, i) => ({ plantName: p.plantName || `New plant ${i + 1}`, contacts: p.contacts })))} />
       </Section>
       <Problem message={problem} />
       <div className="form-actions">

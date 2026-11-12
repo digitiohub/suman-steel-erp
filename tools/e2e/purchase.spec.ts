@@ -63,8 +63,9 @@ test('R01 / R02 / R07 — Stores raises a requisition for two products, saves it
   await step(page, 'Stores submits it: it takes the next number PR/26-27/… — no approval while the Owners do the buying');
   await page.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(page.locator('.notice')).toContainText(/Submitted as PR\/\d\d-\d\d\/\d{4}/);
+  // The notice shows before the page has reloaded the requisition: wait for the heading to carry the number.
+  await expect(page.locator('.view-head h2')).toHaveText(/^PR\/\d\d-\d\d\/\d{4}$/);
   flowRequisition = (await page.locator('.view-head h2').innerText()).trim();
-  expect(flowRequisition).toMatch(/^PR\/\d\d-\d\d\/\d{4}$/);
 
   await step(page, 'Each line shows being ordered, ordered, received and the balance still to order');
   await expect(page.getByRole('row').filter({ hasText: 'EN31 Round Ø50' })).toContainText('750 kg');
