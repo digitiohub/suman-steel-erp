@@ -106,3 +106,36 @@ test('2D-03 — On a phone the side menu folds behind the ☰ button and closes 
   await snap(page, '09-phone-purchase-orders');
   await saveGif(page, testInfo, 'flow-2-phone-menu', OUT_2D);
 });
+
+test('2D-04 — Each Dashboard tile opens its list already filtered exactly as counted (same number); the filter can be cleared (Codex review)', async ({ page }) => {
+  const tiles: [tile: string, box: string, chosen: string, heading: string][] = [
+    ['Orders waiting for the Owner', 'Approval', 'Waiting for the Owner', 'Purchase orders'],
+    ['Draft purchase orders', 'Status', 'Draft', 'Purchase orders'],
+    ['Requisitions to order', 'Status', 'Still to order', 'Requisitions'],
+    ['Active customers', 'Status', 'Active', 'Customers'],
+    ['Active vendors', 'Status', 'Active', 'Vendors'],
+    ['Active products', 'Show', 'Active', 'Products'],
+  ];
+  await actAs(page, 'owner', '/');
+  for (const [tile, box, chosen, heading] of tiles) {
+    await page.goto('/');
+    const button = page.getByRole('button', { name: new RegExp(`^${tile}`) });
+    await expect(button.locator('.kpi-value')).toHaveText(/^\d+$/);
+    const counted = Number(await button.locator('.kpi-value').textContent());
+    await button.click();
+    await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+    const filter = page.getByRole('combobox', { name: box, exact: true });
+    await expect(filter.locator('option:checked'), `${tile}: the list starts with the tile's filter`).toHaveText(chosen);
+    await expect(page.locator('main .count'), `${tile}: the list shows the rows counted`).toHaveText(new RegExp(`^${counted} `));
+    // The person clears the filter: every row is back, and the address no longer names the filter.
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(filter.locator('option:checked')).toHaveText('All');
+    await expect(page).toHaveURL(/^[^?]*$/);
+    await expect(page.getByRole('button', { name: 'Clear filters' })).toHaveCount(0);
+  }
+  // Choosing the list from the menu always starts it with no filter.
+  await page.goto('/purchase-orders?approval=pending');
+  await expect(page.getByRole('combobox', { name: 'Approval', exact: true }).locator('option:checked')).toHaveText('Waiting for the Owner');
+  await page.locator('nav.menu').getByRole('button', { name: 'Purchase orders', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Approval', exact: true }).locator('option:checked')).toHaveText('All');
+});

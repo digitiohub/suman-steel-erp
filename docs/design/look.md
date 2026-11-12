@@ -13,7 +13,7 @@ Detailed screen-by-screen changes come later, in their own steps.
 | **Every colour and size** (the theme) | `web/src/theme/tokens.css` |
 | The font files (Nunito, SIL Open Font License) | `web/src/theme/fonts/` |
 | The honeycomb (our own drawing) | `web/src/theme/honeycomb.svg` |
-| The logo (placeholder for now) | `web/public/brand/logo.svg`, favicon `web/public/brand/favicon.svg` |
+| The official logo (one file for screens and PDF) | `web/public/brand/logo.png`; favicons `favicon-32.png`, `apple-touch-icon.png` |
 | Shared styles of all screens | `web/src/styles.css` (uses only the theme's names) |
 | Shared components | `web/src/ui.tsx`, `web/src/masters/kit.tsx`, `web/src/shell/` |
 | Menu groups, icons, one-line descriptions, module tabs | `web/src/shell/menu.ts`, `web/src/shell/icons.tsx` |
@@ -25,18 +25,22 @@ that does not exist.
 
 ## The logo
 
-The official logo file did not reach the builder, so a **placeholder** is used: a red square frame with "SS",
-in the prototype's style. It is clearly not the real logo, and nobody tried to redraw the real one.
+The company's **official logo** (red square frame, red "SS" cube, yellow crown), sent by the owner on 14 Nov 2026
+as a 1000 × 1000 px JPG. It is stored as `web/public/brand/logo.png`: the same pixels, only saved as PNG (checked
+pixel for pixel). Nothing was redrawn, recoloured or trimmed; its own white background is kept.
 
-When the logo file (PNG or SVG) arrives:
+| Where | Size shown | Sharp? |
+|---|---|---|
+| Side menu | 72 px (144 px on a sharp phone or laptop screen) | Yes: the file is 1000 px |
+| Header | 44 px | Yes |
+| Login page | 72 px | Yes |
+| Watermark | up to 420 px, 5% strength | Yes |
+| Purchase order PDF (draft and confirmed) | 56 pt ≈ 2 cm, top left | Yes: about 1,280 dots per inch |
+| Browser tab icon | 32 px (`favicon-32.png`), phone home screen 180 px (`apple-touch-icon.png`), scaled down from the logo | Yes |
 
-1. save it as `web/public/brand/logo.png` (and a small square copy as `web/public/brand/favicon.png`);
-2. change the one line `--brand-logo: url('/brand/logo.svg');` in `web/src/theme/tokens.css` to `logo.png`,
-   and the favicon line in `web/index.html`;
-3. the side menu, header, login page and the faint watermark all change at once.
-
-The **purchase order PDF** gets the logo in the same change. It is not given the placeholder: the PDF goes to
-vendors, and a placeholder logo must never reach a vendor.
+The file is large enough for every use. The screens take it from one line (`--brand-logo` in
+`web/src/theme/tokens.css`); the PDF reads the same file (`server/src/purchase/pdf.ts`), so a new logo is one
+file to replace.
 
 ## The honeycomb
 
@@ -50,7 +54,7 @@ easy to read and fades the bottom of the menu towards cream.
 
 | Name | Code | Used for |
 |---|---|---|
-| `--brand-red` | `#D3171E` | Company name, logo placeholder, user's initials circle |
+| `--brand-red` | `#D3171E` | Company name, user's initials circle |
 | `--red` | `#C4161C` | Page titles, section headings, table headings, active menu item; errors |
 | `--navy` | `#123C8C` | Body text, menu items, labels, values |
 | `--navy-deep` | `#0B1F3A` | Main buttons, summary banner, notifications, section numbers |
@@ -65,7 +69,7 @@ easy to read and fades the bottom of the menu towards cream.
 | `--ok` / `--ok-bg` | `#15803D` / `#EFFAF2` | Saved, Active |
 | `--warn` / `--warn-bg` | `#92400E` / `#FFF7E0` | Warnings |
 | `--danger` / `--danger-bg` | `#B91C1C` / `#FDEEEE` | Errors, Blocked, alert panels (pale pink, red border) |
-| `--demo` | `#E8590C` | The DEMO banner (unchanged: the agreed orange) |
+| `--demo` | `#C2410C` | The DEMO banner: deeper orange (owner, 14 Nov 2026; was `#E8590C`) |
 | Numbers on the navy banner | white `#FFFFFF`, green `#4ADE80`, lavender `#B4B8FF`, red `#FF7A7A`, orange `#FFB347` | Counts |
 | Menu icons | red, navy, green `#15803D`, gold `#B07D0A`, violet `#6B21A8`, teal `#0E7490`, orange `#C2410C` | One colour per item |
 
@@ -89,8 +93,8 @@ navy (step 2r1): a red value would be read as a problem.
 | Table headings 11 px red | 11 px red capitals, extra-bold, on a warm band | Kept the look; extra weight for contrast |
 | Grey on the navy banner | `#C9D3E6` (11.0) | Labels stay easy to read on navy |
 
-The DEMO banner keeps its agreed orange `#E8590C` with white extra-bold text (contrast 3.6). That is below the
-usual minimum for small text; a darker orange is a question for the owner (see the pull request).
+The DEMO banner is now the deeper orange `#C2410C` (owner, 14 Nov 2026): white extra-bold text on it has contrast
+5.2, where the earlier `#E8590C` had 3.6.
 
 ## Spacing and shape
 
@@ -110,7 +114,7 @@ Corners: 6 px (small), 10 px (inputs, buttons, tiles), 14 px (cards), round (bad
 | **Record tabs** (Details, Plants, History …) | Same look as the module tabs | `masters/kit.tsx` `Tabs` |
 | **Summary banner** | Dark navy rounded panel, small white capital labels, large coloured numbers | `ui.tsx` `SummaryBanner` |
 | **Card** | White, rounded, light border; heading navy bold capitals with a small gold icon | `ui.tsx` `Card` |
-| **KPI tile** | White, coloured left border by meaning (red: needs action, navy: count, green: good, gold: draft), small capital label, large navy number, small grey note | `ui.tsx` `KpiTile` |
+| **KPI tile** | White, coloured left border by meaning (red: needs action, navy: count, green: good, gold: draft), small capital label, large navy number, small grey note. On the Dashboard each tile opens its list already filtered exactly as counted ("Clear filters" shows every row) | `ui.tsx` `KpiTile`, `screens/Dashboard.tsx` |
 | **Alert panel** | Pale pink, red border, red bold heading | `ui.tsx` `AlertPanel` |
 | **Status panel** | Gold border, red title, lines with red / green / yellow dots | `ui.tsx` `StatusPanel` |
 | **Form section** | Each section its own card: small navy numbered square, red bold heading. The number sits on the box, not in the heading, so screen readers still read the plain heading | `masters/kit.tsx` `Section` + `fieldset.section` |
@@ -139,5 +143,5 @@ Corners: 6 px (small), 10 px (inputs, buttons, tiles), 14 px (cards), round (bad
 | Menu groups Sales, Inventory, Processing, Quality, Reports, Documents, Sales tools, Developer mode | No module in them is built yet; each group appears when its first module is built |
 | "NEW" and "Live" badges in the menu | Asked not to |
 | Module dashboards (Customer Master → Dashboard tab with counts by city, recently added …) | New screens: later steps, screen by screen |
-| The prototype's logo drawing and challan letterhead image | The prototype's logo is a hand-drawn copy, not the official artwork; the official file is awaited |
+| The prototype's logo drawing and challan letterhead image | The prototype's logo is a hand-drawn copy; the company's official logo file is used instead |
 | 12 px text, light grey notes | Readability (table above) |

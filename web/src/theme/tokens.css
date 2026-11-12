@@ -25,8 +25,9 @@
 
 :root {
   /* ---------- brand ---------- */
-  /* The logo: ONE place. When the owner's logo file arrives, put it at web/public/brand/logo.png and change this line. */
-  --brand-logo: url('/brand/logo.svg');
+  /* The company's official logo (owner, 14 Nov 2026), ONE file: web/public/brand/logo.png, 1000 × 1000 px.
+     The purchase order PDF reads the same file (server/src/purchase/pdf.ts). */
+  --brand-logo: url('/brand/logo.png');
   --brand-red: #d3171e; /* logo, company name, page titles */
   --honeycomb: url('./honeycomb.svg');
 
@@ -63,7 +64,7 @@
   --missing: #a2390b;
   --missing-bg: #fde3d3;
   --missing-line: #f4b08a;
-  --demo: #e8590c; /* DEMO banner: the agreed orange (tested by DEMO-BANNER), white extra-bold text */
+  --demo: #c2410c; /* DEMO banner: deeper orange (owner, 14 Nov 2026), white extra-bold text, contrast 5.2 */
   --on-dark: #ffffff;
   --on-dark-muted: #c9d3e6;
   /* the big numbers on the navy summary banner */

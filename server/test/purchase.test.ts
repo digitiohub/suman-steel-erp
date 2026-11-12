@@ -191,6 +191,28 @@ describe('Purchase order (O01–O16)', () => {
     expect((await send('owner', 'GET', `/requisitions/${r2}`)).json().requisition.progressLabel).toBe('Ordered');
   });
 
+  it('R06 — "Still to order" (Dashboard, step 2d): 500 kg asked and 300 kg ordered still counts as Partly ordered; once all 500 kg are ordered it drops out', async () => {
+    const toOrder = async () => {
+      const r = (await send('stores', 'GET', '/requisitions?status=to_order&pageSize=200')).json() as { requisitions: { id: number; progress: string }[]; total: number };
+      expect(r.requisitions.every((x) => x.progress === 'submitted' || x.progress === 'partly_ordered')).toBe(true);
+      expect(r.total).toBe(r.requisitions.length);
+      return r.requisitions;
+    };
+    const req = await requisition('stores', [{ product: 'EN31 Round Ø50', quantity: '500' }]);
+    expect((await toOrder()).find((x) => x.id === req)?.progress).toBe('submitted');
+    const line = (await reqLines(req))[0]!;
+    const first = await draft('DEMO Mumbai Alloys', [{ requisitionLineId: line.id, quantity: '300', rate: '95', rateBasis: 'per_kg' }]);
+    expect((await confirm(first)).statusCode).toBe(200);
+    expect(await reqLines(req)).toMatchObject([{ ordered: '300', balance: '200' }]);
+    // 300 of 500 kg ordered: the balance of 200 kg is still to order, so it still counts.
+    expect((await toOrder()).find((x) => x.id === req)?.progress).toBe('partly_ordered');
+    const rest = await draft('DEMO Mumbai Alloys', [{ requisitionLineId: line.id, quantity: '200', rate: '95', rateBasis: 'per_kg' }]);
+    expect((await confirm(rest)).statusCode).toBe(200);
+    expect((await toOrder()).some((x) => x.id === req)).toBe(false);
+    // The plain status filters are unchanged.
+    expect((await send('stores', 'GET', '/requisitions?status=ordered&pageSize=200')).json().requisitions.some((x: { id: number }) => x.id === req)).toBe(true);
+  });
+
   it('O05 / G13 — GST per line from the HSN: CGST + SGST within Maharashtra, IGST from Gujarat; round-off to the rupee; exact decimals throughout', async () => {
     const lines = [{ productId: p['EN31 Round Ø50'], quantity: '10', unit: 'bar', rate: '95.50', rateBasis: 'per_kg' }];
     const intra = await send('purchase', 'POST', '/purchase-orders/preview', { vendorId: v['DEMO Mumbai Alloys'], lines });
@@ -323,6 +345,25 @@ describe('Purchase order (O01–O16)', () => {
     expect((await send('purchase', 'POST', `/purchase-orders/${id}/send`, { via: 'fax' })).statusCode).toBe(400);
     expect((await send('purchase', 'POST', `/purchase-orders/${id}/send`, { via: 'email' })).statusCode).toBe(200);
     expect((await detail(id)).sends[0]).toMatchObject({ via: 'email', viaLabel: 'By email', recordedBy: 'DEMO purchase' });
+  });
+
+  it('2D-LOGO — The purchase order PDF, draft and confirmed, carries the company’s official logo: the same 1000 × 1000 file the screens show', async () => {
+    const logos = (pdf: Buffer) => {
+      const raw = pdf.toString('latin1');
+      return [...raw.matchAll(/\/Subtype \/Image[\s\S]{0,400}?>>/g)].filter((m) => /\/Width 1000\b/.test(m[0]) && /\/Height 1000\b/.test(m[0])).length;
+    };
+    const id = await draft('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '20', unit: 'kg', rate: '90', rateBasis: 'per_kg' }]);
+    expect((await send('purchase', 'POST', `/purchase-orders/${id}/send-draft`, { via: 'whatsapp', rateWording: 'as_negotiated' })).statusCode).toBe(200);
+    const draftPdf = await send('purchase', 'GET', `/purchase-orders/${id}/order.pdf`);
+    expect(draftPdf.statusCode, draftPdf.body).toBe(200);
+    expect(logos(draftPdf.rawPayload), 'the draft PDF carries the logo once').toBe(1);
+    expect((await confirm(id)).statusCode).toBe(200);
+    const finalPdf = await send('purchase', 'GET', `/purchase-orders/${id}/order.pdf`);
+    expect(finalPdf.statusCode).toBe(200);
+    expect(logos(finalPdf.rawPayload), 'the confirmed PDF carries the logo once').toBe(1);
+    // One file for the screens and the PDF: the web app's own logo.
+    const { LOGO_FILE } = await import('../src/purchase/pdf.js');
+    expect(LOGO_FILE.pathname).toMatch(/\/web\/public\/brand\/logo\.png$/);
   });
 
   it('O13 — Revision keeps history: Rev 1 with a reason, Rev 0 viewable; the vendor never changes; within the limit no approval', async () => {

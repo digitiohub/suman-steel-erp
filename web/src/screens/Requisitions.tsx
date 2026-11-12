@@ -72,6 +72,8 @@ export function RequisitionsScreen({ canCreate }: { canCreate: boolean }) {
             label: 'Status',
             options: [
               { value: '', label: 'All' },
+              // Submitted or partly ordered: a balance is left to order (the Dashboard's "Requisitions to order").
+              { value: 'to_order', label: 'Still to order' },
               { value: 'draft', label: 'Draft' },
               { value: 'submitted', label: 'Submitted' },
               { value: 'partly_ordered', label: 'Partly ordered' },

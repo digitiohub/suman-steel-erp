@@ -86,10 +86,41 @@ export interface ListPageProps<T extends { id: number }> {
   defaultSort?: string;
 }
 
+/**
+ * The filters a list starts with, from the page address: a Dashboard tile opens "/purchase-orders?approval=pending"
+ * (step 2d, Codex review). Only this list's own filters, and only values its boxes offer; anything else is ignored.
+ */
+export function filtersFromAddress(search: string, filters: ListFilter[], dateFilters: { key: string }[] = []): Record<string, string> {
+  const p = new URLSearchParams(search);
+  const out: Record<string, string> = {};
+  for (const f of filters) {
+    const v = p.get(f.key);
+    if (v && f.options.some((o) => o.value === v)) out[f.key] = v;
+  }
+  for (const f of dateFilters) {
+    const v = p.get(f.key);
+    if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) out[f.key] = v;
+  }
+  return out;
+}
+
 export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
   const [q, setQ] = useState('');
   const [typed, setTyped] = useState('');
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const fromAddress = () => filtersFromAddress(window.location.search, props.filters, props.dateFilters);
+  const [filters, setFiltersState] = useState<Record<string, string>>(fromAddress);
+  // Choosing the list again from the menu (a plain address) starts it with no filter.
+  useEffect(() => {
+    const again = () => (setFiltersState(fromAddress()), setPage(1));
+    window.addEventListener('popstate', again);
+    return () => window.removeEventListener('popstate', again);
+  });
+  /** A filter changed by hand: the address no longer names the tile's filter, so a reload shows what is on screen. */
+  function setFilters(next: Record<string, string>) {
+    setFiltersState(next);
+    if (window.location.search) window.history.replaceState(null, '', window.location.pathname);
+  }
+  const filtered = Object.values(filters).some(Boolean);
   const [sort, setSort] = useState(props.defaultSort ?? 'name');
   const [dir, setDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
@@ -172,6 +203,11 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
             <input type="date" aria-label={f.label} value={filters[f.key] ?? ''} onChange={(e) => (setFilters({ ...filters, [f.key]: e.target.value }), setPage(1))} />
           </label>
         ))}
+        {filtered ? (
+          <button type="button" className="link-button" onClick={() => (setFilters({}), setPage(1))}>
+            Clear filters
+          </button>
+        ) : null}
         <span className="grow" />
         <a className="button-link" href={`${props.endpoint}/export.xlsx?${query}`}>
           Export to Excel

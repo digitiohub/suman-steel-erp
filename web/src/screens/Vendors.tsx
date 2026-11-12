@@ -375,15 +375,21 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
       setSimilar([]);
       return;
     }
+    // A late answer for what was typed before is dropped: it could name a GSTIN that is no longer in the box (step 2d).
+    let current = true;
     const h = setTimeout(() => {
       api<{ similar: { id: number; code: string; legalName: string }[]; problem?: string | null; stateName?: string; pan?: string; existing?: { id: number; code: string; legalName: string; message: string } | null }>('GET', `/vendors/check?${p}`)
         .then((r) => {
+          if (!current) return;
           setSimilar(r.similar.filter((s) => s.id !== id));
           setInfo(p.has('gstin') ? { problem: r.problem ?? null, stateName: r.stateName, pan: r.pan, existing: r.existing, samePan: (r as { samePan?: [] }).samePan } : null);
         })
         .catch(() => undefined);
     }, 300);
-    return () => clearTimeout(h);
+    return () => {
+      current = false;
+      clearTimeout(h);
+    };
   }, [f.value.gstin, f.value.legalName, f.value.registration, isNew, id]);
 
   const v = f.value;
