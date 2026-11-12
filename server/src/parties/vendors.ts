@@ -6,7 +6,7 @@ import { exactChanges, readable } from '../humanize.js';
 import { FieldsError, likePattern, linkTallyLedger, maskAccount, paging, tallyLedgerOwner } from './common.js';
 import { atRow, insertAddress, insertContact, type Ctx } from './customers.js';
 import { sameUnregistered } from './identity.js';
-import type { BankAccountEntry, DocumentFile, FieldErrors, Vendor } from './rules.js';
+import { PENDING_NOT_DEFAULT, type BankAccountEntry, type DocumentFile, type FieldErrors, type Vendor } from './rules.js';
 
 export interface ExistingVendor {
   id: number;
@@ -87,13 +87,21 @@ export async function insertDocument(db: Db, bankAccountId: number, doc: Documen
  */
 export async function saveBankAccounts(db: Db, vendorId: number, entries: BankAccountEntry[], ctx: Ctx): Promise<void> {
   if (entries.length === 0) return;
-  const { rows: live } = await db.query<{ id: number; status: string; is_default: boolean; account_number: string; ifsc: string }>(
-    `SELECT id, status, is_default, account_number, ifsc FROM erp.vendor_bank_account WHERE vendor_id = $1 AND status IN ('pending', 'approved') FOR UPDATE`,
+  const { rows: live } = await db.query<{ id: number; status: string; is_default: boolean; account_number: string; ifsc: string; replaces_id: number | null }>(
+    `SELECT id, status, is_default, account_number, ifsc, replaces_id::int AS replaces_id FROM erp.vendor_bank_account WHERE vendor_id = $1 AND status IN ('pending', 'approved') FOR UPDATE`,
     [vendorId],
   );
+  // Owner, 13 Nov 2026 (Codex review, V08): only an APPROVED account is ever the default. An account waiting for
+  // approval — new or a replacement — is refused, so an approved default is never cleared in favour of a pending one.
+  // The default moves to a pending account only through an Owner's approval (bank_replacement_approved, 019).
+  // Checked before anything is changed.
+  for (const [j, e] of entries.entries()) {
+    if (!e.isDefault) continue;
+    const saved = e.kind === 'existing' ? live.find((b) => b.id === e.id) : undefined;
+    if (e.kind === 'new' || (saved && saved.status !== 'approved')) throw new FieldsError({ [`bankAccounts.${j}.isDefault`]: PENDING_NOT_DEFAULT });
+  }
   const wantsDefault = entries.some((e) => e.isDefault);
   if (wantsDefault) await db.query('UPDATE erp.vendor_bank_account SET is_default = false WHERE vendor_id = $1 AND is_default', [vendorId]);
-  let hasDefault = wantsDefault || live.some((b) => b.is_default);
   for (const [j, e] of entries.entries()) {
     const label = `Bank account ${j + 1}`;
     if (e.kind === 'existing') {
@@ -107,8 +115,7 @@ export async function saveBankAccounts(db: Db, vendorId: number, entries: BankAc
     if (live.some((b) => b.account_number === e.value.accountNumber && b.ifsc === e.value.ifsc)) {
       throw new FieldsError({ [`bankAccounts.${j}.accountNumber`]: 'This account is already recorded for this vendor (waiting for approval or approved).' });
     }
-    const makeDefault = e.isDefault || (!hasDefault && e.replacesId === null);
-    if (makeDefault) hasDefault = true;
+    const makeDefault = false; // pending until an Owner approves it; the approval makes it the default if there is none
     const id = await atRow(label, async () => {
       const r = await db.query<{ id: number }>(
         `INSERT INTO erp.vendor_bank_account (vendor_id, bank_name, branch, account_name, account_number, ifsc, requested_by, is_default, replaces_id, import_batch_id)

@@ -739,6 +739,9 @@ export function checkBankAccount(input: { bankName?: string | null; branch?: str
  * form, the account number typed twice; an existing account (id) is never edited — only made the default, or
  * replaced (replacesId) by a new account with the new number or IFSC, which waits for approval (V08).
  */
+/** Owner, 13 Nov 2026 (V08): the words when a pending account is chosen as the default. */
+export const PENDING_NOT_DEFAULT = 'An account waiting for an Owner’s approval cannot be the default for payments; it can become the default after approval (V08).';
+
 export interface BankAccountInput {
   id?: number | null;
   replacesId?: number | null;
@@ -753,6 +756,7 @@ export interface BankAccountInput {
 }
 export type BankAccountEntry =
   | { kind: 'existing'; id: number; isDefault: boolean }
+  /** A new account is always pending, never the default (owner, 13 Nov 2026). */
   | { kind: 'new'; replacesId: number | null; value: BankAccountValue; isDefault: boolean; document: DocumentFile | null };
 
 /** Cheque copies attached in one save of the vendor form (each at most 5 MB). */
@@ -807,12 +811,14 @@ export function checkBankAccounts(raw: unknown, errors: FieldErrors, opts: { for
       if (seen.has(key)) sub[`${at}.accountNumber`] = `The same account is entered twice (bank account ${seen.get(key)! + 1} and ${j + 1}).`;
       else seen.set(key, j);
     }
+    // Owner, 13 Nov 2026: a new account (or a replacement) waits for an Owner's approval and is never the default.
+    if (isDefault) sub[`${at}.isDefault`] = PENDING_NOT_DEFAULT;
     Object.assign(errors, sub);
     if (!value || Object.keys(sub).length) {
       ok = false;
       return;
     }
-    out.push({ kind: 'new', replacesId: b.replacesId ?? null, value, isDefault: isDefault && !b.replacesId, document: doc });
+    out.push({ kind: 'new', replacesId: b.replacesId ?? null, value, isDefault: false, document: doc });
   });
   if (copies > MAX_COPIES_PER_SAVE) {
     errors.bankAccounts = `Attach at most ${MAX_COPIES_PER_SAVE} cheque copies in one save; attach the others from the vendor’s page.`;

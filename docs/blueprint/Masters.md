@@ -168,6 +168,8 @@ Prototype today: A new or changed bank account needs approval, and no payment ca
 
 **Owner's review, step 2r1 (Nov 2026):** bank accounts are also added on the vendor's create and edit form ("+ Add bank account", one marked default for payments), with the same checks (IFSC, bank, branch, account number typed twice, optional cheque copy). Every new account waits for an Owner (another Owner if an Owner entered it); the vendor can be saved and used for purchases meanwhile; no payment to an account until approved. Changing an approved account's number or IFSC makes a new pending account that replaces the old one only when approved — never a silent edit. The vendor import has optional bank columns; imported accounts always wait for approval.
 
+**Owner, 13 Nov 2026 (Codex review):** only an **approved** account can be the "Default account for payments". An account waiting for approval — new or a replacement — shows "Pending Owner approval — can become default after approval"; the server and the database refuse it as the default, and an approved default is never cleared in favour of a pending one. The default moves only through an Owner's approval: an approved replacement takes the default of the account it replaces; an approved account becomes the default when the vendor has none.
+
 ### V09 — Purchase hold and payment hold  
 Status: Agreed · Flag: keep  
 **Rule:** Same — keep.  

@@ -18,7 +18,7 @@ export class FieldsError extends FlowError {
 
 const ROW_WORDS: Record<string, string> = { plants: 'Plant', contacts: 'contact', addresses: 'address', bankAccounts: 'Bank account' };
 const FIELD_WORDS: Record<string, string> = {
-  name: 'name', mobile: 'mobile', whatsapp: 'WhatsApp', email: 'email', designationId: 'designation', forInvoice: 'Invoice & DC tick',
+  name: 'name', mobile: 'mobile', whatsapp: 'WhatsApp', email: 'email', designationId: 'designation', forInvoice: 'Invoice & DC tick', isDefault: 'default account', forPurchaseOrders: 'Purchase orders tick',
   line1: 'address line 1', line2: 'address line 2', city: 'city', pincode: 'PIN code', stateCode: 'state', countryCode: 'country', postalCode: 'postal code', kind: 'billing or delivery',
   plantName: 'plant name', creditBasis: 'payment', creditDays: 'credit days', creditLimit: 'credit limit', noLimit: 'no limit', tallyLedger: 'Tally ledger',
   bankName: 'bank name', branch: 'branch', accountName: 'name on the account', accountNumber: 'account number', accountNumberConfirm: 'account number typed again', ifsc: 'IFSC', document: 'cheque copy',

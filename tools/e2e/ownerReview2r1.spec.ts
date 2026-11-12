@@ -380,3 +380,38 @@ test('2R1-18 / 2R1-19 — Editing a vendor keeps an empty WhatsApp number empty 
   }
 });
 
+test('2R1-24 — The vendor edit form never offers an account waiting for approval (new or a replacement) as the default (Codex review, owner 13 Nov 2026)', async ({ page }) => {
+  const db = new pg.Client({ connectionString: dbUrl() });
+  await db.connect();
+  try {
+    // Setup as the previous screens would leave it: an approved account and its pending replacement.
+    const v = (await db.query<{ id: number }>(
+      `INSERT INTO erp.vendor (legal_name, type_ids, is_unregistered, state_code) VALUES ('DEMO Pending Swap Mills', ARRAY[erp.list_entry_id('vendor_type', 'Supplier')], true, '27') RETURNING id::int AS id`,
+    )).rows[0]!.id;
+    const owner = (await db.query<{ id: number }>(`SELECT id::int AS id FROM erp.app_user WHERE email = 'owner@example.test'`)).rows[0]!.id;
+    const sales = (await db.query<{ id: number }>(`SELECT id::int AS id FROM erp.app_user WHERE email = 'sales@example.test'`)).rows[0]!.id;
+    const old = (await db.query<{ id: number }>(
+      `INSERT INTO erp.vendor_bank_account (vendor_id, account_name, account_number, ifsc, bank_name, branch, requested_by, status, decided_by, decided_at, is_default)
+       VALUES ($1, 'DEMO Pending Swap Mills', '900011112222', 'HDFC0001234', 'HDFC Bank', 'DEMO Branch', $2, 'approved', $3, now(), true) RETURNING id::int AS id`, [v, sales, owner],
+    )).rows[0]!.id;
+    await db.query(
+      `INSERT INTO erp.vendor_bank_account (vendor_id, account_name, account_number, ifsc, bank_name, branch, requested_by, replaces_id)
+       VALUES ($1, 'DEMO Pending Swap Mills', '900099993333', 'HDFC0001234', 'HDFC Bank', 'DEMO Branch', $2, $3)`, [v, sales, old],
+    );
+    await actAs(page, 'sales', `/vendors/${v}/edit`);
+    const replacement = page.locator('.row-box', { hasText: 'Replaces the account ending 2222 once an Owner approves it' });
+    await expect(replacement).toHaveCount(1);
+    await expect(replacement.getByRole('radio', { name: 'Default account for payments' })).toHaveCount(0);
+    await expect(replacement).toContainText('Pending Owner approval — can become default after approval');
+    // A brand-new account added on the form is pending too: no default choice, the same words.
+    await page.getByRole('button', { name: '+ Add bank account' }).click();
+    const added = page.locator('.row-box', { hasText: 'Will wait for an Owner’s approval' });
+    await expect(added.getByRole('radio', { name: 'Default account for payments' })).toHaveCount(0);
+    await expect(added).toContainText('Pending Owner approval — can become default after approval');
+    await expect(page.locator('.row-box', { hasText: 'Approved' }).getByRole('radio', { name: 'Default account for payments' })).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Change number or IFSC' })).toHaveCount(0);
+  } finally {
+    await db.end();
+  }
+});
+

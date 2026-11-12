@@ -491,7 +491,7 @@ function contactOf(v: Record<string, string>, l: Lookups, tally: boolean) {
 /** The optional bank columns of a vendor row (step 2r1): one account, pending approval like one from the form. */
 function bankOf(v: Record<string, string>) {
   const any = [v.bankName, v.bankBranch, v.accountName, v.accountNumber, v.ifsc].some((x) => (x ?? '').trim());
-  return any ? [{ bankName: v.bankName, branch: v.bankBranch, accountName: v.accountName, accountNumber: v.accountNumber, ifsc: v.ifsc, isDefault: true }] : [];
+  return any ? [{ bankName: v.bankName, branch: v.bankBranch, accountName: v.accountName, accountNumber: v.accountNumber, ifsc: v.ifsc, isDefault: false }] : []; // pending: it becomes the default when an Owner approves it
 }
 
 /** The old fixed types of Phase 2a, as the owner mapped them on 25 Oct 2026, so an older file still reads. */

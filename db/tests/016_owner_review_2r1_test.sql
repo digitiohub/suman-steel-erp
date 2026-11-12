@@ -60,13 +60,16 @@ SELECT pg_temp.refused('2R1-C13', 'A vendor contact has no customer purposes (th
 
 -- ---------- bank accounts ----------
 SELECT pg_temp.act('DEMO R1 Purchase');
-SELECT pg_temp.ok('2R1-V08', 'An account entered on the vendor form starts pending and may be the default',
+SELECT pg_temp.refused('2R1-V08', 'A pending account is never the default (owner, 13 Nov 2026; migration 019)',
   $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, bank_name, branch, requested_by, is_default)
-     VALUES (pg_temp.v(), 'DEMO R1 Steel Traders', '111122223333', 'HDFC0001234', 'DEMO Bank', 'DEMO Branch', pg_temp.uid('DEMO R1 Purchase'), true)$q$);
+     VALUES (pg_temp.v(), 'DEMO R1 Steel Traders', '111122223333', 'HDFC0001234', 'DEMO Bank', 'DEMO Branch', pg_temp.uid('DEMO R1 Purchase'), true)$q$, 'can become the default after approval');
+SELECT pg_temp.ok('2R1-V08', 'An account entered on the vendor form starts pending, not the default',
+  $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, bank_name, branch, requested_by)
+     VALUES (pg_temp.v(), 'DEMO R1 Steel Traders', '111122223333', 'HDFC0001234', 'DEMO Bank', 'DEMO Branch', pg_temp.uid('DEMO R1 Purchase'))$q$);
+SELECT pg_temp.refused('2R1-V08', 'It cannot be made the default by a later change either (UPDATE)',
+  $q$UPDATE vendor_bank_account SET is_default = true WHERE account_number = '111122223333'$q$, 'can become the default after approval');
 SELECT pg_temp.refused('2R1-V08', 'A new account cannot start approved', $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, bank_name, branch, requested_by, status, decided_by, decided_at)
      VALUES (pg_temp.v(), 'X', '999988887777', 'HDFC0001234', 'DEMO Bank', 'DEMO Branch', pg_temp.uid('DEMO R1 Purchase'), 'approved', pg_temp.uid('DEMO R1 Owner'), now())$q$, 'pending approval');
-SELECT pg_temp.refused('2R1-V08', 'Two default accounts are refused', $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, bank_name, branch, requested_by, is_default)
-     VALUES (pg_temp.v(), 'X', '444455556666', 'HDFC0001234', 'DEMO Bank', 'DEMO Branch', pg_temp.uid('DEMO R1 Purchase'), true)$q$, 'vendor_bank_default_uq');
 SELECT pg_temp.eq('2R1-V08', 'Payment use is blocked while the account is pending', bank_account_usable_for_payment(pg_temp.acct('111122223333')), false);
 SELECT pg_temp.refused('2R1-V08', 'Purchase cannot approve (vendor.bank.approve, Owners)',
   $q$SELECT require_reviewed('bank_account', pg_temp.acct('111122223333'), review_version('bank_account', pg_temp.acct('111122223333')));
@@ -76,11 +79,12 @@ SELECT pg_temp.ok('2R1-V08', 'An Owner approves it; then it can be used for paym
   $q$SELECT require_reviewed('bank_account', pg_temp.acct('111122223333'), review_version('bank_account', pg_temp.acct('111122223333')));
      UPDATE vendor_bank_account SET status = 'approved', decided_by = pg_temp.uid('DEMO R1 Owner'), decided_at = now() WHERE account_number = '111122223333'$q$);
 SELECT pg_temp.eq('2R1-V08', 'Approved: usable for payment', bank_account_usable_for_payment(pg_temp.acct('111122223333')), true);
+SELECT pg_temp.eq('2R1-V08', 'The vendor had no default: the approved account becomes the default', (SELECT is_default FROM vendor_bank_account WHERE account_number = '111122223333'), true);
 SELECT pg_temp.act('DEMO R1 Purchase');
 SELECT pg_temp.refused('2R1-V08', 'An approved account''s number is never edited', $q$UPDATE vendor_bank_account SET account_number = '111122224444' WHERE account_number = '111122223333'$q$, 'never edited');
 SELECT pg_temp.refused('2R1-V08', 'A replacement is never the default before it is approved',
   $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, bank_name, branch, requested_by, replaces_id, is_default)
-     VALUES (pg_temp.v(), 'DEMO R1 Steel Traders', '111122224444', 'ICIC0001234', 'DEMO Bank 2', 'DEMO Branch', pg_temp.uid('DEMO R1 Purchase'), pg_temp.acct('111122223333'), true)$q$, 'becomes the default when it is approved');
+     VALUES (pg_temp.v(), 'DEMO R1 Steel Traders', '111122224444', 'ICIC0001234', 'DEMO Bank 2', 'DEMO Branch', pg_temp.uid('DEMO R1 Purchase'), pg_temp.acct('111122223333'), true)$q$, 'can become the default after approval');
 SELECT pg_temp.ok('2R1-V08', 'A changed number or IFSC is a new pending account that replaces the approved one',
   $q$INSERT INTO vendor_bank_account (vendor_id, account_name, account_number, ifsc, bank_name, branch, requested_by, replaces_id)
      VALUES (pg_temp.v(), 'DEMO R1 Steel Traders', '111122224444', 'ICIC0001234', 'DEMO Bank 2', 'DEMO Branch', pg_temp.uid('DEMO R1 Purchase'), pg_temp.acct('111122223333'))$q$);

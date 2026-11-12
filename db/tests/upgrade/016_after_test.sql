@@ -14,7 +14,12 @@ SELECT pg_temp.eq('2R1-C13', 'Upgrade: an older contact keeps its details and ha
 SELECT pg_temp.eq('2R1-V08', 'Upgrade: a vendor''s approved account becomes its default (not the rejected or the pending one)',
   (SELECT string_agg(b.account_number || ':' || b.status || ':' || b.is_default, ' ' ORDER BY b.account_number) FROM vendor_bank_account b JOIN vendor v ON v.id = b.vendor_id WHERE v.legal_name = 'DEMO Upgrade Mills A'),
   '100000000001:rejected:false 100000000002:approved:true 100000000003:pending:false');
-SELECT pg_temp.eq('2R1-V08', 'Upgrade: a vendor with only a pending account gets it as its default',
+-- Owner, 13 Nov 2026 (migration 019): a pending account is never the default; it becomes the default when approved.
+SELECT pg_temp.eq('2R1-V08', 'Upgrade: a vendor with only a pending account has no default until an Owner approves it',
+  (SELECT is_default FROM vendor_bank_account WHERE account_number = '200000000001'), false);
+UPDATE vendor_bank_account SET status = 'approved', decided_by = (SELECT id FROM app_user WHERE full_name = 'DEMO Upgrade Owner'), decided_at = now()
+ WHERE account_number = '200000000001';
+SELECT pg_temp.eq('2R1-V08', 'Upgrade: once approved, that account becomes the vendor''s default',
   (SELECT is_default FROM vendor_bank_account WHERE account_number = '200000000001'), true);
 SELECT pg_temp.eq('2R1-V08', 'Upgrade: a retired account is never the default',
   (SELECT is_default FROM vendor_bank_account WHERE account_number = '300000000001'), false);

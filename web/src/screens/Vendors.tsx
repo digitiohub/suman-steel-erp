@@ -178,6 +178,8 @@ interface BankRow {
   ifsc: string;
   isDefault: boolean;
   file: File | null;
+  /** A saved replacement waiting for approval: the last digits of the account it replaces. */
+  replacesEnding?: string | null;
 }
 const emptyBankRow = (isDefault = false): BankRow => ({ id: null, replacesId: null, shown: '', status: '', bankName: '', branch: '', accountName: '', accountNumber: '', accountNumberConfirm: '', ifsc: '', isDefault, file: null });
 
@@ -355,7 +357,8 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
           contacts: v.contacts.filter((c) => c.isActive).map(contactState),
           bankAccounts: v.bankAccounts
             .filter((b) => b.status === 'pending' || b.status === 'approved')
-            .map((b) => ({ ...emptyBankRow(b.isDefault), id: b.id, status: b.status, shown: `${b.bankName}, ${b.branch} · ${b.accountName} · ${b.accountNumber} · ${b.ifsc}`, bankName: b.bankName, branch: b.branch, accountName: b.accountName })),
+            // A saved replacement keeps its replacesId, so it is never offered as the default before approval (Codex review, V08).
+            .map((b) => ({ ...emptyBankRow(b.isDefault && b.status === 'approved'), id: b.id, replacesId: b.replacesId, replacesEnding: b.replacesEnding, status: b.status, shown: `${b.bankName}, ${b.branch} · ${b.accountName} · ${b.accountNumber} · ${b.ifsc}`, bankName: b.bankName, branch: b.branch, accountName: b.accountName })),
         });
       })
       .catch((err) => setProblem(message(err)));
@@ -529,7 +532,7 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
  */
 function BankRows({ f }: { f: ReturnType<typeof useForm<VendorState>> }) {
   const rows = f.value.bankAccounts;
-  const setDefault = (j: number) => f.set('bankAccounts', rows.map((b, k) => ({ ...b, isDefault: k === j && (b.id !== null || b.replacesId === null) })));
+  const setDefault = (j: number) => f.set('bankAccounts', rows.map((b, k) => ({ ...b, isDefault: k === j && b.id !== null && b.status === 'approved' })));
   return (
     <Section title="Bank details (optional)" aside="Each new or changed account waits for an Owner’s approval; no payment goes to it until then (V08).">
       {f.error('bankAccounts') ? <p className="field-error">{f.error('bankAccounts')}</p> : null}
@@ -553,6 +556,11 @@ function BankRows({ f }: { f: ReturnType<typeof useForm<VendorState>> }) {
               {b.id !== null ? (
                 <>
                   <p className="value-line">{b.shown}</p>
+                  {b.replacesId !== null ? (
+                    <p className="small">
+                      Replaces the account ending {b.replacesEnding ?? '…'} once an Owner approves it; payments go to the old account until then. It becomes the default only then.
+                    </p>
+                  ) : null}
                   {b.status === 'approved' && !rows.some((x) => x.replacesId === b.id) ? (
                     <button
                       type="button"
@@ -587,15 +595,21 @@ function BankRows({ f }: { f: ReturnType<typeof useForm<VendorState>> }) {
                   <ChooseCopy label="Copy of the cancelled cheque or bank letter (optional)" onChosen={(file) => f.set(`${at}.file`, file)} problem={f.error(`${at}.document`)} />
                 </>
               )}
-              {b.replacesId === null ? (
+              {/* Owner, 13 Nov 2026 (V08): only an approved account can be the default; a pending one (new or a
+                  replacement) becomes the default only through an Owner's approval. */}
+              {b.id !== null && b.status === 'approved' ? (
                 <label className="check">
                   <input type="radio" name="bankDefault" checked={b.isDefault} onChange={() => setDefault(j)} /> Default account for payments
                 </label>
-              ) : null}
+              ) : (
+                <p className="small muted" role="note" aria-label="Default account">
+                  Pending Owner approval — can become default after approval
+                </p>
+              )}
             </div>
           );
         })}
-        <button type="button" className="secondary" onClick={() => f.set('bankAccounts', [...rows, emptyBankRow(rows.length === 0)])}>
+        <button type="button" className="secondary" onClick={() => f.set('bankAccounts', [...rows, emptyBankRow()])}>
           + Add bank account
         </button>
       </div>

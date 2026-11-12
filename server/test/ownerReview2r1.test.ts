@@ -146,14 +146,15 @@ describe('2R1 — Vendors: contacts and bank accounts on the form, approval unch
       creditDays: 30,
       address: { line1: 'Plot 5, MIDC', city: 'Taloja', pincode: '410208' },
       contacts: [contact('DEMO Sales Desk', '9000000071'), contact('DEMO Accounts Desk', '9000000072', { email: 'accounts@example.test' })],
-      bankAccounts: [{ bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Banked Steel Mills', accountNumber: '50100012345678', accountNumberConfirm: '50100012345678', ifsc: 'HDFC0001234', isDefault: true }],
+      bankAccounts: [{ bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Banked Steel Mills', accountNumber: '50100012345678', accountNumberConfirm: '50100012345678', ifsc: 'HDFC0001234' }],
     });
     expect(res.statusCode, res.body).toBe(201);
     vendorId = res.json().id;
     const v = (await send(purchase, 'GET', `/vendors/${vendorId}`)).json().vendor;
     expect(v.contacts.map((c: { name: string; isPrimary: boolean }) => `${c.name}:${c.isPrimary}`)).toEqual(['DEMO Sales Desk:true', 'DEMO Accounts Desk:false']);
     expect(v.bankAccounts).toHaveLength(1);
-    expect(v.bankAccounts[0]).toMatchObject({ status: 'pending', isDefault: true, requestedBy: 'DEMO Purchase' });
+    // Owner, 13 Nov 2026: a pending account is never the default; it becomes the default when an Owner approves it.
+    expect(v.bankAccounts[0]).toMatchObject({ status: 'pending', isDefault: false, requestedBy: 'DEMO Purchase' });
     accountId = v.bankAccounts[0].id;
     expect(v.status).toBe('active');
   });
@@ -188,7 +189,7 @@ describe('2R1 — Vendors: contacts and bank accounts on the form, approval unch
   it('2R1-11 — The different-Owner rule still holds: an Owner who entered an account from the vendor form cannot approve it; another Owner can', async () => {
     const res = await send(owner, 'PUT', `/vendors/${vendorId}`, {
       legalName: 'DEMO Banked Steel Mills', typeIds: [typeId('Supplier')], creditDays: 30,
-      bankAccounts: [{ id: accountId, isDefault: true }, { bankName: 'DEMO Bank Two', branch: 'DEMO Branch', accountName: 'DEMO Banked Steel Mills', accountNumber: '600011112222', accountNumberConfirm: '600011112222', ifsc: 'ICIC0001234' }],
+      bankAccounts: [{ id: accountId, isDefault: false }, { bankName: 'DEMO Bank Two', branch: 'DEMO Branch', accountName: 'DEMO Banked Steel Mills', accountNumber: '600011112222', accountNumberConfirm: '600011112222', ifsc: 'ICIC0001234' }],
     });
     expect(res.statusCode, res.body).toBe(200);
     const second = (await send(owner, 'GET', `/vendors/${vendorId}`)).json().vendor.bankAccounts.find((b: { ifsc: string }) => b.ifsc === 'ICIC0001234');
@@ -196,8 +197,12 @@ describe('2R1 — Vendors: contacts and bank accounts on the form, approval unch
     const self = await send(owner, 'POST', `/bank-accounts/${second.id}/approve`, { version: await t.version('bank_account', second.id) });
     expect(self.statusCode).toBe(403);
     expect((await send(purchase, 'POST', `/bank-accounts/${accountId}/approve`, { version: await t.version('bank_account', accountId) })).statusCode).toBe(403);
-    expect((await send(owner2, 'POST', `/bank-accounts/${second.id}/approve`, { version: await t.version('bank_account', second.id) })).statusCode).toBe(200);
     expect((await send(owner, 'POST', `/bank-accounts/${accountId}/approve`, { version: await t.version('bank_account', accountId) })).statusCode).toBe(200);
+    expect((await send(owner2, 'POST', `/bank-accounts/${second.id}/approve`, { version: await t.version('bank_account', second.id) })).statusCode).toBe(200);
+    // The first account approved became the default (the vendor had none); the second is approved but not the default.
+    const both = (await send(owner, 'GET', `/vendors/${vendorId}`)).json().vendor.bankAccounts as { id: number; isDefault: boolean }[];
+    expect(both.find((b) => b.id === accountId)!.isDefault).toBe(true);
+    expect(both.find((b) => b.id === second.id)!.isDefault).toBe(false);
     expect((await t.pool.query('SELECT erp.bank_account_usable_for_payment($1) AS ok', [accountId])).rows[0].ok).toBe(true);
   });
 
@@ -274,7 +279,7 @@ describe('2R1 — Import: the new columns, with the same rules as the forms (par
     expect(commit.statusCode, commit.body).toBe(201);
     const batch = commit.json().batchId as number;
     const acct = await t.pool.query(`SELECT b.status, b.is_default, b.import_batch_id, b.requested_by FROM erp.vendor_bank_account b JOIN erp.vendor v ON v.id = b.vendor_id WHERE v.legal_name = 'DEMO Imported Bank Mills'`);
-    expect(acct.rows).toEqual([{ status: 'pending', is_default: true, import_batch_id: batch, requested_by: head.id }]);
+    expect(acct.rows).toEqual([{ status: 'pending', is_default: false, import_batch_id: batch, requested_by: head.id }]);
     const undo = await send(owner, 'POST', `/import-batches/${batch}/undo`, { reason: 'DEMO wrong file', version: await t.version('import_batch', batch) });
     expect(undo.statusCode, undo.body).toBe(200);
     expect(await count(`SELECT count(*)::int AS n FROM erp.vendor_bank_account WHERE account_number = '700011112222'`)).toBe(0);
@@ -394,6 +399,58 @@ describe('2R1 — fixes before merge (owner review of 13 Nov 2026 and the Codex 
     const vwb = new ExcelJS.Workbook();
     await vwb.xlsx.load(vres.rawPayload as unknown as ArrayBuffer);
     expect((vwb.worksheets[0]!.getRow(1).values as string[]).filter(Boolean)).toEqual(expect.arrayContaining(['Purchase orders contact (Yes/No)', 'Payments & ledger contact (Yes/No)']));
+  });
+
+  it('2R1-24 — A replacement bank account waiting for approval never becomes the default before an Owner approves it (form, server and database; Codex review)', async () => {
+    const v = await send(sales, 'POST', '/vendors', {
+      legalName: 'DEMO Replacement Default Mills', typeIds: [typeId('Supplier')], unregistered: true, stateCode: '27',
+      bankAccounts: [{ bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Replacement Default Mills', accountNumber: '800011112222', accountNumberConfirm: '800011112222', ifsc: 'HDFC0001234' }],
+    });
+    expect(v.statusCode, v.body).toBe(201);
+    const vendorId = v.json().id as number;
+    const first = (await send(owner, 'GET', `/vendors/${vendorId}`)).json().vendor.bankAccounts[0];
+    expect((await send(owner, 'POST', `/bank-accounts/${first.id}/approve`, { version: await t.version('bank_account', first.id) })).statusCode).toBe(200);
+    const r = await send(sales, 'PUT', `/vendors/${vendorId}`, {
+      legalName: 'DEMO Replacement Default Mills', typeIds: [typeId('Supplier')], creditDays: 30,
+      bankAccounts: [{ id: first.id, isDefault: true }, { replacesId: first.id, bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Replacement Default Mills', accountNumber: '800099998888', accountNumberConfirm: '800099998888', ifsc: 'HDFC0001234' }],
+    });
+    expect(r.statusCode, r.body).toBe(200);
+    const accounts = (await send(owner, 'GET', `/vendors/${vendorId}`)).json().vendor.bankAccounts as { id: number; status: string; isDefault: boolean; replacesId: number | null }[];
+    const replacement = accounts.find((b) => b.replacesId === first.id)!;
+    expect(replacement).toMatchObject({ status: 'pending', isDefault: false });
+    // The edit form reopened and the replacement chosen as default: refused, and nothing changes.
+    const refused = await send(sales, 'PUT', `/vendors/${vendorId}`, {
+      legalName: 'DEMO Replacement Default Mills', typeIds: [typeId('Supplier')], creditDays: 30,
+      bankAccounts: [{ id: first.id, isDefault: false }, { id: replacement.id, isDefault: true }],
+    });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json().fields['bankAccounts.1.isDefault']).toBe('An account waiting for an Owner’s approval cannot be the default for payments; it can become the default after approval (V08).');
+    const after = (await send(owner, 'GET', `/vendors/${vendorId}`)).json().vendor.bankAccounts as { id: number; isDefault: boolean }[];
+    expect(after.find((b) => b.id === first.id)!.isDefault).toBe(true);
+    // A brand-new account marked default in the same save: refused too; the approved default is never cleared for it.
+    const fresh = await send(sales, 'PUT', `/vendors/${vendorId}`, {
+      legalName: 'DEMO Replacement Default Mills', typeIds: [typeId('Supplier')], creditDays: 30,
+      bankAccounts: [{ id: first.id, isDefault: false }, { bankName: 'DEMO Bank', branch: 'DEMO Branch', accountName: 'DEMO Replacement Default Mills', accountNumber: '800055556666', accountNumberConfirm: '800055556666', ifsc: 'SBIN0001234', isDefault: true }],
+    });
+    expect(fresh.statusCode).toBe(400);
+    expect(fresh.json().fields['bankAccounts.1.isDefault']).toMatch(/can become the default after approval/);
+    expect(fresh.json().error).toMatch(/Bank account 2 › default account/);
+    expect(((await send(owner, 'GET', `/vendors/${vendorId}`)).json().vendor.bankAccounts as { id: number; isDefault: boolean }[]).find((b) => b.id === first.id)!.isDefault).toBe(true);
+    // The database refuses it as well (second line of defence).
+    const c = await t.pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query('UPDATE erp.vendor_bank_account SET is_default = false WHERE id = $1', [first.id]);
+      await expect(c.query('UPDATE erp.vendor_bank_account SET is_default = true WHERE id = $1', [replacement.id])).rejects.toThrow(/can become the default after approval/);
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+    // Once approved by an Owner, the replacement becomes the default and the old account is retired.
+    expect((await send(owner, 'POST', `/bank-accounts/${replacement.id}/approve`, { version: await t.version('bank_account', replacement.id) })).statusCode).toBe(200);
+    const done = (await send(owner, 'GET', `/vendors/${vendorId}`)).json().vendor.bankAccounts as { id: number; status: string; isDefault: boolean }[];
+    expect(done.find((b) => b.id === replacement.id)).toMatchObject({ status: 'approved', isDefault: true });
+    expect(done.find((b) => b.id === first.id)).toMatchObject({ status: 'retired', isDefault: false });
   });
 });
 
