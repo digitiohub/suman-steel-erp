@@ -112,7 +112,7 @@ export function NumberingScreen() {
                         aria-label={`Last number used for ${s.name}`}
                         value={starts[s.key] ?? ''}
                         onChange={(e) => setStarts({ ...starts, [s.key]: e.target.value })}
-                        style={{ width: 150 }}
+                        className="w-sm"
                       />
                       <button
                         className="primary"
@@ -175,7 +175,7 @@ export function NumberingScreen() {
                         aria-label={`Reason for reopening ${y.label}`}
                         value={reasons[y.label] ?? ''}
                         onChange={(e) => setReasons({ ...reasons, [y.label]: e.target.value })}
-                        style={{ width: 220 }}
+                        className="w-md"
                       />
                       <button
                         className="secondary"

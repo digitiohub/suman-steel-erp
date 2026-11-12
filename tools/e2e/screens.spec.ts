@@ -29,7 +29,8 @@ test('DEMO-BANNER — on the demo server every screen shows the orange banner, b
   for (const where of ['/customers', '/vendors', '/approvals']) {
     await actAs(page, 'owner', where);
     await expect(banner).toBeVisible();
-    await expect(banner).toHaveCSS('background-color', 'rgb(232, 89, 12)');
+    // The deeper orange #C2410C (owner, 14 Nov 2026; was #E8590C): white text stays easy to read.
+    await expect(banner).toHaveCSS('background-color', 'rgb(194, 65, 12)');
   }
 });
 

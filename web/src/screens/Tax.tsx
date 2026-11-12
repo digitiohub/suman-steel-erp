@@ -237,7 +237,7 @@ export function HsnNewScreen() {
       <Section title="HSN / SAC code">
         <Fields>
           <SelectIn f={f} path="kind" label="Kind" required options={[{ value: 'HSN', label: 'HSN — goods' }, { value: 'SAC', label: 'SAC — services' }]} />
-          <TextIn f={f} path="code" label="Code" required width={140} inputMode="numeric" placeholder={f.value.kind === 'SAC' ? '996511' : '7228'} hint="HSN: 4, 6 or 8 digits. SAC: 6 digits." />
+          <TextIn f={f} path="code" label="Code" required size="sm" inputMode="numeric" placeholder={f.value.kind === 'SAC' ? '996511' : '7228'} hint="HSN: 4, 6 or 8 digits. SAC: 6 digits." />
         </Fields>
         <TextIn f={f} path="description" label="Description" required wide />
       </Section>
@@ -667,14 +667,20 @@ export function ChargeFormScreen({ id }: { id?: number }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [current, setCurrent] = useState<{ sacCode: string; sacDescription: string } | null>(null);
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     if (isNew) return;
     api<{ charge: ChargeRow }>('GET', `/charges/${id}`)
       .then(({ charge: c }) => {
+        if (!live) return;
         setLocked(Boolean(c.confirmedAt));
         setCurrent({ sacCode: c.sacCode, sacDescription: c.sacDescription });
         f.replace({ code: c.code, name: c.name, sacId: String(c.sacId), appliesTo: c.appliesTo, addToLandedCost: c.addToLandedCost, itcBlocked: c.itcBlocked, reverseCharge: c.reverseCharge, purchaseLedgerId: c.purchaseLedgerId ? String(c.purchaseLedgerId) : '', salesLedgerId: c.salesLedgerId ? String(c.salesLedgerId) : '' });
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id]);
   const v = f.value;
   const sacOptions = [{ value: '', label: 'Choose…' }, ...sacs.map((s) => ({ value: String(s.id), label: `${s.code} — ${s.description}${s.rateToday ? ` (${rateLabel(s.rateToday)})` : ''}` }))];
@@ -715,7 +721,7 @@ export function ChargeFormScreen({ id }: { id?: number }) {
       <Section title="Charge">
         {locked ? <p className="notice-warn">Confirmed by the CA: the SAC, where it is used, “GST not claimable” and “Reverse charge” stay as confirmed until an Owner reopens the charge (G08).</p> : null}
         <Fields>
-          {isNew ? <TextIn f={f} path="code" label="Code" required upper width={140} placeholder="FRT" hint="Never changes later." /> : <FormField label="Code"><code>{v.code}</code></FormField>}
+          {isNew ? <TextIn f={f} path="code" label="Code" required upper size="sm" placeholder="FRT" hint="Never changes later." /> : <FormField label="Code"><code>{v.code}</code></FormField>}
           <TextIn f={f} path="name" label="Name" required wide />
         </Fields>
         {locked ? (

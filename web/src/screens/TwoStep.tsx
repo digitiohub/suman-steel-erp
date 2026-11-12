@@ -146,7 +146,7 @@ export function EnterCodeScreen({ onVerified, onLogout }: { onVerified: () => vo
             </button>
           </div>
         </form>
-        <p className="small" style={{ marginTop: '1rem' }}>
+        <p className="small mt-4">
           {useRecovery ? (
             <button className="link-button" type="button" onClick={() => setUseRecovery(false)}>
               Back to the code from the app

@@ -49,7 +49,7 @@ export function AlertsScreen() {
     <Card title="Alerts" wide>
       <p className="small muted">Things the Owners should know about: locked accounts, login attempts from outside the office, and later low margins and new products.</p>
       <Problem message={problem} />
-      <label className="row small" style={{ marginBottom: '0.75rem' }}>
+      <label className="row small mb-3">
         <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show alerts already seen
       </label>
       {alerts.length === 0 ? (

@@ -183,7 +183,7 @@ function AddUser({ roles, onAdded }: { roles: Role[]; onAdded: () => Promise<voi
         </button>
       </form>
       {link ? (
-        <div style={{ marginTop: '1rem' }}>
+        <div className="mt-4">
           <Notice>User added. Give this link to the person yourself; it works once and expires in 24 hours.</Notice>
           <p className="secret">{link.setupUrl}</p>
           <p className="small muted">They open it, choose their own password and set up 2-step verification on their phone. Nobody else sees their password.</p>
@@ -252,7 +252,7 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
 
       {!user.hasPassword && user.isActive ? (
         <>
-          <h3 style={{ marginTop: '1.5rem' }}>Set-up link</h3>
+          <h3 className="mt-5">Set-up link</h3>
           <p className="small muted">This person has not set a password yet. If their link has expired, make a new one.</p>
           <button
             className="secondary"
@@ -269,7 +269,7 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
         </>
       ) : null}
 
-      <h3 style={{ marginTop: '1.5rem' }}>2-step verification</h3>
+      <h3 className="mt-5">2-step verification</h3>
       <p className="small muted">If this person has lost their phone, reset their 2-step verification. They will set it up again at their next login. Enter your own current code to confirm.</p>
       <div className="row">
         <input type="text" inputMode="numeric" placeholder="Your 6-digit code" value={ownerCode} onChange={(e) => setOwnerCode(e.target.value)} />
@@ -280,7 +280,7 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
 
       {!user.isOwner ? (
         <>
-          <h3 style={{ marginTop: '1.5rem' }}>Login from outside the office</h3>
+          <h3 className="mt-5">Login from outside the office</h3>
           {user.loginAnywhere ? (
             <p className="small">
               Allowed{user.loginAnywhereUntil ? ` until ${user.loginAnywhereUntil}` : ''}: {user.loginAnywhereReason}
@@ -315,17 +315,17 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
 
       {user.isActive && user.id !== myId ? (
         <>
-          <h3 style={{ marginTop: '1.5rem' }}>Disable this user</h3>
+          <h3 className="mt-5">Disable this user</h3>
           <p className="small muted">Takes effect at once: they are logged out everywhere and cannot log in again. Users are never deleted.</p>
           <div className="row">
-            <input type="text" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} style={{ minWidth: 280 }} />
+            <input type="text" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} className="min-w-md" />
             <button className="danger" type="button" disabled={!reason.trim()} onClick={() => run(() => api('POST', `/users/${user.id}/disable`, { reason }), 'User disabled.')}>
               Disable user
             </button>
           </div>
         </>
       ) : null}
-      {user.id === myId ? <p className="small muted" style={{ marginTop: '1.5rem' }}>You cannot disable yourself.</p> : null}
+      {user.id === myId ? <p className="small muted mt-5">You cannot disable yourself.</p> : null}
     </Card>
   );
 }
@@ -360,16 +360,16 @@ function OfficeLoginCard({ office, onChanged }: { office: OfficeLogin; onChanged
         When this is on, everyone except Owners can log in only from these internet addresses. Owners can log in from anywhere, always with 2-step
         verification. Ask your internet provider for the office's fixed address if you do not know it. While it is on, the list can never be empty.
       </p>
-      <div className="row" style={{ marginBottom: '0.25rem' }}>
+      <div className="row mb-1">
         <button type="button" role="switch" aria-checked={enabled} className={enabled ? 'switch on' : 'switch'} onClick={() => setEnabled(!enabled)}>
           <span className="switch-knob" />
         </button>
         <span className="switch-label">Office-only login: {enabled ? 'On' : 'Off'}</span>
       </div>
-      <p className="small muted" style={{ marginBottom: '1rem' }}>
+      <p className="small muted mb-4">
         {enabled ? 'Staff can log in only from the addresses below. Owners and people with an exception can log in from anywhere.' : 'Anyone with a login can log in from anywhere. Add the office address, then switch on.'}
       </p>
-      <ul className="addresses" style={{ listStyle: 'none', padding: 0, maxWidth: 420 }}>
+      <ul className="addresses">
         {ranges.map((r) => (
           <li key={r}>
             <span>{r}</span>
@@ -380,8 +380,8 @@ function OfficeLoginCard({ office, onChanged }: { office: OfficeLogin; onChanged
         ))}
         {ranges.length === 0 ? <li className="muted">No addresses yet.</li> : null}
       </ul>
-      <div className="row" style={{ marginTop: '0.75rem' }}>
-        <input type="text" placeholder="For example 203.0.113.7 or 203.0.113.0/24" value={draft} onChange={(e) => setDraft(e.target.value)} style={{ minWidth: 300 }} />
+      <div className="row mt-3">
+        <input type="text" placeholder="For example 203.0.113.7 or 203.0.113.0/24" value={draft} onChange={(e) => setDraft(e.target.value)} className="min-w-lg" />
         <button
           className="secondary"
           type="button"

@@ -87,7 +87,7 @@ export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
         },
       ]}
       columns={[
-        { key: 'code', label: 'Code', sort: 'code', render: (r) => <code>{r.code}</code>, width: 90 },
+        { key: 'code', label: 'Code', sort: 'code', render: (r) => <code>{r.code}</code>, narrow: true },
         {
           key: 'name',
           label: 'Customer',
@@ -294,7 +294,7 @@ export function GstinBlock({ f, info, kind }: { f: ReturnType<typeof useForm<any
   const clash = info?.existing?.message;
   return (
     <>
-      <TextIn f={f} path="gstin" label="GSTIN" required upper placeholder="15 characters" width={220} hint="State and PAN are filled in from it." />
+      <TextIn f={f} path="gstin" label="GSTIN" required upper placeholder="15 characters" size="md" hint="State and PAN are filled in from it." />
       {clash ? (
         <p className="field-error" role="alert">
           {clash}{' '}
@@ -343,8 +343,8 @@ function PlantFields({ f, at, states, isOwner, onRemove, index, abroad, lists }:
       <h4>Credit terms</h4>
       <Fields>
         <SelectIn f={f} path={`${at}.creditBasis`} label="Payment" required options={[{ value: '', label: 'Choose…' }, { value: 'credit', label: 'Credit' }, { value: 'advance', label: 'Advance (pays before delivery)' }]} />
-        {p.creditBasis === 'credit' ? <TextIn f={f} path={`${at}.creditDays`} label="Credit days" required inputMode="numeric" width={110} /> : null}
-        <TextIn f={f} path={`${at}.creditLimit`} label="Credit limit (₹)" inputMode="numeric" width={160} hint={p.noLimit ? undefined : 'Needed before the first order.'} />
+        {p.creditBasis === 'credit' ? <TextIn f={f} path={`${at}.creditDays`} label="Credit days" required inputMode="numeric" size="xs" /> : null}
+        <TextIn f={f} path={`${at}.creditLimit`} label="Credit limit (₹)" inputMode="numeric" size="sm" hint={p.noLimit ? undefined : 'Needed before the first order.'} />
         {isOwner ? <CheckIn f={f} path={`${at}.noLimit`} label="No limit (Owner only)" /> : null}
       </Fields>
       <h4>Billing address</h4>
@@ -1027,8 +1027,8 @@ function CreditTermsForm({ p, isOwner, onSave, onCancel }: { p: Plant; isOwner: 
     <div className="add-box">
       <Fields>
         <SelectIn f={f} path="terms.creditBasis" label="Payment" required options={[{ value: 'credit', label: 'Credit' }, { value: 'advance', label: 'Advance' }]} />
-        {t.creditBasis === 'credit' ? <TextIn f={f} path="terms.creditDays" label="Credit days" required inputMode="numeric" width={100} /> : null}
-        <TextIn f={f} path="terms.creditLimit" label="Credit limit (₹)" inputMode="numeric" width={150} />
+        {t.creditBasis === 'credit' ? <TextIn f={f} path="terms.creditDays" label="Credit days" required inputMode="numeric" size="xs" /> : null}
+        <TextIn f={f} path="terms.creditLimit" label="Credit limit (₹)" inputMode="numeric" size="sm" />
         {isOwner ? <CheckIn f={f} path="terms.noLimit" label="No limit (Owner only)" /> : null}
       </Fields>
       <TextIn f={f} path="terms.reason" label="Reason" required wide />
@@ -1172,8 +1172,11 @@ export function CustomerEditScreen({ id }: { id: number }) {
   );
   const similar = useSimilarCustomers(c && f.value.legalName !== c.legalName ? f.value.legalName : '', id);
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     api<{ customer: CustomerFull }>('GET', `/customers/${id}`)
       .then((r) => {
+        if (!live) return;
         setC(r.customer);
         const t = r.customer;
         setTransporter(t.preferredTransporterId ? { id: t.preferredTransporterId, code: t.preferredTransporterCode ?? '', legalName: t.preferredTransporterName ?? '' } : null);
@@ -1187,7 +1190,10 @@ export function CustomerEditScreen({ id }: { id: number }) {
             .map((p) => ({ ...emptyPlant(p.plantName), id: p.id, siteNo: p.siteNo, contacts: p.contacts.filter((k) => k.isActive).map(contactState), addresses: [] })),
         });
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id]);
   if (!c) return <Problem message={problem ?? 'Loading…'} />;
   const valid = Object.keys(f.clientErrors).length === 0;

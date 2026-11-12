@@ -47,6 +47,12 @@ export const PROGRESS_WORDS: Record<string, string> = {
   cancelled: 'Cancelled',
 };
 
+/**
+ * "Still to order" (Dashboard, step 2d, Codex review): a submitted requisition with a balance left to order —
+ * nothing ordered yet (submitted) or only part of it (partly ordered). Fully ordered, closed or cancelled ones are not.
+ */
+export const TO_ORDER = ['submitted', 'partly_ordered'];
+
 /** "1000.500" → "1000.5": a quantity as people write it (on the text). */
 export const qty = (s: string | null) => (s === null ? null : s.includes('.') ? s.replace(/\.?0+$/, '') : s);
 
@@ -64,10 +70,11 @@ export function registerRequisitionRoutes(app: FastifyInstance): void {
       async (request, reply) => {
         const { page, pageSize } = paging(request.query);
         const q = clean(request.query.q);
-        const status = Object.keys(PROGRESS_WORDS).includes(request.query.status ?? '') ? request.query.status! : null;
+        const wanted = request.query.status ?? '';
+        const status = wanted === 'to_order' ? TO_ORDER : Object.keys(PROGRESS_WORDS).includes(wanted) ? [wanted] : null;
         const where = `($1 = '' OR q.number ILIKE $2 OR q.note ILIKE $2 OR u.full_name ILIKE $2
                          OR EXISTS (SELECT 1 FROM erp.purchase_requisition_line l WHERE l.requisition_id = q.id AND erp.product_label(l.product_id) ILIKE $2))
-                       AND ($3::text IS NULL OR erp.requisition_progress(q.id) = $3)`;
+                       AND ($3::text[] IS NULL OR erp.requisition_progress(q.id) = ANY($3::text[]))`;
         const args = [q, likePattern(q), status];
         const [list, total] = await Promise.all([
           app.db.query(`SELECT ${LIST_COLUMNS} FROM erp.purchase_requisition q JOIN erp.app_user u ON u.id = q.created_by WHERE ${where}

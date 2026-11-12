@@ -67,7 +67,7 @@ export function RolePermissionsScreen() {
       </p>
       <Problem message={problem} />
       {notice ? <Notice>{notice}</Notice> : null}
-      <div style={{ overflowX: 'auto' }}>
+      <div className="scroll-x">
         <table className="grid">
           <thead>
             <tr>
@@ -86,7 +86,7 @@ export function RolePermissionsScreen() {
           </tbody>
         </table>
       </div>
-      <div className="row" style={{ marginTop: '1rem' }}>
+      <div className="row mt-4">
         <button className="primary" type="button" disabled={changedRoles.length === 0} onClick={save}>
           Save changes{changedRoles.length ? ` (${changedRoles.length} role${changedRoles.length === 1 ? '' : 's'})` : ''}
         </button>

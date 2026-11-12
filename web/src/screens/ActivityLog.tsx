@@ -50,15 +50,21 @@ export function ActivityLogScreen() {
   }, []);
 
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     const p = query();
     p.set('page', String(page));
     p.set('pageSize', String(pageSize));
     api<{ entries: Entry[]; total: number }>('GET', `/activity-log?${p}`)
       .then((r) => {
+        if (!live) return;
         setData(r);
         setProblem(null);
       })
-      .catch((err) => setProblem(err instanceof ApiError ? err.message : 'Something went wrong.'));
+      .catch((err) => live && setProblem(err instanceof ApiError ? err.message : 'Something went wrong.'));
+    return () => {
+      live = false;
+    };
   }, [query, page]);
 
   function search(e: FormEvent) {
@@ -72,7 +78,7 @@ export function ActivityLogScreen() {
   return (
     <Card title="Activity log" wide>
       <p className="small muted">Every change to a record: who, when (India time), from which address and device, and each changed field's old and new value. Nobody can edit or delete this log.</p>
-      <form onSubmit={search} className="row" style={{ alignItems: 'flex-end' }}>
+      <form onSubmit={search} className="row align-end">
         <Field label="From">
           <input type="date" value={filter.from} onChange={(e) => setFilter({ ...filter, from: e.target.value })} />
         </Field>
@@ -100,7 +106,7 @@ export function ActivityLogScreen() {
           </select>
         </Field>
         <Field label="Record">
-          <input type="text" value={filter.record} onChange={(e) => setFilter({ ...filter, record: e.target.value })} style={{ width: 110 }} />
+          <input type="text" value={filter.record} onChange={(e) => setFilter({ ...filter, record: e.target.value })} className="w-xs" />
         </Field>
         <Field label="Text">
           <input type="text" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} placeholder="in values or reason" />
@@ -111,7 +117,7 @@ export function ActivityLogScreen() {
           </button>
         </div>
       </form>
-      <div className="row" style={{ marginBottom: '0.75rem' }}>
+      <div className="row mb-3">
         <span className="small muted">{data ? `${data.total} entries` : ''}</span>
         <a className="small" href={`/activity-log/export.xlsx?${query()}`}>
           Export to Excel
@@ -163,7 +169,7 @@ export function ActivityLogScreen() {
           ) : null}
         </tbody>
       </table>
-      <div className="row" style={{ marginTop: '0.75rem' }}>
+      <div className="row mt-3">
         <button className="secondary" type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
           Newer
         </button>

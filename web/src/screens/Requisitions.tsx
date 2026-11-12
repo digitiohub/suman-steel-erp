@@ -72,6 +72,8 @@ export function RequisitionsScreen({ canCreate }: { canCreate: boolean }) {
             label: 'Status',
             options: [
               { value: '', label: 'All' },
+              // Submitted or partly ordered: a balance is left to order (the Dashboard's "Requisitions to order").
+              { value: 'to_order', label: 'Still to order' },
               { value: 'draft', label: 'Draft' },
               { value: 'submitted', label: 'Submitted' },
               { value: 'partly_ordered', label: 'Partly ordered' },
@@ -125,14 +127,20 @@ export function RequisitionFormScreen({ id }: { id?: number }) {
   const [loaded, setLoaded] = useState(!id);
 
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     if (!id) return;
     api<{ requisition: { note: string | null }; lines: { productId: number; quantity: string; requiredBy: string; purpose: string; note: string | null }[] }>('GET', `/requisitions/${id}`)
       .then((r) => {
+        if (!live) return;
         setNote(r.requisition.note ?? '');
         setLines(r.lines.map((l) => ({ productId: String(l.productId), quantity: l.quantity, requiredBy: l.requiredBy, purpose: l.purpose, note: l.note ?? '' })));
         setLoaded(true);
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id]);
 
   const set = (i: number, k: keyof LineForm, value: string) => setLines(lines.map((l, j) => (j === i ? { ...l, [k]: value } : l)));

@@ -8,7 +8,7 @@ import { choices, idOrNull, type Country, type ListsReply } from './lists';
 
 type Any = FormApi<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-export function TextIn({ f, path, label, required, hint, placeholder, width, upper, inputMode, wide }: { f: Any; path: string; label: string; required?: boolean; hint?: string; placeholder?: string; width?: number; upper?: boolean; inputMode?: 'numeric' | 'tel' | 'email' | 'text'; wide?: boolean }) {
+export function TextIn({ f, path, label, required, hint, placeholder, size, upper, inputMode, wide }: { f: Any; path: string; label: string; required?: boolean; hint?: string; placeholder?: string; size?: 'xs' | 'sm' | 'md'; upper?: boolean; inputMode?: 'numeric' | 'tel' | 'email' | 'text'; wide?: boolean }) {
   return (
     <FormField label={label} required={required} error={f.error(path)} hint={hint} wide={wide}>
       <input
@@ -17,7 +17,7 @@ export function TextIn({ f, path, label, required, hint, placeholder, width, upp
         inputMode={inputMode}
         placeholder={placeholder}
         value={String(getAt(f.value, path) ?? '')}
-        style={width ? { width } : undefined}
+        className={size ? `w-${size}` : undefined}
         aria-invalid={Boolean(f.error(path))}
         onChange={(e) => f.set(path, upper ? e.target.value.toUpperCase() : e.target.value)}
         onBlur={() => f.touch(path)}
@@ -120,7 +120,7 @@ export function AddressFields({ f, at, states, required, showState, abroad, coun
         </Fields>
         <Fields>
           <TextIn f={f} path={`${at}.city`} label="City" required={required} />
-          <TextIn f={f} path={`${at}.pincode`} label="PIN code" required={required} inputMode="numeric" width={110} />
+          <TextIn f={f} path={`${at}.pincode`} label="PIN code" required={required} inputMode="numeric" size="xs" />
           <SelectIn f={f} path={`${at}.stateCode`} label="State" required options={[{ value: '', label: 'Choose…' }, ...states.filter((s) => s.code !== '96').map((s) => ({ value: s.code, label: s.name }))]} />
           {countrySelect}
         </Fields>
@@ -139,12 +139,12 @@ export function AddressFields({ f, at, states, required, showState, abroad, coun
         <TextIn f={f} path={`${at}.city`} label="City" required={required} />
         {abroad ? (
           <>
-            <TextIn f={f} path={`${at}.postalCode`} label="Postal code (if any)" width={150} />
+            <TextIn f={f} path={`${at}.postalCode`} label="Postal code (if any)" size="sm" />
             {countrySelect}
           </>
         ) : (
           <>
-            <TextIn f={f} path={`${at}.pincode`} label="PIN code" required={required} inputMode="numeric" width={110} />
+            <TextIn f={f} path={`${at}.pincode`} label="PIN code" required={required} inputMode="numeric" size="xs" />
             {showState ? <SelectIn f={f} path={`${at}.stateCode`} label="State" options={[{ value: '', label: 'Same as the party' }, ...states.filter((s) => s.code !== '96').map((s) => ({ value: s.code, label: s.name }))]} /> : null}
           </>
         )}
@@ -231,12 +231,12 @@ export function ContactFields({ f, at, lists, international, purposes }: { f: An
       <Fields>
         <TextIn f={f} path={`${at}.name`} label="Contact person" />
         <SelectIn f={f} path={`${at}.designationId`} label="Designation" options={[{ value: '', label: '—' }, ...choices(lists, 'contact_designation', [c.keepDesignationId]).map((d) => ({ value: String(d.id), label: d.name }))]} />
-        <TextIn f={f} path={`${at}.mobile`} label="Mobile" inputMode="tel" placeholder={placeholder} width={international ? 200 : 150} />
+        <TextIn f={f} path={`${at}.mobile`} label="Mobile" inputMode="tel" placeholder={placeholder} size={international ? 'md' : 'sm'} />
         <TextIn f={f} path={`${at}.email`} label="Email" inputMode="email" />
       </Fields>
       <Fields>
         <CheckIn f={f} path={`${at}.whatsappSame`} label="WhatsApp: same as mobile" />
-        {c.whatsappSame ? null : <TextIn f={f} path={`${at}.whatsapp`} label="WhatsApp number" inputMode="tel" placeholder={placeholder} width={international ? 200 : 150} />}
+        {c.whatsappSame ? null : <TextIn f={f} path={`${at}.whatsapp`} label="WhatsApp number" inputMode="tel" placeholder={placeholder} size={international ? 'md' : 'sm'} />}
         {purposes === 'vendor' ? (
           <>
             <CheckIn f={f} path={`${at}.forPurchaseOrders`} label="Purchase orders" hint="Purchase orders go to this person." />

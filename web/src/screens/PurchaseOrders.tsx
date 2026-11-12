@@ -396,6 +396,8 @@ export function PurchaseOrderFormScreen({
   }, [open, fromRequisition, id, lines.length]);
 
   useEffect(() => {
+    // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
+    let live = true;
     if (!id) return;
     api<{
       order: Record<string, unknown> & {
@@ -405,6 +407,7 @@ export function PurchaseOrderFormScreen({
       lines: Record<string, unknown>[];
     }>("GET", `/purchase-orders/${id}`)
       .then((r) => {
+        if (!live) return;
         const o = r.order;
         setHeader({
           vendorId: String(o.vendorId),
@@ -437,7 +440,10 @@ export function PurchaseOrderFormScreen({
         setNumber(o.number);
         setLoaded(true);
       })
-      .catch((err) => setProblem(message(err)));
+      .catch((err) => live && setProblem(message(err)));
+    return () => {
+      live = false;
+    };
   }, [id]);
 
   function lineFromOpen(o: OpenLine): Line {
@@ -482,6 +488,10 @@ export function PurchaseOrderFormScreen({
   // The live working: weight, value, GST and the total, from the server, a moment after the last key.
   useEffect(() => {
     if (!lines.length) return setPreview(null);
+    // Only the answer for the form as it is now may be shown. An answer for an earlier state of the form (sent
+    // before the last key) that arrives late is dropped; otherwise a slow answer could put back an old total,
+    // e.g. ₹0 from before the rate was typed (step 2d: found by CI, test O-LIVE).
+    let current = true;
     const h = setTimeout(() => {
       api<Preview>("POST", "/purchase-orders/preview", {
         ...body(),
@@ -489,10 +499,13 @@ export function PurchaseOrderFormScreen({
       })
         // While a line is still incomplete (e.g. just added, no product yet) the server answers with the
         // problems instead of the working: show no totals then, never a blank page (found in step 2r1).
-        .then((r) => setPreview(Array.isArray(r?.lines) ? r : null))
-        .catch(() => setPreview(null));
+        .then((r) => current && setPreview(Array.isArray(r?.lines) ? r : null))
+        .catch(() => current && setPreview(null));
     }, 300);
-    return () => clearTimeout(h);
+    return () => {
+      current = false;
+      clearTimeout(h);
+    };
   }, [body, id, lines.length]);
 
   const setLine = (i: number, patch: Partial<Line>) =>

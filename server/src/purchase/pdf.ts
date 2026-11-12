@@ -1,8 +1,9 @@
 // O10, O15 — the purchase order as the vendor sees it: a PDF, and the text to share on WhatsApp.
-// Our company's name, GSTIN and state (the logo comes with the design step); the vendor; the lines with HSN, rate
+// Our logo, company name, GSTIN and state (step 2d); the vendor; the lines with HSN, rate
 // basis, rate and value; GST; terms. Never printed (O15): a customer, a sales order or a requisition number.
 // Amounts come from the database as exact decimal text and are only formatted here, on the text.
 
+import { readFileSync } from 'node:fs';
 import PDFDocument from 'pdfkit';
 import { FlowError } from '../auth/flows.js';
 import type { Db } from '../db.js';
@@ -86,6 +87,16 @@ export const NO_GST_TEXT = 'Unregistered supplier — no GST charged';
 const isDraft = (o: OrderForVendor) => o.status === 'draft';
 const missingRate = (o: OrderForVendor) => (o.draftRateWording ? DRAFT_RATE_WORDS[o.draftRateWording] : 'To be confirmed');
 
+/**
+ * The company's official logo (owner, 14 Nov 2026): the very file the screens show, web/public/brand/logo.png
+ * (1000 × 1000 px, sharp at the 56 pt printed here). Read once, on the first PDF.
+ */
+export const LOGO_FILE = new URL('../../../web/public/brand/logo.png', import.meta.url);
+let logo: Buffer | null = null;
+const logoImage = () => (logo ??= readFileSync(LOGO_FILE));
+/** The size of the logo on the order, in points (72 pt = 1 inch): about 2 cm. */
+export const LOGO_PT = 56;
+
 const title = (o: OrderForVendor) => (isDraft(o) ? `${o.draftNumber}` : `${o.number}${o.revision ? ` Rev ${o.revision}` : ''}`);
 
 export async function purchaseOrderPdf(db: Db, orderId: number): Promise<{ buffer: Buffer; fileName: string }> {
@@ -97,9 +108,14 @@ export async function purchaseOrderPdf(db: Db, orderId: number): Promise<{ buffe
   const left = doc.page.margins.left;
   const width = doc.page.width - left - doc.page.margins.right;
 
-  doc.font('Helvetica-Bold').fontSize(16).text(o.company, left, 40);
-  doc.font('Helvetica').fontSize(9).text(`GSTIN ${o.companyGstin} · ${o.companyState}`);
-  doc.moveDown(0.6);
+  // The logo at the top left (draft and confirmed order alike), the company beside it.
+  const top = 36;
+  doc.image(logoImage(), left, top, { fit: [LOGO_PT, LOGO_PT] });
+  const beside = left + LOGO_PT + 12;
+  doc.font('Helvetica-Bold').fontSize(16).text(o.company, beside, top + 8);
+  doc.font('Helvetica').fontSize(9).text(`GSTIN ${o.companyGstin} · ${o.companyState}`, beside);
+  doc.x = left;
+  doc.y = Math.max(doc.y, top + LOGO_PT) + 6;
   doc.font('Helvetica-Bold').fontSize(13).text(isDraft(o) ? 'DRAFT PURCHASE ORDER — rate to be confirmed' : 'PURCHASE ORDER', { align: 'right' });
   doc.font('Helvetica').fontSize(9).text(`${title(o)} · ${day(o.poDate)}`, { align: 'right' });
   if (!isDraft(o) && o.draftNumber) doc.text(`Against draft ${o.draftNumber}`, { align: 'right' });
