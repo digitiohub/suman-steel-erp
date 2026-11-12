@@ -150,7 +150,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
           ORDER BY o.id, l.line_no`,
         [request.query.vendorId],
       );
-      return { lines: rows.map((r) => ({ ...r, unitWord: UNIT_WORDS[r.unit as Unit], basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null, rate: money ? r.rate : null, draft: r.poStatus === 'draft' })) };
+      return { lines: rows.map((r) => ({ ...r, ordered: qty(r.ordered), received: qty(r.received), balance: qty(r.balance), unitWord: UNIT_WORDS[r.unit as Unit], basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null, rate: money ? r.rate : null, draft: r.poStatus === 'draft' })) };
     },
   );
 
@@ -304,7 +304,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
   });
 
   // ---------- make, change ----------
-  async function checkHeader(body: Record<string, unknown>, today: string): Promise<Header> {
+  async function checkHeader(body: Record<string, unknown>, today: string, grnId: number | null = null): Promise<Header> {
     const errors: FieldErrors = {};
     const vendorId = idOf(body.vendorId);
     if (!vendorId) errors.vendorId = 'Choose the vendor (N01).';
@@ -318,6 +318,15 @@ export function registerGrnRoutes(app: FastifyInstance): void {
     const challanDate = isoDate(body.challanDate);
     if (!challanDate) errors.challanDate = 'Enter the challan date (N01).';
     else if (challanDate > today) errors.challanDate = 'The challan date cannot be after today.';
+    // N02: the same vendor + challan number (spaces and capitals ignored) once per financial year; a cancelled GRN frees it.
+    if (vendorId && challanNo && challanDate && !errors.challanDate) {
+      const dup = await app.db.query<{ number: string | null }>(
+        `SELECT g.number FROM erp.grn g WHERE g.vendor_id = $1 AND g.challan_key = upper(regexp_replace($2, '\\s', '', 'g'))
+            AND g.challan_fy = erp.financial_year_label($3::date) AND g.status <> 'cancelled' AND ($4::bigint IS NULL OR g.id <> $4) LIMIT 1`,
+        [vendorId, challanNo, challanDate, grnId],
+      );
+      if (dup.rows[0]) errors.challanNo = `This vendor’s challan ${challanNo} is already on ${dup.rows[0].number ?? 'a draft GRN'} of the same financial year (N02).`;
+    }
     const withoutPo = body.withoutPo === true;
     const noPoReason = clean(body.noPoReason) || null;
     if (withoutPo && !noPoReason) errors.noPoReason = 'Say why the goods come without a purchase order (N03).';
@@ -453,7 +462,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
     { config: { permission: 'purchase.receive' }, schema: { params: idParams, body: anyObject } },
     async (request) => {
       const today = todayIn(app);
-      const header = await checkHeader(request.body, today);
+      const header = await checkHeader(request.body, today, request.params.id);
       const money = may(request, 'cost.view');
       let lines = await checkLines(request.body.lines, header, money);
       await withActor(app.db, actorOf(request), async (db) => {
@@ -698,8 +707,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       const r = await confirmDraftByGrn(db, request, o.id, doc.formatted, today);
       notes.push(r);
     }
+    if (notes.length) await db.query(`UPDATE erp.grn SET po_note = $2 WHERE id = $1`, [grnId, notes.join('\n').slice(0, 1000)]);
     await db.query(`SELECT set_config('erp.grn_post', '', true)`);
-    if (notes.length) await db.query(`UPDATE erp.grn SET po_note = $2 WHERE id = $1`, [grnId, notes.join('\n').slice(0, 1000)]).catch(() => undefined);
     return { status: 'posted', number: doc.formatted, poNotes: notes };
   }
 

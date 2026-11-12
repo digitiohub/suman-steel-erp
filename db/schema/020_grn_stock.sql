@@ -302,12 +302,17 @@ BEGIN
   RETURN out;
 END $$;
 
+-- How many percent `part` is of `whole`, in exact numeric (never floating point), rounded to `places`.
+CREATE FUNCTION percent_of(p_part numeric, p_whole numeric, p_places integer) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$
+  SELECT round(100 * p_part / p_whole, p_places)
+$$;
+
 -- O14, N05: each order line this GRN receives against, with what it would come to and how far over the order.
 CREATE FUNCTION grn_over_receipt(p_grn bigint) RETURNS TABLE (po_line_id bigint, label text, ordered numeric, before numeric, now_ numeric,
                                                               over_pct numeric, staff_pct numeric, owner_pct numeric) LANGUAGE sql STABLE AS $$
   SELECT pol.id, format('Order %s line %s (%s)', coalesce(po.number, po.draft_number, 'draft'), pol.line_no, erp.product_label(pol.product_id)),
          pol.quantity, pol.received_qty, sum(erp.grn_line_received(l.id)),
-         round((pol.received_qty + sum(erp.grn_line_received(l.id)) - pol.quantity) * 100 / pol.quantity, 4),
+         erp.percent_of(pol.received_qty + sum(erp.grn_line_received(l.id)) - pol.quantity, pol.quantity, 4),
          s.over_receipt_staff_pct, s.over_receipt_owner_pct
     FROM erp.grn_line l JOIN erp.purchase_order_line pol ON pol.id = l.po_line_id JOIN erp.purchase_order po ON po.id = pol.po_id
     JOIN erp.grn g ON g.id = l.grn_id JOIN erp.purchase_settings s ON s.company_id = g.company_id
@@ -318,14 +323,14 @@ $$;
 -- Q05: each line whose weighed weight is outside the tolerance of the vendor's weight (or, without it, the calculated one).
 CREATE FUNCTION grn_weight_outside(p_grn bigint) RETURNS TABLE (line_no smallint, label text, actual numeric, reference numeric, kind text, diff_pct numeric, tolerance numeric)
 LANGUAGE sql STABLE AS $$
-  SELECT x.line_no, erp.product_label(x.product_id), x.actual, x.ref, x.kind, round(abs(x.actual - x.ref) * 100 / x.ref, 2), s.weight_tolerance_pct
+  SELECT x.line_no, erp.product_label(x.product_id), x.actual, x.ref, x.kind, erp.percent_of(abs(x.actual - x.ref), x.ref, 2), s.weight_tolerance_pct
     FROM (SELECT l.line_no, l.product_id, g.company_id,
                  coalesce(l.actual_weight_kg, (SELECT sum(weighed_kg) FROM erp.grn_piece WHERE grn_line_id = l.id)) AS actual,
                  coalesce(l.vendor_weight_kg, (SELECT sum(calc_kg) FROM erp.grn_piece_weights(l.id))) AS ref,
                  CASE WHEN l.vendor_weight_kg IS NOT NULL THEN 'vendor' ELSE 'calculated' END AS kind
             FROM erp.grn_line l JOIN erp.grn g ON g.id = l.grn_id WHERE l.grn_id = p_grn) x
     JOIN erp.purchase_settings s ON s.company_id = x.company_id
-   WHERE x.actual IS NOT NULL AND x.ref > 0 AND abs(x.actual - x.ref) * 100 / x.ref > s.weight_tolerance_pct
+   WHERE x.actual IS NOT NULL AND x.ref > 0 AND erp.percent_of(abs(x.actual - x.ref), x.ref, 6) > s.weight_tolerance_pct
 $$;
 
 -- What posting needs: 'weight' (Q05) and the over-receipt level 'staff' or 'owner' (O14), or NULL when none.
@@ -357,7 +362,14 @@ BEGIN
     RETURN NEW;
   END IF;
   PERFORM erp.require_actor('purchase.receive', 'change a GRN');
-  IF OLD.status IN ('posted', 'cancelled') AND (to_jsonb(NEW) - 'row_version') IS DISTINCT FROM (to_jsonb(OLD) - 'row_version') THEN
+  -- N04: inside its own posting transaction, a posted GRN records what happened to its draft orders (po_note) — nothing else.
+  -- (challan_key and challan_fy are generated: a BEFORE trigger sees them empty in NEW, so they are left out.)
+  IF OLD.status = 'posted' AND erp.po_marked('grn_post', OLD.id)
+     AND (to_jsonb(NEW) - 'po_note' - 'row_version' - 'challan_key' - 'challan_fy') = (to_jsonb(OLD) - 'po_note' - 'row_version' - 'challan_key' - 'challan_fy') THEN
+    RETURN NEW;
+  END IF;
+  IF OLD.status IN ('posted', 'cancelled')
+     AND (to_jsonb(NEW) - 'row_version' - 'challan_key' - 'challan_fy') IS DISTINCT FROM (to_jsonb(OLD) - 'row_version' - 'challan_key' - 'challan_fy') THEN
     RAISE EXCEPTION 'A % GRN never changes (corrections by a reversal, N08)', OLD.status USING ERRCODE = 'restrict_violation';
   END IF;
   IF (NEW.company_id, NEW.created_by, NEW.created_at) IS DISTINCT FROM (OLD.company_id, OLD.created_by, OLD.created_at) THEN
@@ -772,7 +784,7 @@ BEGIN
     FROM (SELECT po_line_id, sum(received_qty) AS qty FROM erp.grn_line WHERE grn_id = p_grn AND po_line_id IS NOT NULL GROUP BY po_line_id) x
    WHERE pol.id = x.po_line_id;
   UPDATE erp.purchase_order po SET status = CASE WHEN NOT EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = po.id AND received_qty < quantity) THEN 'received' ELSE 'partially_received' END
-   WHERE po.id IN (SELECT pol.po_id FROM erp.grn_line l JOIN erp.purchase_order_line pol ON pol.id = l.po_line_id WHERE l.grn_id = p_grn)
+   WHERE po.id IN (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id WHERE gl.grn_id = p_grn)
      AND po.status IN ('confirmed', 'sent', 'partially_received');
   PERFORM set_config('erp.grn_posting', '', true);
 END $$;

@@ -119,7 +119,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
   const STOCK_FROM = `FROM erp.stock_balance b JOIN erp.stock_piece sp ON sp.id = b.piece_id JOIN erp.product p ON p.id = sp.product_id
                        JOIN erp.grade g ON g.id = p.grade_id JOIN erp.shape s ON s.code = p.shape_code LEFT JOIN erp.rack r ON r.id = b.rack_id
                        LEFT JOIN erp.grn_line gl ON gl.id = sp.grn_line_id LEFT JOIN erp.grn gr ON gr.id = gl.grn_id`;
-  const stockWhere = `($1 = '' OR sp.number ILIKE $2 OR p.code ILIKE $2 OR g.code ILIKE $2 OR erp.product_label(p.id) ILIKE $2 OR sp.heat_no ILIKE $2)
+  const stockWhere = `($1 = '' OR sp.number ILIKE $2 OR p.code ILIKE $2 OR g.code ILIKE $2 OR erp.product_label(p.id) ILIKE $2 OR sp.heat_no ILIKE $2 OR gr.number ILIKE $2)
                       AND ($3 = '' OR p.shape_code = $3) AND ($4 = '' OR b.location = $4) AND ($5::bigint IS NULL OR b.rack_id = $5)
                       AND ($6 = '' OR ($6 = 'rate_pending' AND sp.value IS NULL) OR ($6 = 'nominal' AND sp.length_status = 'nominal')
                            OR ($6 = 'measured' AND sp.length_status = 'measured') OR ($6 = 'bundle' AND sp.pieces > 1) OR ($6 = 'heat_missing' AND sp.heat_no IS NULL))`;

@@ -32,7 +32,10 @@ export async function withActor<T>(pool: Pool, actor: Actor, work: (db: pg.PoolC
     await client.query('BEGIN');
     await setActor(client, actor);
     const result = await work(client);
-    await client.query('COMMIT');
+    // A refused statement whose error was caught still aborts the transaction, and COMMIT then answers ROLLBACK:
+    // never report as saved what the database undid.
+    const done = await client.query('COMMIT');
+    if (done.command === 'ROLLBACK') throw new Error('The transaction was rolled back by the database: nothing was saved.');
     return result;
   } catch (err) {
     await client.query('ROLLBACK');

@@ -71,6 +71,8 @@ export const OPENING_IMPORT_TRIGGER_RULES: Record<string, string> = {
   opening_stock_batch_no_delete: 'by construction: the import never deletes',
   opening_stock_line_guard: 'checkOpeningRow (an active product, a rack in use) and openingProblems (erp.opening_line_problem, the database\'s own size check); stock.adjust.enter (route)',
   zz_opening_stock_batch_review_guard: 'never refuses an insert: it guards the Owner\'s approval (reviewed version)',
+  zz_opening_stock_batch_row_version: 'never refuses: it raises the record’s version on a change; the import inserts',
+  zz_opening_stock_line_row_version: 'never refuses: it raises the record’s version on a change; the import inserts',
 };
 
 // ---------- reading ----------
