@@ -29,6 +29,8 @@ export const OUT_2B2 = path.join(ROOT, 'docs/screens/phase2b2');
 export const OUT_2R1 = path.join(ROOT, 'docs/screens/step2r1');
 /** Phase 3a: purchase requisitions and purchase orders. */
 export const OUT_3A = path.join(ROOT, 'docs/screens/phase3a');
+/** Step 2d: the prototype's look on every screen. */
+export const OUT_2D = path.join(ROOT, 'docs/screens/step2d');
 
 export async function actAs(page: Page, who: Who, start = '/'): Promise<void> {
   const state = JSON.parse(readFileSync(path.join(STATE_DIR, `${who}.json`), 'utf8'));
@@ -88,11 +90,12 @@ const AIDS = `(() => {
   const css = \`
     #e2e-caption { position: fixed; top: 0; left: 0; right: 0; height: ${CAPTION_HEIGHT}px; z-index: 2147483647;
       display: flex; align-items: center; padding: 0 24px; box-sizing: border-box;
-      background: #10243e; color: #fff; font: 600 22px/1.2 Inter, system-ui, sans-serif;
+      background: #10243e; color: #fff; font: 600 22px/1.2 Nunito, system-ui, sans-serif;
       box-shadow: 0 2px 6px rgba(0,0,0,.25); pointer-events: none; }
     #e2e-caption::before { content: attr(data-caption); }
     html:not(.e2e-no-caption) body { padding-top: ${CAPTION_HEIGHT}px !important; }
     html:not(.e2e-no-caption) .demo-banner { top: ${CAPTION_HEIGHT}px !important; }
+    html:not(.e2e-no-caption) .demo-banner ~ .shell { --demo-offset: calc(${CAPTION_HEIGHT}px + var(--demo-height)) !important; }
     html.e2e-no-caption #e2e-caption { display: none; }
     .e2e-pointer { outline: 4px solid #f59e0b !important; outline-offset: 3px !important;
       box-shadow: 0 0 0 9px rgba(245,158,11,.35) !important; transition: none !important; }\`;

@@ -22,7 +22,10 @@ import { PurchaseOrderFormScreen, PurchaseOrdersScreen, PurchaseOrderViewScreen,
 import { RequisitionFormScreen, RequisitionsScreen, RequisitionViewScreen } from './screens/Requisitions';
 import { DemoBanner } from './DemoBanner';
 import { DemoDiagnosticsScreen } from './screens/DemoDiagnostics';
-import { Card, Centred, Problem } from './ui';
+import { Centred, Problem } from './ui';
+import { Layout } from './shell/Layout';
+import { menuItems, permissions, sectionOf } from './shell/menu';
+import { DashboardScreen } from './screens/Dashboard';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
 
@@ -107,53 +110,9 @@ function Screens() {
   return <Shell me={me} path={path} onLogout={logout} />;
 }
 
-interface MenuItem {
-  path: string;
-  label: string;
-  show: boolean;
-  group?: string;
-}
-
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
-  // Purchase documents have no view permission of their own (docs/data-model/purchase.md, Q-3a-2): the server decides.
-  const canReadRequisitions = can('purchase.requisition.create') || can('purchase.order.create') || can('purchase.order.approve') || can('report.view');
-  const canReadOrders = can('purchase.order.create') || can('purchase.order.approve') || can('report.view');
-  const items: MenuItem[] = [
-    { path: '/', label: 'Home', show: true },
-    { path: '/customers', label: 'Customers', show: can('customer.view'), group: 'Masters' },
-    { path: '/vendors', label: 'Vendors', show: can('vendor.view'), group: 'Masters' },
-    { path: '/transporters', label: 'Transporters', show: can('vendor.view'), group: 'Masters' },
-    { path: '/approvals', label: 'Approvals', show: can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve') || can('grade.manage'), group: 'Masters' },
-    { path: '/import/customers', label: 'Import customers', show: can('master.import'), group: 'Masters' },
-    { path: '/import/vendors', label: 'Import vendors', show: can('master.import'), group: 'Masters' },
-    { path: '/products', label: 'Products', show: can('product.view'), group: 'Products' },
-    { path: '/grades', label: 'Grades', show: can('product.view'), group: 'Products' },
-    { path: '/shapes', label: 'Shapes & materials', show: can('product.view'), group: 'Products' },
-    { path: '/import/grades', label: 'Import grades', show: can('master.import') && can('grade.manage'), group: 'Products' },
-    { path: '/import/products', label: 'Import products', show: can('master.import') && can('product.create'), group: 'Products' },
-    { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase' },
-    { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase' },
-    { path: '/purchase-settings', label: 'Purchase settings', show: can('purchase.order.create') || can('purchase.order.approve') || can('company.settings'), group: 'Purchase' },
-    { path: '/hsn-codes', label: 'HSN / SAC codes', show: true, group: 'Tax & Tally' },
-    { path: '/charges', label: 'Charges', show: true, group: 'Tax & Tally' },
-    { path: '/tally-ledgers', label: 'Tally ledgers', show: true, group: 'Tax & Tally' },
-    { path: '/gst-ledgers', label: 'GST ledgers', show: true, group: 'Tax & Tally' },
-    { path: '/stock-items', label: 'Tally stock items', show: true, group: 'Tax & Tally' },
-    { path: '/import/hsn-codes', label: 'Import HSN codes', show: can('master.import'), group: 'Tax & Tally' },
-    { path: '/import/charges', label: 'Import charges', show: can('master.import'), group: 'Tax & Tally' },
-    { path: '/import/tally-ledgers', label: 'Import Tally ledgers', show: can('master.import'), group: 'Tax & Tally' },
-    { path: '/import/stock-items', label: 'Import stock items', show: can('master.import'), group: 'Tax & Tally' },
-    { path: '/company', label: 'Company settings', show: true, group: 'Administration' },
-    { path: '/users', label: 'Users & roles', show: can('user.view'), group: 'Administration' },
-    { path: '/roles', label: 'What each role may do', show: can('role.manage'), group: 'Administration' },
-    { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Administration' },
-    { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Administration' },
-    { path: '/lists', label: 'Lists', show: can('master.list.manage'), group: 'Administration' },
-    { path: '/numbering', label: 'Numbering', show: me.user.isOwner, group: 'Administration' },
-    { path: '/session-limits', label: 'Session limits', show: me.user.isOwner, group: 'Administration' },
-    { path: '/password', label: 'Change my password', show: true, group: 'Me' },
-  ];
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings } = permissions(me);
+  const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
     let m: Record<string, string> | null;
@@ -172,7 +131,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if ((m = match('/transporters/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={`t${m.id}`} id={Number(m.id)} home="/transporters" />, title: 'Transporter' };
     if ((m = match('/vendors/:id/edit', path)) && can('vendor.edit')) return { page: <VendorFormScreen key={`e${m.id}`} id={Number(m.id)} />, title: 'Edit vendor' };
     if ((m = match('/vendors/:id', path)) && can('vendor.view')) return { page: <VendorViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor' };
-    if (path === '/approvals' && (can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve') || can('grade.manage'))) return { page: <ApprovalsScreen grades={can('grade.manage')} /> };
+    if (path === '/approvals' && canApprove) return { page: <ApprovalsScreen grades={can('grade.manage')} /> };
     if (path === '/import/customers' && can('master.import')) return { page: <ImportScreen key="customers" kind="customers" /> };
     if (path === '/import/vendors' && can('master.import')) return { page: <ImportScreen key="vendors" kind="vendors" /> };
     if (path === '/products' && can('product.view')) return { page: <ProductsScreen canCreate={can('product.create')} canImport={can('master.import') && can('product.create')} /> };
@@ -194,7 +153,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if ((m = match('/purchase-orders/:id/edit', path)) && can('purchase.order.create')) return { page: <PurchaseOrderFormScreen key={`poe${m.id}`} id={Number(m.id)} />, title: 'Change the draft order' };
     if ((m = match('/purchase-orders/:id/revise', path)) && can('purchase.order.create')) return { page: <PurchaseOrderFormScreen key={`por${m.id}`} id={Number(m.id)} revise />, title: 'Revise the purchase order' };
     if ((m = match('/purchase-orders/:id', path)) && canReadOrders) return { page: <PurchaseOrderViewScreen key={m.id} id={Number(m.id)} />, title: 'Purchase order' };
-    if (path === '/purchase-settings' && (can('purchase.order.create') || can('purchase.order.approve') || can('company.settings'))) return { page: <PurchaseSettingsScreen />, title: 'Purchase settings' };
+    if (path === '/purchase-settings' && canPurchaseSettings) return { page: <PurchaseSettingsScreen />, title: 'Purchase settings' };
     if (path === '/hsn-codes') return { page: <HsnCodesScreen canEdit={can('tax.edit')} canImport={can('master.import')} /> };
     if (path === '/hsn-codes/new' && can('tax.edit')) return { page: <HsnNewScreen />, title: 'Add an HSN / SAC code' };
     if ((m = match('/hsn-codes/:id', path))) return { page: <HsnViewScreen key={m.id} id={Number(m.id)} />, title: 'HSN / SAC code' };
@@ -220,79 +179,14 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/numbering' && me.user.isOwner) return { page: <NumberingScreen /> };
     if (path === '/session-limits' && me.user.isOwner) return { page: <SessionLimitsScreen /> };
     if (path === '/password') return { page: <ChangePasswordScreen /> };
-    return { page: <HomeScreen me={me} items={items} />, title: 'Home' };
+    return { page: <DashboardScreen me={me} />, title: 'Dashboard' };
   }
   const routed = route();
-  const page = routed.page;
-  let title = routed.title;
-  title ??= items.find((i) => i.path === path && i.show)?.label ?? 'Home';
-  const section = items.filter((i) => i.show && i.path !== '/').find((i) => path === i.path || path.startsWith(`${i.path}/`))?.path;
-  const groups = [...new Set(items.filter((i) => i.show && i.group).map((i) => i.group!))];
-
+  const section = sectionOf(items, path);
+  const title = routed.title ?? items.find((i) => i.path === path && i.show)?.label ?? 'Dashboard';
   return (
-    <div className="shell">
-      <aside className="side">
-        <div className="brand">
-          <span className="brand-mark">SS</span>
-          <span>SUMAN STEELS ERP</span>
-        </div>
-        <nav className="menu">
-          <button type="button" className={path === '/' ? 'active' : ''} onClick={() => navigate('/')}>
-            Home
-          </button>
-          {groups.map((g) => (
-            <div key={g} className="menu-group">
-              <span className="menu-heading">{g}</span>
-              {items
-                .filter((i) => i.show && i.group === g)
-                .map((i) => (
-                  <button key={i.path} type="button" className={i.path === section ? 'active' : ''} onClick={() => navigate(i.path)}>
-                    {i.label}
-                  </button>
-                ))}
-            </div>
-          ))}
-          <button type="button" onClick={onLogout}>
-            Log out
-          </button>
-        </nav>
-        <div className="side-user">
-          <strong>{me.user.fullName}</strong>
-          {me.user.roles.join(', ')}
-        </div>
-      </aside>
-      <main className="main">
-        <h1>{title}</h1>
-        {page}
-      </main>
-    </div>
-  );
-}
-
-function HomeScreen({ me, items }: { me: Me; items: MenuItem[] }) {
-  const [health, setHealth] = useState<string>('Checking…');
-  useEffect(() => {
-    fetch('/health')
-      .then((r) => r.json())
-      .then((h: { database: string }) => setHealth(h.database === 'reachable' ? 'Server and database are working' : 'Database not reachable'))
-      .catch(() => setHealth('Server not reachable'));
-  }, []);
-  const masters = items.filter((i) => i.show && i.group === 'Masters');
-  return (
-    <Card title={`Welcome, ${me.user.fullName}`}>
-      <ul className="status-list">
-        <li>{health}</li>
-        <li>You are logged in with 2-step verification.</li>
-      </ul>
-      {masters.length ? (
-        <div className="row">
-          {masters.map((i) => (
-            <button key={i.path} type="button" className="secondary" onClick={() => navigate(i.path)}>
-              {i.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </Card>
+    <Layout me={me} path={path} items={items} section={routed.title === 'Dashboard' ? items[0] : section} title={title} onLogout={onLogout}>
+      {routed.page}
+    </Layout>
   );
 }

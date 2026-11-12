@@ -73,7 +73,7 @@ describe('Screens', () => {
     expect((await screen.findByText('Demo Cutting')).textContent).toBe('Demo Cutting');
   });
 
-  it('Shell — a logged-in Owner sees the dark side menu with Users & roles; Sales does not', async () => {
+  it('Shell — a logged-in Owner sees the side menu with Users & roles; Sales does not', async () => {
     const me = (roles: string[], isOwner: boolean, permissions: string[]) => ({
       status: 200,
       body: { user: { id: 1, fullName: 'Demo Person', email: 'p@example.test', username: null, roles, isOwner, permissions }, totpSetUp: true, totpVerified: true },

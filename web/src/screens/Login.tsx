@@ -37,7 +37,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) {
             {busy ? 'Checking…' : 'Continue'}
           </button>
         </form>
-        <p className="muted small" style={{ marginTop: '1rem' }}>
+        <p className="muted small mt-4">
           After your password you will enter the code from your authenticator app. No password? Ask the Owner for a set-up link.
         </p>
       </Card>

@@ -1,0 +1,127 @@
+// The side menu, the page headings and the module tabs, in one place (Step 2d).
+//
+// Groups follow the prototype's order (Sales, Purchase, Inventory, Processing, Logistics, Masters, Quality,
+// Reports, Documents, …, Control centre, Accounts / Tax, Administration), but a group appears only when one of
+// its modules is built: today Purchase, Logistics, Masters, Control centre, Accounts / Tax and Administration.
+// Showing an item is only a convenience: the server checks the permission on every request.
+
+import type { Me } from '../api';
+
+export type Tone = 'red' | 'navy' | 'green' | 'gold' | 'violet' | 'teal' | 'orange';
+
+export interface MenuItem {
+  path: string;
+  label: string;
+  show: boolean;
+  group?: string;
+  icon: string;
+  tone: Tone;
+  /** One line under the page title. */
+  about: string;
+}
+
+/** The prototype's group order; groups with no built module are simply absent. */
+export const GROUP_ORDER = ['Purchase', 'Logistics', 'Masters', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
+
+export function permissions(me: Me) {
+  const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
+  // Purchase documents have no view permission of their own (docs/data-model/purchase.md, Q-3a-2): the server decides.
+  const canReadRequisitions = can('purchase.requisition.create') || can('purchase.order.create') || can('purchase.order.approve') || can('report.view');
+  const canReadOrders = can('purchase.order.create') || can('purchase.order.approve') || can('report.view');
+  const canApprove = can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve') || can('grade.manage');
+  const canPurchaseSettings = can('purchase.order.create') || can('purchase.order.approve') || can('company.settings');
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings };
+}
+
+export function menuItems(me: Me): MenuItem[] {
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings } = permissions(me);
+  const owner = me.user.isOwner;
+  const fromExcel = 'Check the file first; only the green rows are imported.';
+  return [
+    { path: '/', label: 'Dashboard', show: true, icon: 'dashboard', tone: 'red', about: 'Your day at a glance: what is waiting and the main counts.' },
+
+    { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
+    { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
+    { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings, group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
+
+    { path: '/transporters', label: 'Transporters', show: can('vendor.view'), group: 'Logistics', icon: 'truck', tone: 'orange', about: 'Transport companies with their vehicles and freight contracts.' },
+
+    { path: '/products', label: 'Products', show: can('product.view'), group: 'Masters', icon: 'product', tone: 'violet', about: 'Every product we buy and sell: grade, shape, size and weight.' },
+    { path: '/customers', label: 'Customers', show: can('customer.view'), group: 'Masters', icon: 'customers', tone: 'navy', about: 'Every customer with plants, contacts, credit terms and GST details.' },
+    { path: '/vendors', label: 'Vendors', show: can('vendor.view'), group: 'Masters', icon: 'vendors', tone: 'teal', about: 'Every supplier with contacts, bank accounts and GST details.' },
+    { path: '/grades', label: 'Grades', show: can('product.view'), group: 'Masters', icon: 'grade', tone: 'gold', about: 'Steel grades and their equivalent names.' },
+    { path: '/shapes', label: 'Shapes & materials', show: can('product.view'), group: 'Masters', icon: 'shapes', tone: 'green', about: 'Shapes and materials, and how each shape’s weight is worked out.' },
+    { path: '/import/customers', label: 'Import customers', show: can('master.import'), group: 'Masters', icon: 'import', tone: 'green', about: `Load customers from an Excel file. ${fromExcel}` },
+    { path: '/import/vendors', label: 'Import vendors', show: can('master.import'), group: 'Masters', icon: 'import', tone: 'green', about: `Load vendors from an Excel file. ${fromExcel}` },
+    { path: '/import/grades', label: 'Import grades', show: can('master.import') && can('grade.manage'), group: 'Masters', icon: 'import', tone: 'green', about: `Load grades from an Excel file. ${fromExcel}` },
+    { path: '/import/products', label: 'Import products', show: can('master.import') && can('product.create'), group: 'Masters', icon: 'import', tone: 'green', about: `Load products from an Excel file. ${fromExcel}` },
+
+    { path: '/approvals', label: 'Approvals', show: canApprove, group: 'Control centre', icon: 'approvals', tone: 'green', about: 'Changes waiting for a second person: credit, bank accounts, masters, grade names.' },
+    { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Control centre', icon: 'alerts', tone: 'red', about: 'Locked accounts and logins tried from outside the office.' },
+    { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Control centre', icon: 'activity', tone: 'navy', about: 'Every change to a record: who, when and what changed. Nobody can edit it.' },
+
+    { path: '/hsn-codes', label: 'HSN / SAC codes', show: true, group: 'Accounts / Tax & compliance', icon: 'tax', tone: 'red', about: 'HSN and SAC codes with their GST rate from each date.' },
+    { path: '/charges', label: 'Charges', show: true, group: 'Accounts / Tax & compliance', icon: 'rupee', tone: 'gold', about: 'Freight, packing and other charges, with their GST and Tally ledger.' },
+    { path: '/tally-ledgers', label: 'Tally ledgers', show: true, group: 'Accounts / Tax & compliance', icon: 'ledger', tone: 'navy', about: 'Your ledger list from TallyPrime, and what is linked to each ledger.' },
+    { path: '/gst-ledgers', label: 'GST ledgers', show: true, group: 'Accounts / Tax & compliance', icon: 'ledger', tone: 'teal', about: 'Which Tally ledger takes each GST head on purchases and sales.' },
+    { path: '/stock-items', label: 'Tally stock items', show: true, group: 'Accounts / Tax & compliance', icon: 'boxes', tone: 'violet', about: 'Stock items as they are in TallyPrime, linked to our products.' },
+    { path: '/import/hsn-codes', label: 'Import HSN codes', show: can('master.import'), group: 'Accounts / Tax & compliance', icon: 'import', tone: 'green', about: `Load HSN codes and rates from an Excel file. ${fromExcel}` },
+    { path: '/import/charges', label: 'Import charges', show: can('master.import'), group: 'Accounts / Tax & compliance', icon: 'import', tone: 'green', about: `Load charges from an Excel file. ${fromExcel}` },
+    { path: '/import/tally-ledgers', label: 'Import Tally ledgers', show: can('master.import'), group: 'Accounts / Tax & compliance', icon: 'import', tone: 'green', about: `Load the ledger list exported from TallyPrime. ${fromExcel}` },
+    { path: '/import/stock-items', label: 'Import stock items', show: can('master.import'), group: 'Accounts / Tax & compliance', icon: 'import', tone: 'green', about: `Load stock items exported from TallyPrime. ${fromExcel}` },
+
+    { path: '/company', label: 'Company settings', show: true, group: 'Administration', icon: 'company', tone: 'red', about: 'Our company’s name, GSTIN, state and other details.' },
+    { path: '/users', label: 'Users & roles', show: can('user.view'), group: 'Administration', icon: 'users', tone: 'navy', about: 'Who may log in, their roles, 2-step verification and office access.' },
+    { path: '/roles', label: 'What each role may do', show: can('role.manage'), group: 'Administration', icon: 'roles', tone: 'violet', about: 'The permissions of each role.' },
+    { path: '/lists', label: 'Lists', show: can('master.list.manage'), group: 'Administration', icon: 'list', tone: 'teal', about: 'The short lists offered on forms, such as categories and vehicle types.' },
+    { path: '/numbering', label: 'Numbering', show: owner, group: 'Administration', icon: 'numbering', tone: 'gold', about: 'How document numbers are made in each financial year.' },
+    { path: '/session-limits', label: 'Session limits', show: owner, group: 'Administration', icon: 'session', tone: 'orange', about: 'How long a person stays logged in.' },
+    { path: '/password', label: 'Change my password', show: true, group: 'Administration', icon: 'key', tone: 'navy', about: 'Choose a new password for your own login.' },
+  ];
+}
+
+/** The menu item a page belongs to: the item itself, or the item whose path the page's path starts with. */
+export function sectionOf(items: MenuItem[], path: string): MenuItem | undefined {
+  if (path === '/') return items[0];
+  return items.filter((i) => i.show && i.path !== '/').find((i) => path === i.path || path.startsWith(`${i.path}/`));
+}
+
+export interface ModuleTab {
+  label: string;
+  path: string;
+  icon: string;
+}
+
+/**
+ * The tabs under a module's heading (prototype: Dashboard, New, List, Card, Reports — as each module has them).
+ * Only pages that exist and that this person may open. A record page adds its own tab, shown as the current one.
+ * Tab names never repeat a menu name ("Customer list", not "Customers"), so each name points to one place.
+ */
+export function moduleTabs(me: Me, path: string): ModuleTab[] {
+  const { can, canReadRequisitions, canReadOrders } = permissions(me);
+  const imp = can('master.import');
+  const mod = (base: string, list: [string, boolean], create: [string, boolean, string?], importPath: [string, boolean] | null) => ({
+    base,
+    tabs: [
+      list[1] ? { label: list[0], path: base, icon: 'list' } : null,
+      create[1] ? { label: create[0], path: create[2] ?? `${base}/new`, icon: 'plus' } : null,
+      importPath && importPath[1] ? { label: 'Import from Excel', path: importPath[0], icon: 'import' } : null,
+    ].filter((t): t is ModuleTab => t !== null),
+  });
+  const modules = [
+    mod('/customers', ['Customer list', can('customer.view')], ['New customer', can('customer.create')], ['/import/customers', imp]),
+    mod('/vendors', ['Vendor list', can('vendor.view')], ['New vendor', can('vendor.create')], ['/import/vendors', imp]),
+    mod('/transporters', ['Transporter list', can('vendor.view')], ['New transporter', can('vendor.create')], null),
+    mod('/products', ['Product list', can('product.view')], ['New product', can('product.create')], ['/import/products', imp && can('product.create')]),
+    mod('/grades', ['Grade list', can('product.view')], ['New grade', can('grade.manage')], ['/import/grades', imp && can('grade.manage')]),
+    mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),
+    mod('/purchase-orders', ['Order list', canReadOrders], ['New order', can('purchase.order.create')], null),
+    mod('/hsn-codes', ['Code list', true], ['New code', can('tax.edit')], ['/import/hsn-codes', imp]),
+    mod('/charges', ['Charge list', true], ['New charge', can('tax.edit')], ['/import/charges', imp]),
+    mod('/tally-ledgers', ['Ledger list', true], ['', false], ['/import/tally-ledgers', imp]),
+    mod('/stock-items', ['Item list', true], ['New item', can('tax.edit')], ['/import/stock-items', imp]),
+  ];
+  const found = modules.find((m) => path === m.base || path.startsWith(`${m.base}/`) || m.tabs.some((t) => t.path === path));
+  // A module with a single page needs no tabs.
+  return found && found.tabs.length > 1 ? found.tabs : [];
+}

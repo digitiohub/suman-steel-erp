@@ -98,7 +98,7 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
         ...(transporters ? [] : [{ key: 'type', label: 'Type', options: [{ value: '', label: 'All' }, ...choices(lists, 'vendor_type').map((t) => ({ value: String(t.id), label: t.name }))] }]),
       ]}
       columns={[
-        { key: 'code', label: 'Code', sort: 'code', render: (r) => <code>{r.code}</code>, width: 90 },
+        { key: 'code', label: 'Code', sort: 'code', render: (r) => <code>{r.code}</code>, narrow: true },
         {
           key: 'name',
           label: transporters ? 'Transporter' : 'Vendor',
@@ -460,7 +460,7 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
             {v.registration === 'unregistered' ? (
               <Fields>
                 <SelectIn f={f} path="stateCode" label="State" required options={[{ value: '', label: 'Choose…' }, ...states.filter((s) => s.code !== '96').map((s) => ({ value: s.code, label: s.name }))]} />
-                <TextIn f={f} path="pan" label="PAN (optional)" upper width={160} />
+                <TextIn f={f} path="pan" label="PAN (optional)" upper size="sm" />
               </Fields>
             ) : v.registration === 'overseas' ? (
               <>
@@ -482,11 +482,11 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
             )}
           </p>
         )}
-        <TextIn f={f} path="creditDays" label="Credit days" inputMode="numeric" width={110} hint="From the vendor’s invoice date to payment (V07). Vendors have no credit limit (V10)." />
+        <TextIn f={f} path="creditDays" label="Credit days" inputMode="numeric" size="xs" hint="From the vendor’s invoice date to payment (V07). Vendors have no credit limit (V10)." />
       </Section>
       <Section title="MSME (Udyam)" aside="Information only (owner, 25 Oct 2026). Fill all three, or leave all three empty (V11).">
         <Fields>
-          <TextIn f={f} path="msmeUdyam" label="Udyam number" upper placeholder="UDYAM-MH-26-0000001" width={230} />
+          <TextIn f={f} path="msmeUdyam" label="Udyam number" upper placeholder="UDYAM-MH-26-0000001" size="md" />
           <SelectIn f={f} path="msmeSize" label="Size" options={[{ value: '', label: '—' }, { value: 'micro', label: 'Micro' }, { value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }]} />
           <SelectIn f={f} path="msmeActivity" label="Activity" options={[{ value: '', label: '—' }, { value: 'manufacturing', label: 'Manufacturing' }, { value: 'services', label: 'Services' }, { value: 'trading', label: 'Trading' }]} />
         </Fields>
@@ -575,7 +575,7 @@ function BankRows({ f }: { f: ReturnType<typeof useForm<VendorState>> }) {
                 <>
                   {b.replacesId !== null ? <p className="small">Replaces {b.shown} once an Owner approves it; payments go to the old account until then.</p> : null}
                   <Fields>
-                    <TextIn f={f} path={`${at}.ifsc`} label="IFSC" required upper width={160} />
+                    <TextIn f={f} path={`${at}.ifsc`} label="IFSC" required upper size="sm" />
                     <TextIn f={f} path={`${at}.bankName`} label="Bank name" required />
                     <TextIn f={f} path={`${at}.branch`} label="Branch" required />
                   </Fields>
@@ -1024,7 +1024,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
       {may.edit ? adding ? (
         <div className="add-box">
           <Fields>
-            <TextIn f={f} path="ifsc" label="IFSC" required upper width={160} />
+            <TextIn f={f} path="ifsc" label="IFSC" required upper size="sm" />
             <TextIn f={f} path="bankName" label="Bank name" required hint={suggested && suggested !== f.value.bankName ? undefined : 'As on the cancelled cheque.'} />
             <TextIn f={f} path="branch" label="Branch" required />
           </Fields>
@@ -1131,7 +1131,7 @@ function Vehicles({ v, may, onChanged, setNotice }: { v: VendorFull; may: Can; o
       {may.edit ? adding ? (
         <div className="add-box">
           <Fields>
-            <TextIn f={f} path="vehicleNo" label="Vehicle number" required upper placeholder="MH04AB1234" width={170} />
+            <TextIn f={f} path="vehicleNo" label="Vehicle number" required upper placeholder="MH04AB1234" size="sm" />
             <SelectIn f={f} path="vehicleTypeId" label="Vehicle type" required hint="The list is kept on the Lists screen." options={[{ value: '', label: 'Choose…' }, ...choices(lists, 'vehicle_type').map((t) => ({ value: String(t.id), label: t.name }))]} />
           </Fields>
           <Problem message={problem} />
@@ -1285,8 +1285,8 @@ function ContractForm({ vendorId, contract, onDone, onCancel }: { vendorId: numb
       </Fields>
       <Fields>
         <SelectIn f={f} path="rateBasis" label="Rate basis" required options={Object.entries(BASIS).map(([value, label]) => ({ value, label }))} />
-        <TextIn f={f} path="rate" label="Rate (₹)" required inputMode="numeric" width={120} />
-        <TextIn f={f} path="minimumCharge" label="Minimum charge (₹)" inputMode="numeric" width={140} />
+        <TextIn f={f} path="rate" label="Rate (₹)" required inputMode="numeric" size="xs" />
+        <TextIn f={f} path="minimumCharge" label="Minimum charge (₹)" inputMode="numeric" size="sm" />
       </Fields>
       <Fields>
         <FormField label="Effective from" required error={f.error('effectiveFrom')}>

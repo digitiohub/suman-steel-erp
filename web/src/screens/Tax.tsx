@@ -237,7 +237,7 @@ export function HsnNewScreen() {
       <Section title="HSN / SAC code">
         <Fields>
           <SelectIn f={f} path="kind" label="Kind" required options={[{ value: 'HSN', label: 'HSN — goods' }, { value: 'SAC', label: 'SAC — services' }]} />
-          <TextIn f={f} path="code" label="Code" required width={140} inputMode="numeric" placeholder={f.value.kind === 'SAC' ? '996511' : '7228'} hint="HSN: 4, 6 or 8 digits. SAC: 6 digits." />
+          <TextIn f={f} path="code" label="Code" required size="sm" inputMode="numeric" placeholder={f.value.kind === 'SAC' ? '996511' : '7228'} hint="HSN: 4, 6 or 8 digits. SAC: 6 digits." />
         </Fields>
         <TextIn f={f} path="description" label="Description" required wide />
       </Section>
@@ -715,7 +715,7 @@ export function ChargeFormScreen({ id }: { id?: number }) {
       <Section title="Charge">
         {locked ? <p className="notice-warn">Confirmed by the CA: the SAC, where it is used, “GST not claimable” and “Reverse charge” stay as confirmed until an Owner reopens the charge (G08).</p> : null}
         <Fields>
-          {isNew ? <TextIn f={f} path="code" label="Code" required upper width={140} placeholder="FRT" hint="Never changes later." /> : <FormField label="Code"><code>{v.code}</code></FormField>}
+          {isNew ? <TextIn f={f} path="code" label="Code" required upper size="sm" placeholder="FRT" hint="Never changes later." /> : <FormField label="Code"><code>{v.code}</code></FormField>}
           <TextIn f={f} path="name" label="Name" required wide />
         </Fields>
         {locked ? (

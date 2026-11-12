@@ -385,7 +385,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
             </Fields>
             {shape ? <p className="small muted">Formula: {shape.formula} (mm) × density ÷ 1,000,000 = kg.</p> : null}
             <Fields>
-              {shape?.dims.map((d) => <TextIn key={`${shape.code}-${d.key}`} f={f} path={`dims.${d.key}`} label={`${d.label} (mm)`} required inputMode="text" width={130} />)}
+              {shape?.dims.map((d) => <TextIn key={`${shape.code}-${d.key}`} f={f} path={`dims.${d.key}`} label={`${d.label} (mm)`} required inputMode="text" size="sm" />)}
             </Fields>
           </>
         ) : (
@@ -401,7 +401,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
             <Fields>
               {shape.pieceDims.map((d) => (
                 <FormField key={d.key} label={`Example piece: ${d.label} (mm)`}>
-                  <input type="text" name={`piece.${d.key}`} value={piece[d.key] ?? ''} style={{ width: 130 }} onChange={(e) => setPiece({ ...piece, [d.key]: e.target.value })} />
+                  <input type="text" name={`piece.${d.key}`} value={piece[d.key] ?? ''} className="w-xs" onChange={(e) => setPiece({ ...piece, [d.key]: e.target.value })} />
                 </FormField>
               ))}
             </Fields>
@@ -411,7 +411,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
       </Section>
       <Section title="Density, tax and units">
         <Fields>
-          <TextIn f={f} path="density" label="Density g/cm³ (only if not the material’s)" hint="Leave empty for the material’s density (steel 7.85, stainless 7.90 …). Needed for Inconel, Monel, titanium …" width={140} />
+          <TextIn f={f} path="density" label="Density g/cm³ (only if not the material’s)" hint="Leave empty for the material’s density (steel 7.85, stainless 7.90 …). Needed for Inconel, Monel, titanium …" size="sm" />
           <SelectIn f={f} path="hsnId" label="HSN code" required options={hsnOptions} hint="Only verified HSN codes." />
         </Fields>
         <Fields>
@@ -424,7 +424,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
         <Section title="Mill lengths (P09)" aside={shape.millLengths === 'optional' ? `Optional for a ${shape.name.toLowerCase()}; the first is the default on purchase orders` : 'The first is the default on purchase orders'}>
           {f.value.millLengths.map((m, i) => (
             <div className="row" key={i}>
-              <TextIn f={f} path={`millLengths.${i}`} label={i === 0 ? 'Mill length mm (default)' : `Mill length mm (${i + 1})`} required={i === 0 && shape.millLengths === 'required'} width={130} />
+              <TextIn f={f} path={`millLengths.${i}`} label={i === 0 ? 'Mill length mm (default)' : `Mill length mm (${i + 1})`} required={i === 0 && shape.millLengths === 'required'} size="sm" />
               {i > 0 ? (
                 <button type="button" className="link-button" onClick={() => f.set('millLengths', f.value.millLengths.filter((_, j) => j !== i))}>
                   Remove
@@ -445,7 +445,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
               f={f}
               path="reorderLevel"
               label={`Reorder level (${UNIT_WORDS[shape.reorderUnit]})`}
-              width={140}
+              size="sm"
               hint={`P13: for a ${shape.name.toLowerCase()} in ${UNIT_WORDS[shape.reorderUnit]}${shape.reorderUnit === 'kg' ? ' (up to 3 decimals)' : ' (a whole number)'}. Empty: no reorder level.`}
             />
           ) : null}
@@ -677,7 +677,7 @@ export function GradeNewScreen() {
         <Fields>
           <TextIn f={f} path="code" label="Grade code" required hint="As you write it: EN31, P20, D2, SS 304. It never changes." />
           <SelectIn f={f} path="materialCode" label="Material" required options={[{ value: '', label: 'Choose…' }, ...materials.map((m) => ({ value: m.code, label: materialLabel(m) }))]} hint="It gives the density (P07)." />
-          <TextIn f={f} path="din" label="DIN number" hint="Optional, like 1.2311 (P04)." width={140} />
+          <TextIn f={f} path="din" label="DIN number" hint="Optional, like 1.2311 (P04)." size="sm" />
         </Fields>
         <TextIn f={f} path="aliases" label="Other spellings (aliases)" hint="Optional, separated by “;” — for example 535A99; SAE 52100. EN-31, EN 31 and EN31 need none: they are already the same." wide />
         <TextIn f={f} path="description" label="Description" wide />
@@ -819,7 +819,7 @@ export function GradeViewScreen({ id }: { id: number }) {
           <Section title="Details" aside="The code never changes">
             <Fields>
               <SelectIn f={f} path="materialCode" label="Material" options={materials.map((m) => ({ value: m.code, label: materialLabel(m) }))} hint={g.products ? 'Products use this grade: its material stays as it is (P07).' : undefined} />
-              <TextIn f={f} path="din" label="DIN number" width={140} />
+              <TextIn f={f} path="din" label="DIN number" size="sm" />
             </Fields>
             <TextIn f={f} path="description" label="Description" wide />
           </Section>
@@ -1066,10 +1066,10 @@ function MinUsable({ s, onDone }: { s: Shape; onDone: (t: string) => Promise<voi
     <span className="row">
       {plate ? (
         <>
-          <input type="text" aria-label={`Minimum usable width of ${s.name} (mm)`} value={width} style={{ width: 70 }} onChange={(e) => setWidth(e.target.value)} /> ×
+          <input type="text" aria-label={`Minimum usable width of ${s.name} (mm)`} value={width} className="w-2xs" onChange={(e) => setWidth(e.target.value)} /> ×
         </>
       ) : null}
-      <input type="text" aria-label={`Minimum usable length of ${s.name} (mm)`} value={mm} style={{ width: 70 }} onChange={(e) => setMm(e.target.value)} />
+      <input type="text" aria-label={`Minimum usable length of ${s.name} (mm)`} value={mm} className="w-2xs" onChange={(e) => setMm(e.target.value)} />
       <button
         type="button"
         className="secondary"
@@ -1189,7 +1189,7 @@ export function ShapesScreen({ canHistory }: { canHistory: boolean }) {
             }}
           >
             <TextIn f={m} path="name" label="New material" />
-            <TextIn f={m} path="density" label="Default density g/cm³ (empty: on each product)" width={140} />
+            <TextIn f={m} path="density" label="Default density g/cm³ (empty: on each product)" size="sm" />
             <button type="submit" className="secondary">
               Add material
             </button>

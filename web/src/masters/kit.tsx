@@ -60,7 +60,8 @@ export interface ListColumn<T> {
   label: string;
   render: (row: T) => ReactNode;
   sort?: string;
-  width?: string | number;
+  /** A short column (codes): the theme's narrow width. */
+  narrow?: boolean;
 }
 
 export interface ListFilter {
@@ -183,7 +184,7 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
         <thead>
           <tr>
             {props.columns.map((c) => (
-              <th key={c.key} style={c.width ? { width: c.width } : undefined}>
+              <th key={c.key} className={c.narrow ? 'col-narrow' : undefined}>
                 {c.sort ? (
                   <button type="button" className="sort" onClick={() => sortBy(c.sort!)}>
                     {c.label}

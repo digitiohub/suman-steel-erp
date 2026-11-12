@@ -1,0 +1,135 @@
+/* ============================================================================================
+   THE THEME — every colour and size of the ERP lives here, and only here (Step 2d).
+   The screens use these names (var(--…)); web/test/theme.test.ts refuses a colour or a font size
+   written anywhere else. docs/design/look.md explains each choice.
+   ============================================================================================ */
+
+/* Nunito, kept inside the repository (web/src/theme/fonts, SIL Open Font License): no outside font service. */
+@font-face {
+  font-family: 'Nunito';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 1000;
+  src: url('./fonts/nunito-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  /* Holds the ₹ sign (U+20B9) and accented letters. */
+  font-family: 'Nunito';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 1000;
+  src: url('./fonts/nunito-latin-ext-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  /* ---------- brand ---------- */
+  /* The logo: ONE place. When the owner's logo file arrives, put it at web/public/brand/logo.png and change this line. */
+  --brand-logo: url('/brand/logo.svg');
+  --brand-red: #d3171e; /* logo, company name, page titles */
+  --honeycomb: url('./honeycomb.svg');
+
+  /* ---------- colours ---------- */
+  --red: #c4161c; /* headings and errors: a little darker than the prototype's #ED1C24 so small text stays readable on cream */
+  --red-dark: #9b1116;
+  --navy: #123c8c; /* body text, labels, menu items, values */
+  --navy-deep: #0b1f3a; /* main buttons, the summary banner, notifications */
+  --navy-mid: #1d4fa8; /* hover */
+  --gold: #c8991a; /* lines under the header and the active tab, secondary buttons */
+  --gold-soft: #f3d27a;
+  --gold-pale: #fff4d6; /* the active menu pill */
+  --honey: #e8b94a;
+  --cream: #fbf6ea; /* page background */
+  --cream-deep: #f6ebcd;
+  --paper: #ffffff; /* cards, inputs */
+  --paper-warm: #fffdf7; /* header, table heads, form boxes */
+  --line: #e6dcc3; /* card borders */
+  --line-soft: #efe7d4; /* table rows */
+  --grey: #5a6782; /* notes and labels' small print: darker than the prototype's #7C8BA8 (readability) */
+  --grey-light: #8a94a8; /* greyed (inactive) rows only */
+  --grey-wash: #f5f2ea;
+  --ok: #15803d;
+  --ok-bg: #effaf2;
+  --ok-line: #9fdcb4;
+  --warn: #92400e;
+  --warn-bg: #fff7e0;
+  --warn-line: #f1c86a;
+  --danger: #b91c1c;
+  --danger-bg: #fdeeee; /* alert panels: pale pink */
+  --danger-line: #f3a5a5;
+  --info: #1e40af;
+  --info-bg: #eaf0fd;
+  --missing: #a2390b;
+  --missing-bg: #fde3d3;
+  --missing-line: #f4b08a;
+  --demo: #e8590c; /* DEMO banner: the agreed orange (tested by DEMO-BANNER), white extra-bold text */
+  --on-dark: #ffffff;
+  --on-dark-muted: #c9d3e6;
+  /* the big numbers on the navy summary banner */
+  --num-white: #ffffff;
+  --num-green: #4ade80;
+  --num-lavender: #b4b8ff;
+  --num-red: #ff7a7a;
+  --num-orange: #ffb347;
+  /* the small menu icons */
+  --icon-red: #d3171e;
+  --icon-navy: #123c8c;
+  --icon-green: #15803d;
+  --icon-gold: #b07d0a;
+  --icon-violet: #6b21a8;
+  --icon-teal: #0e7490;
+  --icon-orange: #c2410c;
+  /* shadows and veils */
+  --shadow-card: 0 1px 3px rgba(11, 31, 58, 0.07);
+  --shadow-pop: 0 8px 24px rgba(11, 31, 58, 0.28);
+  --veil-menu: linear-gradient(180deg, rgba(255, 248, 228, 0.5) 0%, rgba(255, 246, 222, 0.62) 55%, rgba(251, 246, 234, 0.9) 100%);
+  --veil-page: linear-gradient(135deg, #faf7f0 0%, #fdf8ec 45%, #fbefcf 100%);
+  --hover-row: #fff8e4;
+  --overlay: rgba(11, 31, 58, 0.45);
+  --focus: #1d4fa8;
+  --highlight: rgba(200, 153, 26, 0.35);
+
+  /* Step 2r1: saved values and their labels on every view page, list and summary. Red is kept for errors,
+     Blocked and warnings: a red value would be read as a problem. */
+  --value: var(--navy);
+  --value-weight: 700;
+  --label: var(--grey);
+  --ink: var(--navy);
+
+  /* ---------- text ---------- */
+  --font: 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+  --fs-base: 15px; /* inputs and values (step 2r1): the prototype's 12px was too small to read comfortably */
+  --fs-2xs: 0.7rem; /* menu group headings (spaced capitals) */
+  --fs-xs: 0.75rem; /* small capital labels */
+  --fs-sm: 0.85rem; /* notes, hints */
+  --fs-md: 1rem;
+  --fs-lg: 1.15rem; /* card headings */
+  --fs-xl: 1.4rem; /* page titles */
+  --fs-2xl: 1.9rem; /* KPI numbers */
+  --fw-normal: 600;
+  --fw-bold: 800;
+  --fw-black: 900;
+  --track-caps: 0.08em;
+  --track-wide: 0.18em;
+
+  /* ---------- shape and space ---------- */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.5rem;
+  --sp-6: 2rem;
+  --side-width: 250px;
+  --header-height: 64px;
+  --demo-height: 2.5rem; /* the DEMO banner; the header and menu stay below it */
+  --logo-size: 44px;
+  --logo-size-big: 72px;
+  --icon-size: 18px;
+  --mark-size: 1.6rem; /* numbered square on form sections */
+}
