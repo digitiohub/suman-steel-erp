@@ -23,6 +23,8 @@ export const DEMO_USERS = {
   owner: { fullName: 'DEMO Owner', email: 'owner@example.test', roles: ['owner'] },
   head: { fullName: 'DEMO Accounts Head', email: 'head@example.test', roles: ['accounts_head'] },
   sales: { fullName: 'DEMO Sales', email: 'sales@example.test', roles: ['sales'] },
+  purchase: { fullName: 'DEMO Purchase', email: 'purchase@example.test', roles: ['purchase'] },
+  stores: { fullName: 'DEMO Stores', email: 'stores@example.test', roles: ['stores_dispatch'] },
 } as const;
 export type Who = keyof typeof DEMO_USERS;
 

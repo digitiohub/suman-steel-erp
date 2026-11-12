@@ -12,8 +12,8 @@ import path from 'node:path';
 import type pg from 'pg';
 import { migrate } from './migrate.js';
 
-/** Loaded in this order, in one transaction: the parties, then (Phase 2b1) HSN codes, charges, Tally ledgers and stock items, then (2b2) grades and products. */
-export const DEMO_FIXTURES = ['demo_parties.sql', 'demo_tax.sql', 'demo_products.sql'].map((f) => path.resolve(import.meta.dirname, '../tests/fixtures', f));
+/** Loaded in this order, in one transaction: the parties, then (Phase 2b1) HSN codes, charges, Tally ledgers and stock items, then (2b2) grades and products, then (3a) requisitions and purchase orders. */
+export const DEMO_FIXTURES = ['demo_parties.sql', 'demo_tax.sql', 'demo_products.sql', 'demo_purchase.sql'].map((f) => path.resolve(import.meta.dirname, '../tests/fixtures', f));
 
 export class DemoRefused extends Error {}
 
@@ -29,6 +29,8 @@ export interface DemoLoadResult {
   stockItems: number;
   grades: number;
   products: number;
+  requisitions: number;
+  purchaseOrders: number;
 }
 
 export async function loadDemo(client: pg.Client, env: NodeJS.ProcessEnv = process.env): Promise<DemoLoadResult> {
@@ -56,12 +58,13 @@ export async function loadDemo(client: pg.Client, env: NodeJS.ProcessEnv = proce
     await client.query('ROLLBACK');
     throw err;
   }
-  const counts = await client.query<{ customers: number; plants: number; vendors: number; contracts: number; codes: number; charges: number; ledgers: number; items: number; grades: number; products: number }>(
+  const counts = await client.query<{ customers: number; plants: number; vendors: number; contracts: number; codes: number; charges: number; ledgers: number; items: number; grades: number; products: number; requisitions: number; orders: number }>(
     `SELECT (SELECT count(*)::int FROM erp.customer) AS customers, (SELECT count(*)::int FROM erp.customer_site) AS plants,
             (SELECT count(*)::int FROM erp.vendor) AS vendors, (SELECT count(*)::int FROM erp.freight_contract) AS contracts,
             (SELECT count(*)::int FROM erp.hsn_code) AS codes, (SELECT count(*)::int FROM erp.charge) AS charges,
             (SELECT count(*)::int FROM erp.tally_ledger) AS ledgers, (SELECT count(*)::int FROM erp.tally_stock_item) AS items,
-            (SELECT count(*)::int FROM erp.grade) AS grades, (SELECT count(*)::int FROM erp.product) AS products`,
+            (SELECT count(*)::int FROM erp.grade) AS grades, (SELECT count(*)::int FROM erp.product) AS products,
+            (SELECT count(*)::int FROM erp.purchase_requisition) AS requisitions, (SELECT count(*)::int FROM erp.purchase_order) AS orders`,
   );
   const c = counts.rows[0]!;
   return {
@@ -76,5 +79,7 @@ export async function loadDemo(client: pg.Client, env: NodeJS.ProcessEnv = proce
     stockItems: c.items,
     grades: c.grades,
     products: c.products,
+    requisitions: c.requisitions,
+    purchaseOrders: c.orders,
   };
 }

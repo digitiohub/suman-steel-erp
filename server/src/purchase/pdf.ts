@@ -1,0 +1,166 @@
+// O10, O15 — the purchase order as the vendor sees it: a PDF, and the text to share on WhatsApp.
+// Our company's name, GSTIN and state (the logo comes with the design step); the vendor; the lines with HSN, rate
+// basis, rate and value; GST; terms. Never printed (O15): a customer, a sales order or a requisition number.
+// Amounts come from the database as exact decimal text and are only formatted here, on the text.
+
+import PDFDocument from 'pdfkit';
+import type { Db } from '../db.js';
+import { BASIS_WORDS, FREIGHT_WORDS, UNIT_WORDS, type RateBasis, type Unit } from './lines.js';
+import { notFound } from './lines.js';
+
+/** "171360.40" → "Rs. 1,71,360.40", grouped the Indian way on the text itself. */
+export function rupeeText(v: string | null): string {
+  if (v === null || v === undefined) return '—';
+  const neg = v.startsWith('-');
+  const [whole = '0', paise = '00'] = v.replace('-', '').split('.');
+  const last3 = whole.slice(-3);
+  const rest = whole.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+  return `${neg ? '-' : ''}Rs. ${rest ? `${rest},${last3}` : last3}.${paise.padEnd(2, '0').slice(0, 2)}`;
+}
+const trimmed = (s: string | null) => (s === null ? '' : s.includes('.') ? s.replace(/\.?0+$/, '') : s);
+const DATE = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+const day = (iso: string) => DATE.format(new Date(`${iso}T00:00:00Z`));
+
+interface OrderForVendor {
+  number: string | null;
+  poDate: string;
+  revision: number;
+  deliveryDate: string;
+  paymentDays: number;
+  freightTerms: string;
+  mtcRequired: boolean;
+  note: string | null;
+  interState: boolean;
+  company: string;
+  companyGstin: string;
+  companyState: string;
+  vendor: string;
+  vendorCode: string;
+  vendorGstin: string | null;
+  vendorState: string;
+  vendorAddress: string | null;
+  taxable: string;
+  cgst: string;
+  sgst: string;
+  igst: string;
+  roundOff: string;
+  grandTotal: string;
+  lines: { lineNo: number; product: string; hsn: string; quantity: string; unit: Unit; lengthMm: string | null; weightKg: string | null; rateBasis: RateBasis | null; rate: string | null; gstRate: string | null; amount: string | null }[];
+}
+
+async function loadForVendor(db: Db, orderId: number): Promise<OrderForVendor> {
+  const { rows } = await db.query<OrderForVendor>(
+    `SELECT o.number, to_char(o.po_date, 'YYYY-MM-DD') AS "poDate", o.revision, to_char(o.delivery_date, 'YYYY-MM-DD') AS "deliveryDate", o.payment_days AS "paymentDays",
+            o.freight_terms AS "freightTerms", o.mtc_required AS "mtcRequired", o.note, o.inter_state AS "interState",
+            c.name AS company, c.gstin AS "companyGstin", cs.name AS "companyState",
+            v.legal_name AS vendor, v.code AS "vendorCode", v.gstin AS "vendorGstin", vs.name AS "vendorState",
+            (SELECT a.line1 || coalesce(', ' || a.line2, '') || ', ' || a.city || coalesce(' ' || a.pincode, '') FROM erp.address a
+              WHERE a.vendor_id = v.id AND a.is_active ORDER BY a.kind = 'billing' DESC, a.is_default DESC, a.id LIMIT 1) AS "vendorAddress",
+            t.taxable::text AS taxable, t.cgst::text AS cgst, t.sgst::text AS sgst, t.igst::text AS igst, t.round_off::text AS "roundOff", t.grand_total::text AS "grandTotal",
+            (SELECT jsonb_agg(jsonb_build_object('lineNo', l.line_no, 'product', erp.product_label(l.product_id), 'hsn', h.code, 'quantity', l.quantity::text, 'unit', l.unit,
+                                                 'lengthMm', trim_scale(l.length_mm)::text, 'weightKg', l.weight_kg::text, 'rateBasis', l.rate_basis, 'rate', l.rate::text,
+                                                 'gstRate', trim_scale(l.gst_rate)::text, 'amount', l.amount::text) ORDER BY l.line_no)
+               FROM erp.purchase_order_line_calc l JOIN erp.hsn_code h ON h.id = l.hsn_id WHERE l.po_id = o.id) AS lines
+       FROM erp.purchase_order o JOIN erp.company c ON c.id = o.company_id JOIN erp.gst_state cs ON cs.code = c.state_code
+       JOIN erp.vendor v ON v.id = o.vendor_id JOIN erp.gst_state vs ON vs.code = v.state_code
+      CROSS JOIN LATERAL erp.po_totals(o.id) t WHERE o.id = $1`,
+    [orderId],
+  );
+  if (!rows[0]) throw notFound('purchase order');
+  return { ...rows[0], lines: rows[0].lines ?? [] };
+}
+
+const title = (o: OrderForVendor) => `${o.number ?? 'Draft purchase order'}${o.revision ? ` Rev ${o.revision}` : ''}`;
+
+export async function purchaseOrderPdf(db: Db, orderId: number): Promise<{ buffer: Buffer; fileName: string }> {
+  const o = await loadForVendor(db, orderId);
+  const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Purchase order ${title(o)}` } });
+  const chunks: Buffer[] = [];
+  doc.on('data', (c: Buffer) => chunks.push(c));
+  const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
+  const left = doc.page.margins.left;
+  const width = doc.page.width - left - doc.page.margins.right;
+
+  doc.font('Helvetica-Bold').fontSize(16).text(o.company, left, 40);
+  doc.font('Helvetica').fontSize(9).text(`GSTIN ${o.companyGstin} · ${o.companyState}`);
+  doc.moveDown(0.6);
+  doc.font('Helvetica-Bold').fontSize(13).text('PURCHASE ORDER', { align: 'right' });
+  doc.font('Helvetica').fontSize(9).text(`${title(o)} · ${day(o.poDate)}`, { align: 'right' });
+  doc.moveDown(0.8);
+  doc.font('Helvetica-Bold').fontSize(10).text('To');
+  doc.font('Helvetica').fontSize(9).text(`${o.vendor} (${o.vendorCode})`);
+  if (o.vendorAddress) doc.text(o.vendorAddress);
+  doc.text(`${o.vendorGstin ? `GSTIN ${o.vendorGstin} · ` : ''}${o.vendorState}`);
+  doc.moveDown(0.8);
+
+  const cols = [
+    { label: '#', w: 20 },
+    { label: 'Product', w: 150 },
+    { label: 'HSN', w: 42 },
+    { label: 'Quantity', w: 70 },
+    { label: 'Approx. kg', w: 58 },
+    { label: 'Rate', w: 80 },
+    { label: 'GST', w: 30 },
+    { label: 'Value', w: width - 450 },
+  ];
+  const row = (cells: string[], bold = false) => {
+    doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(8);
+    const h = Math.max(...cells.map((t, i) => doc.heightOfString(t, { width: cols[i]!.w - 4 })));
+    if (doc.y + h > doc.page.height - doc.page.margins.bottom - 40) doc.addPage();
+    const y = doc.y;
+    let x = left;
+    cells.forEach((t, i) => {
+      doc.text(t, x, y, { width: cols[i]!.w - 4, align: i >= 3 ? 'right' : 'left' });
+      x += cols[i]!.w;
+    });
+    doc.y = y + h + 4;
+  };
+  row(cols.map((c) => c.label), true);
+  for (const l of o.lines) {
+    const q = `${trimmed(l.quantity)} ${UNIT_WORDS[l.unit]}${l.lengthMm && (l.unit === 'pcs' || l.unit === 'bar') ? ` × ${l.lengthMm} mm` : ''}`;
+    const rate = l.rate ? `${rupeeText(l.rate)} ${l.rateBasis ? BASIS_WORDS[l.rateBasis].replace('₹ ', '') : ''}` : '—';
+    row([String(l.lineNo), l.product, l.hsn, q, l.weightKg ?? '—', rate, l.gstRate ? `${l.gstRate}%` : '—', rupeeText(l.amount)]);
+  }
+  doc.moveDown(0.5);
+  const total = (label: string, v: string) => {
+    doc.font(label === 'Total' ? 'Helvetica-Bold' : 'Helvetica').fontSize(9);
+    const y = doc.y;
+    doc.text(label, left + width - 230, y, { width: 120, align: 'right' });
+    doc.text(rupeeText(v), left + width - 110, y, { width: 110, align: 'right' });
+    doc.moveDown(0.2);
+  };
+  total('Value before GST', o.taxable);
+  if (o.interState) total('IGST', o.igst);
+  else {
+    total('CGST', o.cgst);
+    total('SGST', o.sgst);
+  }
+  total('Round-off', o.roundOff);
+  total('Total', o.grandTotal);
+  doc.moveDown(1);
+  doc.font('Helvetica-Bold').fontSize(9).text('Terms', left);
+  doc.font('Helvetica').fontSize(9);
+  doc.text(`Delivery by ${day(o.deliveryDate)}.`);
+  doc.text(`Payment ${o.paymentDays === 0 ? 'on delivery' : `within ${o.paymentDays} days of your invoice`}.`);
+  doc.text(`Freight: ${FREIGHT_WORDS[o.freightTerms as 'paid']}.`);
+  if (o.mtcRequired) doc.text('Please send the mill test certificate (MTC) with the material.');
+  doc.text('Weights are approximate; the material is billed on the rate basis shown for each line.');
+  if (o.note) doc.moveDown(0.3).text(o.note);
+  doc.moveDown(1.5).text(`For ${o.company}`, { align: 'right' });
+  doc.end();
+  return { buffer: await done, fileName: `${(o.number ?? 'draft').replaceAll('/', '-')}${o.revision ? `-rev${o.revision}` : ''}.pdf` };
+}
+
+/** The message to paste into WhatsApp for the vendor (O10). */
+export async function whatsappText(db: Db, orderId: number): Promise<string> {
+  const o = await loadForVendor(db, orderId);
+  const lines = o.lines.map((l) => `${l.lineNo}. ${l.product} — ${trimmed(l.quantity)} ${UNIT_WORDS[l.unit]}${l.rate ? ` at ${rupeeText(l.rate)} ${l.rateBasis ? BASIS_WORDS[l.rateBasis].replace('₹ ', '') : ''}` : ''}`);
+  return [
+    `Purchase order ${title(o)} from ${o.company} (${day(o.poDate)})`,
+    `To: ${o.vendor}`,
+    ...lines,
+    `Total with GST: ${rupeeText(o.grandTotal)}`,
+    `Delivery by ${day(o.deliveryDate)} · Freight ${FREIGHT_WORDS[o.freightTerms as 'paid']}${o.mtcRequired ? ' · MTC required' : ''}`,
+    'The PDF of the order follows. Please confirm receipt.',
+  ].join('\n');
+}

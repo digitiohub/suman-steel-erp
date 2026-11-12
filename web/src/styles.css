@@ -902,3 +902,16 @@ ul.spellings {
   flex-wrap: wrap;
   gap: 0.5rem 1.25rem;
 }
+
+/* Phase 3a: requisition and purchase order lines */
+.lines-table { width: 100%; border-collapse: collapse; margin-bottom: 0.75rem; }
+.lines-table th, .lines-table td { padding: 0.35rem 0.4rem; border-bottom: 1px solid #e3e8ef; vertical-align: top; text-align: left; }
+.lines-table td.num, .lines-table th.num { text-align: right; white-space: nowrap; }
+.lines-table select { max-width: 16rem; }
+.lines-table input { max-width: 9rem; }
+.last-rate { max-width: 14rem; margin-top: 0.2rem; }
+.totals { max-width: 28rem; margin-left: auto; }
+.open-lines ul { margin: 0.25rem 0 0.75rem; padding-left: 1.2rem; }
+.send-box { margin-top: 0.5rem; padding: 0.75rem; max-width: 40rem; }
+.send-box textarea { width: 100%; font-family: inherit; }
+.revision-view { margin: 0.5rem 0 1rem; }

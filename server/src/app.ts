@@ -20,6 +20,8 @@ import { FieldsError } from './parties/common.js';
 import { registerNumberingRoutes } from './routes/numbering.js';
 import { registerRoleRoutes } from './routes/roles.js';
 import { registerProductRoutes } from './routes/products.js';
+import { registerPurchaseOrderRoutes } from './routes/purchaseOrders.js';
+import { registerRequisitionRoutes } from './routes/requisitions.js';
 import { registerTaxRoutes } from './routes/tax.js';
 import { registerUserRoutes } from './routes/users.js';
 
@@ -164,6 +166,8 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerListRoutes(app);
   registerTaxRoutes(app);
   registerProductRoutes(app);
+  registerRequisitionRoutes(app);
+  registerPurchaseOrderRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();
