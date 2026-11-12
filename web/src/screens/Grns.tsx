@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, message } from '../api';
-import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, Section, when } from '../masters/kit';
+import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, rupees, Section, when } from '../masters/kit';
 import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
 import { dayText } from './Requisitions';
@@ -383,7 +383,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
                   <td>
                     <strong>{o.balance}</strong>
                   </td>
-                  {canSeeRates ? <td>{o.rate ? `₹${o.rate} ${o.basisWord}` : <Badge kind="warn">No rate yet</Badge>}</td> : null}
+                  {canSeeRates ? <td>{o.rate ? `${rupees(o.rate)} ${o.basisWord}` : <Badge kind="warn">No rate yet</Badge>}</td> : null}
                   <td>
                     {used.has(o.poLineId) ? (
                       <span className="muted small">Added</span>
@@ -815,16 +815,16 @@ export function GrnViewScreen({ id }: { id: number }) {
             <Fact label="Goes to">{l.locationLabel}</Fact>
             {data.may.money ? (
               <Fact label="Rate">
-                {l.rate ? `₹${l.rate} ${l.basisWord ?? ''}` : <Badge kind="warn">Rate pending</Badge>}
+                {l.rate ? `${rupees(l.rate)} ${l.basisWord ?? ''}` : <Badge kind="warn">Rate pending</Badge>}
                 {l.rateChanged ? (
                   <>
                     {' '}
-                    <Badge kind="warn">Differs from the order’s ₹{l.poRate}</Badge> <span className="small">{l.rateReason}</span>
+                    <Badge kind="warn">Differs from the order’s {rupees(l.poRate)}</Badge> <span className="small">{l.rateReason}</span>
                   </>
                 ) : null}
               </Fact>
             ) : null}
-            {data.may.money && l.value ? <Fact label="Stock value">₹{l.value}</Fact> : null}
+            {data.may.money && l.value ? <Fact label="Stock value">{rupees(l.value)}</Fact> : null}
             <Fact label="Heat number">{l.heatNo ?? <Badge kind="missing">Missing</Badge>}</Fact>
           </Facts>
           <table className="list lines-table">
@@ -837,7 +837,7 @@ export function GrnViewScreen({ id }: { id: number }) {
                 <th>Calculated kg</th>
                 <th>kg</th>
                 <th>Rack</th>
-                {data.may.money ? <th>Value ₹</th> : null}
+                {data.may.money ? <th>Value</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -853,7 +853,7 @@ export function GrnViewScreen({ id }: { id: number }) {
                   <td>{p.calcKg ?? '—'}</td>
                   <td>{p.weightKg ?? '—'}</td>
                   <td>{p.rack ? <code>{p.rack}</code> : '—'}</td>
-                  {data.may.money ? <td>{g.status === 'posted' ? (p.pieceValue ?? <Badge kind="warn">Rate pending</Badge>) : '—'}</td> : null}
+                  {data.may.money ? <td>{g.status === 'posted' ? (p.pieceValue ? rupees(p.pieceValue) : <Badge kind="warn">Rate pending</Badge>) : '—'}</td> : null}
                 </tr>
               ))}
             </tbody>

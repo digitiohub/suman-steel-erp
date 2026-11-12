@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
-import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, Section, when } from '../masters/kit';
+import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, rupees, Section, when } from '../masters/kit';
 import { navigate } from '../router';
 import { Card, Notice, Problem, SummaryBanner } from '../ui';
 import { dayText } from './Requisitions';
@@ -258,7 +258,7 @@ const SHAPE_OPTIONS = [
 
 /** "16300.00" mm → "16.3 m" (text arithmetic: no floating point). */
 export function metres(mm: string | null): string {
-  if (!mm) return '—';
+  if (!mm || /^0+(\.0+)?$/.test(mm)) return '—';
   const [whole, frac = ''] = mm.split('.');
   const w = whole!.padStart(4, '0');
   const m = `${w.slice(0, -3).replace(/^0+(?=\d)/, '')}.${(w.slice(-3) + frac).replace(/0+$/, '')}`.replace(/\.$/, '');
@@ -275,7 +275,7 @@ export function StockScreen() {
   return (
     <>
       <p className="muted">
-        What is in stock now, piece by piece, worked out from every receipt and movement (RP04). Only Main stock is ever sold. A length marked <strong>Nominal</strong> is the order’s mill length, not yet measured (Q06).
+        Worked out from every receipt and movement (RP04). Only Main stock is ever sold. A length marked <strong>Nominal</strong> is the mill length, not yet measured (Q06).
       </p>
       <ListPage<StockRow>
         endpoint="/stock"
@@ -309,7 +309,7 @@ export function StockScreen() {
                 { label: 'Pieces', value: t.pieces },
                 { label: 'Total length of bars', value: metres(t.lengthMm) },
                 { label: 'Weight', value: `${t.kg} kg`, tone: 'green' },
-                ...(money ? [{ label: 'Value', value: t.value === null ? '—' : `₹${t.value}`, tone: 'lavender' as const }] : []),
+                ...(money ? [{ label: 'Value', value: rupees(t.value), tone: 'lavender' as const }] : []),
                 ...(t.ratePending ? [{ label: 'Rate pending', value: t.ratePending, tone: 'orange' as const }] : []),
               ]}
             />
@@ -324,7 +324,7 @@ export function StockScreen() {
           { key: 'kg', label: 'kg', render: (r) => r.weightKg },
           { key: 'location', label: 'Location', render: (r) => r.locationLabel },
           { key: 'rack', label: 'Rack', render: (r) => (r.rack ? <code>{r.rack}</code> : '—') },
-          { key: 'value', label: 'Value ₹', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : (r.value ?? '—')) },
+          { key: 'value', label: 'Value', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : rupees(r.value)) },
           { key: 'from', label: 'From', render: (r) => <span className="small">{r.sourceLabel}</span> },
         ]}
         open={(r) => `/stock/pieces/${r.id}`}
@@ -376,8 +376,8 @@ export function PieceViewScreen({ id }: { id: number }) {
           <Fact label="Weight">
             {p.weightKg} kg{p.calcWeightKg ? <span className="small muted"> (calculated {p.calcWeightKg} kg)</span> : null}
           </Fact>
-          {p.rate !== null ? <Fact label="Rate">₹{p.rate} {p.basisWord ?? ''}</Fact> : null}
-          {p.value !== null ? <Fact label="Value">₹{p.value}</Fact> : null}
+          {p.rate !== null ? <Fact label="Rate">{rupees(p.rate)} {p.basisWord ?? ''}</Fact> : null}
+          {p.value !== null ? <Fact label="Value">{rupees(p.value)}</Fact> : null}
           <Fact label="Heat number">{p.heatNo ?? <Badge kind="missing">Missing</Badge>}</Fact>
           <Fact label="MTC">{p.mtcRef ?? <Badge kind="missing">Missing</Badge>}</Fact>
           <Fact label="Received">
@@ -823,7 +823,7 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
           { label: 'Rows', value: data.lines.length },
           { label: 'Pieces', value: b.totals.pieces },
           { label: 'Weight', value: `${b.totals.kg} kg`, tone: 'green' },
-          ...(b.totals.value !== null ? [{ label: 'Value', value: `₹${b.totals.value}`, tone: 'lavender' as const }] : []),
+          ...(b.totals.value !== null ? [{ label: 'Value', value: rupees(b.totals.value), tone: 'lavender' as const }] : []),
           ...(b.missingCount ? [{ label: 'Heat / MTC missing', value: b.missingCount, tone: 'orange' as const }] : []),
         ]}
       />
@@ -837,8 +837,8 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
               <th>Pcs</th>
               <th>Size</th>
               <th>kg</th>
-              {data.may.money ? <th>Rate ₹/kg</th> : null}
-              {data.may.money ? <th>Value ₹</th> : null}
+              {data.may.money ? <th>Rate per kg</th> : null}
+              {data.may.money ? <th>Value</th> : null}
               <th>Location, rack</th>
               <th>Heat / MTC</th>
               <th>Piece number</th>
@@ -854,8 +854,8 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                 <td>{l.pieces}</td>
                 <td>{l.widthMm ? `${l.widthMm} × ${l.lengthMm} mm` : l.lengthMm ? `${l.lengthMm} mm` : 'Fixed size'}</td>
                 <td>{l.weightKg}</td>
-                {data.may.money ? <td>{l.rate}</td> : null}
-                {data.may.money ? <td>{l.value}</td> : null}
+                {data.may.money ? <td>{rupees(l.rate)}</td> : null}
+                {data.may.money ? <td>{rupees(l.value)}</td> : null}
                 <td>
                   {l.locationLabel}, <code>{l.rack}</code>
                 </td>

@@ -242,9 +242,8 @@ test('N04 — A GRN against a draft order without rates: the stock waits as “R
   await actAs(page, 'owner', '/rate-pending');
   await expect(page.getByRole('row').filter({ hasText: 'DEMO Satara Tool Steels' })).toHaveCount(0);
   await page.goto('/stock');
-  await page.getByRole('searchbox', { name: 'Search pieces' }).fill('DEMO-STS');
   await page.getByRole('searchbox', { name: 'Search pieces' }).fill('Round Ø50');
-  await expect(page.getByRole('row').filter({ hasText: '8,136.00' }).or(page.getByRole('row').filter({ hasText: '8136.00' })).first()).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: '₹8,136' }).first()).toBeVisible();
   await snap(page, '07-stock-value-filled');
   await beat(page, 1500);
   await saveGif(page, testInfo, 'flow-3b1-3-draft-without-rate-then-value', OUT_3B1);
