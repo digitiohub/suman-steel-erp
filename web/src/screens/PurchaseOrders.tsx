@@ -1809,6 +1809,7 @@ export function PurchaseSettingsScreen() {
       approvalLimit: string;
       staffPct: string;
       ownerPct: string | null;
+      tolerancePct: string;
       updatedBy: string | null;
       updatedAt: string | null;
     };
@@ -1818,6 +1819,7 @@ export function PurchaseSettingsScreen() {
     approvalLimit: "",
     staffPct: "",
     ownerPct: "",
+    tolerancePct: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
@@ -1830,6 +1832,7 @@ export function PurchaseSettingsScreen() {
       approvalLimit: trimmed(r.settings.approvalLimit),
       staffPct: trimmed(r.settings.staffPct),
       ownerPct: trimmed(r.settings.ownerPct),
+      tolerancePct: trimmed(r.settings.tolerancePct),
     });
     setKey((n) => n + 1);
   }, []);
@@ -1858,9 +1861,30 @@ export function PurchaseSettingsScreen() {
           />
         </FormField>
       </Card>
+      <Card title="Weight tolerance at receipt (Q05)" wide>
+        <p>
+          When the weight weighed here differs from the vendor’s weight (or,
+          without it, the calculated weight) by more than this, the goods
+          receipt waits until a different person with permission approves it,
+          with the weighbridge photo.
+        </p>
+        <FormField
+          label="Weight tolerance (%)"
+          error={errors.tolerancePct}
+          hint="Example: 2 — 500 kg on the challan, 515 kg weighed (3%) waits for approval"
+        >
+          <input
+            name="tolerancePct"
+            inputMode="decimal"
+            disabled={!data.may.edit}
+            value={form.tolerancePct}
+            onChange={(e) => setForm({ ...form, tolerancePct: e.target.value })}
+          />
+        </FormField>
+      </Card>
       <Card title="Receiving more than ordered (O14)" wide>
         <p>
-          Used by the goods receipt (GRN) in the next step. Example: ordered 500
+          Used by the goods receipt (GRN). Example: ordered 500
           kg; 520 kg arrive (4% extra) — Purchase or an Owner may accept; 540 kg
           (8%) — only an Owner.
         </p>

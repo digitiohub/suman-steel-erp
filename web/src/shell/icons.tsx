@@ -115,6 +115,19 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19M9 7.5h6" />
     </>
   ),
+  receive: (
+    <>
+      <path d="M3.5 9.5 12 5l8.5 4.5v9L12 23l-8.5-4.5z" />
+      <path d="M12 9v8M8.8 13.8 12 17l3.2-3.2" />
+    </>
+  ),
+  rack: (
+    <>
+      <path d="M4 3v18M20 3v18M4 7.5h16M4 13.5h16M4 19.5h16" />
+      <rect x="7" y="9" width="4" height="4.5" rx="0.5" />
+      <rect x="13" y="15" width="5" height="4.5" rx="0.5" />
+    </>
+  ),
   boxes: (
     <>
       <rect x="3" y="12" width="8" height="8" rx="1" />

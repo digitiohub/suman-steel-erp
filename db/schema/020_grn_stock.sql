@@ -1223,3 +1223,19 @@ GRANT DELETE ON grn_line, grn_piece, opening_stock_line TO erp_app;   -- rows of
 GRANT SELECT ON stock_balance TO erp_app;
 GRANT USAGE, SELECT ON SEQUENCE rack_id_seq, grn_id_seq, grn_line_id_seq, grn_piece_id_seq, grn_document_id_seq, opening_stock_batch_id_seq,
   opening_stock_line_id_seq, stock_piece_id_seq, stock_movement_id_seq TO erp_app;
+
+-- -----------------------------------------------------------------------------
+-- 12. The demo lock also looks at racks (a real server never holds DEMO racks)
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION demo_rows() RETURNS TABLE (kind text, name text) LANGUAGE sql STABLE AS $$
+  SELECT 'customer', legal_name FROM erp.customer WHERE upper(legal_name) LIKE 'DEMO %'
+  UNION ALL SELECT 'plant', plant_name FROM erp.customer_site WHERE upper(plant_name) LIKE 'DEMO %'
+  UNION ALL SELECT 'vendor', legal_name FROM erp.vendor WHERE upper(legal_name) LIKE 'DEMO %'
+  UNION ALL SELECT 'product grade', code FROM erp.grade WHERE upper(code) LIKE 'DEMO %' OR upper(coalesce(description, '')) LIKE 'DEMO %'
+  UNION ALL SELECT 'material', name FROM erp.material WHERE upper(name) LIKE 'DEMO %'
+  UNION ALL SELECT 'HSN/SAC code', code || ' ' || description FROM erp.hsn_code WHERE upper(description) LIKE 'DEMO %'
+  UNION ALL SELECT 'charge', name FROM erp.charge WHERE upper(name) LIKE 'DEMO %'
+  UNION ALL SELECT 'Tally ledger', name FROM erp.tally_ledger WHERE upper(name) LIKE 'DEMO %'
+  UNION ALL SELECT 'Tally stock item', name FROM erp.tally_stock_item WHERE upper(name) LIKE 'DEMO %'
+  UNION ALL SELECT 'rack', code || ' ' || name FROM erp.rack WHERE upper(name) LIKE 'DEMO %' OR upper(area) LIKE 'DEMO %'
+$$;

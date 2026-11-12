@@ -50,7 +50,7 @@ describe('Demo data — loaded only where it belongs', () => {
 
   it('Demo data — demo:load fills a _demo database with the small, tidy demo set', async () => {
     const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
-    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 8, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 8, products: 7, requisitions: 4, purchaseOrders: 5 });
+    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 8, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 8, products: 8, requisitions: 4, purchaseOrders: 6 });
     const c = clients.demo!;
     const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
     expect(twoPlants.rows[0].n).toBe(2);
@@ -76,8 +76,27 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT count(*)::int FROM erp.vendor WHERE purchase_hold) AS held`);
     expect(rows[0]).toEqual({
       requisitions: 'partly_ordered,submitted,closed,draft',
-      orders: 'sent:not_needed,partially_received:not_needed,confirmed:pending,cancelled:not_needed,draft:not_needed',
+      orders: 'sent:not_needed,partially_received:not_needed,confirmed:pending,cancelled:not_needed,draft:not_needed,draft:not_needed',
       held: 1,
+    });
+  });
+
+  it('Demo data — 3b1: racks; a GRN in part, one against a draft without rates (rate pending), one over 5% waiting for an Owner; opening stock across shapes', async () => {
+    const c = clients.demo!;
+    const { rows } = await c.query(`SELECT
+        (SELECT count(*)::int FROM erp.rack) AS racks,
+        (SELECT string_agg(coalesce(number, '—') || ':' || status || ':' || over_approval, ',' ORDER BY id) FROM erp.grn) AS grns,
+        (SELECT count(*)::int FROM erp.stock_piece WHERE value IS NULL) AS rate_pending,
+        (SELECT string_agg(DISTINCT p.shape_code, ',' ORDER BY p.shape_code) FROM erp.stock_piece s JOIN erp.product p ON p.id = s.product_id WHERE s.source = 'opening') AS opening_shapes,
+        (SELECT count(*)::int FROM erp.demo_rows() WHERE kind = 'rack') AS locked_racks,
+        (SELECT (SELECT sum(weight_kg) FROM erp.stock_movement) = (SELECT sum(weight_kg) FROM erp.stock_balance)) AS balanced`);
+    expect(rows[0]).toEqual({
+      racks: 6,
+      grns: expect.stringMatching(/^GRN\/\d\d-\d\d\/0001:posted:not_needed,GRN\/\d\d-\d\d\/0002:posted:not_needed,—:waiting:pending$/),
+      rate_pending: 2,
+      opening_shapes: 'BLOCK,HEX,PLATE,RING,ROUND,SEAMLESS_TUBE',
+      locked_racks: 6,
+      balanced: true,
     });
   });
 

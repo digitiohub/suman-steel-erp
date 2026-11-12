@@ -84,6 +84,8 @@ export interface ListPageProps<T extends { id: number }> {
   greyed: (row: T) => boolean;
   actions?: ReactNode;
   defaultSort?: string;
+  /** Totals the server sends with the page (the stock enquiry's pieces, length, kg and value), shown above the rows. */
+  summary?: (reply: Record<string, unknown>) => ReactNode;
 }
 
 /**
@@ -125,7 +127,7 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
   const [dir, setDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
   const pageSize = 25;
-  const [data, setData] = useState<{ rows: T[]; total: number } | null>(null);
+  const [data, setData] = useState<{ rows: T[]; total: number; reply: Record<string, unknown> } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   // Search as you type, a moment after the last key.
@@ -154,7 +156,7 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
     api<Record<string, unknown>>('GET', `${props.endpoint}?${p}`)
       .then((r) => {
         if (!live) return;
-        setData({ rows: r[props.dataKey] as T[], total: r.total as number });
+        setData({ rows: r[props.dataKey] as T[], total: r.total as number, reply: r });
         setProblem(null);
       })
       .catch((err) => live && setProblem(message(err)));
@@ -215,6 +217,7 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
         {props.actions}
       </div>
       <p className="small muted count">{data ? `${data.total} ${data.total === 1 ? props.noun[0] : props.noun[1]}` : 'Loading…'}</p>
+      {data && props.summary ? props.summary(data.reply) : null}
       <Problem message={problem} />
       <table className="list">
         <thead>

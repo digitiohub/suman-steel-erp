@@ -6,9 +6,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, downloadPost, message } from '../api';
 import { ActButton, Badge, ReasonAction, when } from '../masters/kit';
+import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
 
-export type ImportKind = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items' | 'grades' | 'products';
+export type ImportKind = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items' | 'grades' | 'products' | 'opening-stock';
 type Kind = ImportKind;
 
 /** What each import is about (Phase 2b1 added HSN codes, charges, Tally ledgers and stock items: G04, G08, TL05, TL06). */
@@ -20,6 +21,7 @@ const KINDS: Record<Kind, { noun: string; batchKind: string; rowLabel: string; s
   'tally-ledgers': { noun: 'Tally ledgers', batchKind: 'tally_ledger', rowLabel: 'Ledger', showGstin: false, template: false, source: '' },
   'stock-items': { noun: 'Tally stock items', batchKind: 'tally_stock_item', rowLabel: 'Stock item', showGstin: false, template: false, source: '' },
   grades: { noun: 'grades', batchKind: 'grade', rowLabel: 'Grade', showGstin: false, template: true, source: 'one row per grade, with its material, DIN number and other spellings. Only an Owner imports grades (P03).' },
+  'opening-stock': { noun: 'opening stock', batchKind: 'opening_stock', rowLabel: 'Product — rack', showGstin: false, template: true, source: 'one row per piece (or bundle): product code, length or width × length, weight, a rate above 0 and the rack code. The rows become one batch that counts only after an Owner approves it (N11).' },
   products: { noun: 'products', batchKind: 'product', rowLabel: 'Product', showGstin: false, template: true, source: 'one row per product (grade + shape + size); fill only the size columns of its shape (the Shapes sheet says which). The grades, HSN codes and Tally stock items must already be in the ERP.' },
 };
 type MappingEntry = { column: string } | { value: string } | null;
@@ -174,7 +176,9 @@ export function ImportScreen({ kind }: { kind: Kind }) {
     try {
       // The very file and mapping whose check result is on the screen, never inputs changed since.
       const reviewed = checked!;
-      const r = await api<{ batchId: number; imported: number; exists: number; problems: number }>('POST', `/imports/${kind}/commit`, { ...reviewed.body, checkToken: reviewed.result.checkToken });
+      const r = await api<{ batchId: number; openingBatchId?: number; imported: number; exists: number; problems: number }>('POST', `/imports/${kind}/commit`, { ...reviewed.body, checkToken: reviewed.result.checkToken });
+      // Opening stock becomes one draft batch for the Owner's approval (N11): open it.
+      if (r.openingBatchId) return navigate(`/opening-stock/${r.openingBatchId}`);
       setNotice(`Imported ${r.imported} ${r.imported === 1 ? 'row' : 'rows'} as import #${r.batchId}.${r.problems ? ` ${r.problems} problem rows were not imported: download them, fix them and upload them again.` : ''}`);
       setChecked({ ...reviewed, result: await api<CheckResult>('POST', `/imports/${kind}/check`, reviewed.body) });
       await loadBatches();
@@ -333,6 +337,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
         </Card>
       ) : null}
 
+      {kind === 'opening-stock' ? null : (
       <Card title="Past imports" wide>
         {batches && batches.batches.filter((b) => b.kind === info.batchKind).length ? (
           <table>
@@ -390,6 +395,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
           <p className="muted">No {noun} imported yet.</p>
         )}
       </Card>
+      )}
     </>
   );
 }

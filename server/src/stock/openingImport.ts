@@ -177,6 +177,12 @@ function skipReason(v: Record<string, string>, row: SheetRow): string | null {
 export async function commitOpeningImport(db: Db, sheet: Sheet, mapping: Mapping, ctx: { userId: number }, fileName: string): Promise<{ openingBatchId: number; imported: number; exists: number; problems: number; skipped: number }> {
   const outcome = await checkOpeningSheet(db, sheet, mapping);
   if (outcome.plan.length === 0) throw new FlowError(409, 'There are no rows ready to import.');
+  // The same file twice would count its stock twice: a batch from it still waiting or approved stops a second import.
+  const earlier = await db.query<{ id: number; status: string }>(`SELECT id::int AS id, status FROM erp.opening_stock_batch WHERE file_name = $1 AND status <> 'cancelled' ORDER BY id LIMIT 1`, [fileName.slice(0, 255)]);
+  if (earlier.rows[0]) {
+    const e = earlier.rows[0];
+    throw new FlowError(409, `${fileName} was already imported as opening-stock batch #${e.id} (${e.status === 'approved' ? 'approved' : 'waiting for an Owner'}). Importing it again would count the stock twice. If that batch was wrong, cancel it first.`);
+  }
   const { rows } = await db.query<{ id: number }>(
     `INSERT INTO erp.opening_stock_batch (company_id, source, file_name, created_by) VALUES ((SELECT id FROM erp.company ORDER BY id LIMIT 1), 'import', $1, $2) RETURNING id::int AS id`,
     [fileName.slice(0, 255), ctx.userId],

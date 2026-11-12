@@ -20,6 +20,8 @@ import { GstLedgersScreen, StockItemScreen, StockItemsScreen, TallyLedgersScreen
 import { GradeNewScreen, GradesScreen, GradeViewScreen, ProductFormScreen, ProductsScreen, ProductViewScreen, ShapesScreen } from './screens/Products';
 import { PurchaseOrderFormScreen, PurchaseOrdersScreen, PurchaseOrderViewScreen, PurchaseSettingsScreen } from './screens/PurchaseOrders';
 import { RequisitionFormScreen, RequisitionsScreen, RequisitionViewScreen } from './screens/Requisitions';
+import { GrnFormScreen, GrnsScreen, GrnViewScreen } from './screens/Grns';
+import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
 import { DemoBanner } from './DemoBanner';
 import { DemoDiagnosticsScreen } from './screens/DemoDiagnostics';
 import { Centred, Problem } from './ui';
@@ -111,7 +113,7 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
@@ -154,6 +156,19 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if ((m = match('/purchase-orders/:id/revise', path)) && can('purchase.order.create')) return { page: <PurchaseOrderFormScreen key={`por${m.id}`} id={Number(m.id)} revise />, title: 'Revise the purchase order' };
     if ((m = match('/purchase-orders/:id', path)) && canReadOrders) return { page: <PurchaseOrderViewScreen key={m.id} id={Number(m.id)} />, title: 'Purchase order' };
     if (path === '/purchase-settings' && canPurchaseSettings) return { page: <PurchaseSettingsScreen />, title: 'Purchase settings' };
+    if (path === '/grns' && canReadGrns) return { page: <GrnsScreen canCreate={can('purchase.receive')} /> };
+    if (path === '/grns/new' && can('purchase.receive')) return { page: <GrnFormScreen key="grn-new" canSeeRates={can('cost.view')} />, title: 'Receive goods' };
+    if ((m = match('/grns/:id/edit', path)) && can('purchase.receive')) return { page: <GrnFormScreen key={`ge${m.id}`} id={Number(m.id)} canSeeRates={can('cost.view')} />, title: 'Change the draft GRN' };
+    if ((m = match('/grns/:id', path)) && canReadGrns) return { page: <GrnViewScreen key={m.id} id={Number(m.id)} />, title: 'Goods receipt' };
+    if (path === '/stock' && can('stock.view')) return { page: <StockScreen /> };
+    if ((m = match('/stock/pieces/:id', path)) && can('stock.view')) return { page: <PieceViewScreen key={m.id} id={Number(m.id)} />, title: 'Stock piece' };
+    if (path === '/rate-pending' && can('stock.view')) return { page: <RatePendingScreen /> };
+    if (path === '/racks' && canReadRacks) return { page: <RacksScreen /> };
+    if (path === '/opening-stock' && canOpening) return { page: <OpeningStockScreen canCreate={can('stock.adjust.enter')} canImport={can('master.import') && can('stock.adjust.enter')} /> };
+    if (path === '/opening-stock/new' && can('stock.adjust.enter')) return { page: <OpeningStockFormScreen key="opening-new" />, title: 'Enter opening stock' };
+    if ((m = match('/opening-stock/:id/edit', path)) && can('stock.adjust.enter')) return { page: <OpeningStockFormScreen key={`oe${m.id}`} id={Number(m.id)} />, title: 'Change the opening stock' };
+    if ((m = match('/opening-stock/:id', path)) && canOpening) return { page: <OpeningStockViewScreen key={m.id} id={Number(m.id)} />, title: 'Opening stock' };
+    if (path === '/import/opening-stock' && can('master.import') && can('stock.adjust.enter')) return { page: <ImportScreen key="opening" kind="opening-stock" /> };
     if (path === '/hsn-codes') return { page: <HsnCodesScreen canEdit={can('tax.edit')} canImport={can('master.import')} /> };
     if (path === '/hsn-codes/new' && can('tax.edit')) return { page: <HsnNewScreen />, title: 'Add an HSN / SAC code' };
     if ((m = match('/hsn-codes/:id', path))) return { page: <HsnViewScreen key={m.id} id={Number(m.id)} />, title: 'HSN / SAC code' };

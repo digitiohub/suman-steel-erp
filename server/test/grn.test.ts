@@ -515,6 +515,10 @@ describe('Opening stock (N11)', () => {
     expect(batch.batch).toMatchObject({ status: 'draft', source: 'import', fileName: 'DEMO-opening.xlsx' });
     expect(batch.lines.map((l: { rack: string; location: string; pieces: number }) => [l.rack, l.location, l.pieces])).toEqual([['W-A/R01/C1', 'main', 1], ['W-B/QC', 'qc_hold', 2]]);
     expect((await send('owner', 'POST', `/opening-stock/${batch.batch.id}/approve`, { version: batch.batch.version })).json().pieces).toBe(2);
+    // The same file again would count the stock twice: refused.
+    const twice = await send('head', 'POST', '/imports/opening-stock/commit', { fileName: 'DEMO-opening.xlsx', fileBase64, checkToken: check.checkToken });
+    expect(twice.statusCode).toBe(409);
+    expect(twice.json().error).toMatch(/already imported as opening-stock batch #\d+ \(approved\)/);
     // Only Main stock is ever sellable: the QC-hold bundle is shown in its own location.
     const qc = (await send('owner', 'GET', '/stock?location=qc_hold')).json();
     expect(qc.pieces.map((x: { locationLabel: string; pieces: number }) => [x.locationLabel, x.pieces])).toEqual([['QC hold', 2]]);

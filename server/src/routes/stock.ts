@@ -113,6 +113,9 @@ export function registerStockRoutes(app: FastifyInstance): void {
       status: { type: 'string', enum: ['', 'rate_pending', 'nominal', 'measured', 'bundle', 'heat_missing'] },
       page: { type: 'integer', minimum: 1, maximum: 100000 },
       pageSize: { type: 'integer', minimum: 1, maximum: 200 },
+      // The list screen sends its sort; the register keeps its own order.
+      sort: { type: 'string', maxLength: 30 },
+      dir: { type: 'string', enum: ['asc', 'desc'] },
     },
   };
   type StockQ = { q?: string; shape?: string; location?: string; rackId?: number; status?: string; page?: number; pageSize?: number };

@@ -510,7 +510,10 @@ export function registerProductRoutes(app: FastifyInstance): void {
     async (request) => {
       const q = clean(request.query.q);
       const { rows } = await app.db.query(
-        `SELECT p.id::int AS id, p.code, erp.product_label(p.id) AS label FROM erp.product p JOIN erp.grade g ON g.id = p.grade_id
+        `SELECT p.id::int AS id, p.code, erp.product_label(p.id) AS label,
+                CASE WHEN s.per = 'length' THEN 'length' WHEN p.shape_code = 'PLATE' THEN 'plate' ELSE 'fixed' END AS "sizeKind",
+                (SELECT trim_scale(m.length_mm)::text FROM erp.product_mill_length m WHERE m.product_id = p.id ORDER BY m.seq LIMIT 1) AS "millLength"
+           FROM erp.product p JOIN erp.grade g ON g.id = p.grade_id JOIN erp.shape s ON s.code = p.shape_code
           WHERE p.is_active AND ($1 = '' OR p.code ILIKE $2 OR erp.product_label(p.id) ILIKE $2
                 OR ($3 <> '' AND EXISTS (SELECT 1 FROM erp.grade_alias a WHERE a.grade_id = g.id AND position($3 IN a.alias_key) > 0)))
           ORDER BY p.code LIMIT 50`,

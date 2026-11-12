@@ -86,6 +86,9 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       to: { type: 'string', maxLength: 10 },
       page: { type: 'integer', minimum: 1, maximum: 100000 },
       pageSize: { type: 'integer', minimum: 1, maximum: 200 },
+      // The list screen sends its sort; the register keeps its own order.
+      sort: { type: 'string', maxLength: 30 },
+      dir: { type: 'string', enum: ['asc', 'desc'] },
     },
   };
   for (const all of [false, true]) {
