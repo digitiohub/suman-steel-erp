@@ -20,6 +20,11 @@ for p in /products /grades /shapes /materials /grade-equivalents/waiting; do
   [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'accept: application/json' "$web$p")" = "401" ] || fail "$p does not reach the server through the preview"
 done
 [ "$(psql -d "$DEMO_DB" -tAc 'SELECT count(*) >= 7 FROM erp.product')" = "t" ] || fail "no demo products"
+# Phase 3a: requisitions and purchase orders reach the server through the preview, and the demo ones are there.
+for p in /requisitions /purchase-orders /purchase-settings /purchase/products; do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'accept: application/json' "$web$p")" = "401" ] || fail "$p does not reach the server through the preview"
+done
+[ "$(psql -d "$DEMO_DB" -tAc 'SELECT count(*) >= 5 FROM erp.purchase_order')" = "t" ] || fail "no demo purchase orders"
 bash .devcontainer/owner-link.sh | grep -Eq "http://localhost:${DEMO_WEB_PORT}/setup/[A-Za-z0-9_-]+" || fail "no set-up link for DEMO Owner"
 
 echo "== 1b. Restarted, already prepared: progress lines, no rebuild, quick"

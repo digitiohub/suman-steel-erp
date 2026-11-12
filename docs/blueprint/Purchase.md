@@ -9,6 +9,8 @@ References: R requisition · O purchase order · N goods receipt · Q bars and Q
 
 ## Purchase requisition
 
+**Built 31 Oct 2026 (step 3a):** R01, R02, R05–R07 as written, with the owner's decision of 12 Oct 2026 — no approval while the Owners do the buying, so R03 and R04 are not built now. Only "stock" can be chosen as the purpose until sales orders exist (Phase 4). The reorder-level proposal (Masters P13) is built and tested; it is switched on with stock in step 3b. See [`docs/data-model/purchase.md`](../data-model/purchase.md).
+
 ### R01 — Raising a requisition  
 Status: Agreed · Flag: decide  
 **Rule:** Stores and Purchase staff can raise a requisition. It saves as a draft first and goes for approval only when it is submitted.  
@@ -46,6 +48,8 @@ Prototype today: There are two different requisition number series. “2026” i
 
 
 ## Purchase order
+
+**Built 31 Oct 2026 (step 3a):** O01–O16. Receipt statuses (O09), the MTC warning (O08) and the over-receipt limits (O14, stored now) are used by the GRN in step 3b. See [`docs/data-model/purchase.md`](../data-model/purchase.md) and the questions there.
 
 ### O01 — Rate on a new order  
 Status: Updated from owner's note · Flag: decide  

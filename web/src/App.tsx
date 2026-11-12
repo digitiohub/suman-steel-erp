@@ -18,6 +18,8 @@ import { ListsScreen } from './screens/Lists';
 import { ChargeFormScreen, ChargesScreen, ChargeViewScreen, CompanyScreen, HsnCodesScreen, HsnNewScreen, HsnViewScreen } from './screens/Tax';
 import { GstLedgersScreen, StockItemScreen, StockItemsScreen, TallyLedgersScreen } from './screens/Tally';
 import { GradeNewScreen, GradesScreen, GradeViewScreen, ProductFormScreen, ProductsScreen, ProductViewScreen, ShapesScreen } from './screens/Products';
+import { PurchaseOrderFormScreen, PurchaseOrdersScreen, PurchaseOrderViewScreen, PurchaseSettingsScreen } from './screens/PurchaseOrders';
+import { RequisitionFormScreen, RequisitionsScreen, RequisitionViewScreen } from './screens/Requisitions';
 import { DemoBanner } from './DemoBanner';
 import { DemoDiagnosticsScreen } from './screens/DemoDiagnostics';
 import { Card, Centred, Problem } from './ui';
@@ -114,6 +116,9 @@ interface MenuItem {
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
   const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
+  // Purchase documents have no view permission of their own (docs/data-model/purchase.md, Q-3a-2): the server decides.
+  const canReadRequisitions = can('purchase.requisition.create') || can('purchase.order.create') || can('purchase.order.approve') || can('report.view');
+  const canReadOrders = can('purchase.order.create') || can('purchase.order.approve') || can('report.view');
   const items: MenuItem[] = [
     { path: '/', label: 'Home', show: true },
     { path: '/customers', label: 'Customers', show: can('customer.view'), group: 'Masters' },
@@ -127,6 +132,9 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     { path: '/shapes', label: 'Shapes & materials', show: can('product.view'), group: 'Products' },
     { path: '/import/grades', label: 'Import grades', show: can('master.import') && can('grade.manage'), group: 'Products' },
     { path: '/import/products', label: 'Import products', show: can('master.import') && can('product.create'), group: 'Products' },
+    { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase' },
+    { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase' },
+    { path: '/purchase-settings', label: 'Purchase settings', show: can('purchase.order.create') || can('purchase.order.approve') || can('company.settings'), group: 'Purchase' },
     { path: '/hsn-codes', label: 'HSN / SAC codes', show: true, group: 'Tax & Tally' },
     { path: '/charges', label: 'Charges', show: true, group: 'Tax & Tally' },
     { path: '/tally-ledgers', label: 'Tally ledgers', show: true, group: 'Tax & Tally' },
@@ -177,6 +185,16 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/shapes' && can('product.view')) return { page: <ShapesScreen canHistory={can('activity.log.view')} /> };
     if (path === '/import/grades' && can('master.import') && can('grade.manage')) return { page: <ImportScreen key="grades" kind="grades" /> };
     if (path === '/import/products' && can('master.import') && can('product.create')) return { page: <ImportScreen key="products" kind="products" /> };
+    if (path === '/requisitions' && canReadRequisitions) return { page: <RequisitionsScreen canCreate={can('purchase.requisition.create')} /> };
+    if (path === '/requisitions/new' && can('purchase.requisition.create')) return { page: <RequisitionFormScreen key="requisition-new" />, title: 'Raise a requisition' };
+    if ((m = match('/requisitions/:id/edit', path)) && can('purchase.requisition.create')) return { page: <RequisitionFormScreen key={`re${m.id}`} id={Number(m.id)} />, title: 'Change the draft requisition' };
+    if ((m = match('/requisitions/:id', path)) && canReadRequisitions) return { page: <RequisitionViewScreen key={m.id} id={Number(m.id)} />, title: 'Requisition' };
+    if (path === '/purchase-orders' && canReadOrders) return { page: <PurchaseOrdersScreen canCreate={can('purchase.order.create')} /> };
+    if (path === '/purchase-orders/new' && can('purchase.order.create')) return { page: <PurchaseOrderFormScreen key={`po-new${window.location.search}`} />, title: 'Make a purchase order' };
+    if ((m = match('/purchase-orders/:id/edit', path)) && can('purchase.order.create')) return { page: <PurchaseOrderFormScreen key={`poe${m.id}`} id={Number(m.id)} />, title: 'Change the draft order' };
+    if ((m = match('/purchase-orders/:id/revise', path)) && can('purchase.order.create')) return { page: <PurchaseOrderFormScreen key={`por${m.id}`} id={Number(m.id)} revise />, title: 'Revise the purchase order' };
+    if ((m = match('/purchase-orders/:id', path)) && canReadOrders) return { page: <PurchaseOrderViewScreen key={m.id} id={Number(m.id)} />, title: 'Purchase order' };
+    if (path === '/purchase-settings' && (can('purchase.order.create') || can('purchase.order.approve') || can('company.settings'))) return { page: <PurchaseSettingsScreen />, title: 'Purchase settings' };
     if (path === '/hsn-codes') return { page: <HsnCodesScreen canEdit={can('tax.edit')} canImport={can('master.import')} /> };
     if (path === '/hsn-codes/new' && can('tax.edit')) return { page: <HsnNewScreen />, title: 'Add an HSN / SAC code' };
     if ((m = match('/hsn-codes/:id', path))) return { page: <HsnViewScreen key={m.id} id={Number(m.id)} />, title: 'HSN / SAC code' };

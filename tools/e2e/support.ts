@@ -27,6 +27,8 @@ export const OUT_2B1 = path.join(ROOT, 'docs/screens/phase2b1');
 export const OUT_2B2 = path.join(ROOT, 'docs/screens/phase2b2');
 /** Step 2r1: the owner's review, batch 1 (contacts, plants, bank accounts in one save; the value font). */
 export const OUT_2R1 = path.join(ROOT, 'docs/screens/step2r1');
+/** Phase 3a: purchase requisitions and purchase orders. */
+export const OUT_3A = path.join(ROOT, 'docs/screens/phase3a');
 
 export async function actAs(page: Page, who: Who, start = '/'): Promise<void> {
   const state = JSON.parse(readFileSync(path.join(STATE_DIR, `${who}.json`), 'utf8'));

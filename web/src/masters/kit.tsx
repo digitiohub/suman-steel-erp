@@ -75,6 +75,8 @@ export interface ListPageProps<T extends { id: number }> {
   noun: [singular: string, plural: string];
   columns: ListColumn<T>[];
   filters: ListFilter[];
+  /** Date boxes ("from", "to") sent as filters, YYYY-MM-DD (the order register, O16). */
+  dateFilters?: { key: string; label: string }[];
   fixed?: Record<string, string>;
   searchHint: string;
   open: (row: T) => string;
@@ -161,6 +163,12 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
                 </option>
               ))}
             </select>
+          </label>
+        ))}
+        {(props.dateFilters ?? []).map((f) => (
+          <label key={f.key} className="filter">
+            <span className="small muted">{f.label}</span>
+            <input type="date" aria-label={f.label} value={filters[f.key] ?? ''} onChange={(e) => (setFilters({ ...filters, [f.key]: e.target.value }), setPage(1))} />
           </label>
         ))}
         <span className="grow" />
