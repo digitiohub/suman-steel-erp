@@ -628,13 +628,15 @@ export function registerGrnRoutes(app: FastifyInstance): void {
   );
 
   // ---------- back to draft, cancel ----------
-  app.post<{ Params: { id: number }; Body: { reason?: string } }>(
+  app.post<{ Params: { id: number }; Body: { reason?: string; version?: string } }>(
     '/grns/:id/reopen',
     { config: { permission: 'purchase.receive' }, schema: { params: idParams, body: anyObject } },
     async (request) => {
       const reason = needReason(request.body.reason, 'taking the GRN back to draft');
       await withActor(app.db, actorOf(request, reason), async (db) => {
         const cur = await lockGrn(db, request.params.id);
+        // It clears the approvals given: only on the version this person saw (an approval given since is never undone unseen).
+        await requireReviewed(db, 'grn', request.params.id, typeof request.body.version === 'string' ? request.body.version : undefined);
         if (cur.status !== 'waiting') throw new FlowError(409, 'Only a GRN waiting for approval is taken back to draft.');
         await db.query(
           `UPDATE erp.grn SET status = 'draft', weight_approval = 'not_needed', weight_approved_by = NULL, weight_approved_at = NULL, weight_note = NULL,
@@ -731,7 +733,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       const above = (await db.query<{ above: boolean }>('SELECT t.grand_total > s.po_approval_limit AS above FROM erp.po_totals($1) t, erp.purchase_order o, erp.purchase_settings s WHERE o.id = $1 AND s.company_id = o.company_id', [poId])).rows[0]!.above;
       const ownerApproves = above && request.user!.isOwner;
       const approval = !above ? 'not_needed' : ownerApproves ? 'approved' : 'pending';
-      // The GRN's reviewed version covers its order lines; the order is confirmed under it.
+      // The GRN's reviewed version, checked when this request began, covers the whole of each linked order (header and
+      // every line, review_version 'grn'); the order is confirmed under it.
       await db.query(`SELECT erp.require_reviewed('purchase_order', $1, erp.review_version('purchase_order', $1))`, [poId]);
       const doc = await nextDocumentNumber(db, 'purchase_order', 'purchase_order', today, request.user!.id);
       await db.query(

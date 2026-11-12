@@ -696,7 +696,7 @@ export function GrnViewScreen({ id }: { id: number }) {
           ) : null}
           {data.may.post ? <ActButton label="Post" kind="primary" run={() => api<Parameters<typeof after>[0]>('POST', `/grns/${id}/post`, { version: g.version }).then(after)} /> : null}
           {data.may.approveOver ? <ActButton label="Accept the extra quantity" kind="primary" run={() => api<Parameters<typeof after>[0]>('POST', `/grns/${id}/approve-over`, { version: g.version }).then(after)} /> : null}
-          {data.may.reopen ? <ReasonAction label="Take back to draft" placeholder="Why? e.g. weight re-checked" onConfirm={(reason) => api('POST', `/grns/${id}/reopen`, { reason }).then(async () => (setNotice('Back to draft: it can be changed and posted again.'), await load()))} /> : null}
+          {data.may.reopen ? <ReasonAction label="Take back to draft" placeholder="Why? e.g. weight re-checked" onConfirm={(reason) => api('POST', `/grns/${id}/reopen`, { reason, version: g.version }).then(async () => (setNotice('Back to draft: it can be changed and posted again.'), await load()))} /> : null}
           {data.may.cancel ? <ReasonAction label="Cancel the GRN" kind="danger" placeholder="Why? e.g. goods sent back" onConfirm={(reason) => api('POST', `/grns/${id}/cancel`, { reason }).then(async () => (setNotice('Cancelled. It stays on record.'), await load()))} /> : null}
         </div>
       </div>

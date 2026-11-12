@@ -291,7 +291,7 @@ describe('Challans, weights and over-receipt (N02, Q05, O14, N05)', () => {
     const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Ring OD 200 × ID 100 × H 50'], quantity: '10', unit: 'pcs', rate: '1500', rateBasis: 'per_piece' }]);
     const id = await makeGrn('stores', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], bundle: true, vendorWeightKg: '101.75', actualWeightKg: '101.75', pieces: [{ pieces: '11', rackId: rack['W-A/R01/C2'] }] }]);
     expect((await post('stores', id)).json()).toMatchObject({ status: 'waiting', needsOver: 'owner' });
-    expect((await send('stores', 'POST', `/grns/${id}/reopen`, { reason: 'DEMO the Owner posts it himself' })).statusCode).toBe(200);
+    expect((await send('stores', 'POST', `/grns/${id}/reopen`, { reason: 'DEMO the Owner posts it himself', version: (await grn(id)).grn.version })).statusCode).toBe(200);
     expect((await post('owner', id)).json().status).toBe('posted');
     expect((await grn(id, 'owner')).grn).toMatchObject({ overApproval: 'approved', overApprovedBy: 'DEMO owner' });
     expect((await po(o.id)).lines[0].received).toBe('11');
@@ -311,6 +311,69 @@ describe('Challans, weights and over-receipt (N02, Q05, O14, N05)', () => {
     const ok = await send('purchase', 'POST', `/grns/${id}/approve-over`, { version: (await grn(id, 'purchase')).grn.version });
     expect(ok.json(), ok.body).toMatchObject({ status: 'posted' });
     expect((await grn(id, 'owner')).lines[0]).toMatchObject({ rate: '95.00', value: '9880.00' });
+  });
+
+  it('Q05 / O14 — Taking a waiting GRN back to draft clears approvals only on the version the person saw: a stale “Take back” is refused', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '96', rateBasis: 'per_kg' }]);
+    const id = await makeGrn('stores', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], vendorWeightKg: '100', actualWeightKg: '104', pieces: bars(['2650']) }]);
+    expect((await post('stores', id)).json()).toMatchObject({ status: 'waiting', needsWeight: true, needsOver: 'staff' });
+    const seenByStores = (await grn(id)).grn.version;
+    // Meanwhile Purchase accepts the extra (the weight still waits).
+    expect((await send('purchase', 'POST', `/grns/${id}/approve-over`, { version: (await grn(id, 'purchase')).grn.version })).json().status).toBe('waiting');
+    const stale = await send('stores', 'POST', `/grns/${id}/reopen`, { reason: 'DEMO re-weigh', version: seenByStores });
+    expect(stale.statusCode).toBe(409);
+    expect((await grn(id, 'owner')).grn).toMatchObject({ status: 'waiting', overApproval: 'approved' });
+    expect((await send('stores', 'POST', `/grns/${id}/reopen`, { reason: 'DEMO re-weigh' })).statusCode).toBe(409);
+    // The database refuses an unreviewed take-back too.
+    await expect(asUser(users.stores!.id, (c) => c.query(`UPDATE erp.grn SET status = 'draft', weight_approval = 'not_needed', over_approval = 'not_needed', over_approved_by = NULL, over_approved_at = NULL WHERE id = $1`, [id]))).rejects.toThrow(/which version was reviewed/);
+    expect((await send('stores', 'POST', `/grns/${id}/reopen`, { reason: 'DEMO re-weigh', version: (await grn(id)).grn.version })).statusCode).toBe(200);
+  });
+
+  it('N04 — An Owner’s view of a GRN covers the whole draft order it may confirm: a change to another line of that order after he opened it refuses his posting', async () => {
+    const o = await order('DEMO Pune Forgings', [
+      { productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '97', rateBasis: 'per_kg' },
+      { productId: p['EN31 Round Ø50'], quantity: '100', unit: 'kg', rate: '95', rateBasis: 'per_kg' },
+    ], false);
+    const id = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '79', pieces: bars(['1000', '1000']) }]);
+    const seen = (await grn(id, 'owner')).grn.version;
+    const d = await po(o.id);
+    const put = await send('purchase', 'PUT', `/purchase-orders/${o.id}`, {
+      vendorId: v['DEMO Pune Forgings'], deliveryDate: d.order.deliveryDate, deliveryLateReason: 'DEMO', paymentDays: '', freightTerms: 'paid', mtcRequired: false, version: d.order.version,
+      lines: [
+        { id: d.lines[0].id, productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '97', rateBasis: 'per_kg' },
+        { id: d.lines[1].id, productId: p['EN31 Round Ø50'], quantity: '9000', unit: 'kg', rate: '95', rateBasis: 'per_kg' },
+      ],
+    });
+    expect(put.statusCode, put.body).toBe(200);
+    const stale = await send('owner', 'POST', `/grns/${id}/post`, { version: seen });
+    expect(stale.statusCode).toBe(409);
+    expect((await po(o.id)).order.status).toBe('draft');
+  });
+
+  it('N09 — A per-lot price is shared over part deliveries: two deliveries of 5 bars of a ₹10,000 lot of 10 bars are valued ₹5,000 each, never ₹20,000', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø80'], quantity: '10', unit: 'bar', rate: '10000', rateBasis: 'per_lot' }]);
+    const five = ['1000', '1000', '1000', '1000', '1000'];
+    const a = await makeGrn('purchase', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], actualWeightKg: '197.5', pieces: bars(five) }]);
+    expect((await post('purchase', a)).json().status).toBe('posted');
+    const b = await makeGrn('purchase', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], actualWeightKg: '197.5', pieces: bars(five) }]);
+    expect((await post('purchase', b)).json().status).toBe('posted');
+    expect((await grn(a, 'owner')).lines[0].value).toBe('5000.00');
+    expect((await grn(b, 'owner')).lines[0].value).toBe('5000.00');
+    const total = await t.pool.query(`SELECT sum(sp.value)::text AS v FROM erp.stock_piece sp JOIN erp.grn_line l ON l.id = sp.grn_line_id WHERE l.po_line_id = $1`, [o.lines[0]]);
+    expect(total.rows[0].v).toBe('10000.00');
+  });
+
+  it('N04 / N09 — A per-lot draft order received in two parts, then rated and confirmed: the lot is shared, not counted twice', async () => {
+    const o = await order('DEMO Pune Forgings', [{ productId: p['EN31 Round Ø80'], quantity: '4', unit: 'bar', rateBasis: 'per_lot' }], false);
+    const a = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '79', pieces: bars(['1000', '1000']) }]);
+    const b = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '79', pieces: bars(['1000', '1000']) }]);
+    expect((await post('stores', a)).json().status).toBe('posted');
+    expect((await post('stores', b)).json().status).toBe('posted');
+    const d = await po(o.id);
+    const put = await send('purchase', 'PUT', `/purchase-orders/${o.id}`, { vendorId: v['DEMO Pune Forgings'], deliveryDate: d.order.deliveryDate, deliveryLateReason: 'DEMO', paymentDays: '', freightTerms: 'paid', mtcRequired: false, version: d.order.version, lines: [{ id: d.lines[0].id, productId: p['EN31 Round Ø80'], quantity: '4', unit: 'bar', rate: '8000', rateBasis: 'per_lot' }] });
+    expect(put.statusCode, put.body).toBe(200);
+    expect((await send('purchase', 'POST', `/purchase-orders/${o.id}/confirm`, { version: (await po(o.id)).order.version })).statusCode).toBe(200);
+    expect([(await grn(a, 'owner')).lines[0].value, (await grn(b, 'owner')).lines[0].value]).toEqual(['4000.00', '4000.00']);
   });
 
   it('Under-receipt — the order line stays open for the balance [PENDING owner question]', async () => {
@@ -486,7 +549,7 @@ describe('Opening stock (N11)', () => {
     const after = (await send('owner', 'GET', `/opening-stock/${id}`)).json();
     expect(after.batch).toMatchObject({ status: 'approved', approvedBy: 'DEMO owner' });
     expect(after.lines.map((l: { pieceNumber: string }) => l.pieceNumber)).toEqual([expect.stringMatching(/^P-\d{5}\/\d{4}$/), expect.stringMatching(/^P-\d{5}\/\d{4}$/)]);
-    const stock = (await send('owner', 'GET', '/stock?q=Round Ø80')).json();
+    const stock = (await send('owner', 'GET', '/stock?q=Round Ø80&pageSize=200')).json();
     expect(Number(stock.totals.pieces) - Number(before)).toBe(2);
     const opening = stock.pieces.filter((x: { sourceLabel: string }) => x.sourceLabel === 'Opening stock');
     expect(opening.map((x: { lengthLabel: string; value: string }) => [x.lengthLabel, x.value])).toEqual([['Measured', '5474.15'], ['Measured', '5838.60']]);
@@ -531,10 +594,13 @@ describe('Opening stock (N11)', () => {
     expect(batch.batch).toMatchObject({ status: 'draft', source: 'import', fileName: 'DEMO-opening.xlsx' });
     expect(batch.lines.map((l: { rack: string; location: string; pieces: number }) => [l.rack, l.location, l.pieces])).toEqual([['W-A/R01/C1', 'main', 1], ['W-B/QC', 'qc_hold', 2]]);
     expect((await send('owner', 'POST', `/opening-stock/${batch.batch.id}/approve`, { version: batch.batch.version })).json().pieces).toBe(2);
-    // The same file again would count the stock twice: refused.
-    const twice = await send('head', 'POST', '/imports/opening-stock/commit', { fileName: 'DEMO-opening.xlsx', fileBase64, checkToken: check.checkToken });
+    // The same file again would count the stock twice: Check already says so, and Import (the same check) saves nothing.
+    const again = (await send('head', 'POST', '/imports/opening-stock/check', { fileName: 'DEMO-opening.xlsx', fileBase64 })).json();
+    expect(again.counts).toMatchObject({ ready: 0, exists: 2, problem: 4 });
+    expect(again.rows.find((r: { status: string }) => r.status === 'exists').note).toMatch(/Already imported from DEMO-opening.xlsx as opening-stock batch #\d+ \(approved\)/);
+    const twice = await send('head', 'POST', '/imports/opening-stock/commit', { fileName: 'DEMO-opening.xlsx', fileBase64, checkToken: again.checkToken });
     expect(twice.statusCode).toBe(409);
-    expect(twice.json().error).toMatch(/already imported as opening-stock batch #\d+ \(approved\)/);
+    expect(twice.json().error).toMatch(/no rows ready/);
     // Only Main stock is ever sellable: the QC-hold bundle is shown in its own location.
     const qc = (await send('owner', 'GET', '/stock?location=qc_hold')).json();
     expect(qc.pieces.map((x: { locationLabel: string; pieces: number }) => [x.locationLabel, x.pieces])).toEqual([['QC hold', 2]]);

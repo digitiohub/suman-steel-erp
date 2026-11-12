@@ -750,6 +750,22 @@ $$;
 -- receipt movements; adds the received quantity to the order lines and sets the order's receipt status (Received,
 -- Partially received), under the GRN mark that 015's guards ask for. The GRN row itself is set posted by the server
 -- (number from the numbering service), which the guard checks again.
+-- N09: the share of a per-lot order line's amount that one GRN line takes: the amount × what it received ÷ what was
+-- ordered, never more than what the earlier receipts left of the lot; the receipt that completes the line takes the rest.
+-- A line received without an order is its own lot.
+CREATE FUNCTION grn_lot_value(p_line bigint, p_rate numeric) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN gl.po_line_id IS NULL THEN p_rate
+    ELSE greatest(0, CASE WHEN cum.qty >= pol.quantity THEN p_rate - earlier.v
+                          ELSE least(round(p_rate * coalesce(gl.received_qty, 0) / pol.quantity, 2), p_rate - earlier.v) END) END
+    FROM erp.grn_line gl
+    LEFT JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id
+    CROSS JOIN LATERAL (SELECT coalesce(sum(x.value), 0) AS v FROM erp.grn_line x JOIN erp.grn g ON g.id = x.grn_id
+                         WHERE x.po_line_id = gl.po_line_id AND x.id < gl.id AND g.status = 'posted') earlier
+    CROSS JOIN LATERAL (SELECT coalesce(sum(x.received_qty), 0) AS qty FROM erp.grn_line x JOIN erp.grn g ON g.id = x.grn_id
+                         WHERE x.po_line_id = gl.po_line_id AND x.id <= gl.id AND g.status = 'posted') cum
+   WHERE gl.id = p_line
+$$;
+
 CREATE FUNCTION grn_write_stock(p_grn bigint, p_user bigint, p_on date) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE l record; pc record; no_ integer; pid bigint; g erp.grn; total_value numeric; lot_value numeric; share numeric; acc numeric; n integer; i integer;
 BEGIN
@@ -762,7 +778,7 @@ BEGIN
            received_qty = erp.grn_line_received(l.id)
      WHERE id = l.id;
     -- per lot: the lot's amount; otherwise each piece's own value. Shared by weight; the last piece takes the remainder.
-    lot_value := CASE WHEN l.rate_basis = 'per_lot' THEN l.rate END;
+    lot_value := CASE WHEN l.rate_basis = 'per_lot' AND l.rate IS NOT NULL THEN erp.grn_lot_value(l.id, l.rate) END;
     n := (SELECT count(*) FROM erp.grn_piece WHERE grn_line_id = l.id); i := 0; acc := 0; total_value := 0;
     FOR pc IN SELECT gp.*, w.calc_kg, w.weight_kg FROM erp.grn_piece gp JOIN erp.grn_piece_weights(l.id) w ON w.piece_id = gp.id
                WHERE gp.grn_line_id = l.id ORDER BY gp.seq LOOP
@@ -797,18 +813,19 @@ END $$;
 -- N04: when a draft order with goods received is confirmed, its pending stock values fill in and its receipt status
 -- follows what has been received — in the same transaction, whoever confirms it.
 CREATE FUNCTION po_confirmed_after_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE l record; pc record; acc numeric; n integer; i integer; share numeric; total numeric;
+DECLARE l record; pc record; acc numeric; n integer; i integer; share numeric; total numeric; lot numeric;
 BEGIN
   IF NOT (OLD.status = 'draft' AND NEW.status = 'confirmed') THEN RETURN NULL; END IF;
   IF NOT EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = NEW.id AND received_qty > 0) THEN RETURN NULL; END IF;
   FOR l IN SELECT gl.id, gl.grn_id, gl.actual_weight_kg, pol.rate, pol.rate_basis
              FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id JOIN erp.grn g ON g.id = gl.grn_id
-            WHERE pol.po_id = NEW.id AND g.status = 'posted' AND gl.rate IS NULL AND pol.rate IS NOT NULL LOOP
+            WHERE pol.po_id = NEW.id AND g.status = 'posted' AND gl.rate IS NULL AND pol.rate IS NOT NULL ORDER BY gl.id LOOP
     PERFORM set_config('erp.rate_fill', l.grn_id::text, true);
+    lot := CASE WHEN l.rate_basis = 'per_lot' THEN erp.grn_lot_value(l.id, l.rate) END;
     n := (SELECT count(*) FROM erp.stock_piece WHERE grn_line_id = l.id); i := 0; acc := 0; total := 0;
     FOR pc IN SELECT * FROM erp.stock_piece WHERE grn_line_id = l.id ORDER BY piece_no LOOP
       i := i + 1;
-      share := CASE WHEN l.rate_basis = 'per_lot' THEN CASE WHEN i < n THEN round(l.rate * pc.weight_kg / l.actual_weight_kg, 2) ELSE l.rate - acc END
+      share := CASE WHEN l.rate_basis = 'per_lot' THEN CASE WHEN i < n THEN round(lot * pc.weight_kg / l.actual_weight_kg, 2) ELSE lot - acc END
                     ELSE erp.stock_value(l.rate_basis, l.rate, pc.pieces, pc.length_mm, pc.weight_kg) END;
       acc := acc + coalesce(share, 0);
       UPDATE erp.stock_piece SET rate = l.rate, rate_basis = l.rate_basis, value = share WHERE id = pc.id;
@@ -1107,8 +1124,9 @@ BEGIN
     SELECT md5(g.row_version || ':' || coalesce((SELECT string_agg(l.id || '.' || l.row_version, ',' ORDER BY l.id) FROM erp.grn_line l WHERE l.grn_id = g.id), '')
                || ':' || coalesce((SELECT string_agg(p.id || '.' || p.row_version, ',' ORDER BY p.id) FROM erp.grn_piece p JOIN erp.grn_line l ON l.id = p.grn_line_id WHERE l.grn_id = g.id), '')
                || ':' || coalesce((SELECT string_agg(d.id::text, ',' ORDER BY d.id) FROM erp.grn_document d WHERE d.grn_id = g.id), '')
-               || ':' || coalesce((SELECT string_agg(pol.id || '.' || pol.row_version, ',' ORDER BY pol.id) FROM erp.purchase_order_line pol
-                                    WHERE pol.id IN (SELECT po_line_id FROM erp.grn_line WHERE grn_id = g.id)), ''))
+               -- the whole of every linked order (header and all its lines): posting may confirm a draft order (N04)
+               || ':' || coalesce((SELECT string_agg(o.id || '.' || erp.review_version('purchase_order', o.id), ',' ORDER BY o.id) FROM erp.purchase_order o
+                                    WHERE o.id IN (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id WHERE gl.grn_id = g.id)), ''))
       INTO v FROM erp.grn g WHERE g.id = p_id;
   WHEN 'opening_stock' THEN
     SELECT md5(b.row_version || ':' || coalesce((SELECT string_agg(l.id || '.' || l.row_version, ',' ORDER BY l.id) FROM erp.opening_stock_line l WHERE l.batch_id = b.id), ''))
@@ -1186,8 +1204,10 @@ BEGIN
       k := 'purchase_order';
     END IF;
   WHEN 'grn' THEN
-    -- Phase 3b1: posting (N01), the weight approval (Q05), accepting an over-receipt (O14), receiving without an order (N03).
-    IF (o->>'status' IN ('draft', 'waiting') AND n->>'status' = 'posted') OR (o->>'weight_approval' <> 'approved' AND n->>'weight_approval' = 'approved')
+    -- Phase 3b1: posting (N01), the weight approval (Q05), accepting an over-receipt (O14), receiving without an order (N03),
+    -- and taking a waiting GRN back to draft (it clears approvals: only on the version the person saw).
+    IF (o->>'status' IN ('draft', 'waiting') AND n->>'status' = 'posted') OR (o->>'status' = 'waiting' AND n->>'status' = 'draft')
+       OR (o->>'weight_approval' <> 'approved' AND n->>'weight_approval' = 'approved')
        OR (o->>'over_approval' <> 'approved' AND n->>'over_approval' = 'approved') OR (o->>'no_po_approved_at' IS NULL AND n->>'no_po_approved_at' IS NOT NULL) THEN
       k := 'grn';
     END IF;

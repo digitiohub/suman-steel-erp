@@ -132,11 +132,11 @@ function mappingOf(w: Which, sheet: Sheet, raw: unknown): ReturnType<typeof clea
   return cleanTaxMapping(w.tax!, sheet, raw ?? proposeTaxMapping(w.tax!, sheet));
 }
 
-async function checkOf(app: FastifyInstance, request: FastifyRequest, w: Which, sheet: Sheet, mapping: ReturnType<typeof cleanMapping>) {
+async function checkOf(app: FastifyInstance, request: FastifyRequest, w: Which, sheet: Sheet, mapping: ReturnType<typeof cleanMapping>, fileName: string) {
   const user = request.user!;
   if (w.party) return checkSheet(app.db, w.party, sheet, mapping, { userId: user.id, isOwner: user.isOwner });
   if (w.product) return checkProductSheet(app.db, w.product, sheet, mapping);
-  if (w.opening) return checkOpeningSheet(app.db, sheet, mapping);
+  if (w.opening) return checkOpeningSheet(app.db, sheet, mapping, fileName);
   return checkTaxSheet(app.db, w.tax!, sheet, mapping, { userId: user.id, mayApprove: may(request, 'tax.approve'), mayConfirmCa: may(request, 'company.settings'), today: app.clock.now().toISOString().slice(0, 10) });
 }
 
@@ -177,9 +177,9 @@ export function registerImportRoutes(app: FastifyInstance): void {
     { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request) => {
       const w = whichOf(request.params);
-      const { sheet } = await sheetOf(request, w);
+      const { sheet, fileName } = await sheetOf(request, w);
       const mapping = mappingOf(w, sheet, request.body.mapping);
-      const outcome = await checkOf(app, request, w, sheet, mapping);
+      const outcome = await checkOf(app, request, w, sheet, mapping, fileName);
       return {
         checkToken: checkToken(kindKey(w), clean(request.body.fileName), request.body.fileBase64, mapping),
         source: sheet.source,
@@ -197,7 +197,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
       const w = whichOf(request.params);
       const { sheet, fileName } = await sheetOf(request, w);
       const mapping = mappingOf(w, sheet, request.body.mapping);
-      const outcome = await checkOf(app, request, w, sheet, mapping);
+      const outcome = await checkOf(app, request, w, sheet, mapping, fileName);
       const base = fileName.replace(/\.(xlsx|xml)$/i, '');
       const buffer = w.opening ? await openingProblemsWorkbook(outcome.results) : w.party ? await problemsWorkbook(w.party, outcome.results) : w.product ? await productProblemsWorkbook(w.product, outcome.results) : await taxProblemsWorkbook(w.tax!, outcome.results);
       return sendBuffer(reply, `${base}-problem-rows.xlsx`, buffer);

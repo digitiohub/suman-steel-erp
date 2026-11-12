@@ -108,7 +108,13 @@ export interface OpeningCheckOutcome {
   plan: { row: number; line: OpeningRowInput }[];
 }
 
-export async function checkOpeningSheet(db: Db, sheet: Sheet, mapping: Mapping): Promise<OpeningCheckOutcome> {
+/** A batch from a file of this name still waiting or approved: importing it again would count its stock twice. */
+async function earlierBatch(db: Db, fileName: string): Promise<{ id: number; status: string } | null> {
+  const r = await db.query<{ id: number; status: string }>(`SELECT id::int AS id, status FROM erp.opening_stock_batch WHERE file_name = $1 AND status <> 'cancelled' ORDER BY id LIMIT 1`, [fileName.slice(0, 255)]);
+  return r.rows[0] ?? null;
+}
+
+export async function checkOpeningSheet(db: Db, sheet: Sheet, mapping: Mapping, fileName: string): Promise<OpeningCheckOutcome> {
   const results: RowResult[] = [];
   const rows = sheet.rows.map((r) => ({ row: r, v: valuesOfFields(OPENING_FIELDS, r, mapping) }));
   const codes = [...new Set(rows.map(({ v }) => clean(v.product).toUpperCase()).filter(Boolean))];
@@ -164,6 +170,16 @@ export async function checkOpeningSheet(db: Db, sheet: Sheet, mapping: Mapping):
     }
     plan.push({ row: r.rowNumber, line });
   });
+  // Check shows what Import would refuse: the same file already imported (N11, Check = Import).
+  const earlier = await earlierBatch(db, fileName);
+  if (earlier) {
+    for (const p of plan) {
+      const r = results.find((x) => x.rowNumber === p.row)!;
+      r.status = 'exists';
+      r.note = `Already imported from ${fileName} as opening-stock batch #${earlier.id} (${earlier.status === 'approved' ? 'approved' : 'waiting for an Owner'}); importing it again would count the stock twice. Cancel that batch first if it was wrong.`;
+    }
+    plan.length = 0;
+  }
   const counts: Record<RowStatus, number> = { ready: 0, problem: 0, exists: 0, skipped: 0 };
   for (const r of results) counts[r.status]++;
   return { results, counts, plan };
@@ -178,14 +194,9 @@ function skipReason(v: Record<string, string>, row: SheetRow): string | null {
 // ---------- commit: one draft batch for the Owner to approve ----------
 
 export async function commitOpeningImport(db: Db, sheet: Sheet, mapping: Mapping, ctx: { userId: number }, fileName: string): Promise<{ openingBatchId: number; imported: number; exists: number; problems: number; skipped: number }> {
-  const outcome = await checkOpeningSheet(db, sheet, mapping);
+  // The same check as Check (the same file already imported leaves no row ready).
+  const outcome = await checkOpeningSheet(db, sheet, mapping, fileName);
   if (outcome.plan.length === 0) throw new FlowError(409, 'There are no rows ready to import.');
-  // The same file twice would count its stock twice: a batch from it still waiting or approved stops a second import.
-  const earlier = await db.query<{ id: number; status: string }>(`SELECT id::int AS id, status FROM erp.opening_stock_batch WHERE file_name = $1 AND status <> 'cancelled' ORDER BY id LIMIT 1`, [fileName.slice(0, 255)]);
-  if (earlier.rows[0]) {
-    const e = earlier.rows[0];
-    throw new FlowError(409, `${fileName} was already imported as opening-stock batch #${e.id} (${e.status === 'approved' ? 'approved' : 'waiting for an Owner'}). Importing it again would count the stock twice. If that batch was wrong, cancel it first.`);
-  }
   const { rows } = await db.query<{ id: number }>(
     `INSERT INTO erp.opening_stock_batch (company_id, source, file_name, created_by) VALUES ((SELECT id FROM erp.company ORDER BY id LIMIT 1), 'import', $1, $2) RETURNING id::int AS id`,
     [fileName.slice(0, 255), ctx.userId],
