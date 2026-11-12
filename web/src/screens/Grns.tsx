@@ -4,11 +4,11 @@
 // stock and updates the orders (O09). Outside the weight tolerance (Q05) or above the order (O14) it waits for the
 // right person. The server checks every permission and rule; the buttons only follow what it says each person may do.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, message } from '../api';
 import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, Section, when } from '../masters/kit';
 import { navigate } from '../router';
-import { AlertPanel, Card, Notice, Problem } from '../ui';
+import { Card, Notice, Problem } from '../ui';
 import { dayText } from './Requisitions';
 import { ActualWeightInput, LOCATION_OPTIONS, ProductSearch, RackSelect, type ProductChoice, type Rack } from './Stock';
 import { readFileBase64 } from './Vendors';
@@ -98,6 +98,8 @@ interface OpenLine {
   received: string;
   balance: string;
   lengthMm: string | null;
+  /** The order's length, else the product's first mill length (P09): a bar's length until measured (Q06). */
+  nominalMm: string | null;
   rate: string | null;
   rateBasis: string | null;
   basisWord: string | null;
@@ -151,14 +153,14 @@ function newPiece(line: Pick<LineForm, 'nominal' | 'product'>, rackId = ''): Pie
 }
 
 function lineFromOpen(o: OpenLine): LineForm {
-  const product: ProductChoice = { id: o.productId, code: '', label: o.product, sizeKind: o.sizeKind, millLength: o.lengthMm };
-  const base = { nominal: o.lengthMm, product };
+  const product: ProductChoice = { id: o.productId, code: '', label: o.product, sizeKind: o.sizeKind, millLength: o.nominalMm };
+  const base = { nominal: o.nominalMm, product };
   return {
     poLineId: o.poLineId,
     product,
     orderText: `${o.poNumber ?? 'Draft order'} line ${o.lineNo}: ordered ${o.ordered} ${o.unitWord}, received ${o.received}, balance ${o.balance}${o.draft ? ' — draft order' : ''}`,
     unitWord: o.unitWord,
-    nominal: o.lengthMm,
+    nominal: o.nominalMm,
     poRate: o.rate,
     basisWord: o.basisWord,
     rate: '',
@@ -621,10 +623,20 @@ interface GrnDetail {
     pieces: { id: number; seq: number; pieces: number; lengthMm: string | null; widthMm: string | null; lengthMeasured: boolean; rack: string | null; calcKg: string | null; weightKg: string | null; pieceNumber: string | null; lengthStatus: string | null; pieceValue: string | null }[];
   }[];
   documents: { id: number; fileName: string; size: number; uploadedBy: string; uploadedAt: string }[];
-  may: { money: boolean; edit: boolean; post: boolean; attach: boolean; approveWeight: boolean; approveOver: boolean; approveNoPo: boolean; reopen: boolean; cancel: boolean; openDocument: boolean; history: boolean };
+  may: { money: boolean; edit: boolean; post: boolean; attach: boolean; approveWeight: boolean; approveOver: boolean; approveNoPo: boolean; reopen: boolean; cancel: boolean; openDocument: boolean; openOrder: boolean; history: boolean };
 }
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+/** A yellow panel that names itself (the order screen's “Before it can be confirmed” panel, the same way). */
+function WarnPanel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="notice notice-warn" role="status" aria-label={title}>
+      <strong>{title}:</strong>
+      {children}
+    </div>
+  );
+}
 
 export function GrnViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<GrnDetail | null>(null);
@@ -693,16 +705,16 @@ export function GrnViewScreen({ id }: { id: number }) {
         <Notice key={w}>{w}</Notice>
       ))}
       {g.status === 'draft' && g.problems.length ? (
-        <AlertPanel title="Before it can be posted">
+        <WarnPanel title="Before it can be posted">
           <ul>
             {g.problems.map((p) => (
               <li key={p}>{p}</li>
             ))}
           </ul>
-        </AlertPanel>
+        </WarnPanel>
       ) : null}
       {g.weightOutside.length ? (
-        <AlertPanel title={g.weightApproval === 'approved' ? `Weight approved by ${g.weightApprovedBy}` : 'Weight outside the tolerance (Q05)'}>
+        <WarnPanel title={g.weightApproval === 'approved' ? `Weight approved by ${g.weightApprovedBy}` : 'Weight outside the tolerance (Q05)'}>
           <ul>
             {g.weightOutside.map((w) => (
               <li key={w.lineNo}>
@@ -712,10 +724,10 @@ export function GrnViewScreen({ id }: { id: number }) {
           </ul>
           {g.status === 'waiting' && g.weightApproval === 'pending' ? <p className="small">A different person with permission approves it, with the weighbridge photo attached below.</p> : null}
           {g.weightNote ? <p className="small">Note: {g.weightNote}</p> : null}
-        </AlertPanel>
+        </WarnPanel>
       ) : null}
       {g.overReceipt.length ? (
-        <AlertPanel title={g.overApproval === 'approved' ? `More than ordered — accepted by ${g.overApprovedBy}` : 'More than ordered (O14)'}>
+        <WarnPanel title={g.overApproval === 'approved' ? `More than ordered — accepted by ${g.overApprovedBy}` : 'More than ordered (O14)'}>
           <ul>
             {g.overReceipt.map((o) => (
               <li key={o.label}>
@@ -723,7 +735,13 @@ export function GrnViewScreen({ id }: { id: number }) {
               </li>
             ))}
           </ul>
-        </AlertPanel>
+        </WarnPanel>
+      ) : null}
+      {g.status === 'posted' && g.overApproval === 'approved' ? <Notice>More than ordered — accepted by {g.overApprovedBy} (O14).</Notice> : null}
+      {g.status === 'posted' && g.weightApproval === 'approved' ? (
+        <Notice>
+          Weight outside the tolerance — approved by {g.weightApprovedBy} with the weighbridge photo (Q05){g.weightNote ? `: ${g.weightNote}` : ''}.
+        </Notice>
       ) : null}
       {g.poNote ? <Notice>{g.poNote}</Notice> : null}
       {g.withoutPo ? <p className="small">Without an order: {g.noPoReason}{g.noPoApprovedBy ? ` — approved by ${g.noPoApprovedBy}` : ' — waiting for an Owner’s approval (N03)'}</p> : null}
@@ -778,10 +796,12 @@ export function GrnViewScreen({ id }: { id: number }) {
         <Card key={l.id} title={`Line ${l.lineNo}: ${l.product}`} wide>
           <Facts>
             <Fact label="Order">
-              {l.poId ? (
+              {l.poId && data.may.openOrder ? (
                 <a href={`/purchase-orders/${l.poId}`} onClick={(e) => (e.preventDefault(), navigate(`/purchase-orders/${l.poId}`))}>
                   {l.poNumber ?? 'Draft order'} line {l.poLineNo}
                 </a>
+              ) : l.poId ? (
+                `${l.poNumber ?? 'Draft order'} line ${l.poLineNo}`
               ) : (
                 'Without an order'
               )}

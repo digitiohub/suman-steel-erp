@@ -146,7 +146,9 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       const { rows } = await app.db.query(
         `SELECT l.id::int AS "poLineId", o.id::int AS "poId", coalesce(o.number, o.draft_number) AS "poNumber", o.status AS "poStatus", l.line_no AS "lineNo",
                 l.product_id::int AS "productId", erp.product_label(l.product_id) AS product, l.unit, l.quantity::text AS ordered, l.received_qty::text AS received,
-                greatest(l.quantity - l.received_qty, 0)::text AS balance, trim_scale(l.length_mm)::text AS "lengthMm", l.rate::text AS rate, l.rate_basis AS "rateBasis",
+                greatest(l.quantity - l.received_qty, 0)::text AS balance, trim_scale(l.length_mm)::text AS "lengthMm",
+                -- Q06: the nominal length of a bar: the order's length, else the product's first mill length (P09).
+                coalesce(trim_scale(l.length_mm), (SELECT trim_scale(m.length_mm) FROM erp.product_mill_length m WHERE m.product_id = l.product_id ORDER BY m.seq LIMIT 1))::text AS "nominalMm", l.rate::text AS rate, l.rate_basis AS "rateBasis",
                 CASE WHEN s.per = 'length' THEN 'length' WHEN p.shape_code = 'PLATE' THEN 'plate' ELSE 'fixed' END AS "sizeKind"
            FROM erp.purchase_order o JOIN erp.purchase_order_line l ON l.po_id = o.id JOIN erp.product p ON p.id = l.product_id JOIN erp.shape s ON s.code = p.shape_code
           WHERE o.vendor_id = $1 AND o.status IN ('draft', 'confirmed', 'sent', 'partially_received') AND l.received_qty < l.quantity
@@ -202,7 +204,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
                 l.received_qty::text AS "receivedQty", l.value::text AS value, l.heat_no AS "heatNo", l.note,
                 coalesce(o.number, o.draft_number) AS "poNumber", o.id::int AS "poId", o.status AS "poStatus", pol.line_no AS "poLineNo",
                 pol.quantity::text AS ordered, pol.received_qty::text AS "receivedBefore", pol.rate::text AS "poRate", pol.rate_basis AS "poRateBasis",
-                trim_scale(pol.length_mm)::text AS "nominalMm",
+                coalesce(trim_scale(pol.length_mm), (SELECT trim_scale(m.length_mm) FROM erp.product_mill_length m WHERE m.product_id = l.product_id ORDER BY m.seq LIMIT 1))::text AS "nominalMm",
                 CASE WHEN s.per = 'length' THEN 'length' WHEN pr.shape_code = 'PLATE' THEN 'plate' ELSE 'fixed' END AS "sizeKind",
                 (SELECT sum(w.calc_kg)::text FROM erp.grn_piece_weights(l.id) w) AS "calcPreviewKg",
                 erp.grn_line_received(l.id)::text AS "receivingQty"
@@ -283,6 +285,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         reopen: status === 'waiting' && may(request, 'purchase.receive'),
         cancel: open && may(request, 'purchase.receive'),
         openDocument: may(request, 'purchase.receive') || may(request, 'purchase.weight.approve'),
+        openOrder: may(request, 'purchase.order.create') || may(request, 'purchase.order.approve') || may(request, 'report.view'),
         history: may(request, 'activity.log.view'),
       },
     };

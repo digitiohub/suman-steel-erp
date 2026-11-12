@@ -26,7 +26,7 @@ CREATE FUNCTION pg_temp.rack(c text) RETURNS bigint LANGUAGE sql AS $$ SELECT id
 
 -- A ring product, so that the demo shows a fixed size counted in pieces (a bundle, Q01).
 INSERT INTO product (grade_id, shape_code, od_mm, id_mm, height_mm, hsn_id)
-SELECT g.id, 'RING', 200, 100, 50, h.id FROM grade g, hsn_code h WHERE g.code = 'EN31' AND h.code = '7228';
+SELECT g.id, 'RING', 160, 80, 40, h.id FROM grade g, hsn_code h WHERE g.code = 'D2' AND h.code = '7228';
 
 -- A draft order without rates (sent before the rate is final, N04), whose goods arrive before the rate is agreed.
 SELECT pg_temp.po('PO6', 'DEMO Gujarat Steel Mills Pvt Ltd', 'to_pay', true, '[["INCONEL 718 Round Ø40", null, "60", "kg", null, null, null]]');
@@ -89,7 +89,7 @@ SELECT pg_temp.id('OB1'), r.n, pg_temp.prod(r.product), r.pieces, r.len, r.wid, 
                (3, 'EN31 Hex AF 20', 1, 3000, NULL, 8.160, 98.00, 'main', 'W-A/R02/C1', 'DEMO-H2210', NULL),
                (4, 'D2 Plate 20 thick', 1, 600, 400, 37.680, 168.00, 'main', 'W-B/R01/C1', 'DEMO-D2-118', 'DEMO-MTC-118'),
                (5, 'P20 Block 200 × 100', 1, 450, NULL, 70.650, 185.00, 'main', 'W-B/R01/C1', 'DEMO-P20-77', NULL),
-               (6, 'EN31 Ring OD 200 × ID 100 × H 50', 4, NULL, NULL, 37.000, 110.00, 'main', 'W-B/BIN-03', NULL, NULL),
+               (6, 'D2 Ring OD 160 × ID 80 × H 40', 4, NULL, NULL, 18.600, 175.00, 'main', 'W-B/BIN-03', NULL, NULL),
                (7, 'SS 304 Seamless tube OD 50 × 5 wall', 1, 2800, NULL, 15.640, 410.00, 'qc_hold', 'W-B/QC', 'DEMO-SS-9', NULL))
        AS r(n, product, pieces, len, wid, kg, rate, loc, rack, heat, mtc);
 SELECT erp.require_reviewed('opening_stock', pg_temp.id('OB1'), erp.review_version('opening_stock', pg_temp.id('OB1')));

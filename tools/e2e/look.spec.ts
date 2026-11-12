@@ -28,7 +28,7 @@ test('2D-01 — The Owner sees the Dashboard, the honeycomb menu in the prototyp
   await expect(banner).toContainText('Active customers');
   await expect(banner).not.toContainText('…');
   // Menu groups in the prototype's order; only groups with a built module.
-  await expect(menu(page).locator('.menu-heading')).toHaveText(['Purchase', 'Logistics', 'Masters', 'Control centre', 'Accounts / Tax & compliance', 'Administration']);
+  await expect(menu(page).locator('.menu-heading')).toHaveText(['Purchase', 'Inventory', 'Logistics', 'Masters', 'Control centre', 'Accounts / Tax & compliance', 'Administration']);
   await expect(page.getByRole('banner')).toContainText('SUMAN STEELS INDIA LLP');
   await expect(page.getByRole('banner')).toContainText('TOOL · ALLOY · DIE STEEL');
   await beat(page, 1200);

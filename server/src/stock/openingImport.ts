@@ -133,6 +133,9 @@ export async function checkOpeningSheet(db: Db, sheet: Sheet, mapping: Mapping):
     if (!location) errors.location = `“${clean(v.location)}” is not a location: write Main stock, QC hold, Samples or Rejected.`;
     const rackCode = clean(v.rack).toUpperCase().replace(/\s+/g, '');
     const rackId = rackCode ? racks.byCode.get(rackCode) : undefined;
+    // The row is named by its product (code and description) and rack, so a problem row is easy to find in the file.
+    const known = productId ? products.get(productId) : undefined;
+    if (known) r.label = `${known.code} ${known.label} — ${rackCode || 'no rack'}`;
     if (!rackCode) errors.rack = 'Enter the rack code (Q11).';
     else if (rackId === undefined) errors.rack = `No rack ${rackCode} in use: use a code from the Racks sheet (Q11).`;
     const raw = { pieces: clean(v.pieces) || '1', lengthMm: v.lengthMm, widthMm: v.widthMm, weightKg: v.weightKg, rate: v.rate, location: location ?? 'main', rackId: rackId ?? '', heatNo: v.heatNo, mtcRef: v.mtcRef };
@@ -145,7 +148,7 @@ export async function checkOpeningSheet(db: Db, sheet: Sheet, mapping: Mapping):
       r.reasons.push(...new Set(Object.values(errors)));
       continue;
     }
-    r.label = `${products.get(line.productId)!.label} — ${rackCode}`;
+    r.label = `${products.get(line.productId)!.code} ${products.get(line.productId)!.label} — ${rackCode}`;
     const missing = openingMissing(line);
     if (missing.length) r.note = missing.join(', ');
     checked.push({ r, line });

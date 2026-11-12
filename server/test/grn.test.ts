@@ -297,6 +297,22 @@ describe('Challans, weights and over-receipt (N02, Q05, O14, N05)', () => {
     expect((await po(o.id)).lines[0].received).toBe('11');
   });
 
+  it('N09 / O14 — The order is revised while the GRN waits: accepting the extra posts the GRN at the order’s current rate', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '96', rateBasis: 'per_kg' }]);
+    const id = await makeGrn('stores', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], vendorWeightKg: '104', actualWeightKg: '104', pieces: bars(['2650']) }]);
+    expect((await post('stores', id)).json()).toMatchObject({ status: 'waiting', needsOver: 'staff' });
+    const d = await po(o.id);
+    const rev = await send('purchase', 'POST', `/purchase-orders/${o.id}/revise`, {
+      vendorId: v['DEMO Mumbai Alloys'], deliveryDate: d.order.deliveryDate, deliveryLateReason: 'DEMO', paymentDays: '45', freightTerms: 'paid', mtcRequired: false,
+      reason: 'DEMO vendor lowered the rate', version: d.order.version,
+      lines: [{ id: d.lines[0].id, productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '95', rateBasis: 'per_kg' }],
+    });
+    expect(rev.statusCode, rev.body).toBe(200);
+    const ok = await send('purchase', 'POST', `/grns/${id}/approve-over`, { version: (await grn(id, 'purchase')).grn.version });
+    expect(ok.json(), ok.body).toMatchObject({ status: 'posted' });
+    expect((await grn(id, 'owner')).lines[0]).toMatchObject({ rate: '95.00', value: '9880.00' });
+  });
+
   it('Under-receipt — the order line stays open for the balance [PENDING owner question]', async () => {
     const o = await order('DEMO Pune Forgings', [{ productId: p['EN31 Round Ø50'], quantity: '1000', unit: 'kg', rate: '95', rateBasis: 'per_kg' }]);
     const id = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '84.77', pieces: bars(['5500']) }]);

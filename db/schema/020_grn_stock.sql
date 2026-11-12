@@ -461,6 +461,11 @@ BEGIN
   ELSIF TG_OP = 'UPDATE' AND erp.po_marked('rate_fill', g.id) AND OLD.rate IS NULL AND OLD.value IS NULL
         AND (to_jsonb(NEW) - 'rate' - 'rate_basis' - 'value' - 'row_version') = (to_jsonb(OLD) - 'rate' - 'rate_basis' - 'value' - 'row_version') THEN
     NULL;   -- N04: the rate of a draft order filled in when it is confirmed
+  ELSIF TG_OP = 'UPDATE' AND g.status = 'waiting' AND NEW.po_line_id IS NOT NULL AND btrim(coalesce(NEW.rate_reason, '')) = ''
+        AND EXISTS (SELECT 1 FROM erp.purchase_order_line l WHERE l.id = NEW.po_line_id AND l.rate IS NOT DISTINCT FROM NEW.rate AND l.rate_basis IS NOT DISTINCT FROM NEW.rate_basis)
+        AND (to_jsonb(NEW) - 'rate' - 'rate_basis' - 'row_version') = (to_jsonb(OLD) - 'rate' - 'rate_basis' - 'row_version') THEN
+    PERFORM erp.require_actor('purchase.receive', 'change a GRN');
+    NULL;   -- N09: a waiting line that takes its order's rate follows the order's current rate (the order was revised)
   ELSE
     RAISE EXCEPTION 'A GRN''s lines change only while it is a draft' USING ERRCODE = 'restrict_violation';
   END IF;
