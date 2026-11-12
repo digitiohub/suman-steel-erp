@@ -69,6 +69,27 @@ const READS: Record<string, string> = {
   '/requisitions/:id/history': 'activity.log.view',
   '/purchase-orders/:id/history': 'activity.log.view',
   '/purchase-settings/history': 'activity.log.view',
+  // Goods receipt (step 3b1): Stores and Purchase receive (purchase.receive); the register is a report (report.view).
+  '/grns': 'any:purchase.receive|report.view',
+  '/grns/export.xlsx': 'any:purchase.receive|report.view',
+  '/grns/:id': 'any:purchase.receive|report.view',
+  '/grns/vendor-choices': 'purchase.receive',
+  '/grns/open-lines': 'purchase.receive',
+  '/grns/defaults': 'purchase.receive',
+  '/grns/:id/history': 'activity.log.view',
+  // The weighbridge photo: who receives and who approves the weight (checked again inside, opening logged).
+  '/grn-documents/:id/:name': 'any:purchase.receive|purchase.weight.approve',
+  // Racks and stock (stock.view; values only with cost.view)
+  '/racks': 'any:stock.view|purchase.receive|stock.rack.manage',
+  '/racks/:id/history': 'activity.log.view',
+  '/stock': 'stock.view',
+  '/stock/export.xlsx': 'stock.view',
+  '/stock/rate-pending': 'stock.view',
+  '/stock/pieces/:id': 'stock.view',
+  // Opening stock (N11): who enters it and the Owner who approves it
+  '/opening-stock': 'any:stock.adjust.enter|stock.opening.approve',
+  '/opening-stock/:id': 'any:stock.adjust.enter|stock.opening.approve',
+  '/opening-stock/:id/history': 'activity.log.view',
   // Approvals: only those who approve something
   '/approvals': 'any:customer.credit.override|vendor.bank.approve|master.approve|grade.manage',
   // Histories and the activity log (activity.log.view)
@@ -221,6 +242,17 @@ describe('Permissions — every read and export is checked on the server (review
     // Sales raises requisitions and reads the register (report.view) but makes no orders.
     await refused('sales', ['/purchase-orders/vendor-choices', '/requisitions/open-lines', '/requisitions/1/history', '/purchase-orders/1/history', '/purchase-settings/history']);
     expect((await get('sales', '/requisitions')).statusCode).toBe(200);
+  });
+
+  it('Goods receipt and opening stock — without purchase.receive or report.view (Cutting operator) no GRNs; without stock.adjust.enter (Sales, Stores) no opening stock → 403', async () => {
+    await refused('cutting', ['/grns', '/grns/1', '/grns/export.xlsx', '/grns/vendor-choices', '/grns/open-lines?vendorId=1', '/grns/defaults', '/grn-documents/1/weighbridge.pdf']);
+    // View only reads the GRN register (report.view) but receives nothing.
+    expect((await get('viewer', '/grns')).statusCode).toBe(200);
+    await refused('viewer', ['/grns/vendor-choices', '/grns/open-lines?vendorId=1', '/grns/defaults', '/grn-documents/1/weighbridge.pdf']);
+    await refused('sales', ['/opening-stock', '/opening-stock/1', '/grns/1/history', '/racks/1/history', '/opening-stock/1/history']);
+    await refused('stores', ['/opening-stock', '/opening-stock/1']);
+    // Stock is seen by every role (stock.view), the cutting operator included.
+    for (const url of ['/stock', '/stock/rate-pending', '/racks']) expect((await get('cutting', url)).statusCode, url).toBe(200);
   });
 
   it('Tax, Tally and lists — everyone signed in reads them, as the owner decided (View only, Cutting operator: 200)', async () => {

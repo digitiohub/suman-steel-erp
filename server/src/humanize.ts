@@ -88,6 +88,15 @@ const TABLE_WORDS: Record<string, string> = {
   purchase_order_line: 'Order line',
   purchase_order_send: 'Sent to the vendor',
   purchase_order_revision: 'Earlier version kept',
+  // Phase 3b1
+  rack: 'Rack',
+  grn: 'GRN',
+  grn_line: 'GRN line',
+  grn_piece: 'Piece on a GRN',
+  grn_document: 'Weighbridge photo',
+  opening_stock_batch: 'Opening stock',
+  opening_stock_line: 'Opening-stock row',
+  stock_piece: 'Stock piece',
 };
 
 export function tableWord(t: string): string {
@@ -191,6 +200,7 @@ const FIELD_WORDS: Record<string, string> = {
   // Phase 3a: requisitions and purchase orders
   po_approval_limit: 'approval limit (₹)',
   over_receipt_staff_pct: 'extra Purchase may accept (%)',
+  weight_tolerance_pct: 'weight tolerance (%)',
   over_receipt_owner_pct: 'extra only an Owner may accept (%)',
   requisition_id: 'requisition',
   requisition_line_id: 'requisition line',

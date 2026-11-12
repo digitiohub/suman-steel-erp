@@ -109,7 +109,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
   app.get('/purchase-settings', { config: { permission: 'any:purchase.order.create|purchase.order.approve|company.settings' } }, async (request) => {
     const { rows } = await app.db.query(
       `SELECT s.po_approval_limit::text AS "approvalLimit", s.over_receipt_staff_pct::text AS "staffPct", s.over_receipt_owner_pct::text AS "ownerPct",
-              u.full_name AS "updatedBy", s.updated_at AS "updatedAt"
+              s.weight_tolerance_pct::text AS "tolerancePct", u.full_name AS "updatedBy", s.updated_at AS "updatedAt"
          FROM erp.purchase_settings s LEFT JOIN erp.app_user u ON u.id = s.updated_by WHERE s.company_id = $1`,
       [await companyId(app.db)],
     );
@@ -127,7 +127,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
     return { entries: exact.map((r, i) => ({ ...r, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel })) };
   });
 
-  app.put<{ Body: { approvalLimit?: unknown; staffPct?: unknown; ownerPct?: unknown } }>(
+  app.put<{ Body: { approvalLimit?: unknown; staffPct?: unknown; ownerPct?: unknown; tolerancePct?: unknown } }>(
     '/purchase-settings',
     { config: { permission: 'company.settings' }, schema: { body: anyObject } },
     async (request) => {
@@ -148,14 +148,17 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
       };
       const staff = pct(request.body.staffPct, 'staffPct', 'the extra Purchase may accept', false);
       const owner = pct(request.body.ownerPct, 'ownerPct', 'the extra only an Owner may accept', true);
+      // Q05: the weight tolerance; a request without it (an older screen) keeps the current one.
+      const tolerance = request.body.tolerancePct === undefined ? null : pct(request.body.tolerancePct, 'tolerancePct', 'the weight tolerance', false);
       if (staff && owner && owner.units < staff.units) errors.ownerPct = 'The Owner’s limit is never below the limit for Purchase (O14).';
       if (Object.keys(errors).length) throw new FieldsError(errors);
       const company = await companyId(app.db);
       await withActor(app.db, actorOf(request), (db) =>
         db.query(
-          `UPDATE erp.purchase_settings SET po_approval_limit = $2::numeric, over_receipt_staff_pct = $3::numeric, over_receipt_owner_pct = $4::numeric, updated_by = $5, updated_at = now()
+          `UPDATE erp.purchase_settings SET po_approval_limit = $2::numeric, over_receipt_staff_pct = $3::numeric, over_receipt_owner_pct = $4::numeric,
+                  weight_tolerance_pct = coalesce($6::numeric, weight_tolerance_pct), updated_by = $5, updated_at = now()
             WHERE company_id = $1`,
-          [company, limit!.ok ? limit!.value : null, staff!.value, owner?.value ?? null, request.user!.id],
+          [company, limit!.ok ? limit!.value : null, staff!.value, owner?.value ?? null, request.user!.id, tolerance?.ok ? tolerance.value : null],
         ),
       ).catch(rethrowDb);
       return { ok: true };

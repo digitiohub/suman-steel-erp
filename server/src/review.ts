@@ -7,7 +7,7 @@
 import pg from 'pg';
 import { FlowError } from './auth/flows.js';
 
-export type ReviewKind = 'gst_ledger' | 'bank_account' | 'change_request' | 'charge' | 'hsn_code' | 'freight_contract' | 'import_batch' | 'grade_equivalent' | 'purchase_order';
+export type ReviewKind = 'gst_ledger' | 'bank_account' | 'change_request' | 'charge' | 'hsn_code' | 'freight_contract' | 'import_batch' | 'grade_equivalent' | 'purchase_order' | 'grn' | 'opening_stock';
 
 export const CHANGED_SINCE_OPENED = 'This was changed after you opened it — please review again.';
 /** For Undo, the owner's words (26 Oct 2026): what changed is one of the import's records. */
