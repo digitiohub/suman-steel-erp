@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { assertDifferentPerson } from '../auth/makerChecker.js';
-import { FieldsError, linkTallyLedger, loadStates, rethrowDb, ruleContext, stateCodes, tallyLedgerOwner } from '../parties/common.js';
+import { FieldsError, linkTallyLedger, loadStates, rethrowDb, ruleContext, savedDesignations, stateCodes, tallyLedgerOwner } from '../parties/common.js';
 import { atRow, createCustomer, customerHistory, replacedMatches, exportCustomers, getCustomer, insertAddress, insertContact, insertPlant, updateContact, isActiveTransporter, listCustomers, nextSiteNo, customerByGstin, gstinClashMessage, type CustomerListFilter } from '../parties/customers.js';
 import { checkAddress, checkChoice, checkContact, checkContacts, checkCredit, checkCustomer, checkExtraAddresses, checkPlant, checkSalesPerson, clean, gstinProblem, isPartyId, MAX_PLANTS, normaliseGstin, type Contact, type CustomerInput, type ExtraAddress, type FieldErrors, type Plant, type PlantInput } from '../parties/rules.js';
 import { sendWorkbook } from '../parties/excel.js';
@@ -197,6 +197,7 @@ export function registerCustomerRoutes(app: FastifyInstance): void {
     const c = await app.db.query<{ state_code: string; country_code: string | null }>('SELECT state_code, country_code FROM erp.customer WHERE id = $1', [customerId]);
     if (!c.rows[0]) throw new FlowError(404, 'No such customer.');
     const ctx = await ruleContext(app.db);
+    ctx.lookups.savedDesignations = await savedDesignations(app.db, { customerId });
     const { rows: sites } = await app.db.query<{ id: number; site_no: number; plant_name: string }>('SELECT id, site_no, plant_name FROM erp.customer_site WHERE customer_id = $1', [customerId]);
     const names = new Set(sites.map((x) => x.plant_name.trim().toLowerCase()));
     let nextNo = Math.max(0, ...sites.map((x) => x.site_no)) + 1;

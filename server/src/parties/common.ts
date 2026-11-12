@@ -70,6 +70,20 @@ export async function ruleContext(db: Db): Promise<RuleContext> {
   return { states, lookups };
 }
 
+/**
+ * The designations the saved contacts of one customer or vendor have now, so that the edit form may keep a
+ * designation deactivated since (step 2r1, Codex review). Only this record's contacts are listed.
+ */
+export async function savedDesignations(db: Db, of: { customerId: number } | { vendorId: number }): Promise<Map<number, number>> {
+  const { rows } = await db.query<{ id: number; d: number }>(
+    'customerId' in of
+      ? 'SELECT k.id::int AS id, k.designation_id::int AS d FROM erp.contact k JOIN erp.customer_site s ON s.id = k.customer_site_id WHERE s.customer_id = $1 AND k.designation_id IS NOT NULL'
+      : 'SELECT k.id::int AS id, k.designation_id::int AS d FROM erp.contact k WHERE k.vendor_id = $1 AND k.designation_id IS NOT NULL',
+    ['customerId' in of ? of.customerId : of.vendorId],
+  );
+  return new Map(rows.map((r) => [r.id, r.d]));
+}
+
 /** One company for now (owner, 3 Oct 2026: "Mostly 1 company"). */
 export async function companyId(db: Db): Promise<number> {
   const { rows } = await db.query<{ id: number }>('SELECT id FROM erp.company ORDER BY id LIMIT 1');

@@ -2,8 +2,9 @@
 // With RECORD=1 each flow is also saved as a GIF, an MP4 and a picture strip in docs/screens/step2r1/.
 
 import { expect, test, type Page } from '@playwright/test';
+import pg from 'pg';
 import { gstinCheckDigit } from '../../server/src/parties/rules.js';
-import { actAs, beat, OUT_2R1, saveGif, shot, startRecording, step } from './support.js';
+import { actAs, beat, dbUrl, OUT_2R1, saveGif, shot, startRecording, step } from './support.js';
 
 const gstin = (p14: string) => p14 + gstinCheckDigit(p14);
 const field = (page: Page, name: string) => page.locator(`[name="${name}"]`);
@@ -96,10 +97,15 @@ test('2R1 flow 2 — V08: a vendor with 2 contacts and a bank account in one sav
   await fill(page, { gstin: gstin('27AAFCV7202N1Z'), creditDays: '30', 'address.line1': 'Plot 22, Kabnur MIDC', 'address.city': 'Ichalkaranji', 'address.pincode': '416115' });
   await expect(page.getByText('State: Maharashtra')).toBeVisible();
 
-  await step(page, 'Sales types two contacts with “+ Add contact”');
+  await step(page, 'Sales types two contacts with “+ Add contact”: one gets the purchase orders, the other payments & ledger');
   await fill(page, { 'contacts.0.name': 'DEMO Prakash Desai', 'contacts.0.mobile': '9000000311' });
   await page.getByRole('button', { name: '+ Add contact' }).click();
   await fill(page, { 'contacts.1.name': 'DEMO Kavita Jadhav', 'contacts.1.mobile': '9000000312' });
+  const warn = page.getByRole('status', { name: 'Contact purposes' });
+  await expect(warn).toContainText('No contact of this vendor is ticked for Purchase orders.');
+  await field(page, 'contacts.0.forPurchaseOrders').check();
+  await field(page, 'contacts.1.forPayments').check();
+  await expect(warn).toHaveCount(0);
   await beat(page);
 
   await step(page, "Sales clicks “+ Add bank account”; the bank's name is suggested from the IFSC");
@@ -121,7 +127,8 @@ test('2R1 flow 2 — V08: a vendor with 2 contacts and a bank account in one sav
   await page.getByRole('button', { name: 'Save vendor' }).click();
   await expect(page.getByRole('heading', { name: 'DEMO Ichalkaranji Alloy Bars' })).toBeVisible();
   await expect(page.locator('li', { hasText: 'DEMO Prakash Desai' })).toBeVisible();
-  await expect(page.locator('li', { hasText: 'DEMO Kavita Jadhav' })).toBeVisible();
+  await expect(page.locator('li', { hasText: 'DEMO Kavita Jadhav' })).toContainText('Payments & ledger');
+  await expect(page.locator('li', { hasText: 'DEMO Prakash Desai' })).toContainText('Purchase orders');
   await page.getByRole('tab', { name: /Bank accounts/ }).click();
   await expect(page.getByRole('cell', { name: 'Pending approval' })).toBeVisible();
   await expect(page.getByText('•••• 3579')).toBeVisible();
@@ -337,3 +344,39 @@ test('2R1-17 — On every master list and view page, saved values are the size o
   expect(viewPages).toBeGreaterThanOrEqual(5);
   expect(problems, problems.join('\n')).toEqual([]);
 });
+
+test('2R1-18 / 2R1-19 — Editing a vendor keeps an empty WhatsApp number empty and keeps a designation deactivated since (Codex review)', async ({ page }) => {
+  const db = new pg.Client({ connectionString: dbUrl() });
+  await db.connect();
+  try {
+    await db.query(`INSERT INTO erp.list_entry (list, name) VALUES ('contact_designation', 'DEMO Retired Title') ON CONFLICT DO NOTHING`);
+    await actAs(page, 'owner', '/vendors');
+    await page.getByRole('button', { name: 'Add a vendor' }).click();
+    await fill(page, { legalName: 'DEMO Landline Steel Traders' });
+    await page.getByRole('checkbox', { name: 'Supplier' }).check();
+    await fill(page, { gstin: gstin('27AAFCL7219R1Z'), creditDays: '30', 'contacts.0.name': 'DEMO Landline Desk', 'contacts.0.mobile': '9000000219' });
+    await field(page, 'contacts.0.designationId').selectOption({ label: 'DEMO Retired Title' });
+    await page.getByRole('checkbox', { name: 'WhatsApp: same as mobile' }).uncheck();
+    await expect(field(page, 'contacts.0.whatsapp')).toHaveValue('');
+    await page.getByRole('button', { name: 'Save vendor' }).click();
+    await expect(page.getByRole('heading', { name: 'DEMO Landline Steel Traders' })).toBeVisible();
+    const vendorId = Number(new URL(page.url()).pathname.split('/').pop());
+    const saved = async () => (await db.query(`SELECT k.whatsapp, d.name AS designation FROM erp.contact k LEFT JOIN erp.list_entry d ON d.id = k.designation_id WHERE k.vendor_id = $1`, [vendorId])).rows[0];
+    expect(await saved()).toEqual({ whatsapp: null, designation: 'DEMO Retired Title' });
+
+    // The title is retired on the Lists screen meanwhile.
+    await db.query(`UPDATE erp.list_entry SET is_active = false, status_reason = 'DEMO retired' WHERE list = 'contact_designation' AND name = 'DEMO Retired Title'`);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.getByRole('checkbox', { name: 'WhatsApp: same as mobile' })).not.toBeChecked();
+    await expect(field(page, 'contacts.0.whatsapp')).toHaveValue('');
+    await expect(field(page, 'contacts.0.designationId').locator('option:checked')).toHaveText('DEMO Retired Title');
+    await fill(page, { creditDays: '45' });
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'DEMO Landline Steel Traders' })).toBeVisible();
+    expect(await saved()).toEqual({ whatsapp: null, designation: 'DEMO Retired Title' });
+    expect((await db.query(`SELECT credit_days FROM erp.vendor WHERE id = $1`, [vendorId])).rows[0].credit_days).toBe(45);
+  } finally {
+    await db.end();
+  }
+});
+

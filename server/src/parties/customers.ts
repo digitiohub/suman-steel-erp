@@ -85,9 +85,9 @@ export { insertAddress };
 
 export async function insertContact(db: Db, owner: { siteId?: number; vendorId?: number }, c: Contact, isPrimary: boolean, batchId: number | null = null): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `INSERT INTO erp.contact (customer_site_id, vendor_id, name, designation_id, mobile, whatsapp, email, is_primary, import_batch_id, for_invoice_dc, for_outstanding)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
-    [owner.siteId ?? null, owner.vendorId ?? null, c.name, c.designationId, c.mobile, c.whatsapp, c.email, isPrimary, batchId, c.forInvoice, c.forOutstanding],
+    `INSERT INTO erp.contact (customer_site_id, vendor_id, name, designation_id, mobile, whatsapp, email, is_primary, import_batch_id, for_invoice_dc, for_outstanding, for_purchase_orders, for_payments)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+    [owner.siteId ?? null, owner.vendorId ?? null, c.name, c.designationId, c.mobile, c.whatsapp, c.email, isPrimary, batchId, c.forInvoice, c.forOutstanding, c.forPurchaseOrders, c.forPayments],
   );
   return rows[0]!.id;
 }
@@ -95,9 +95,10 @@ export async function insertContact(db: Db, owner: { siteId?: number; vendorId?:
 /** An existing contact changed on the edit form (step 2r1): its name, designation, numbers, email and purposes. */
 export async function updateContact(db: Db, owner: { siteId?: number; vendorId?: number }, c: Contact & { id: number }): Promise<void> {
   const r = await db.query(
-    `UPDATE erp.contact SET name = $3, designation_id = $4, mobile = $5, whatsapp = $6, email = $7, for_invoice_dc = $8, for_outstanding = $9
+    `UPDATE erp.contact SET name = $3, designation_id = $4, mobile = $5, whatsapp = $6, email = $7, for_invoice_dc = $8, for_outstanding = $9,
+            for_purchase_orders = $11, for_payments = $12
       WHERE id = $1 AND is_active AND (customer_site_id = $2 OR vendor_id = $10)`,
-    [c.id, owner.siteId ?? null, c.name, c.designationId, c.mobile, c.whatsapp, c.email, c.forInvoice, c.forOutstanding, owner.vendorId ?? null],
+    [c.id, owner.siteId ?? null, c.name, c.designationId, c.mobile, c.whatsapp, c.email, c.forInvoice, c.forOutstanding, owner.vendorId ?? null, c.forPurchaseOrders, c.forPayments],
   );
   if (r.rowCount === 0) throw new FieldsError({}, 'A contact on the form was removed or changed by someone else meanwhile: open the record again.');
 }

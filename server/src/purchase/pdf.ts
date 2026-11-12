@@ -35,6 +35,8 @@ interface OrderForVendor {
   mtcRequired: boolean;
   note: string | null;
   interState: boolean;
+  /** Owner, 13 Nov 2026: an Unregistered supplier charges no GST. */
+  noGst: boolean;
   company: string;
   companyGstin: string;
   companyState: string;
@@ -55,7 +57,7 @@ interface OrderForVendor {
 async function loadForVendor(db: Db, orderId: number): Promise<OrderForVendor> {
   const { rows } = await db.query<OrderForVendor>(
     `SELECT o.number, o.status, o.draft_number AS "draftNumber", o.draft_rate_wording AS "draftRateWording", to_char(o.po_date, 'YYYY-MM-DD') AS "poDate", o.revision, to_char(o.delivery_date, 'YYYY-MM-DD') AS "deliveryDate", o.payment_days AS "paymentDays",
-            o.freight_terms AS "freightTerms", o.mtc_required AS "mtcRequired", o.note, o.inter_state AS "interState",
+            o.freight_terms AS "freightTerms", o.mtc_required AS "mtcRequired", o.note, o.inter_state AS "interState", o.no_gst AS "noGst",
             c.name AS company, c.gstin AS "companyGstin", cs.name AS "companyState",
             v.legal_name AS vendor, v.code AS "vendorCode", v.gstin AS "vendorGstin", vs.name AS "vendorState",
             (SELECT a.line1 || coalesce(', ' || a.line2, '') || ', ' || a.city || coalesce(' ' || a.pincode, '') FROM erp.address a
@@ -76,6 +78,9 @@ async function loadForVendor(db: Db, orderId: number): Promise<OrderForVendor> {
   }
   return { ...rows[0], lines: rows[0].lines ?? [] };
 }
+
+/** Printed on the order and the WhatsApp text for an Unregistered supplier (owner, 13 Nov 2026). */
+export const NO_GST_TEXT = 'Unregistered supplier — no GST charged';
 
 /** A draft sent before its rates are final (owner, 12 Nov 2026): no PO number, no totals; "As negotiated" where a rate is missing. */
 const isDraft = (o: OrderForVendor) => o.status === 'draft';
@@ -131,12 +136,16 @@ export async function purchaseOrderPdf(db: Db, orderId: number): Promise<{ buffe
   for (const l of o.lines) {
     const q = `${trimmed(l.quantity)} ${UNIT_WORDS[l.unit]}${l.lengthMm && (l.unit === 'pcs' || l.unit === 'bar') ? ` × ${l.lengthMm} mm` : ''}`;
     const rate = l.rate ? `${rupeeText(l.rate)} ${l.rateBasis ? BASIS_WORDS[l.rateBasis].replace('₹ ', '') : ''}` : isDraft(o) ? missingRate(o) : '—';
-    row([String(l.lineNo), l.product, l.hsn, q, l.weightKg ?? '—', rate, l.gstRate ? `${l.gstRate}%` : '—', l.amount ? rupeeText(l.amount) : '—']);
+    row([String(l.lineNo), l.product, l.hsn, q, l.weightKg ?? '—', rate, l.gstRate && !o.noGst ? `${l.gstRate}%` : '—', l.amount ? rupeeText(l.amount) : '—']);
   }
   doc.moveDown(0.5);
+  if (o.noGst) {
+    doc.font('Helvetica-Bold').fontSize(9).text(`${NO_GST_TEXT}.`, left);
+    doc.moveDown(0.3);
+  }
   if (isDraft(o)) {
     // A draft shows no totals: the rates are not final. The confirmed purchase order follows with its totals.
-    doc.font('Helvetica-Bold').fontSize(9).text('This is a draft. The rates will be confirmed in the purchase order that follows, with the totals and GST.', left);
+    doc.font('Helvetica-Bold').fontSize(9).text(`This is a draft. The rates will be confirmed in the purchase order that follows, with the totals${o.noGst ? '' : ' and GST'}.`, left);
   } else {
   const total = (label: string, v: string) => {
     doc.font(label === 'Total' ? 'Helvetica-Bold' : 'Helvetica').fontSize(9);
@@ -145,8 +154,10 @@ export async function purchaseOrderPdf(db: Db, orderId: number): Promise<{ buffe
     doc.text(rupeeText(v), left + width - 110, y, { width: 110, align: 'right' });
     doc.moveDown(0.2);
   };
-  total('Value before GST', o.taxable);
-  if (o.interState) total('IGST', o.igst);
+  total(o.noGst ? 'Value' : 'Value before GST', o.taxable);
+  if (o.noGst) {
+    // No GST lines at all: the supplier is unregistered.
+  } else if (o.interState) total('IGST', o.igst);
   else {
     total('CGST', o.cgst);
     total('SGST', o.sgst);
@@ -178,7 +189,8 @@ export async function whatsappText(db: Db, orderId: number): Promise<string> {
     isDraft(o) ? `DRAFT purchase order ${title(o)} from ${o.company} (${day(o.poDate)}) — rate to be confirmed` : `Purchase order ${title(o)} from ${o.company} (${day(o.poDate)})${o.draftNumber ? `, against draft ${o.draftNumber}` : ''}`,
     `To: ${o.vendor}`,
     ...lines,
-    isDraft(o) ? 'The confirmed purchase order with the rates, GST and total follows.' : `Total with GST: ${rupeeText(o.grandTotal)}`,
+    ...(o.noGst ? [NO_GST_TEXT] : []),
+    isDraft(o) ? `The confirmed purchase order with the rates${o.noGst ? '' : ', GST'} and total follows.` : o.noGst ? `Total: ${rupeeText(o.grandTotal)}` : `Total with GST: ${rupeeText(o.grandTotal)}`,
     `Delivery by ${day(o.deliveryDate)} · Freight ${FREIGHT_WORDS[o.freightTerms as 'paid']}${o.mtcRequired ? ' · MTC required' : ''}`,
     'The PDF of the order follows. Please confirm receipt.',
   ].join('\n');

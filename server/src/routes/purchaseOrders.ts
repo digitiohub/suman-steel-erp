@@ -83,6 +83,7 @@ export const STATUS_WORDS: Record<string, string> = {
 };
 export const APPROVAL_WORDS: Record<string, string> = { not_needed: '', pending: 'Waiting for the Owner', approved: 'Approved by the Owner' };
 /** The approval note when an Owner's own Confirm (or revision) approves an order above the limit (owner, 12 Nov 2026). */
+export const NO_GST_WORDS = 'Unregistered supplier — no GST charged';
 export const OWNER_CONFIRM_NOTE = 'Confirmed by an Owner: no separate approval needed (O04).';
 
 /** Money fields hidden from a reader without cost.view (role_permissions.md: purchase rates are cost.view). */
@@ -318,11 +319,17 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         if (err instanceof FieldsError) return { problems: err.fields };
         throw err;
       }
-      const vendor = vendorId ? await app.db.query<{ inter: boolean }>('SELECT v.state_code IS DISTINCT FROM c.state_code AS inter FROM erp.vendor v, erp.company c WHERE v.id = $1 AND c.id = $2', [vendorId, await companyId(app.db)]) : null;
+      const vendor = vendorId
+        ? await app.db.query<{ inter: boolean; unregistered: boolean }>(
+            'SELECT v.state_code IS DISTINCT FROM c.state_code AS inter, v.is_unregistered AS unregistered FROM erp.vendor v, erp.company c WHERE v.id = $1 AND c.id = $2',
+            [vendorId, await companyId(app.db)],
+          )
+        : null;
       const onDate = orderId ? ((await app.db.query<{ d: string }>(`SELECT to_char(po_date, 'YYYY-MM-DD') AS d FROM erp.purchase_order WHERE id = $1`, [orderId])).rows[0]?.d ?? todayIn(app)) : todayIn(app);
-      const p = await previewLines(app.db, lines, vendor?.rows[0]?.inter ?? false, onDate);
+      const noGst = vendor?.rows[0]?.unregistered ?? false;
+      const p = await previewLines(app.db, lines, vendor?.rows[0]?.inter ?? false, onDate, noGst);
       const limit = (await app.db.query<{ v: string; above: boolean }>('SELECT po_approval_limit::text AS v, $2::numeric > po_approval_limit AS above FROM erp.purchase_settings WHERE company_id = $1', [await companyId(app.db), p.totals.grandTotal])).rows[0]!;
-      return { ...p, lengths: lines.map((l) => l.lengthMm), interState: vendor?.rows[0]?.inter ?? false, approvalLimit: limit.v, aboveLimit: limit.above };
+      return { ...p, lengths: lines.map((l) => l.lengthMm), interState: vendor?.rows[0]?.inter ?? false, noGst, approvalLimit: limit.v, aboveLimit: limit.above };
     },
   );
 
@@ -335,7 +342,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
               su.full_name AS "sentBy", o.sent_at AS "sentAt", o.repeat_of::int AS "repeatOf", (SELECT r.number FROM erp.purchase_order r WHERE r.id = o.repeat_of) AS "repeatOfNumber",
               t.cgst::text AS cgst, t.sgst::text AS sgst, t.igst::text AS igst, t.round_off::text AS "roundOff", t.complete,
               erp.review_version('purchase_order', o.id) AS version, o.draft_rate_wording AS "draftRateWording",
-              erp.vendor_po_problem(o.vendor_id) AS "vendorProblem"
+              erp.vendor_po_problem(o.vendor_id) AS "vendorProblem", o.no_gst AS "noGst"
          FROM erp.purchase_order o JOIN erp.vendor v ON v.id = o.vendor_id JOIN erp.gst_state vs ON vs.code = v.state_code JOIN erp.app_user u ON u.id = o.created_by
          LEFT JOIN erp.app_user au ON au.id = o.approved_by LEFT JOIN erp.app_user cu ON cu.id = o.confirmed_by LEFT JOIN erp.app_user su ON su.id = o.sent_by
         CROSS JOIN LATERAL erp.po_totals(o.id) t WHERE o.id = $1`,
@@ -376,7 +383,8 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
       statusLabel: STATUS_WORDS[status],
       approvalLabel: APPROVAL_WORDS[o.approval],
       freightLabel: FREIGHT_WORDS[o.freightTerms as 'paid'],
-      gstKind: o.interState ? 'IGST' : 'CGST + SGST',
+      // Owner, 13 Nov 2026: an Unregistered supplier charges no GST (reverse charge: the CA, step 3c).
+      gstKind: o.noGst ? NO_GST_WORDS : o.interState ? 'IGST' : 'CGST + SGST',
       approvalLimit: settings.rows[0]!.limit,
       aboveLimit: settings.rows[0]!.above,
       confirmProblems: problems?.rows[0]?.p ?? [],

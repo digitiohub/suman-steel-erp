@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { MakerCheckerError } from '../auth/makerChecker.js';
-import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, ruleContext, stateCodes, tallyLedgerOwner } from '../parties/common.js';
+import { FieldsError, linkTallyLedger, loadStates, maskAccount, rethrowDb, ruleContext, savedDesignations, stateCodes, tallyLedgerOwner } from '../parties/common.js';
 import { atRow, insertAddress, insertContact, updateContact } from '../parties/customers.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { twinMessage, unregisteredTwinAfterChange } from '../parties/identity.js';
@@ -142,7 +142,9 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     const cur = current.rows[0];
     if (!cur) throw new FlowError(404, 'No such vendor.');
     const input: VendorInput = { ...request.body, unregistered: cur.is_unregistered, overseas: cur.is_overseas, countryCode: cur.country_code, gstin: cur.gstin, stateCode: cur.state_code, pan: cur.is_unregistered ? request.body.pan : null, address: null, contact: null };
-    const { errors, value } = checkVendor(input, await ruleContext(app.db), cur.type_ids, { form: true });
+    const ctx = await ruleContext(app.db);
+    ctx.lookups.savedDesignations = await savedDesignations(app.db, { vendorId: request.params.id });
+    const { errors, value } = checkVendor(input, ctx, cur.type_ids, { form: true });
     if (!value) throw new FieldsError(errors);
     if (value.tallyLedger) {
       const owner = await tallyLedgerOwner(app.db, value.tallyLedger);
@@ -276,7 +278,7 @@ export function registerVendorRoutes(app: FastifyInstance): void {
     async (request, reply) => {
       const v = await vendorExists(app, request.params.id);
       const errors: FieldErrors = {};
-      const c = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, v.abroad !== null);
+      const c = checkContact(request.body.contact, 'contact', errors, (await ruleContext(app.db)).lookups, v.abroad !== null, 'vendor');
       if (!c) throw new FieldsError(errors);
       const newId = await withActor(app.db, actorOf(request), async (db) => {
         const has = await db.query('SELECT 1 FROM erp.contact WHERE vendor_id = $1 AND is_primary AND is_active', [request.params.id]);

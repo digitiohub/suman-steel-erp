@@ -174,6 +174,10 @@ export function checkChoice(id: unknown, list: ListKind, at: string, errors: Fie
   return null;
 }
 
+/** Which ticks a contact may carry: true = a customer's (Invoice & DC, Outstanding & Ledger), 'vendor' = a vendor's
+ * (Purchase orders, Payments & ledger), false = none. */
+export type Purposes = boolean | 'vendor';
+
 export interface ContactInput {
   name?: string | null;
   designationId?: number | null;
@@ -186,6 +190,10 @@ export interface ContactInput {
   forInvoice?: boolean | null;
   /** … and/or the outstanding reminders and the ledger. A person may have both, one or neither. */
   forOutstanding?: boolean | null;
+  /** Step 2r1 (vendors only, owner 13 Nov 2026): purchase orders go to this person … */
+  forPurchaseOrders?: boolean | null;
+  /** … and/or payment advice and the ledger. */
+  forPayments?: boolean | null;
   /** An existing contact changed on the edit form. */
   id?: number | null;
 }
@@ -197,15 +205,19 @@ export interface Contact {
   email: string | null;
   forInvoice: boolean;
   forOutstanding: boolean;
+  forPurchaseOrders: boolean;
+  forPayments: boolean;
   id: number | null;
 }
 
 /** The two purposes a customer's contact may have (step 2r1), as the screens and the import name them. */
 export const PURPOSE_WORDS = { forInvoice: 'Invoice & DC', forOutstanding: 'Outstanding & Ledger' } as const;
+/** The two purposes a vendor's contact may have (owner, 13 Nov 2026). */
+export const VENDOR_PURPOSE_WORDS = { forPurchaseOrders: 'Purchase orders', forPayments: 'Payments & ledger' } as const;
 
 export function contactIsBlank(c: ContactInput | null | undefined): boolean {
   return !clean(c?.name) && !clean(c?.mobile) && !clean(c?.whatsapp) && !clean(c?.email) && (c?.designationId === null || c?.designationId === undefined)
-    && c?.forInvoice !== true && c?.forOutstanding !== true && (c?.id === null || c?.id === undefined);
+    && c?.forInvoice !== true && c?.forOutstanding !== true && c?.forPurchaseOrders !== true && c?.forPayments !== true && (c?.id === null || c?.id === undefined);
 }
 
 /** `international`: the contact of an overseas customer or vendor, whose numbers may be +country code (E.164). */
@@ -213,12 +225,18 @@ export function contactIsBlank(c: ContactInput | null | undefined): boolean {
  * `purposes`: a customer's contact may be ticked for Invoice & DC and for Outstanding & Ledger (step 2r1); a vendor's
  * contact has neither (the database refuses it too: contact_purposes_customer_only).
  */
-export function checkContact(c: ContactInput | null | undefined, at: string, errors: FieldErrors, lookups: Lookups, international = false, purposes = false): Contact | null {
+export function checkContact(c: ContactInput | null | undefined, at: string, errors: FieldErrors, lookups: Lookups, international = false, purposes: Purposes = false): Contact | null {
   const name = clean(c?.name);
   const forInvoice = c?.forInvoice === true;
   const forOutstanding = c?.forOutstanding === true;
-  if (!purposes && (forInvoice || forOutstanding)) {
+  const forPurchaseOrders = c?.forPurchaseOrders === true;
+  const forPayments = c?.forPayments === true;
+  if (purposes !== true && (forInvoice || forOutstanding)) {
     errors[`${at}.forInvoice`] = 'Only a customer’s contact is ticked for Invoice & DC or Outstanding & Ledger.';
+    return null;
+  }
+  if (purposes !== 'vendor' && (forPurchaseOrders || forPayments)) {
+    errors[`${at}.forPurchaseOrders`] = 'Only a vendor’s contact is ticked for Purchase orders or Payments & ledger.';
     return null;
   }
   const id = c?.id === null || c?.id === undefined ? null : isPartyId(c.id) ? c.id! : -1;
@@ -236,7 +254,8 @@ export function checkContact(c: ContactInput | null | undefined, at: string, err
     ok = false;
   }
   const before = Object.keys(errors).length;
-  const designationId = checkChoice(c?.designationId, 'contact_designation', `${at}.designationId`, errors, lookups);
+  const keep = id !== null ? (lookups.savedDesignations?.get(id) ?? null) : null;
+  const designationId = checkChoice(c?.designationId, 'contact_designation', `${at}.designationId`, errors, lookups, keep);
   if (Object.keys(errors).length > before) ok = false;
   const phoneProblem = (n: string, what: string): string | null => {
     if (MOBILE.test(n) || (international && INTERNATIONAL.test(n))) return null;
@@ -262,7 +281,7 @@ export function checkContact(c: ContactInput | null | undefined, at: string, err
     errors[`${at}.mobile`] = 'Give a mobile number or an email for the contact.';
     ok = false;
   }
-  return ok ? { name, designationId, mobile: mobile || null, whatsapp: whatsapp || null, email: email || null, forInvoice, forOutstanding, id } : null;
+  return ok ? { name, designationId, mobile: mobile || null, whatsapp: whatsapp || null, email: email || null, forInvoice, forOutstanding, forPurchaseOrders, forPayments, id } : null;
 }
 
 // ---------- registration: GSTIN, unregistered + state, or overseas + country ----------
@@ -443,7 +462,7 @@ export const MAX_ROWS_PER_SAVE = 50;
  * The contacts of a plant or a vendor: `contacts` when given (each "+ Add contact" row), else the one `contact`
  * (the import, older screens). Blank rows are left out. Errors are keyed by the row: plants.0.contacts.2.mobile.
  */
-export function checkContacts(one: ContactInput | null | undefined, many: unknown, at: string, errors: FieldErrors, lookups: Lookups, international: boolean, purposes: boolean): Contact[] | null {
+export function checkContacts(one: ContactInput | null | undefined, many: unknown, at: string, errors: FieldErrors, lookups: Lookups, international: boolean, purposes: Purposes): Contact[] | null {
   const pre = at ? `${at}.` : '';
   if (Array.isArray(many)) {
     if (many.length > MAX_ROWS_PER_SAVE) {
@@ -663,7 +682,7 @@ export function checkVendor(input: VendorInput, ctx: RuleContext, keepTypeIds: r
 
   // A vendor's address is optional: in India, or abroad for an overseas vendor.
   const address = addressIsBlank(input.address) ? null : checkAddress(input.address, 'address', errors, ctx, reg?.stateCode ?? null, abroad);
-  const contacts = checkContacts(input.contact, input.contacts, '', errors, ctx.lookups, abroad !== null, false);
+  const contacts = checkContacts(input.contact, input.contacts, '', errors, ctx.lookups, abroad !== null, 'vendor');
   const bankAccounts = checkBankAccounts(input.bankAccounts, errors, opts);
   const tallyLedger = clean(input.tallyLedger) || null;
   if (tallyLedger && tallyLedger.length > 200) errors.tallyLedger = 'The Tally ledger name is too long (200 characters at most).';

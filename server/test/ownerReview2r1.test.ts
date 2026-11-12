@@ -294,3 +294,106 @@ describe('2R1 — Import: the new columns, with the same rules as the forms (par
     expect(undo.json().error).toMatch(/a bank account of DEMO Imported Approved Mills was already approved/);
   });
 });
+
+describe('2R1 — fixes before merge (owner review of 13 Nov 2026 and the Codex review)', () => {
+  async function file(sheet: string, headers: string[], rows: Record<string, string>[]): Promise<string> {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet(sheet);
+    ws.addRow(headers);
+    for (const r of rows) ws.addRow(headers.map((h) => r[h] ?? null));
+    return Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
+  }
+  const check = async (kind: string, fileBase64: string) => (await send(head, 'POST', `/imports/${kind}/check`, { fileName: 'f.xlsx', fileBase64 })).json();
+
+  it('2R1-18 — A saved contact keeps a designation deactivated since: the customer and vendor edit forms still save; a NEW contact cannot take it', async () => {
+    const desig = (await t.pool.query<{ id: number }>(`INSERT INTO erp.list_entry (list, name) VALUES ('contact_designation', 'DEMO Old Desk Title') RETURNING id::int AS id`)).rows[0]!.id;
+    const c = await send(sales, 'POST', '/customers', customer('DEMO Kept Title Dies', gstin('27', 'AAACK2018K'), [plantWith('DEMO Kept Title — Main', [contact('DEMO Titled', '9000000181', { designationId: desig, forInvoice: true, forOutstanding: true })])]));
+    expect(c.statusCode, c.body).toBe(201);
+    const v = await send(purchase, 'POST', '/vendors', { legalName: 'DEMO Kept Title Mills', typeIds: [typeId('Supplier')], unregistered: true, stateCode: '27', contacts: [contact('DEMO Titled Vendor', '9000000182', { designationId: desig })] });
+    expect(v.statusCode, v.body).toBe(201);
+    await t.pool.query(`UPDATE erp.list_entry SET is_active = false, status_reason = 'DEMO title retired' WHERE id = $1`, [desig]);
+
+    const cd = (await send(sales, 'GET', `/customers/${c.json().id}`)).json().customer;
+    const p0 = cd.plants[0];
+    const saved = p0.contacts[0];
+    const ok = await send(sales, 'PUT', `/customers/${c.json().id}`, { legalName: `${cd.legalName}`, plants: [{ id: p0.id, contacts: [{ ...saved, email: 'titled@example.test', whatsappSameAsMobile: true }] }] });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect((await send(sales, 'GET', `/customers/${c.json().id}`)).json().customer.plants[0].contacts[0]).toMatchObject({ designationId: desig, email: 'titled@example.test' });
+    const fresh = await send(sales, 'PUT', `/customers/${c.json().id}`, { legalName: cd.legalName, plants: [{ id: p0.id, contacts: [{ ...saved, whatsappSameAsMobile: true }, contact('DEMO Newcomer', '9000000183', { designationId: desig })] }] });
+    expect(fresh.statusCode).toBe(400);
+    expect(fresh.json().fields['plants.0.contacts.1.designationId']).toMatch(/no longer in use/);
+
+    const vd = (await send(purchase, 'GET', `/vendors/${v.json().id}`)).json().vendor;
+    const vok = await send(purchase, 'PUT', `/vendors/${v.json().id}`, { legalName: vd.legalName, typeIds: vd.typeIds, creditDays: 15, contacts: [{ ...vd.contacts[0], whatsappSameAsMobile: true }] });
+    expect(vok.statusCode, vok.body).toBe(200);
+  });
+
+  it('2R1-19 — A saved contact with a mobile and NO WhatsApp number stays without one after an unrelated edit (the form sends the tick off)', async () => {
+    const v = await send(purchase, 'POST', '/vendors', { legalName: 'DEMO No WhatsApp Mills', typeIds: [typeId('Supplier')], unregistered: true, stateCode: '27', contacts: [contact('DEMO Landline Only', '9000000191', { whatsappSameAsMobile: false, whatsapp: '' })] });
+    expect(v.statusCode, v.body).toBe(201);
+    const vd = (await send(purchase, 'GET', `/vendors/${v.json().id}`)).json().vendor;
+    expect(vd.contacts[0]).toMatchObject({ mobile: '9000000191', whatsapp: null });
+    // What the edit form now sends for that contact: "Same as mobile" off, because the saved numbers differ.
+    const r = await send(purchase, 'PUT', `/vendors/${v.json().id}`, { legalName: vd.legalName, typeIds: vd.typeIds, creditDays: 20, contacts: [{ ...vd.contacts[0], whatsappSameAsMobile: false, whatsapp: null }] });
+    expect(r.statusCode, r.body).toBe(200);
+    expect((await send(purchase, 'GET', `/vendors/${v.json().id}`)).json().vendor.contacts[0]).toMatchObject({ mobile: '9000000191', whatsapp: null });
+  });
+
+  it('2R1-20 — Vendor contact ticks: "Purchase orders" and "Payments & ledger" are stored; one person may have both; soft warnings when nobody is ticked', async () => {
+    const v = await send(purchase, 'POST', '/vendors', {
+      legalName: 'DEMO Ticked Supply Co', typeIds: [typeId('Supplier')], unregistered: true, stateCode: '27',
+      contacts: [contact('DEMO Orders Desk', '9000000201', { forPurchaseOrders: true }), contact('DEMO Accounts Desk', '9000000202')],
+    });
+    expect(v.statusCode, v.body).toBe(201);
+    const vd = (await send(purchase, 'GET', `/vendors/${v.json().id}`)).json().vendor;
+    expect(vd.contacts.map((c: { name: string; forPurchaseOrders: boolean; forPayments: boolean }) => [c.name, c.forPurchaseOrders, c.forPayments])).toEqual([
+      ['DEMO Orders Desk', true, false],
+      ['DEMO Accounts Desk', false, false],
+    ]);
+    expect(vd.purposeWarnings).toEqual(['No contact of this vendor is ticked for Payments & ledger.']);
+    const r = await send(purchase, 'PUT', `/vendors/${v.json().id}`, { legalName: vd.legalName, typeIds: vd.typeIds, creditDays: 30, contacts: [{ ...vd.contacts[0], forPayments: true, whatsappSameAsMobile: true }, { ...vd.contacts[1], whatsappSameAsMobile: true }] });
+    expect(r.statusCode, r.body).toBe(200);
+    const after = (await send(purchase, 'GET', `/vendors/${v.json().id}`)).json().vendor;
+    expect(after.contacts[0]).toMatchObject({ forPurchaseOrders: true, forPayments: true });
+    expect(after.purposeWarnings).toEqual([]);
+    const plain = await send(purchase, 'POST', '/vendors', { legalName: 'DEMO Unticked Supply Co', typeIds: [typeId('Supplier')], unregistered: true, stateCode: '27', contacts: [contact('DEMO Someone', '9000000203')] });
+    expect((await send(purchase, 'GET', `/vendors/${plain.json().id}`)).json().vendor.purposeWarnings).toEqual([
+      'No contact of this vendor is ticked for Purchase orders.',
+      'No contact of this vendor is ticked for Payments & ledger.',
+    ]);
+  });
+
+  it('2R1-21 — A customer’s contact never carries the vendor ticks (server and database); the vendor page’s "Add a contact" takes them', async () => {
+    const res = await send(sales, 'POST', '/customers', customer('DEMO Wrong Ticks Dies', gstin('27', 'AAACW2021W'), [plantWith('DEMO Wrong Ticks — Main', [contact('DEMO Buyer', '9000000211', { forPurchaseOrders: true })])]));
+    expect(res.statusCode).toBe(400);
+    expect(res.json().fields['plants.0.contacts.0.forPurchaseOrders']).toMatch(/Only a vendor’s contact/);
+    const site = (await t.pool.query<{ id: number }>('SELECT id::int AS id FROM erp.customer_site LIMIT 1')).rows[0]!.id;
+    await expect(t.pool.query(`INSERT INTO erp.contact (customer_site_id, name, mobile, for_payments) VALUES ($1, 'DEMO X', '9000000212', true)`, [site])).rejects.toThrow(/contact_purposes_vendor_only/);
+    const v = await send(purchase, 'POST', '/vendors', { legalName: 'DEMO Page Ticks Mills', typeIds: [typeId('Supplier')], unregistered: true, stateCode: '27' });
+    const added = await send(purchase, 'POST', `/vendors/${v.json().id}/contacts`, { contact: contact('DEMO Payments Clerk', '9000000213', { forPayments: true }) });
+    expect(added.statusCode, added.body).toBe(201);
+    expect((await send(purchase, 'GET', `/vendors/${v.json().id}`)).json().vendor.contacts[0]).toMatchObject({ forPayments: true, forPurchaseOrders: false });
+  });
+
+  it('2R1-22 — Vendor import: the two Yes/No columns go onto the contact; anything but Yes or No, or a tick without a contact person, is a problem row (parity with the form)', async () => {
+    const H = ['Vendor name', 'Types', 'GSTIN', 'Contact person', 'Mobile', 'Purchase orders contact (Yes/No)', 'Payments & ledger contact (Yes/No)'];
+    const f = await file('Vendors', H, [
+      { 'Vendor name': 'DEMO Import PO Desk Mills', Types: 'Supplier', GSTIN: gstin('24', 'AAACP2022P'), 'Contact person': 'DEMO Desk', Mobile: '9000000221', 'Purchase orders contact (Yes/No)': 'Yes', 'Payments & ledger contact (Yes/No)': 'Yes' },
+      { 'Vendor name': 'DEMO Import Bad Tick Mills', Types: 'Supplier', GSTIN: gstin('24', 'AAACQ2023Q'), 'Contact person': 'DEMO Desk', Mobile: '9000000222', 'Purchase orders contact (Yes/No)': 'Sometimes' },
+      { 'Vendor name': 'DEMO Import No Person Mills', Types: 'Supplier', GSTIN: gstin('24', 'AAACR2024R'), 'Payments & ledger contact (Yes/No)': 'Yes' },
+    ]);
+    const c = await check('vendors', f);
+    expect(c.rows.map((r: { status: string }) => r.status)).toEqual(['ready', 'problem', 'problem']);
+    expect(c.rows[1].reasons[0]).toBe('Purchase orders contact must be Yes or No, not “Sometimes”.');
+    expect(c.rows[2].reasons.join(' ')).toMatch(/ticked Yes for Purchase orders or Payments & ledger needs a name/);
+    const commit = await send(head, 'POST', '/imports/vendors/commit', { fileName: 'f.xlsx', fileBase64: f, checkToken: c.checkToken });
+    expect(commit.statusCode, commit.body).toBe(201);
+    const ct = await t.pool.query(`SELECT k.for_purchase_orders, k.for_payments FROM erp.contact k JOIN erp.vendor v ON v.id = k.vendor_id WHERE v.legal_name = 'DEMO Import PO Desk Mills'`);
+    expect(ct.rows).toEqual([{ for_purchase_orders: true, for_payments: true }]);
+    const vres = await send(head, 'GET', '/imports/vendors/template.xlsx');
+    const vwb = new ExcelJS.Workbook();
+    await vwb.xlsx.load(vres.rawPayload as unknown as ArrayBuffer);
+    expect((vwb.worksheets[0]!.getRow(1).values as string[]).filter(Boolean)).toEqual(expect.arrayContaining(['Purchase orders contact (Yes/No)', 'Payments & ledger contact (Yes/No)']));
+  });
+});
+

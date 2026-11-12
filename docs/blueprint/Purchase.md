@@ -67,7 +67,7 @@ Prototype today: Six rate bases: ₹ per kg (approximate weight × rate), per pi
 Status: Agreed · Flag: problem  
 **Rule:** One set of checks wherever an order is confirmed: vendor active and not on hold, GSTIN valid, and every line has rate, basis, unit and (for kg lines) weight.  
 Prototype today: Confirming from the order screen checks rate, basis, unit and weight. The “Confirm” button on the order card skips the vendor-on-hold, GSTIN and unit checks.  
-**Owner's answer, 12 Nov 2026 (step 2r1):** we buy from unregistered suppliers in India — an order to a vendor marked Unregistered (no GSTIN) is allowed and shows an "Unregistered" badge. Overseas suppliers stay refused until the import questions are answered. Tax on unregistered purchases (reverse charge) waits for the CA: no tax rule is changed now (open question Q-2r1-RCM).  
+**Owner's answer, 12 Nov 2026 (step 2r1):** we buy from unregistered suppliers in India — an order to a vendor marked Unregistered (no GSTIN) is allowed and shows an "Unregistered" badge. Overseas suppliers stay refused until the import questions are answered. **Owner, 13 Nov 2026:** an order to an Unregistered supplier shows **no GST** — rate and amount without tax; the PDF and WhatsApp text say "Unregistered supplier — no GST charged". Reverse charge stays an open question for the CA in step 3c (Q-2r1-RCM).  
 
 ### O04 — Approval of large orders  
 Status: Agreed · Flag: decide  

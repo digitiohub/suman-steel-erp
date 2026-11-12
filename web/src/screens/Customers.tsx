@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { useForm } from '../masters/form';
-import { AddressFields, addressBody, addressErrors, AddressRows, addressText, CheckIn, contactBody, ContactFields, contactErrors, contactLine, ContactRows, contactState, emptyAddress, emptyContact, extraAddressBody, extraAddressErrors, SelectIn, TextIn, type AddressState, type ContactState, type ExtraAddressState } from '../masters/inputs';
+import { AddressFields, addressBody, addressErrors, AddressRows, addressText, CheckIn, contactBody, ContactFields, contactErrors, contactLine, ContactRows, contactState, emptyAddress, emptyContact, extraAddressBody, extraAddressErrors, SelectIn, TextIn, type AddressState, type ContactState, type ExtraAddressState, type Purposes } from '../masters/inputs';
 import { purposeWarnings } from '../masters/purposes';
 import { choices, idOrNull, useCountries, useLists, useSalesPeople, type Country, type ListsReply } from '../masters/lists';
 import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when, type State , Fact, Facts } from '../masters/kit';
@@ -1105,7 +1105,7 @@ export function AddAddress({ base, onDone, onCancel, vendor, abroad = null, cons
 }
 
 /** `international`: the contact of an overseas customer or vendor (numbers with a country code allowed). */
-export function AddContact({ path, onDone, onCancel, international = false, purposes = false }: { path: string; onDone: () => Promise<void>; onCancel: () => void; international?: boolean; purposes?: boolean }) {
+export function AddContact({ path, onDone, onCancel, international = false, purposes = false }: { path: string; onDone: () => Promise<void>; onCancel: () => void; international?: boolean; purposes?: Purposes }) {
   const { data: lists } = useLists();
   const f = useForm({ contact: emptyContact(), isPrimary: false }, (v) => {
     const e: Record<string, string> = {};

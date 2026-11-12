@@ -16,3 +16,12 @@ export function purposeWarnings(plants: PlantPurposes[]): string[] {
   if (active.length && !active.some((p) => p.contacts.some((c) => c.isActive !== false && c.forOutstanding))) out.push('No contact of this customer is ticked for Outstanding & Ledger.');
   return out;
 }
+
+/** A vendor's contacts (owner, 13 Nov 2026), worded as the server's vendorPurposeWarnings. Never a block. */
+export function vendorPurposeWarnings(contacts: { isActive?: boolean; forPurchaseOrders: boolean; forPayments: boolean }[]): string[] {
+  const active = contacts.filter((c) => c.isActive !== false);
+  const out: string[] = [];
+  if (!active.some((c) => c.forPurchaseOrders)) out.push('No contact of this vendor is ticked for Purchase orders.');
+  if (!active.some((c) => c.forPayments)) out.push('No contact of this vendor is ticked for Payments & ledger.');
+  return out;
+}

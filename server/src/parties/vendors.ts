@@ -230,7 +230,8 @@ export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, 
     [id],
   );
   const contacts = await db.query(
-    `SELECT ct.id, ct.name, ct.designation_id AS "designationId", d.name AS designation, ct.mobile, ct.whatsapp, ct.email::text, ct.is_primary AS "isPrimary", ct.is_active AS "isActive"
+    `SELECT ct.id, ct.name, ct.designation_id AS "designationId", d.name AS designation, ct.mobile, ct.whatsapp, ct.email::text, ct.is_primary AS "isPrimary", ct.is_active AS "isActive",
+            ct.for_purchase_orders AS "forPurchaseOrders", ct.for_payments AS "forPayments"
        FROM erp.contact ct LEFT JOIN erp.list_entry d ON d.id = ct.designation_id WHERE ct.vendor_id = $1 ORDER BY ct.is_primary DESC, ct.id`,
     [id],
   );
@@ -268,6 +269,7 @@ export async function getVendor(db: Db, id: number, canSeeFullAccount: boolean, 
     ...present(vendor),
     addresses: addresses.rows,
     contacts: contacts.rows,
+    purposeWarnings: vendorPurposeWarnings(contacts.rows as { isActive: boolean; forPurchaseOrders: boolean; forPayments: boolean }[]),
     bankAccounts: banks.rows.map((b) => ({
       ...b,
       accountNumber: canSeeFullAccount && b.status === 'pending' ? b.accountNumber : maskAccount(b.accountNumber as string),
@@ -343,4 +345,16 @@ export async function bankDocuments(db: Db, accountIds: number[], mayApprove: bo
     [accountIds],
   );
   return rows.map((d) => ({ ...d, canOpen: mayApprove || d.uploadedById === me }));
+}
+
+/**
+ * Soft warnings on a vendor's contacts (owner, 13 Nov 2026), never a block: nobody active is ticked for Purchase
+ * orders, or for Payments & ledger. The same words on the form (web/src/masters/purposes.ts).
+ */
+export function vendorPurposeWarnings(contacts: { isActive?: boolean; forPurchaseOrders: boolean; forPayments: boolean }[]): string[] {
+  const active = contacts.filter((c) => c.isActive !== false);
+  const out: string[] = [];
+  if (!active.some((c) => c.forPurchaseOrders)) out.push('No contact of this vendor is ticked for Purchase orders.');
+  if (!active.some((c) => c.forPayments)) out.push('No contact of this vendor is ticked for Payments & ledger.');
+  return out;
 }

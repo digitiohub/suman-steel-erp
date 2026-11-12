@@ -46,6 +46,12 @@ export interface Lookups {
   /** Country code → name; India included, for addresses at home. */
   countries: Map<string, string>;
   users: Map<number, Person>;
+  /**
+   * The designation each saved contact of the record being edited has now (contact id → list entry). A contact may
+   * keep a designation that was deactivated later, as the database's contact_designation_guard allows (Codex review
+   * of step 2r1); a new choice must still be an active one.
+   */
+  savedDesignations?: Map<number, number>;
 }
 
 /** Names are compared without case and with spaces tidied, as the database's unique index does (lower()). */

@@ -205,4 +205,27 @@ describe('2R1 — unregistered suppliers, the Owner\'s own large order, holidays
     expect((await send('owner', 'POST', `/purchase-settings/holidays/${add.json().id}/deactivate`, { reason: 'DEMO office open' })).statusCode).toBe(200);
     expect((await send('purchase', 'GET', '/purchase-orders/defaults')).json().deliveryDate).toBe(next);
   });
+
+  it('2R1-23 — Owner, 13 Nov 2026: an order to an Unregistered supplier shows NO GST — rate and amount without tax; the PDF and WhatsApp text say "Unregistered supplier — no GST charged"; a registered vendor keeps GST', async () => {
+    const id = await draft('purchase', 'DEMO Local Scrap Trader', [{ productId: product, quantity: '1000', unit: 'kg', rate: '45.50', rateBasis: 'per_kg' }]);
+    const preview = (await send('purchase', 'POST', '/purchase-orders/preview', order('DEMO Local Scrap Trader', [{ productId: product, quantity: '1000', unit: 'kg', rate: '45.50', rateBasis: 'per_kg' }]))).json();
+    expect(preview).toMatchObject({ noGst: true, totals: { taxable: '45500.00', cgst: '0.00', sgst: '0.00', igst: '0.00', grandTotal: '45500' } });
+    const c = await send('purchase', 'POST', `/purchase-orders/${id}/confirm`, { version: (await detail(id)).order.version });
+    expect(c.statusCode, c.body).toBe(200);
+    const d = await detail(id);
+    expect(d.order).toMatchObject({ noGst: true, gstKind: 'Unregistered supplier — no GST charged', taxable: '45500.00', cgst: '0.00', sgst: '0.00', igst: '0.00', grandTotal: '45500' });
+    expect(d.lines[0]).toMatchObject({ amount: '45500.00', cgst: '0.00', sgst: '0.00', igst: '0.00' });
+    const text = pdfText((await send('purchase', 'GET', `/purchase-orders/${id}/order.pdf`)).rawPayload);
+    expect(text).toContain('Unregistered supplier — no GST charged');
+    expect(text).not.toContain('CGST');
+    expect(text).not.toContain('Value before GST');
+    const wa = (await send('purchase', 'GET', `/purchase-orders/${id}/whatsapp`)).json().text as string;
+    expect(wa).toContain('Unregistered supplier — no GST charged');
+    expect(wa).toContain('Total: Rs. 45,500.00');
+    expect(wa).not.toContain('Total with GST');
+    // A registered vendor in Maharashtra keeps CGST + SGST.
+    const reg = await draft('purchase', 'DEMO Kolhapur Alloys', [{ productId: product, quantity: '1000', unit: 'kg', rate: '45.50', rateBasis: 'per_kg' }]);
+    expect((await detail(reg)).order).toMatchObject({ noGst: false, gstKind: 'CGST + SGST', cgst: '4095.00', sgst: '4095.00', grandTotal: '53690' });
+  });
 });
+

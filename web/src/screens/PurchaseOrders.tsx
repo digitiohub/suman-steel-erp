@@ -280,10 +280,15 @@ interface Preview {
   };
   lengths: (string | null)[];
   interState: boolean;
+  /** Owner, 13 Nov 2026: an Unregistered supplier charges no GST. */
+  noGst: boolean;
   approvalLimit: string;
   aboveLimit: boolean;
   problems?: Record<string, string>;
 }
+/** Owner, 13 Nov 2026 (the same words on the PDF and the WhatsApp text). */
+const NO_GST = "Unregistered supplier — no GST charged";
+
 interface LastRate {
   number: string;
   poDate: string;
@@ -546,7 +551,7 @@ export function PurchaseOrderFormScreen({
             error={errors.vendorId}
             hint={
               vendor
-                ? `${vendor.code} · ${vendor.gstin ?? ""} · ${vendor.state} · GST: ${preview?.interState ? "IGST" : "CGST + SGST"}`
+                ? `${vendor.code} · ${vendor.gstin ?? ""} · ${vendor.state} · GST: ${vendor.unregistered ? NO_GST : preview?.interState ? "IGST" : "CGST + SGST"}`
                 : "Only active suppliers of a “material purchase” type, not on purchase hold (V05, V09)"
             }
           >
@@ -765,7 +770,7 @@ export function PurchaseOrderFormScreen({
                       </div>
                     ) : null}
                   </td>
-                  <td>{pv?.gstRate ? `${trimmed(pv.gstRate)}%` : "—"}</td>
+                  <td>{pv?.gstRate && !preview?.noGst ? `${trimmed(pv.gstRate)}%` : "—"}</td>
                   <td className="num">
                     {pv?.amount ? rupees(pv.amount) : "—"}
                   </td>
@@ -822,10 +827,12 @@ export function PurchaseOrderFormScreen({
         ) : null}
         {preview ? (
           <dl className="facts totals" aria-label="Totals">
-            <Fact label={"Value before GST"}>
+            <Fact label={preview.noGst ? "Value" : "Value before GST"}>
               {rupees(preview.totals.taxable)}
             </Fact>
-            {preview.interState ? (
+            {preview.noGst ? (
+              <Fact label={"GST"}>{NO_GST}</Fact>
+            ) : preview.interState ? (
               <>
                 <Fact label={"IGST"}>{rupees(preview.totals.igst)}</Fact>
               </>
@@ -1668,7 +1675,7 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
                     )}
                   </td>
                 ) : null}
-                <td>{l.gstRate ? `${trimmed(l.gstRate)}%` : "—"}</td>
+                <td>{l.gstRate && !o.noGst ? `${trimmed(l.gstRate)}%` : "—"}</td>
                 {money ? (
                   <td className="num">{l.amount ? rupees(l.amount) : "—"}</td>
                 ) : null}
@@ -1701,8 +1708,10 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
         </table>
         {money ? (
           <dl className="facts totals" aria-label="Totals">
-            <Fact label={"Value before GST"}>{rupees(String(o.taxable))}</Fact>
-            {o.interState ? (
+            <Fact label={o.noGst ? "Value" : "Value before GST"}>{rupees(String(o.taxable))}</Fact>
+            {o.noGst ? (
+              <Fact label={"GST"}>{NO_GST}</Fact>
+            ) : o.interState ? (
               <>
                 <Fact label={"IGST"}>{rupees(String(o.igst))}</Fact>
               </>

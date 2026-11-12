@@ -166,15 +166,36 @@ export interface ContactState {
   forInvoice: boolean;
   /** … and/or the outstanding reminders and the ledger. */
   forOutstanding: boolean;
+  /** Vendors only (owner, 13 Nov 2026): purchase orders go to this person … */
+  forPurchaseOrders: boolean;
+  /** … and/or payment advice and the ledger. */
+  forPayments: boolean;
   /** A saved contact (the edit form); null for a row added now, which may still be removed. */
   id: number | null;
+  /** The saved contact's designation: still offered in the picker if it was deactivated since (Codex review, 2r1). */
+  keepDesignationId: number | null;
 }
-export const emptyContact = (): ContactState => ({ name: '', designationId: '', mobile: '', whatsappSame: true, whatsapp: '', email: '', forInvoice: false, forOutstanding: false, id: null });
+export const emptyContact = (): ContactState => ({ name: '', designationId: '', mobile: '', whatsappSame: true, whatsapp: '', email: '', forInvoice: false, forOutstanding: false, forPurchaseOrders: false, forPayments: false, id: null, keepDesignationId: null });
 
 /** A saved contact as the edit form starts from it. */
-export function contactState(c: { id: number; name: string; designationId: number | null; mobile: string | null; whatsapp: string | null; email: string | null; forInvoice?: boolean; forOutstanding?: boolean }): ContactState {
-  const same = !c.whatsapp || c.whatsapp === c.mobile;
-  return { id: c.id, name: c.name, designationId: c.designationId ? String(c.designationId) : '', mobile: c.mobile ?? '', whatsappSame: same, whatsapp: same ? '' : (c.whatsapp ?? ''), email: c.email ?? '', forInvoice: Boolean(c.forInvoice), forOutstanding: Boolean(c.forOutstanding) };
+export function contactState(c: { id: number; name: string; designationId: number | null; mobile: string | null; whatsapp: string | null; email: string | null; forInvoice?: boolean; forOutstanding?: boolean; forPurchaseOrders?: boolean; forPayments?: boolean }): ContactState {
+  // "Same as mobile" only when the saved numbers are equal: a saved mobile with no WhatsApp number stays without
+  // one after an unrelated edit (Codex review, 2r1).
+  const same = (c.whatsapp ?? '') === (c.mobile ?? '');
+  return {
+    id: c.id,
+    name: c.name,
+    designationId: c.designationId ? String(c.designationId) : '',
+    keepDesignationId: c.designationId,
+    mobile: c.mobile ?? '',
+    whatsappSame: same,
+    whatsapp: same ? '' : (c.whatsapp ?? ''),
+    email: c.email ?? '',
+    forInvoice: Boolean(c.forInvoice),
+    forOutstanding: Boolean(c.forOutstanding),
+    forPurchaseOrders: Boolean(c.forPurchaseOrders),
+    forPayments: Boolean(c.forPayments),
+  };
 }
 
 /** + and the country code (or 00), then the number: an overseas party's contact (the server checks it exactly). */
@@ -185,7 +206,7 @@ export function contactErrors(c: ContactState, at: string, e: Record<string, str
   const phoneOk = (n: string) => MOBILE.test(n) || (international && INTERNATIONAL.test(n));
   const phoneMessage = (what: string) =>
     international ? `A ${what} number has 10 digits (India), or + and the country code, for example +971501234567.` : `A ${what} number has 10 digits and starts with 6, 7, 8 or 9.`;
-  const blank = !c.name.trim() && !c.mobile.trim() && !c.email.trim() && !c.designationId && (c.whatsappSame || !c.whatsapp.trim()) && !c.forInvoice && !c.forOutstanding && c.id === null;
+  const blank = !c.name.trim() && !c.mobile.trim() && !c.email.trim() && !c.designationId && (c.whatsappSame || !c.whatsapp.trim()) && !c.forInvoice && !c.forOutstanding && !c.forPurchaseOrders && !c.forPayments && c.id === null;
   if (blank) return;
   if (!c.name.trim()) e[`${at}.name`] = 'Enter the contact person’s name.';
   if (c.mobile.trim() && !phoneOk(c.mobile.trim())) e[`${at}.mobile`] = phoneMessage('mobile');
@@ -196,24 +217,32 @@ export function contactErrors(c: ContactState, at: string, e: Record<string, str
 
 /** What the server is sent for a contact. */
 export function contactBody(c: ContactState) {
-  return { id: c.id, name: c.name, designationId: idOrNull(c.designationId), mobile: c.mobile, whatsappSameAsMobile: c.whatsappSame, whatsapp: c.whatsappSame ? null : c.whatsapp, email: c.email, forInvoice: c.forInvoice, forOutstanding: c.forOutstanding };
+  return { id: c.id, name: c.name, designationId: idOrNull(c.designationId), mobile: c.mobile, whatsappSameAsMobile: c.whatsappSame, whatsapp: c.whatsappSame ? null : c.whatsapp, email: c.email, forInvoice: c.forInvoice, forOutstanding: c.forOutstanding, forPurchaseOrders: c.forPurchaseOrders, forPayments: c.forPayments };
 }
 
-export function ContactFields({ f, at, lists, international, purposes }: { f: Any; at: string; lists: ListsReply | null; international?: boolean; purposes?: boolean }) {
+/** `purposes`: true = a customer's ticks (Invoice & DC, Outstanding & Ledger); 'vendor' = a vendor's (Purchase orders, Payments & ledger). */
+export type Purposes = boolean | 'vendor';
+
+export function ContactFields({ f, at, lists, international, purposes }: { f: Any; at: string; lists: ListsReply | null; international?: boolean; purposes?: Purposes }) {
   const placeholder = international ? '+971501234567 or 10 digits' : '10 digits';
   const c = getAt(f.value, at) as ContactState;
   return (
     <>
       <Fields>
         <TextIn f={f} path={`${at}.name`} label="Contact person" />
-        <SelectIn f={f} path={`${at}.designationId`} label="Designation" options={[{ value: '', label: '—' }, ...choices(lists, 'contact_designation').map((d) => ({ value: String(d.id), label: d.name }))]} />
+        <SelectIn f={f} path={`${at}.designationId`} label="Designation" options={[{ value: '', label: '—' }, ...choices(lists, 'contact_designation', [c.keepDesignationId]).map((d) => ({ value: String(d.id), label: d.name }))]} />
         <TextIn f={f} path={`${at}.mobile`} label="Mobile" inputMode="tel" placeholder={placeholder} width={international ? 200 : 150} />
         <TextIn f={f} path={`${at}.email`} label="Email" inputMode="email" />
       </Fields>
       <Fields>
         <CheckIn f={f} path={`${at}.whatsappSame`} label="WhatsApp: same as mobile" />
         {c.whatsappSame ? null : <TextIn f={f} path={`${at}.whatsapp`} label="WhatsApp number" inputMode="tel" placeholder={placeholder} width={international ? 200 : 150} />}
-        {purposes ? (
+        {purposes === 'vendor' ? (
+          <>
+            <CheckIn f={f} path={`${at}.forPurchaseOrders`} label="Purchase orders" hint="Purchase orders go to this person." />
+            <CheckIn f={f} path={`${at}.forPayments`} label="Payments & ledger" hint="Payment advice and the ledger go to this person." />
+          </>
+        ) : purposes ? (
           <>
             <CheckIn f={f} path={`${at}.forInvoice`} label="Invoice & DC" hint="Invoices and delivery challans go to this person." />
             <CheckIn f={f} path={`${at}.forOutstanding`} label="Outstanding & Ledger" hint="Outstanding reminders and the ledger go to this person." />
@@ -228,7 +257,7 @@ export function ContactFields({ f, at, lists, international, purposes }: { f: An
  * "+ Add contact" (step 2r1): as many contacts as needed, each a row of the same form, saved together with the record.
  * A row added now can be removed before saving; a saved contact is deactivated on the record's page instead.
  */
-export function ContactRows({ f, at, lists, international, purposes, noun = 'contact' }: { f: Any; at: string; lists: ListsReply | null; international?: boolean; purposes?: boolean; noun?: string }) {
+export function ContactRows({ f, at, lists, international, purposes, noun = 'contact' }: { f: Any; at: string; lists: ListsReply | null; international?: boolean; purposes?: Purposes; noun?: string }) {
   const rows = (getAt(f.value, at) as ContactState[] | undefined) ?? [];
   return (
     <div className="rows">

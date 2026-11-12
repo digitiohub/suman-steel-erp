@@ -11,7 +11,8 @@ import { CorrectGstin, ReplaceAction, ReplaceLinks, type PartyRef } from '../mas
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
 import { Notice, Problem } from '../ui';
-import { AddAddress, AddContact, GstinBlock, Registration, RegistrationChoice, RequestList, type ChangeRequest } from './Customers';
+import { AddAddress, AddContact, GstinBlock, PurposeWarnings, Registration, RegistrationChoice, RequestList, type ChangeRequest } from './Customers';
+import { vendorPurposeWarnings } from '../masters/purposes';
 
 const BASIS: Record<string, string> = { per_kg: 'per kg', per_tonne: 'per tonne', per_trip: 'per trip' };
 
@@ -284,7 +285,9 @@ interface VendorFull extends Omit<VendorRow, 'vehicles'> {
   createdBy: string | null;
   importBatchId: number | null;
   addresses: { id: number; kind: string; isDefault: boolean; line1: string; line2: string | null; city: string; pincode: string; stateName: string; isActive: boolean }[];
-  contacts: { id: number; name: string; designationId: number | null; designation: string | null; mobile: string | null; whatsapp: string | null; email: string | null; isPrimary: boolean; isActive: boolean }[];
+  contacts: { id: number; name: string; designationId: number | null; designation: string | null; mobile: string | null; whatsapp: string | null; email: string | null; isPrimary: boolean; isActive: boolean; forPurchaseOrders: boolean; forPayments: boolean }[];
+  /** Owner, 13 Nov 2026: soft warnings about contact purposes. */
+  purposeWarnings?: string[];
   bankAccounts: BankAccount[];
   vehicles: { id: number; vehicleNo: string; vehicleType: string; isActive: boolean; deactivatedReason: string | null; createdBy: string | null; createdAt: string }[];
   freightContracts: { id: number; fromCity: string; toCity: string; vehicleType: string; rateBasis: string; rate: string; minimumCharge: string | null; effectiveFrom: string; effectiveTo: string | null; status: string; finalizedBy: string | null; finalizedAt: string | null; version: string }[];
@@ -491,7 +494,8 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
         </Section>
       ) : null}
       <Section title="Contacts" aside={isNew ? 'Optional. Add as many as you need.' : 'Change a contact or add more; a contact is deactivated on the vendor’s page.'}>
-        <ContactRows f={f} at="contacts" lists={lists} international={v.registration === 'overseas'} />
+        <ContactRows f={f} at="contacts" lists={lists} international={v.registration === 'overseas'} purposes="vendor" />
+        <PurposeWarnings warnings={vendorPurposeWarnings(v.contacts)} />
       </Section>
       <BankRows f={f} />
       <Section title="Tally">
@@ -808,7 +812,7 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
           <li key={ct.id} className={ct.isActive ? '' : 'greyed'}>
             {ct.name}
             {ct.isPrimary ? <Badge kind="ok">Main</Badge> : null}
-            {ct.isActive ? null : <Badge kind="off">Inactive</Badge>}
+            {ct.isActive ? null : <Badge kind="off">Inactive</Badge>} <VendorPurposeBadges c={ct} />
             <span className="value-sub"> {contactLine(ct)}</span>
             {may.edit && ct.isActive ? (
               <span className="inline-actions">
@@ -819,7 +823,8 @@ function VendorDetails({ v, may, me, onChanged }: { v: VendorFull; may: Can; me:
         ))}
         {v.contacts.length === 0 ? <li className="muted small">No contact yet.</li> : null}
       </ul>
-      {may.edit ? addingContact ? <AddContact path={`${base}/contacts`} international={v.overseas} onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
+      <PurposeWarnings warnings={v.purposeWarnings ?? []} />
+      {may.edit ? addingContact ? <AddContact path={`${base}/contacts`} international={v.overseas} purposes="vendor" onDone={async () => (setAddingContact(false), await onChanged())} onCancel={() => setAddingContact(false)} /> : (
         <button type="button" className="secondary" onClick={() => setAddingContact(true)}>
           Add a contact
         </button>
@@ -1302,5 +1307,14 @@ function ContractForm({ vendorId, contract, onDone, onCancel }: { vendorId: numb
         </button>
       </div>
     </div>
+  );
+}
+
+/** "Purchase orders" and "Payments & ledger" badges of a vendor's contact (owner, 13 Nov 2026). */
+export function VendorPurposeBadges({ c }: { c: { forPurchaseOrders?: boolean; forPayments?: boolean } }) {
+  return (
+    <>
+      {c.forPurchaseOrders ? <Badge kind="info">Purchase orders</Badge> : null} {c.forPayments ? <Badge kind="info">Payments & ledger</Badge> : null}
+    </>
   );
 }

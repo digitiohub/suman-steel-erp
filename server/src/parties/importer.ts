@@ -107,6 +107,8 @@ export const FIELDS: Record<Kind, FieldDef[]> = {
     common.mobile,
     common.whatsapp,
     common.email,
+    { key: 'forPurchaseOrders', label: 'Purchase orders contact (Yes/No)', required: false, help: 'Yes when purchase orders go to this contact person (owner, 13 Nov 2026). The person may be ticked for both columns, one, or neither.', example: 'Yes', synonyms: ['purchase orders contact', 'purchase order contact', 'po contact', 'orders contact'] },
+    { key: 'forPayments', label: 'Payments & ledger contact (Yes/No)', required: false, help: 'Yes when payment advice and the ledger go to this contact person.', example: 'No', synonyms: ['payments & ledger contact', 'payments and ledger contact', 'payment contact', 'payments contact'] },
     { key: 'bankName', label: 'Bank name', required: false, help: 'Optional bank account (V08): bank name, branch, name on the account, account number and IFSC go together. An imported account always waits for an Owner’s approval before any payment.', example: '', synonyms: ['bank name', 'bank'] },
     { key: 'bankBranch', label: 'Bank branch', required: false, help: 'Needed with a bank account.', example: '', synonyms: ['bank branch', 'branch'] },
     { key: 'accountName', label: 'Name on the bank account', required: false, help: 'Needed with a bank account: as on the cancelled cheque.', example: '', synonyms: ['account name', 'name on account', 'account holder', 'beneficiary name'] },
@@ -480,6 +482,9 @@ function contactOf(v: Record<string, string>, l: Lookups, tally: boolean) {
     // Step 2r1: the purposes of a customer's contact (Yes/No columns; checked as Yes or No before this).
     forInvoice: yesNo(v.forInvoice ?? '', false) === true,
     forOutstanding: yesNo(v.forOutstanding ?? '', false) === true,
+    // Owner, 13 Nov 2026: the purposes of a vendor's contact (Yes/No columns; checked as Yes or No before this).
+    forPurchaseOrders: yesNo(v.forPurchaseOrders ?? '', false) === true,
+    forPayments: yesNo(v.forPayments ?? '', false) === true,
   };
 }
 
@@ -557,7 +562,9 @@ function reasonsFrom(errors: FieldErrors, kind: Kind, v: Record<string, string>,
     if (path.endsWith('creditBasis')) m = 'Credit days missing: write the number of days, or Advance.';
     if (path.endsWith('creditLimit')) m = m.replace(' — round it to ', ' — round it in Excel to ');
     if (path.endsWith('contact.name') && !v.contactName) {
-      m = (v.mobile || v.email || v.whatsapp) ? 'Contact person missing for the mobile or email given.' : 'Contact person missing: a contact ticked Yes for Invoice & DC or Outstanding & Ledger needs a name and a mobile or email.';
+      m = (v.mobile || v.email || v.whatsapp) ? 'Contact person missing for the mobile or email given.' : kind === 'vendor'
+          ? 'Contact person missing: a contact ticked Yes for Purchase orders or Payments & ledger needs a name and a mobile or email.'
+          : 'Contact person missing: a contact ticked Yes for Invoice & DC or Outstanding & Ledger needs a name and a mobile or email.';
     }
     if (/^bankAccounts\.0\./.test(path)) m = `Bank account: ${m.charAt(0).toLowerCase()}${m.slice(1)}`;
     if (path === 'categoryId' && /from the list/.test(m)) m = notInList(l, 'customer_category', v.category ?? '');
@@ -632,6 +639,7 @@ export const IMPORT_CHECK_RULES: Record<string, string> = {
   bank_replaces_other: 'by construction: an imported account replaces nothing',
   bank_retired: 'by construction: an imported account is pending, never retired',
   contact_purposes_customer_only: 'checkContact: the Invoice & DC and Outstanding & Ledger ticks only on a customer’s contact (a vendor row never carries them)',
+  contact_purposes_vendor_only: 'checkContact: the Purchase orders and Payments & ledger ticks only on a vendor’s contact (a customer row never carries them)',
   vendor_bank_account_account_number_check: 'checkBankAccount: 9 to 18 digits',
   vendor_bank_account_ifsc_check: 'checkBankAccount: 4 letters, a zero, 6 letters or digits',
   vendor_bank_account_status_check: 'by construction: pending',
@@ -1040,6 +1048,12 @@ async function checkVendors(db: Db, sheet: Sheet, mapping: Mapping, states: Stat
     if (yesNo(v.unregistered ?? '', sheet.source !== 'excel') === undefined) {
       result.status = 'problem';
       result.reasons = [`Unregistered must be Yes or No, not “${v.unregistered}”.`];
+      continue;
+    }
+    const vendorPurposeProblem = (['forPurchaseOrders', 'forPayments'] as const).find((k) => yesNo(v[k] ?? '', false) === undefined);
+    if (vendorPurposeProblem) {
+      result.status = 'problem';
+      result.reasons = [`${vendorPurposeProblem === 'forPurchaseOrders' ? 'Purchase orders contact' : 'Payments & ledger contact'} must be Yes or No, not “${v[vendorPurposeProblem]}”.`];
       continue;
     }
     const overseasProblem = overseasColumnsProblem('vendor', v, sheet.source === 'excel');
