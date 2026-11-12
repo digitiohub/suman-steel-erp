@@ -37,6 +37,7 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `purchase.order.approve` | Approve a purchase order above your value limit | ✓ |  |  |  |  |  |  |  |
 | `purchase.receive` | Record goods received (GRN) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
 | `purchase.grn.reverse` | Reverse a wrong GRN (only if no bar from it is sold or cut) | ✓ |  |  |  |  |  |  |  |
+| `purchase.weight.approve` | Approve a GRN whose weight is outside the tolerance, with the weighbridge photo (never the person who made or posts the GRN) | ✓ | ✓ |  |  |  |  |  |  |
 | `purchase.bill.create` | Enter a purchase bill | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `purchase.bill.approve` | Approve a purchase bill (never the person who entered it) | ✓ | ✓ |  |  |  |  |  |  |
 | **Sales** | | |  |  |  |  |  |  |  |
@@ -55,6 +56,8 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `stock.cut` | Record cutting, weighing and remnants | ✓ |  | ✓ | ✓ | ✓ | ✓ | ✓ |  |
 | `stock.adjust.enter` | Enter a stock adjustment with a reason | ✓ | ✓ |  |  |  |  |  |  |
 | `stock.adjust.approve` | Approve a stock adjustment above your limit | ✓ |  |  |  |  |  |  |  |
+| `stock.opening.approve` | Approve an opening-stock batch before it counts in stock | ✓ |  |  |  |  |  |  |  |
+| `stock.rack.manage` | Add racks to the rack list, rename or deactivate them | ✓ | ✓ |  |  |  | ✓ |  |  |
 | **Costs, reports and Tally** | | |  |  |  |  |  |  |  |
 | `cost.view` | See purchase rates, landed cost and stock value (no margins) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `margin.view` | See margins on quotations, orders and invoices | ✓ |  |  |  |  |  |  |  |
@@ -145,3 +148,14 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 Every list, record page, Excel or PDF export, picker and History asks the server for its view permission from this table: customers `customer.view`; vendors and transporters `vendor.view`; products, grades, shapes and materials `product.view`; users and roles `user.view`; the activity log and every History `activity.log.view`; imports `master.import`; the security log, alerts, office login, numbering and session limits as in the table. The Approvals screen opens only for someone who approves something (`customer.credit.override`, `vendor.bank.approve`, `master.approve` or `grade.manage`); a cheque copy only for `vendor.bank.approve` holders and the person who attached it. Taking a view permission away on *What each role may do* therefore stops the reads as well, not only the menu entry.
 
 Open to everyone signed in, by the decisions recorded above: the editable lists, states and countries (the forms pick from them), and the HSN/SAC codes, charges, Tally ledgers, stock items, GST ledger mapping and company settings (step 2b1). There is no separate view permission for these; if you want one, say so and it is a small change.
+
+## Changes of 15 Nov 2026 — step 3b1 (goods receipt, stock pieces, racks, opening stock) [PENDING owner]
+
+Three permissions the GRN and stock rules need were not in the table, so they are added with a proposal of who holds them. Please confirm on the *What each role may do* screen, where any tick can be changed.
+
+- `purchase.weight.approve` — **Proposed: Owners and the Accounts head.** Q05: a weight outside the tolerance is approved by a **different person** from the one who made or posts the GRN, with the weighbridge photo — even an Owner cannot approve a GRN he made or posted himself.
+- `stock.opening.approve` — **Proposed: Owners only.** N11: an opening-stock batch counts in stock only after an Owner approves it (the version he reviewed).
+- `stock.rack.manage` — **Proposed: Owners, the Accounts head and Stores & dispatch** (Q11: the rack master is kept by the people who run the store).
+- No new permission for the rest, which existing ones already cover: recording and posting a GRN is `purchase.receive` (the suggested `grn.create` / `grn.post` would repeat it); accepting goods above the order up to the first limit is `purchase.order.create` (Purchase, Owners), above it an Owner (O14); receiving without a purchase order is approved by an Owner, `purchase.order.approve` (N03 — a Purchase-head role comes later); entering opening stock is `stock.adjust.enter` (Owners, Accounts head); stock enquiry is `stock.view`, its value only with `cost.view`; GRN lists and pages need `purchase.receive` or `report.view`.
+- The names follow the existing pattern (letters and dots only): `purchase.weight.approve` instead of `grn.weight_override.approve`, `stock.opening.approve` instead of `opening_stock.approve`, `stock.rack.manage` instead of `rack.manage`.
+
