@@ -675,8 +675,18 @@ export function registerGrnRoutes(app: FastifyInstance): void {
 
   /** After an approval: posts the GRN once nothing else waits. */
   async function finishIfApproved(db: pg.PoolClient, request: FastifyRequest, grnId: number) {
-    const g = (await db.query<{ weight_approval: string; over_approval: string }>('SELECT weight_approval, over_approval FROM erp.grn WHERE id = $1', [grnId])).rows[0]!;
+    const g = (await db.query<{ weight_approval: string; over_approval: string; over_by: number | null }>(
+      'SELECT weight_approval, over_approval, over_approved_by::int AS over_by FROM erp.grn WHERE id = $1', [grnId])).rows[0]!;
     if (g.weight_approval === 'pending' || g.over_approval === 'pending') return { status: 'waiting' };
+    // O14: another receipt may have raised the over-receipt since it was accepted; above the acceptor's level it waits again.
+    const needs = (await db.query<{ over: string | null }>('SELECT over FROM erp.grn_needs($1)', [grnId])).rows[0]!;
+    if (needs.over !== null) {
+      const covered = g.over_by !== null && (await db.query<{ ok: boolean }>('SELECT erp.may_accept_over($1, $2) AS ok', [g.over_by, needs.over])).rows[0]!.ok;
+      if (!covered) {
+        await db.query(`UPDATE erp.grn SET over_approval = 'pending', over_approved_by = NULL, over_approved_at = NULL WHERE id = $1`, [grnId]);
+        return { status: 'waiting', needsWeight: false, needsOver: needs.over };
+      }
+    }
     await syncRates(db, grnId);
     const problems = (await db.query<{ p: string[] }>('SELECT erp.grn_problems($1) AS p', [grnId])).rows[0]!.p;
     if (problems.length) throw new FieldsError({ post: problems.join('\n') }, 'The GRN cannot be posted yet:');

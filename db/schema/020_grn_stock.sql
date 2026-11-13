@@ -427,6 +427,10 @@ BEGIN
       IF needs.over IS NOT NULL AND NEW.over_approval <> 'approved' THEN
         RAISE EXCEPTION 'More than ordered was received: it waits to be accepted (O14)' USING ERRCODE = 'restrict_violation';
       END IF;
+      -- O14: the acceptance must still cover the level now (another receipt may have raised it since).
+      IF needs.over IS NOT NULL AND NOT erp.may_accept_over(NEW.over_approved_by, needs.over) THEN
+        RAISE EXCEPTION 'The over-receipt is now above the limit its acceptance covered: only an Owner accepts it (O14)' USING ERRCODE = 'restrict_violation';
+      END IF;
     END IF;
   END IF;
   -- What the GRN says changes only while it is a draft (the lines too: grn_line_guard).
@@ -730,7 +734,8 @@ CREATE FUNCTION next_piece_no(p_product bigint) RETURNS integer LANGUAGE sql AS 
   RETURNING last_no
 $$;
 CREATE FUNCTION piece_number(p_product bigint, p_no integer) RETURNS text LANGUAGE sql STABLE AS $$
-  SELECT p.code || '/' || lpad(p_no::text, 4, '0') FROM erp.product p WHERE p.id = p_product
+  -- At least four digits (0007); from the 10,000th piece on, all its digits (lpad would cut 10000 to 1000).
+  SELECT p.code || '/' || CASE WHEN p_no < 10000 THEN lpad(p_no::text, 4, '0') ELSE p_no::text END FROM erp.product p WHERE p.id = p_product
 $$;
 
 -- N09: the value of `p_kg` of a line at its rate on its basis. per_kg: the weight × rate; per piece or bar: pieces × rate;

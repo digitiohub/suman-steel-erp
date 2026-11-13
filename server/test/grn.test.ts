@@ -376,6 +376,30 @@ describe('Challans, weights and over-receipt (N02, Q05, O14, N05)', () => {
     expect([(await grn(a, 'owner')).lines[0].value, (await grn(b, 'owner')).lines[0].value]).toEqual(['4000.00', '4000.00']);
   });
 
+  it('O14 — An over-receipt accepted by Purchase that another receipt pushes above 5% waits again for an Owner; it is never posted on the old acceptance', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '96', rateBasis: 'per_kg' }]);
+    // GRN A: 104 kg (4% over) with the weight outside the tolerance; Purchase accepts the extra, the weight still waits.
+    const a = await makeGrn('stores', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], vendorWeightKg: '100', actualWeightKg: '104', pieces: bars(['2650']) }]);
+    expect((await post('stores', a)).json()).toMatchObject({ status: 'waiting', needsWeight: true, needsOver: 'staff' });
+    expect((await send('purchase', 'POST', `/grns/${a}/approve-over`, { version: (await grn(a, 'purchase')).grn.version })).json().status).toBe('waiting');
+    // GRN B: 2 kg more arrive and are posted (the Owner accepts his own 2%… of a full order).
+    const b = await makeGrn('owner', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], vendorWeightKg: '2', actualWeightKg: '2', pieces: bars(['51']) }]);
+    expect((await post('owner', b)).json().status).toBe('posted');
+    // A is now 6% over in all: approving the weight does not post it; it waits for an Owner again.
+    await send('stores', 'POST', `/grns/${a}/documents`, { fileName: 'wb.png', fileBase64: PNG });
+    const w = await send('head', 'POST', `/grns/${a}/approve-weight`, { version: (await grn(a, 'head')).grn.version });
+    expect(w.json(), w.body).toMatchObject({ status: 'waiting', needsOver: 'owner' });
+    expect((await grn(a, 'owner')).grn).toMatchObject({ status: 'waiting', overApproval: 'pending', weightApproval: 'approved' });
+    expect((await send('purchase', 'POST', `/grns/${a}/approve-over`, { version: (await grn(a, 'purchase')).grn.version })).statusCode).toBe(403);
+    expect((await send('owner', 'POST', `/grns/${a}/approve-over`, { version: (await grn(a, 'owner')).grn.version })).json().status).toBe('posted');
+  });
+
+  it('Q01 — Piece numbers keep growing past 9999: the 10,000th piece of a product is …/10000, never …/1000 again', async () => {
+    const r = await t.pool.query<{ a: string; b: string }>(`SELECT erp.piece_number($1, 999) AS a, erp.piece_number($1, 10000) AS b`, [p['EN31 Round Ø80']]);
+    expect(r.rows[0]!.a).toMatch(/\/0999$/);
+    expect(r.rows[0]!.b).toMatch(/\/10000$/);
+  });
+
   it('Under-receipt — the order line stays open for the balance [PENDING owner question]', async () => {
     const o = await order('DEMO Pune Forgings', [{ productId: p['EN31 Round Ø50'], quantity: '1000', unit: 'kg', rate: '95', rateBasis: 'per_kg' }]);
     const id = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '84.77', pieces: bars(['5500']) }]);
