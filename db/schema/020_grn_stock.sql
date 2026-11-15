@@ -17,22 +17,32 @@
 SET search_path = erp, public;
 
 -- -----------------------------------------------------------------------------
--- 0. Three new permissions (docs/security/role_permissions.md) [PENDING owner: who holds them]
+-- 0. Five new permissions (docs/security/role_permissions.md; owner's answers of 13 Nov 2026)
 -- -----------------------------------------------------------------------------
-UPDATE permission SET sort_order = sort_order + 1 WHERE sort_order > (SELECT sort_order FROM permission WHERE key = 'purchase.grn.reverse');
+-- The owner's names (grn.weight.post_with_difference, opening_stock.approve …) have underscores in every part, so the
+-- key format allows them in the first part too (002 allowed them only after the first dot).
+ALTER TABLE permission DROP CONSTRAINT permission_key_check;
+ALTER TABLE permission ADD CONSTRAINT permission_key_check CHECK (key ~ '^[a-z_]+(\.[a-z_]+)+$');
+UPDATE permission SET sort_order = sort_order + 2 WHERE sort_order > (SELECT sort_order FROM permission WHERE key = 'purchase.grn.reverse');
 INSERT INTO permission (key, description, "group", sort_order)
-SELECT 'purchase.weight.approve', 'Approve a GRN whose weight is outside the tolerance, with the weighbridge photo (never the person who made or posts the GRN)', 'Purchase', sort_order + 1
-  FROM permission WHERE key = 'purchase.grn.reverse';
-UPDATE permission SET sort_order = sort_order + 2 WHERE sort_order > (SELECT sort_order FROM permission WHERE key = 'stock.adjust.approve');
+SELECT x.k, x.d, 'Purchase', p.sort_order + x.n
+  FROM permission p, (VALUES
+    (1, 'grn.weight.post_with_difference', 'Post a GRN whose weight is above the tolerance (up to the upper limit), with a reason and the weighbridge photo'),
+    (2, 'grn.weight.review', 'Mark a weight difference Accepted or Claim from vendor; approve a GRN above the upper limit')) AS x(n, k, d)
+ WHERE p.key = 'purchase.grn.reverse';
+UPDATE permission SET sort_order = sort_order + 3 WHERE sort_order > (SELECT sort_order FROM permission WHERE key = 'stock.adjust.approve');
 INSERT INTO permission (key, description, "group", sort_order)
-SELECT 'stock.opening.approve', 'Approve an opening-stock batch before it counts in stock', 'Stock and cutting', sort_order + 1
-  FROM permission WHERE key = 'stock.adjust.approve';
-INSERT INTO permission (key, description, "group", sort_order)
-SELECT 'stock.rack.manage', 'Add racks to the rack list, rename or deactivate them', 'Stock and cutting', sort_order + 2
-  FROM permission WHERE key = 'stock.adjust.approve';
+SELECT x.k, x.d, 'Stock and cutting', p.sort_order + x.n
+  FROM permission p, (VALUES
+    (1, 'opening_stock.approve', 'Enter, import and approve the physical opening stock: pieces, sizes, weights, racks, old marking'),
+    (2, 'opening_stock.value.approve', 'Enter and approve the value of opening stock (rate per kg of each item)'),
+    (3, 'stock.rack.manage', 'Add racks to the rack list, rename or deactivate them')) AS x(n, k, d)
+ WHERE p.key = 'stock.adjust.approve';
 INSERT INTO role_permission (role_id, permission_key)
-SELECT r.id, x.k FROM role r JOIN (VALUES ('owner', 'purchase.weight.approve'), ('accounts_head', 'purchase.weight.approve'),
-                                          ('owner', 'stock.opening.approve'),
+SELECT r.id, x.k FROM role r JOIN (VALUES ('owner', 'grn.weight.post_with_difference'), ('accounts_head', 'grn.weight.post_with_difference'),
+                                          ('stores_dispatch', 'grn.weight.post_with_difference'), ('owner', 'grn.weight.review'),
+                                          ('owner', 'opening_stock.approve'), ('stores_dispatch', 'opening_stock.approve'),
+                                          ('owner', 'opening_stock.value.approve'), ('accounts_head', 'opening_stock.value.approve'),
                                           ('owner', 'stock.rack.manage'), ('accounts_head', 'stock.rack.manage'), ('stores_dispatch', 'stock.rack.manage')) x(role, k)
     ON x.role = r.key;
 
@@ -72,10 +82,110 @@ CREATE FUNCTION stock_location_label(p text) RETURNS text LANGUAGE sql IMMUTABLE
                 WHEN 'rejected' THEN 'Rejected — return to vendor' END
 $$;
 
--- Q05: the weight tolerance, set by an Owner (company.settings, 015's guard). [PENDING Q05: 2% is the prototype's figure]
+-- Q05 (owner, 13 Nov 2026): three weights, two checks, set by an Owner (company.settings, 015's guard).
+--   Check A (money): weighed here vs the vendor's weight — weight_tolerance_pct.
+--   Check B (measurement): weighed here vs the calculated weight — calc_tolerance_pct.
+--   Above a tolerance up to the upper limit (weight_limit_pct): posted with a reason and the photo, the Owner alerted;
+--   above the upper limit: an Owner approves before posting. [PENDING Q05: 2%, 2% and 5% to start]
 ALTER TABLE purchase_settings
   ADD COLUMN weight_tolerance_pct numeric(5,2) NOT NULL DEFAULT 2.00
-      CONSTRAINT purchase_settings_tolerance_check CHECK (weight_tolerance_pct BETWEEN 0 AND 100);
+      CONSTRAINT purchase_settings_tolerance_check CHECK (weight_tolerance_pct BETWEEN 0 AND 100),
+  ADD COLUMN calc_tolerance_pct numeric(5,2) NOT NULL DEFAULT 2.00
+      CONSTRAINT purchase_settings_calc_tolerance_check CHECK (calc_tolerance_pct BETWEEN 0 AND 100),
+  ADD COLUMN weight_limit_pct numeric(5,2) NOT NULL DEFAULT 5.00
+      CONSTRAINT purchase_settings_weight_limit_check CHECK (weight_limit_pct BETWEEN 0 AND 100),
+  ADD CONSTRAINT purchase_settings_limit_above_tolerances CHECK (weight_limit_pct >= weight_tolerance_pct AND weight_limit_pct >= calc_tolerance_pct);
+
+-- -----------------------------------------------------------------------------
+-- 1b. Bar numbers (P01, Q01 — owner, 13 Nov 2026): YYMMDD + a serial per day across all vendors and GRNs
+-- -----------------------------------------------------------------------------
+-- 261113001, 261113002 … the date is the day the goods are received. The serial has at least 3 digits and grows
+-- (…999, …1000): never cut. A number is given the moment Stores adds a bar to an open GRN (in its own transaction, so
+-- a posting refused later never takes it back); it is never given again. A bar removed from a draft, or every bar of
+-- a cancelled draft, keeps its number as "void" (gaps are allowed: not a tax document).
+CREATE TABLE bar_number_day (
+  day          date PRIMARY KEY,
+  last_serial  integer NOT NULL CONSTRAINT bar_number_day_serial_check CHECK (last_serial >= 0)
+);
+CREATE TABLE bar_number (
+  number            text PRIMARY KEY CONSTRAINT bar_number_format CHECK (number ~ '^[0-9]{9,}$'),
+  day               date NOT NULL,
+  serial            integer NOT NULL CONSTRAINT bar_number_serial_check CHECK (serial > 0),
+  status            text NOT NULL DEFAULT 'open' CONSTRAINT bar_number_status_check CHECK (status IN ('open', 'stock', 'void')),
+  grn_id            bigint,                                              -- the GRN it was given on (FK below)
+  opening_batch_id  bigint,                                              -- or the opening-stock batch (FK below)
+  issued_by         bigint REFERENCES app_user,
+  issued_at         timestamptz NOT NULL DEFAULT now(),
+  void_reason       text CONSTRAINT bar_number_void_length CHECK (length(void_reason) <= 300),
+  voided_by         bigint REFERENCES app_user,
+  voided_at         timestamptz,
+  CONSTRAINT bar_number_day_serial_uq UNIQUE (day, serial),
+  CONSTRAINT bar_number_text CHECK (number = to_char(day, 'YYMMDD') || lpad(serial::text, greatest(3, length(serial::text)), '0')),
+  CONSTRAINT bar_number_void CHECK ((status = 'void') = (void_reason IS NOT NULL) AND (void_reason IS NULL) = (voided_at IS NULL)),
+  CONSTRAINT bar_number_source CHECK ((grn_id IS NULL) <> (opening_batch_id IS NULL))
+);
+CREATE INDEX bar_number_grn_ix ON bar_number (grn_id) WHERE grn_id IS NOT NULL;
+
+-- The text of a bar number: YYMMDD and the serial, at least 3 digits, never cut.
+CREATE FUNCTION bar_number_text(p_day date, p_serial integer) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+  SELECT to_char(p_day, 'YYMMDD') || lpad(p_serial::text, greatest(3, length(p_serial::text)), '0')
+$$;
+
+-- Gives the next number of the day (one counter per day, for every vendor and GRN). The day's row is locked while
+-- the number is taken, so two people adding bars at the same moment never get the same number.
+CREATE FUNCTION issue_bar_number(p_day date, p_user bigint, p_grn bigint, p_batch bigint) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE s integer; n text;
+BEGIN
+  INSERT INTO erp.bar_number_day (day, last_serial) VALUES (p_day, 1)
+  ON CONFLICT (day) DO UPDATE SET last_serial = erp.bar_number_day.last_serial + 1
+  RETURNING last_serial INTO s;
+  n := erp.bar_number_text(p_day, s);
+  INSERT INTO erp.bar_number (number, day, serial, grn_id, opening_batch_id, issued_by) VALUES (n, p_day, s, p_grn, p_batch, p_user);
+  RETURN n;
+END $$;
+
+CREATE FUNCTION bar_number_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.grn_id IS NOT NULL THEN
+      PERFORM erp.require_actor('purchase.receive', 'add a bar to a GRN');
+      IF (SELECT status FROM erp.grn WHERE id = NEW.grn_id) IS DISTINCT FROM 'draft' THEN
+        RAISE EXCEPTION 'Bars are added only to an open (draft) GRN' USING ERRCODE = 'restrict_violation';
+      END IF;
+    ELSIF NOT erp.po_marked('opening_approve', NEW.opening_batch_id) THEN
+      RAISE EXCEPTION 'Opening stock gets its bar numbers when it is approved' USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF NEW.status <> 'open' THEN
+      RAISE EXCEPTION 'A bar number starts open' USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM erp.bar_number_day WHERE day = NEW.day AND last_serial >= NEW.serial) THEN
+      RAISE EXCEPTION 'A bar number comes only from the day''s counter (issue_bar_number)' USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (NEW.number, NEW.day, NEW.serial, NEW.grn_id, NEW.opening_batch_id, NEW.issued_by, NEW.issued_at)
+     IS DISTINCT FROM (OLD.number, OLD.day, OLD.serial, OLD.grn_id, OLD.opening_batch_id, OLD.issued_by, OLD.issued_at) THEN
+    RAISE EXCEPTION 'A bar number never changes and is never given again (P01)' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF OLD.status <> 'open' AND NEW.status IS DISTINCT FROM OLD.status THEN
+    RAISE EXCEPTION 'A bar number that is % stays %', OLD.status, OLD.status USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF NEW.status = 'stock' AND OLD.status = 'open' AND NOT (erp.po_marked('grn_post', OLD.grn_id) OR erp.po_marked('opening_approve', OLD.opening_batch_id)) THEN
+    RAISE EXCEPTION 'A bar number goes into stock only when its GRN is posted (or its opening stock approved)' USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER bar_number_guard BEFORE INSERT OR UPDATE ON bar_number FOR EACH ROW EXECUTE FUNCTION bar_number_guard();
+CREATE TRIGGER bar_number_no_delete BEFORE DELETE ON bar_number FOR EACH ROW EXECUTE FUNCTION forbid_delete();
+CREATE FUNCTION bar_number_day_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND NEW.last_serial < OLD.last_serial THEN
+    RAISE EXCEPTION 'The day''s bar counter never goes back (a number is never given twice)' USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER bar_number_day_guard BEFORE UPDATE ON bar_number_day FOR EACH ROW EXECUTE FUNCTION bar_number_day_guard();
+CREATE TRIGGER bar_number_day_no_delete BEFORE DELETE ON bar_number_day FOR EACH ROW EXECUTE FUNCTION forbid_delete();
 
 -- -----------------------------------------------------------------------------
 -- 2. GRN (N01–N06, N09, Q03–Q06)
@@ -98,10 +208,13 @@ CREATE TABLE grn (
   no_po_reason         text CONSTRAINT grn_no_po_reason_length CHECK (length(no_po_reason) <= 300),
   no_po_approved_by    bigint REFERENCES app_user,
   no_po_approved_at    timestamptz,
+  -- Q05 (owner, 13 Nov 2026): a weight difference above the tolerance is posted with a reason and the photo by someone
+  -- with grn.weight.post_with_difference (level 'difference'); above the upper limit an Owner approves it (level 'limit').
   weight_approval      text NOT NULL DEFAULT 'not_needed' CONSTRAINT grn_weight_approval_check CHECK (weight_approval IN ('not_needed', 'pending', 'approved')),
+  weight_level         text CONSTRAINT grn_weight_level_check CHECK (weight_level IN ('difference', 'limit')),   -- the level the approval covers
   weight_approved_by   bigint REFERENCES app_user,
   weight_approved_at   timestamptz,
-  weight_note          text CONSTRAINT grn_weight_note_length CHECK (length(weight_note) <= 300),
+  weight_note          text CONSTRAINT grn_weight_note_length CHECK (length(weight_note) <= 300),            -- the reason given
   over_approval        text NOT NULL DEFAULT 'not_needed' CONSTRAINT grn_over_approval_check CHECK (over_approval IN ('not_needed', 'pending', 'approved')),
   over_approved_by     bigint REFERENCES app_user,
   over_approved_at     timestamptz,
@@ -120,7 +233,9 @@ CREATE TABLE grn (
   CONSTRAINT grn_no_po CHECK (without_po OR (no_po_reason IS NULL AND no_po_approved_by IS NULL)),
   CONSTRAINT grn_no_po_reason_given CHECK (NOT without_po OR btrim(coalesce(no_po_reason, '')) <> ''),
   CONSTRAINT grn_no_po_approved CHECK ((no_po_approved_by IS NULL) = (no_po_approved_at IS NULL)),
-  CONSTRAINT grn_weight_approved CHECK ((weight_approval = 'approved') = (weight_approved_by IS NOT NULL) AND (weight_approved_by IS NULL) = (weight_approved_at IS NULL)),
+  CONSTRAINT grn_weight_approved CHECK ((weight_approval = 'approved') = (weight_approved_by IS NOT NULL) AND (weight_approved_by IS NULL) = (weight_approved_at IS NULL)
+                                        AND (weight_approved_by IS NULL) = (weight_level IS NULL)),
+  CONSTRAINT grn_weight_reason CHECK (weight_approval <> 'approved' OR btrim(coalesce(weight_note, '')) <> ''),
   CONSTRAINT grn_over_approved CHECK ((over_approval = 'approved') = (over_approved_by IS NOT NULL) AND (over_approved_by IS NULL) = (over_approved_at IS NULL)),
   CONSTRAINT grn_cancel_reason CHECK (status <> 'cancelled' OR btrim(coalesce(status_reason, '')) <> ''),
   CONSTRAINT grn_challan_not_after CHECK (challan_date <= grn_date)
@@ -152,22 +267,35 @@ CREATE TABLE grn_line (
   value              numeric(14,2),                                            -- N09: stock value, set at post (or when the rate comes)
   heat_no            text CONSTRAINT grn_line_heat_length CHECK (length(heat_no) <= 40),
   note               text CONSTRAINT grn_line_note_length CHECK (length(note) <= 300),
+  -- Q05 (owner, 13 Nov 2026): a line posted with a weight difference waits for the Owner's review: Accepted, or Claim
+  -- from vendor (listed for the purchase bill / debit note in step 3c, D03 short weight).
+  weight_review      text NOT NULL DEFAULT 'not_needed' CONSTRAINT grn_line_weight_review_check CHECK (weight_review IN ('not_needed', 'pending', 'accepted', 'claim')),
+  weight_review_note text CONSTRAINT grn_line_weight_review_note_length CHECK (length(weight_review_note) <= 300),
+  weight_reviewed_by bigint REFERENCES app_user,
+  weight_reviewed_at timestamptz,
   row_version        bigint NOT NULL DEFAULT 1,
-  CONSTRAINT grn_line_no_uq UNIQUE (grn_id, line_no) DEFERRABLE INITIALLY DEFERRED
+  CONSTRAINT grn_line_no_uq UNIQUE (grn_id, line_no) DEFERRABLE INITIALLY DEFERRED,
+  CONSTRAINT grn_line_weight_reviewed CHECK ((weight_review IN ('accepted', 'claim')) = (weight_reviewed_by IS NOT NULL)
+                                             AND (weight_reviewed_by IS NULL) = (weight_reviewed_at IS NULL)),
+  CONSTRAINT grn_line_claim_note CHECK (weight_review <> 'claim' OR btrim(coalesce(weight_review_note, '')) <> '')
 );
 CREATE INDEX grn_line_grn_ix ON grn_line (grn_id);
 CREATE INDEX grn_line_po_line_ix ON grn_line (po_line_id) WHERE po_line_id IS NOT NULL;
 
--- The pieces of a line as counted at the gate (Q01, Q04, Q06): each becomes a stock piece with its number at post.
--- Bars, pipes and blocks carry a length; plates width × length (at the product's thickness); rings and circles none.
+-- The bars of a line as measured at the unloading bay (Q01, Q03, Q04 — owner, 13 Nov 2026): each gets its bar number
+-- the moment Stores adds it (written on the bar end), and becomes a stock piece with that number at post.
+-- Bars, pipes and blocks carry their ACTUAL measured length; plates width × length; rings and circles none. The actual
+-- cross-section is kept when it differs from the ordered size (Ø50 ordered, Ø51 received): the product stays the
+-- ordered one, the calculated weight uses the actual size.
 CREATE TABLE grn_piece (
   id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   grn_line_id     bigint NOT NULL REFERENCES grn_line,
   seq             smallint NOT NULL CONSTRAINT grn_piece_seq_check CHECK (seq BETWEEN 1 AND 999),
+  bar_number      text NOT NULL CONSTRAINT grn_piece_bar_number_key UNIQUE REFERENCES bar_number,
   pieces          integer NOT NULL DEFAULT 1 CONSTRAINT grn_piece_pieces_check CHECK (pieces BETWEEN 1 AND 100000),   -- > 1: a bundle
   length_mm       numeric(10,2) CONSTRAINT grn_piece_length_check CHECK (length_mm > 0),
   width_mm        numeric(10,2) CONSTRAINT grn_piece_width_check CHECK (width_mm > 0),
-  length_measured boolean NOT NULL DEFAULT false,                              -- Q06: Nominal until someone enters or confirms it
+  section         jsonb CONSTRAINT grn_piece_section_check CHECK (section IS NULL OR jsonb_typeof(section) = 'object'),   -- actual cross-section, mm
   weighed_kg      numeric(14,3) CONSTRAINT grn_piece_weighed_check CHECK (weighed_kg > 0),   -- Q04: weighed piece by piece
   rack_id         bigint REFERENCES rack,                                      -- Q11: chosen, never prefilled
   heat_no         text CONSTRAINT grn_piece_heat_length CHECK (length(heat_no) <= 40),
@@ -200,17 +328,36 @@ CREATE TRIGGER grn_document_no_change BEFORE UPDATE ON grn_document FOR EACH ROW
 -- -----------------------------------------------------------------------------
 -- 3. Weights and quantities of a GRN (P06, P08, Q03, Q04)
 -- -----------------------------------------------------------------------------
--- The calculated weight of one piece row (all its pieces), 3 decimals: bars, pipes and blocks over their length;
--- plates from width × length at the product's thickness; rings and circles from the product's own sizes.
-CREATE FUNCTION piece_calc_weight_kg(p_product bigint, p_pieces integer, p_length numeric, p_width numeric) RETURNS numeric LANGUAGE sql STABLE AS $$
-  SELECT CASE s.per
-           WHEN 'length' THEN erp.calc_weight_kg(p.id, p_length, p_pieces)
-           ELSE CASE WHEN p.shape_code = 'PLATE'
-                     THEN erp.product_piece_weight_kg(p.id, jsonb_build_object('width', p_width, 'length', p_length), p_pieces)
-                     ELSE erp.calc_weight_kg(p.id, NULL, p_pieces) END
-         END
+-- The calculated weight of one piece row (all its pieces), 3 decimals, from its ACTUAL measured sizes (owner, 13 Nov
+-- 2026): bars, pipes and blocks over their measured length; plates from width × length; rings and circles from their
+-- size. An actual cross-section given for the piece (Ø51 for an ordered Ø50) replaces the product's own size.
+CREATE FUNCTION piece_calc_weight_kg(p_product bigint, p_pieces integer, p_length numeric, p_width numeric, p_section jsonb DEFAULT NULL)
+RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT round(erp.shape_volume_mm3(p.shape_code,
+                 erp.product_dims(p) || coalesce(p_section, '{}'::jsonb)
+                   || CASE WHEN p.shape_code = 'PLATE' THEN jsonb_build_object('width', p_width, 'length', p_length) ELSE '{}'::jsonb END,
+                 CASE WHEN s.per = 'length' THEN p_length END)
+               * erp.product_density(p.id) / 1000000 * p_pieces, 3)
     FROM erp.product p JOIN erp.shape s ON s.code = p.shape_code WHERE p.id = p_product
 $$;
+
+-- What is wrong with an actual cross-section given for a piece of this product (NULL: nothing). Only the shape's own
+-- cross-section sizes (Ø for a round, W and T for a flat …), each above 0 and possible together (erp.size_problem).
+CREATE FUNCTION section_problem(p_product bigint, p_section jsonb) RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE p erp.product; s erp.shape; k text; prob jsonb;
+BEGIN
+  IF p_section IS NULL OR p_section = '{}'::jsonb THEN RETURN NULL; END IF;
+  SELECT * INTO p FROM erp.product WHERE id = p_product;
+  SELECT * INTO s FROM erp.shape WHERE code = p.shape_code;
+  FOR k IN SELECT jsonb_object_keys(p_section) LOOP
+    IF NOT k = ANY (s.dims) THEN RETURN format('A %s has no %s.', lower(s.name), erp.dim_label(k)); END IF;
+    IF jsonb_typeof(p_section->k) <> 'string' OR (p_section->>k) !~ '^[0-9]{1,8}(\.[0-9]{1,2})?$' OR (p_section->>k)::numeric <= 0 THEN
+      RETURN format('The actual %s is a size in mm above 0, at most 2 decimals.', erp.dim_label(k));
+    END IF;
+  END LOOP;
+  prob := erp.size_problem(p.shape_code, erp.product_dims(p) || p_section);
+  RETURN prob->>'message';
+END $$;
 
 -- Each piece row's weight from the line's actual weight (Q04): weighed piece by piece, or split in proportion to each
 -- row's calculated weight (that is, its length or size). Rounded to 3 decimals; the last row takes the remainder, so
@@ -218,7 +365,7 @@ $$;
 CREATE FUNCTION grn_piece_weights(p_line bigint) RETURNS TABLE (piece_id bigint, calc_kg numeric, weight_kg numeric) LANGUAGE sql STABLE AS $$
   WITH l AS (SELECT * FROM erp.grn_line WHERE id = p_line),
   p AS (
-    SELECT g.id, g.seq, g.weighed_kg, erp.piece_calc_weight_kg(l.product_id, g.pieces, g.length_mm, g.width_mm) AS calc,
+    SELECT g.id, g.seq, g.weighed_kg, erp.piece_calc_weight_kg(l.product_id, g.pieces, g.length_mm, g.width_mm, g.section) AS calc,
            l.actual_weight_kg AS actual, l.split_mode
       FROM erp.grn_piece g, l WHERE g.grn_line_id = l.id
   ),
@@ -279,11 +426,11 @@ BEGIN
         out := out || format('Line %s (%s): order %s is %s: nothing more is received against it.', l.line_no, l.label, coalesce(l.po_number, 'draft'), replace(l.po_status, '_', '-'));
       END IF;
     END IF;
-    IF l.rows_ = 0 THEN out := out || format('Line %s (%s): add the pieces received.', l.line_no, l.label); END IF;
+    IF l.rows_ = 0 THEN out := out || format('Line %s (%s): add the bars received.', l.line_no, l.label); END IF;
     IF l.no_rack > 0 THEN out := out || format('Line %s (%s): choose the rack of every piece (Q11).', l.line_no, l.label); END IF;
     IF l.old_rack > 0 THEN out := out || format('Line %s (%s): a rack chosen is deactivated: choose another (Q11).', l.line_no, l.label); END IF;
     IF l.bundles > 0 AND NOT l.bundle THEN out := out || format('Line %s (%s): several pieces under one number is a bundle: tick Bundle (Q01).', l.line_no, l.label); END IF;
-    IF s.per = 'length' AND l.no_length > 0 THEN out := out || format('Line %s (%s): enter the length of every piece (Q06).', l.line_no, l.label); END IF;
+    IF s.per = 'length' AND l.no_length > 0 THEN out := out || format('Line %s (%s): enter the measured length of every bar (Q03).', l.line_no, l.label); END IF;
     IF l.shape_code = 'PLATE' AND (l.no_length > 0 OR l.no_width > 0) THEN out := out || format('Line %s (%s): enter the width and length of every plate.', l.line_no, l.label); END IF;
     IF s.per = 'piece' AND l.shape_code <> 'PLATE' AND l.sized > 0 THEN out := out || format('Line %s (%s): a %s has a fixed size: no length or width per piece.', l.line_no, l.label, lower(s.name)); END IF;
     IF l.split_mode = 'weighed' AND l.not_weighed > 0 THEN out := out || format('Line %s (%s): weighed piece by piece — enter every piece''s weight (Q04).', l.line_no, l.label); END IF;
@@ -320,24 +467,49 @@ CREATE FUNCTION grn_over_receipt(p_grn bigint) RETURNS TABLE (po_line_id bigint,
    GROUP BY pol.id, po.number, po.draft_number, pol.line_no, pol.product_id, pol.quantity, pol.received_qty, s.over_receipt_staff_pct, s.over_receipt_owner_pct
 $$;
 
--- Q05: each line whose weighed weight is outside the tolerance of the vendor's weight (or, without it, the calculated one).
-CREATE FUNCTION grn_weight_outside(p_grn bigint) RETURNS TABLE (line_no smallint, label text, actual numeric, reference numeric, kind text, diff_pct numeric, tolerance numeric)
+-- Q05 (owner, 13 Nov 2026): three weights, two checks, for each line. Check A (money): weighed here vs the vendor's
+-- weight; check B (measurement): weighed here vs the weight calculated from the actual sizes. Each difference against
+-- its tolerance and the upper limit gives the line's level: 'ok', 'difference' (above a tolerance, up to the limit),
+-- 'limit' (above the upper limit).
+CREATE FUNCTION grn_weight_check(p_grn bigint) RETURNS TABLE (line_id bigint, line_no smallint, label text, actual numeric, vendor numeric, calc numeric,
+                                                              vendor_diff_pct numeric, calc_diff_pct numeric, vendor_tolerance numeric,
+                                                              calc_tolerance numeric, limit_pct numeric, level text)
 LANGUAGE sql STABLE AS $$
-  SELECT x.line_no, erp.product_label(x.product_id), x.actual, x.ref, x.kind, erp.percent_of(abs(x.actual - x.ref), x.ref, 2), s.weight_tolerance_pct
-    FROM (SELECT l.line_no, l.product_id, g.company_id,
+  SELECT x.id, x.line_no, erp.product_label(x.product_id), x.actual, x.vendor, x.calc,
+         CASE WHEN x.vendor > 0 THEN erp.percent_of(x.actual - x.vendor, x.vendor, 2) END,
+         CASE WHEN x.calc > 0 THEN erp.percent_of(x.actual - x.calc, x.calc, 2) END,
+         s.weight_tolerance_pct, s.calc_tolerance_pct, s.weight_limit_pct,
+         CASE WHEN greatest(coalesce(erp.percent_of(abs(x.actual - x.vendor), x.vendor, 6), 0), coalesce(erp.percent_of(abs(x.actual - x.calc), x.calc, 6), 0)) > s.weight_limit_pct THEN 'limit'
+              WHEN coalesce(erp.percent_of(abs(x.actual - x.vendor), x.vendor, 6), 0) > s.weight_tolerance_pct
+                OR coalesce(erp.percent_of(abs(x.actual - x.calc), x.calc, 6), 0) > s.calc_tolerance_pct THEN 'difference'
+              ELSE 'ok' END
+    FROM (SELECT l.id, l.line_no, l.product_id, g.company_id,
                  coalesce(l.actual_weight_kg, (SELECT sum(weighed_kg) FROM erp.grn_piece WHERE grn_line_id = l.id)) AS actual,
-                 coalesce(l.vendor_weight_kg, (SELECT sum(calc_kg) FROM erp.grn_piece_weights(l.id))) AS ref,
-                 CASE WHEN l.vendor_weight_kg IS NOT NULL THEN 'vendor' ELSE 'calculated' END AS kind
+                 l.vendor_weight_kg AS vendor,
+                 (SELECT sum(calc_kg) FROM erp.grn_piece_weights(l.id)) AS calc
             FROM erp.grn_line l JOIN erp.grn g ON g.id = l.grn_id WHERE l.grn_id = p_grn) x
     JOIN erp.purchase_settings s ON s.company_id = x.company_id
-   WHERE x.actual IS NOT NULL AND x.ref > 0 AND erp.percent_of(abs(x.actual - x.ref), x.ref, 6) > s.weight_tolerance_pct
+   WHERE x.actual IS NOT NULL AND (nullif(x.vendor, 0) IS NOT NULL OR nullif(x.calc, 0) IS NOT NULL)
 $$;
 
--- What posting needs: 'weight' (Q05) and the over-receipt level 'staff' or 'owner' (O14), or NULL when none.
-CREATE FUNCTION grn_needs(p_grn bigint, OUT weight boolean, OUT over text) LANGUAGE sql STABLE AS $$
-  SELECT EXISTS (SELECT 1 FROM erp.grn_weight_outside(p_grn)),
+-- What posting needs: the weight level ('difference', 'limit', Q05) and the over-receipt level ('staff', 'owner', O14);
+-- NULL when none.
+CREATE FUNCTION grn_needs(p_grn bigint, OUT weight text, OUT over text) LANGUAGE sql STABLE AS $$
+  SELECT (SELECT CASE WHEN bool_or(c.level = 'limit') THEN 'limit' WHEN bool_or(c.level = 'difference') THEN 'difference' END
+            FROM erp.grn_weight_check(p_grn) c),
          (SELECT CASE WHEN bool_or(o.over_pct > o.staff_pct) THEN 'owner' WHEN bool_or(o.over_pct > 0) THEN 'staff' END
             FROM erp.grn_over_receipt(p_grn) o)
+$$;
+
+-- Who may cover a weight level (Q05): a difference up to the limit, with a reason and the photo — Stores, Owners,
+-- Accounts head (grn.weight.post_with_difference); above the upper limit — an Owner (grn.weight.review).
+CREATE FUNCTION may_cover_weight(p_user bigint, p_level text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT CASE p_level WHEN 'difference' THEN erp.user_may(p_user, 'grn.weight.post_with_difference') OR erp.user_may(p_user, 'grn.weight.review')
+                      WHEN 'limit' THEN erp.user_may(p_user, 'grn.weight.review') ELSE true END
+$$;
+-- 'limit' covers 'difference'; an approval given for 'difference' does not cover 'limit'.
+CREATE FUNCTION weight_level_rank(p_level text) RETURNS integer LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE p_level WHEN 'limit' THEN 2 WHEN 'difference' THEN 1 ELSE 0 END
 $$;
 
 -- Who may accept an over-receipt at that level (O14): up to the first limit Purchase or an Owner; above, an Owner.
@@ -386,14 +558,16 @@ BEGIN
      AND NEW.no_po_approved_at IS NOT DISTINCT FROM OLD.no_po_approved_at THEN
     RAISE EXCEPTION 'Receiving without an order was approved for this vendor and reason: they no longer change' USING ERRCODE = 'restrict_violation';
   END IF;
-  -- Q05: the weight approval by a person with purchase.weight.approve who neither made nor asked to post the GRN.
-  IF NEW.weight_approval = 'approved' AND OLD.weight_approval <> 'approved' THEN
-    PERFORM erp.require_actor('purchase.weight.approve', 'approve a weight outside the tolerance');
-    IF a IS NOT NULL AND (a = OLD.created_by OR a = OLD.submitted_by OR NEW.weight_approved_by IS DISTINCT FROM a) THEN
-      RAISE EXCEPTION 'A weight outside the tolerance is approved by a different person from the one who made or posts the GRN (Q05)' USING ERRCODE = 'restrict_violation';
+  -- Q05 (owner, 13 Nov 2026): a weight difference is covered by someone allowed at its level, with a reason and the
+  -- weighbridge photo — up to the upper limit Stores, Owners, Accounts head; above it an Owner.
+  IF NEW.weight_approval = 'approved' AND (OLD.weight_approval <> 'approved' OR NEW.weight_level IS DISTINCT FROM OLD.weight_level) THEN
+    PERFORM erp.require_actor(CASE NEW.weight_level WHEN 'limit' THEN 'grn.weight.review' ELSE 'grn.weight.post_with_difference' END,
+                              'accept a weight difference');
+    IF a IS NOT NULL AND (NEW.weight_approved_by IS DISTINCT FROM a OR NOT erp.may_cover_weight(a, NEW.weight_level)) THEN
+      RAISE EXCEPTION 'A weight above the upper limit is approved only by an Owner (Q05)' USING ERRCODE = 'restrict_violation';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM erp.grn_document WHERE grn_id = OLD.id) THEN
-      RAISE EXCEPTION 'Attach the weighbridge photo before the weight is approved (Q05)' USING ERRCODE = 'restrict_violation';
+      RAISE EXCEPTION 'Attach the weighbridge photo first (Q05)' USING ERRCODE = 'restrict_violation';
     END IF;
   END IF;
   -- O14: the over-receipt accepted by someone allowed at its level.
@@ -421,8 +595,12 @@ BEGIN
         RAISE EXCEPTION 'The GRN cannot be posted yet: %', array_to_string(problems, ' ') USING ERRCODE = 'restrict_violation';
       END IF;
       SELECT * INTO needs FROM erp.grn_needs(OLD.id);
-      IF needs.weight AND NEW.weight_approval <> 'approved' THEN
-        RAISE EXCEPTION 'The weight is outside the tolerance: a different person approves it, with the weighbridge photo (Q05)' USING ERRCODE = 'restrict_violation';
+      -- An approval counts only for the level it was given at (Codex P1): recalculated now, at posting.
+      IF needs.weight IS NOT NULL AND (NEW.weight_approval <> 'approved' OR erp.weight_level_rank(NEW.weight_level) < erp.weight_level_rank(needs.weight)
+                                       OR NOT erp.may_cover_weight(NEW.weight_approved_by, needs.weight)) THEN
+        RAISE EXCEPTION '%', CASE needs.weight WHEN 'limit' THEN 'The weight difference is above the upper limit: an Owner approves it before posting (Q05)'
+                                                ELSE 'The weight difference is above the tolerance: post it with a reason and the weighbridge photo (Q05)' END
+          USING ERRCODE = 'restrict_violation';
       END IF;
       IF needs.over IS NOT NULL AND NEW.over_approval <> 'approved' THEN
         RAISE EXCEPTION 'More than ordered was received: it waits to be accepted (O14)' USING ERRCODE = 'restrict_violation';
@@ -454,9 +632,19 @@ BEGIN
   SELECT * INTO g FROM erp.grn WHERE id = r.grn_id;
   IF TG_OP = 'UPDATE' AND NEW.grn_id IS DISTINCT FROM OLD.grn_id THEN RAISE EXCEPTION 'A line stays on its GRN' USING ERRCODE = 'restrict_violation'; END IF;
   IF TG_OP = 'UPDATE' AND erp.po_marked('grn_post', g.id) AND g.status = 'posted'
-        AND (to_jsonb(NEW) - 'calc_weight_kg' - 'received_qty' - 'value' - 'actual_weight_kg' - 'row_version')
-            = (to_jsonb(OLD) - 'calc_weight_kg' - 'received_qty' - 'value' - 'actual_weight_kg' - 'row_version') THEN
-    NULL;   -- posting writes the frozen figures
+        AND (to_jsonb(NEW) - 'calc_weight_kg' - 'received_qty' - 'value' - 'actual_weight_kg' - 'weight_review' - 'weight_review_note'
+                           - 'weight_reviewed_by' - 'weight_reviewed_at' - 'row_version')
+            = (to_jsonb(OLD) - 'calc_weight_kg' - 'received_qty' - 'value' - 'actual_weight_kg' - 'weight_review' - 'weight_review_note'
+                             - 'weight_reviewed_by' - 'weight_reviewed_at' - 'row_version') THEN
+    NULL;   -- posting writes the frozen figures (and marks a line with a weight difference for the Owner's review)
+  ELSIF TG_OP = 'UPDATE' AND g.status = 'posted' AND OLD.weight_review = 'pending' AND NEW.weight_review IN ('accepted', 'claim')
+        AND (to_jsonb(NEW) - 'weight_review' - 'weight_review_note' - 'weight_reviewed_by' - 'weight_reviewed_at' - 'row_version')
+            = (to_jsonb(OLD) - 'weight_review' - 'weight_review_note' - 'weight_reviewed_by' - 'weight_reviewed_at' - 'row_version') THEN
+    -- Q05 (owner, 13 Nov 2026): the Owner marks a weight difference Accepted or Claim from vendor, once.
+    PERFORM erp.require_actor('grn.weight.review', 'review a weight difference');
+    IF erp.actor_id() IS NOT NULL AND NEW.weight_reviewed_by IS DISTINCT FROM erp.actor_id() THEN
+      RAISE EXCEPTION 'The review is recorded under the name of the person reviewing' USING ERRCODE = 'restrict_violation';
+    END IF;
   ELSIF g.status = 'draft' THEN
     PERFORM erp.require_actor('purchase.receive', 'change a GRN');
     IF TG_OP <> 'DELETE' AND (NEW.calc_weight_kg IS NOT NULL OR NEW.received_qty IS NOT NULL OR NEW.value IS NOT NULL) THEN
@@ -495,19 +683,49 @@ END $$;
 CREATE TRIGGER grn_line_guard BEFORE INSERT OR UPDATE OR DELETE ON grn_line FOR EACH ROW EXECUTE FUNCTION grn_line_guard();
 
 CREATE FUNCTION grn_piece_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE st text;
+DECLARE st text; gid bigint; prob text; pid bigint;
 BEGIN
-  SELECT g.status INTO st FROM erp.grn_line l JOIN erp.grn g ON g.id = l.grn_id WHERE l.id = (coalesce(NEW, OLD)).grn_line_id;
-  IF st <> 'draft' THEN RAISE EXCEPTION 'A GRN''s pieces change only while it is a draft' USING ERRCODE = 'restrict_violation'; END IF;
+  SELECT g.status, g.id, l.product_id INTO st, gid, pid FROM erp.grn_line l JOIN erp.grn g ON g.id = l.grn_id WHERE l.id = (coalesce(NEW, OLD)).grn_line_id;
+  IF st <> 'draft' THEN RAISE EXCEPTION 'A GRN''s bars change only while it is a draft' USING ERRCODE = 'restrict_violation'; END IF;
   PERFORM erp.require_actor('purchase.receive', 'change a GRN');
-  IF TG_OP = 'UPDATE' AND NEW.grn_line_id IS DISTINCT FROM OLD.grn_line_id THEN RAISE EXCEPTION 'A piece stays on its line' USING ERRCODE = 'restrict_violation'; END IF;
+  IF TG_OP = 'UPDATE' AND NEW.grn_line_id IS DISTINCT FROM OLD.grn_line_id THEN RAISE EXCEPTION 'A bar stays on its line' USING ERRCODE = 'restrict_violation'; END IF;
+  IF TG_OP = 'UPDATE' AND NEW.bar_number IS DISTINCT FROM OLD.bar_number THEN
+    RAISE EXCEPTION 'A bar keeps its number (P01): remove it and add a new bar instead' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF TG_OP = 'INSERT' AND NOT EXISTS (SELECT 1 FROM erp.bar_number WHERE number = NEW.bar_number AND grn_id = gid AND status = 'open') THEN
+    RAISE EXCEPTION 'Bar % was not given on this GRN, or is no longer open (P01)', NEW.bar_number USING ERRCODE = 'restrict_violation';
+  END IF;
   IF TG_OP <> 'DELETE' AND NEW.rack_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.rack_id IS DISTINCT FROM OLD.rack_id)
      AND NOT EXISTS (SELECT 1 FROM erp.rack WHERE id = NEW.rack_id AND is_active) THEN
     RAISE EXCEPTION 'This rack is deactivated: choose another (Q11)' USING ERRCODE = 'restrict_violation';
   END IF;
+  IF TG_OP <> 'DELETE' AND (TG_OP = 'INSERT' OR NEW.section IS DISTINCT FROM OLD.section) THEN
+    prob := erp.section_problem(pid, NEW.section);
+    IF prob IS NOT NULL THEN RAISE EXCEPTION 'Bar %: %', NEW.bar_number, prob USING ERRCODE = 'check_violation'; END IF;
+  END IF;
   RETURN coalesce(NEW, OLD);
 END $$;
 CREATE TRIGGER grn_piece_guard BEFORE INSERT OR UPDATE OR DELETE ON grn_piece FOR EACH ROW EXECUTE FUNCTION grn_piece_guard();
+
+-- P01: a bar removed from a draft keeps its number as void (never given again); so does every bar of a cancelled draft.
+CREATE FUNCTION grn_piece_removed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE erp.bar_number SET status = 'void', void_reason = coalesce(nullif(current_setting('erp.reason', true), ''), 'Removed from the draft GRN'),
+         voided_by = erp.actor_id(), voided_at = now()
+   WHERE number = OLD.bar_number AND status = 'open';
+  RETURN OLD;
+END $$;
+CREATE TRIGGER grn_piece_removed AFTER DELETE ON grn_piece FOR EACH ROW EXECUTE FUNCTION grn_piece_removed();
+
+CREATE FUNCTION grn_cancelled() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status = 'cancelled' AND OLD.status <> 'cancelled' THEN
+    UPDATE erp.bar_number SET status = 'void', void_reason = 'GRN cancelled: ' || NEW.status_reason, voided_by = erp.actor_id(), voided_at = now()
+     WHERE grn_id = NEW.id AND status = 'open';
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER grn_cancelled AFTER UPDATE OF status ON grn FOR EACH ROW EXECUTE FUNCTION grn_cancelled();
 
 CREATE FUNCTION grn_document_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -520,7 +738,7 @@ END $$;
 CREATE TRIGGER grn_document_guard BEFORE INSERT ON grn_document FOR EACH ROW EXECUTE FUNCTION grn_document_guard();
 
 -- -----------------------------------------------------------------------------
--- 6. Opening stock (N11): a batch an Owner approves before it counts
+-- 6. Opening stock (N11 — owner, 13 Nov 2026): the physical part by Stores, the value part by Accounts
 -- -----------------------------------------------------------------------------
 CREATE TABLE opening_stock_batch (
   id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -532,14 +750,20 @@ CREATE TABLE opening_stock_batch (
   status_reason   text CONSTRAINT opening_stock_batch_reason_length CHECK (length(status_reason) <= 300),
   created_by      bigint NOT NULL REFERENCES app_user,
   created_at      timestamptz NOT NULL DEFAULT now(),
-  approved_by     bigint REFERENCES app_user,
+  approved_by     bigint REFERENCES app_user,                                -- the physical part (opening_stock.approve)
   approved_at     timestamptz,
+  value_status    text NOT NULL DEFAULT 'pending' CONSTRAINT opening_stock_batch_value_status_check CHECK (value_status IN ('pending', 'approved')),
+  value_approved_by bigint REFERENCES app_user,                              -- the value part (opening_stock.value.approve)
+  value_approved_at timestamptz,
   row_version     bigint NOT NULL DEFAULT 1,
   CONSTRAINT opening_stock_batch_approved CHECK ((status = 'approved') = (approved_at IS NOT NULL) AND (approved_at IS NULL) = (approved_by IS NULL)),
+  CONSTRAINT opening_stock_batch_valued CHECK ((value_status = 'approved') = (value_approved_at IS NOT NULL) AND (value_approved_at IS NULL) = (value_approved_by IS NULL)
+                                               AND (value_status = 'pending' OR status = 'approved')),
   CONSTRAINT opening_stock_batch_cancel_reason CHECK (status <> 'cancelled' OR btrim(coalesce(status_reason, '')) <> '')
 );
 
--- One row: a product, its pieces (a bundle when more than one under one number), size, weight, rate (₹ per kg) and rack.
+-- One row: a product, its pieces (a bundle when more than one under one number), size, weight, rack and the marking
+-- already painted on the bar. Its value comes from the rate of its product (opening_stock_rate), approved separately.
 CREATE TABLE opening_stock_line (
   id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   batch_id        bigint NOT NULL REFERENCES opening_stock_batch,
@@ -548,9 +772,8 @@ CREATE TABLE opening_stock_line (
   pieces          integer NOT NULL DEFAULT 1 CONSTRAINT opening_stock_line_pieces_check CHECK (pieces BETWEEN 1 AND 100000),
   length_mm       numeric(10,2) CONSTRAINT opening_stock_line_length_check CHECK (length_mm > 0),
   width_mm        numeric(10,2) CONSTRAINT opening_stock_line_width_check CHECK (width_mm > 0),
-  length_measured boolean NOT NULL DEFAULT true,                               -- counted in the store: measured
   weight_kg       numeric(14,3) NOT NULL CONSTRAINT opening_stock_line_weight_check CHECK (weight_kg > 0),
-  rate            numeric(14,2) NOT NULL CONSTRAINT opening_stock_line_rate_check CHECK (rate > 0),   -- N11: above 0, ₹ per kg
+  old_marking     text CONSTRAINT opening_stock_line_old_marking_length CHECK (length(old_marking) <= 40),   -- what is already painted on the bar
   location        text NOT NULL DEFAULT 'main' CONSTRAINT opening_stock_line_location_check CHECK (location IN ('main', 'qc_hold', 'samples', 'rejected')),
   rack_id         bigint NOT NULL REFERENCES rack,
   heat_no         text CONSTRAINT opening_stock_line_heat_length CHECK (length(heat_no) <= 40),
@@ -559,6 +782,17 @@ CREATE TABLE opening_stock_line (
   CONSTRAINT opening_stock_line_no_uq UNIQUE (batch_id, line_no)
 );
 CREATE INDEX opening_stock_line_batch_ix ON opening_stock_line (batch_id);
+
+-- The value part: the rate (₹ per kg) of each item (product) of the batch, entered and approved by the Accounts head
+-- or an Owner. Until approved the batch's pieces are in stock as "Rate pending".
+CREATE TABLE opening_stock_rate (
+  batch_id     bigint NOT NULL REFERENCES opening_stock_batch,
+  product_id   bigint NOT NULL REFERENCES product,
+  rate         numeric(14,2) NOT NULL CONSTRAINT opening_stock_rate_rate_check CHECK (rate > 0),   -- N11: above 0, ₹ per kg
+  entered_by   bigint REFERENCES app_user,
+  row_version  bigint NOT NULL DEFAULT 1,
+  PRIMARY KEY (batch_id, product_id)
+);
 
 -- The size problems of an opening-stock row (the form, the import and this guard ask the same function).
 CREATE FUNCTION opening_line_problem(p_product bigint, p_pieces integer, p_length numeric, p_width numeric) RETURNS text LANGUAGE plpgsql STABLE AS $$
@@ -577,29 +811,51 @@ BEGIN
 END $$;
 
 CREATE FUNCTION opening_stock_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE st text; prob text;
+DECLARE st text; vs text; prob text;
 BEGIN
   IF TG_TABLE_NAME = 'opening_stock_batch' THEN
     IF TG_OP = 'INSERT' THEN
-      PERFORM erp.require_actor('stock.adjust.enter', 'enter opening stock');
-      IF NEW.status <> 'draft' THEN RAISE EXCEPTION 'An opening-stock batch starts as a draft (N11)' USING ERRCODE = 'restrict_violation'; END IF;
+      PERFORM erp.require_actor('opening_stock.approve', 'enter opening stock');
+      IF NEW.status <> 'draft' OR NEW.value_status <> 'pending' THEN RAISE EXCEPTION 'An opening-stock batch starts as a draft (N11)' USING ERRCODE = 'restrict_violation'; END IF;
+      RETURN NEW;
+    END IF;
+    -- The value part, once the physical part is approved (owner, 13 Nov 2026).
+    IF OLD.status = 'approved' AND OLD.value_status = 'pending' AND NEW.value_status = 'approved'
+       AND (to_jsonb(NEW) - 'value_status' - 'value_approved_by' - 'value_approved_at' - 'row_version')
+           = (to_jsonb(OLD) - 'value_status' - 'value_approved_by' - 'value_approved_at' - 'row_version') THEN
+      PERFORM erp.require_actor('opening_stock.value.approve', 'approve the value of opening stock');
+      IF NOT erp.po_marked('opening_value', OLD.id) THEN RAISE EXCEPTION 'Opening stock is valued only by approving its value' USING ERRCODE = 'restrict_violation'; END IF;
+      IF EXISTS (SELECT 1 FROM erp.opening_stock_line l WHERE l.batch_id = OLD.id
+                  AND NOT EXISTS (SELECT 1 FROM erp.opening_stock_rate r WHERE r.batch_id = OLD.id AND r.product_id = l.product_id)) THEN
+        RAISE EXCEPTION 'Enter the rate of every item before approving the value (N11)' USING ERRCODE = 'restrict_violation';
+      END IF;
       RETURN NEW;
     END IF;
     IF OLD.status <> 'draft' AND (to_jsonb(NEW) - 'row_version') IS DISTINCT FROM (to_jsonb(OLD) - 'row_version') THEN
       RAISE EXCEPTION 'An % opening-stock batch never changes', OLD.status USING ERRCODE = 'restrict_violation';
     END IF;
+    IF NEW.value_status <> OLD.value_status THEN RAISE EXCEPTION 'The value is approved after the physical stock' USING ERRCODE = 'restrict_violation'; END IF;
     IF NEW.status = 'approved' AND OLD.status = 'draft' THEN
-      PERFORM erp.require_actor('stock.opening.approve', 'approve opening stock');
+      PERFORM erp.require_actor('opening_stock.approve', 'approve opening stock');
       IF NOT erp.po_marked('opening_approve', OLD.id) THEN RAISE EXCEPTION 'Opening stock is approved only by approving it' USING ERRCODE = 'restrict_violation'; END IF;
       IF NOT EXISTS (SELECT 1 FROM erp.opening_stock_line WHERE batch_id = OLD.id) THEN RAISE EXCEPTION 'The batch has no rows' USING ERRCODE = 'restrict_violation'; END IF;
     ELSE
-      PERFORM erp.require_actor('stock.adjust.enter', 'change opening stock');
+      PERFORM erp.require_actor('opening_stock.approve', 'change opening stock');
     END IF;
     RETURN NEW;
   END IF;
-  SELECT status INTO st FROM erp.opening_stock_batch WHERE id = (coalesce(NEW, OLD)).batch_id;
+  SELECT status, value_status INTO st, vs FROM erp.opening_stock_batch WHERE id = (coalesce(NEW, OLD)).batch_id;
+  IF TG_TABLE_NAME = 'opening_stock_rate' THEN
+    PERFORM erp.require_actor('opening_stock.value.approve', 'enter the value of opening stock');
+    IF st = 'cancelled' OR vs <> 'pending' THEN RAISE EXCEPTION 'Rates change only until the value is approved' USING ERRCODE = 'restrict_violation'; END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    IF NOT EXISTS (SELECT 1 FROM erp.opening_stock_line WHERE batch_id = NEW.batch_id AND product_id = NEW.product_id) THEN
+      RAISE EXCEPTION 'This item is not in the batch' USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF st <> 'draft' THEN RAISE EXCEPTION 'Rows change only while the opening-stock batch is a draft' USING ERRCODE = 'restrict_violation'; END IF;
-  PERFORM erp.require_actor('stock.adjust.enter', 'change opening stock');
+  PERFORM erp.require_actor('opening_stock.approve', 'change opening stock');
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
   prob := erp.opening_line_problem(NEW.product_id, NEW.pieces, NEW.length_mm, NEW.width_mm);
   IF prob IS NOT NULL THEN RAISE EXCEPTION 'Row %: %', NEW.line_no, prob USING ERRCODE = 'check_violation'; END IF;
@@ -611,27 +867,26 @@ END $$;
 CREATE TRIGGER opening_stock_batch_guard BEFORE INSERT OR UPDATE ON opening_stock_batch FOR EACH ROW EXECUTE FUNCTION opening_stock_guard();
 CREATE TRIGGER opening_stock_batch_no_delete BEFORE DELETE ON opening_stock_batch FOR EACH ROW EXECUTE FUNCTION forbid_delete();
 CREATE TRIGGER opening_stock_line_guard BEFORE INSERT OR UPDATE OR DELETE ON opening_stock_line FOR EACH ROW EXECUTE FUNCTION opening_stock_guard();
+CREATE TRIGGER opening_stock_rate_guard BEFORE INSERT OR UPDATE OR DELETE ON opening_stock_rate FOR EACH ROW EXECUTE FUNCTION opening_stock_guard();
+
+-- Bar numbers belong to the GRN (or the batch) they were given on (1b).
+ALTER TABLE bar_number ADD CONSTRAINT bar_number_grn_fk FOREIGN KEY (grn_id) REFERENCES grn,
+                       ADD CONSTRAINT bar_number_batch_fk FOREIGN KEY (opening_batch_id) REFERENCES opening_stock_batch;
 
 -- -----------------------------------------------------------------------------
 -- 7. Stock pieces and the stock register (Q01, Q06, RP04)
 -- -----------------------------------------------------------------------------
--- Q01 [PENDING P01]: the number is the product code + a running number per product, P-00123/0007 (the owner's
--- 15 Nov instruction; Masters P01 records his own date format as an earlier choice — see the open question).
--- Counted per product, gap-free: a refused post leaves no hole.
-CREATE TABLE stock_piece_counter (
-  product_id  bigint PRIMARY KEY REFERENCES product,
-  last_no     integer NOT NULL CONSTRAINT stock_piece_counter_check CHECK (last_no >= 0)
-);
+-- Q01, P01 (owner, 13 Nov 2026): a stock piece's number is its bar number (YYMMDD + the day's serial, 1b).
 
 CREATE TABLE stock_piece (
   id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   company_id       smallint NOT NULL REFERENCES company,
   product_id       bigint NOT NULL REFERENCES product,
-  piece_no         integer NOT NULL CONSTRAINT stock_piece_no_check CHECK (piece_no > 0),
-  number           text NOT NULL CONSTRAINT stock_piece_number_key UNIQUE,
+  number           text NOT NULL CONSTRAINT stock_piece_number_key UNIQUE REFERENCES bar_number,
   pieces           integer NOT NULL CONSTRAINT stock_piece_pieces_check CHECK (pieces >= 1),       -- > 1: a bundle (Q01)
   length_mm        numeric(10,2) CONSTRAINT stock_piece_length_check CHECK (length_mm > 0),
   width_mm         numeric(10,2) CONSTRAINT stock_piece_width_check CHECK (width_mm > 0),
+  section          jsonb,                                                    -- the actual cross-section, when not the ordered size
   length_status    text CONSTRAINT stock_piece_length_status_check CHECK (length_status IN ('nominal', 'measured')),   -- Q06
   weight_kg        numeric(14,3) NOT NULL CONSTRAINT stock_piece_weight_check CHECK (weight_kg > 0),
   calc_weight_kg   numeric(14,3),
@@ -640,6 +895,7 @@ CREATE TABLE stock_piece (
   value            numeric(14,2),                                            -- NULL: rate pending (N04)
   heat_no          text,
   mtc_ref          text,
+  old_marking      text,                                                     -- opening stock: what was painted on it before
   source           text NOT NULL CONSTRAINT stock_piece_source_check CHECK (source IN ('grn', 'opening')),
   grn_line_id      bigint REFERENCES grn_line,
   grn_piece_id     bigint REFERENCES grn_piece,
@@ -648,7 +904,6 @@ CREATE TABLE stock_piece (
   created_by       bigint REFERENCES app_user,
   created_at       timestamptz NOT NULL DEFAULT now(),
   row_version      bigint NOT NULL DEFAULT 1,
-  CONSTRAINT stock_piece_product_no_uq UNIQUE (product_id, piece_no),
   CONSTRAINT stock_piece_from CHECK ((source = 'grn') = (grn_line_id IS NOT NULL) AND (source = 'opening') = (opening_line_id IS NOT NULL)),
   CONSTRAINT stock_piece_length_known CHECK ((length_mm IS NULL) = (length_status IS NULL))
 );
@@ -685,8 +940,10 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  -- N04: a piece received at "rate pending" gets its rate and value once, when its order is confirmed.
-  IF OLD.value IS NULL AND erp.po_marked('rate_fill', (SELECT grn_id FROM erp.grn_line WHERE id = OLD.grn_line_id))
+  -- N04: a piece received at "rate pending" gets its rate and value once, when its order is confirmed; N11: an opening
+  -- piece when the batch's value is approved.
+  IF OLD.value IS NULL AND (erp.po_marked('rate_fill', (SELECT grn_id FROM erp.grn_line WHERE id = OLD.grn_line_id))
+                            OR erp.po_marked('opening_value', (SELECT batch_id FROM erp.opening_stock_line WHERE id = OLD.opening_line_id)))
      AND (to_jsonb(NEW) - 'rate' - 'rate_basis' - 'value' - 'row_version') = (to_jsonb(OLD) - 'rate' - 'rate_basis' - 'value' - 'row_version') THEN
     RETURN NEW;
   END IF;
@@ -727,17 +984,6 @@ SELECT m.piece_id, m.location,
  GROUP BY m.piece_id, m.location
 HAVING sum(m.pieces) <> 0 OR sum(m.weight_kg) <> 0;
 
--- The next piece number of a product (Q01), taken inside the posting transaction.
-CREATE FUNCTION next_piece_no(p_product bigint) RETURNS integer LANGUAGE sql AS $$
-  INSERT INTO erp.stock_piece_counter (product_id, last_no) VALUES (p_product, 1)
-  ON CONFLICT (product_id) DO UPDATE SET last_no = erp.stock_piece_counter.last_no + 1
-  RETURNING last_no
-$$;
-CREATE FUNCTION piece_number(p_product bigint, p_no integer) RETURNS text LANGUAGE sql STABLE AS $$
-  -- At least four digits (0007); from the 10,000th piece on, all its digits (lpad would cut 10000 to 1000).
-  SELECT p.code || '/' || CASE WHEN p_no < 10000 THEN lpad(p_no::text, 4, '0') ELSE p_no::text END FROM erp.product p WHERE p.id = p_product
-$$;
-
 -- N09: the value of `p_kg` of a line at its rate on its basis. per_kg: the weight × rate; per piece or bar: pieces × rate;
 -- per metre: length in m × rate; per lot or service: the lot's amount shared by weight (the caller shares it).
 CREATE FUNCTION stock_value(p_basis text, p_rate numeric, p_pieces integer, p_length numeric, p_kg numeric) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$
@@ -772,7 +1018,7 @@ CREATE FUNCTION grn_lot_value(p_line bigint, p_rate numeric) RETURNS numeric LAN
 $$;
 
 CREATE FUNCTION grn_write_stock(p_grn bigint, p_user bigint, p_on date) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE l record; pc record; no_ integer; pid bigint; g erp.grn; total_value numeric; lot_value numeric; share numeric; acc numeric; n integer; i integer;
+DECLARE l record; pc record; pid bigint; g erp.grn; total_value numeric; lot_value numeric; share numeric; acc numeric; n integer; i integer;
 BEGIN
   SELECT * INTO g FROM erp.grn WHERE id = p_grn;
   IF NOT erp.po_marked('grn_post', p_grn) THEN RAISE EXCEPTION 'Stock is written only while the GRN is posted' USING ERRCODE = 'restrict_violation'; END IF;
@@ -780,7 +1026,9 @@ BEGIN
             WHERE x.grn_id = p_grn ORDER BY x.line_no LOOP
     UPDATE erp.grn_line SET actual_weight_kg = coalesce(l.actual_weight_kg, (SELECT sum(weighed_kg) FROM erp.grn_piece WHERE grn_line_id = l.id)),
            calc_weight_kg = (SELECT sum(calc_kg) FROM erp.grn_piece_weights(l.id)),
-           received_qty = erp.grn_line_received(l.id)
+           received_qty = erp.grn_line_received(l.id),
+           -- Q05: a line posted with a weight difference waits for the Owner's review (Accepted / Claim from vendor).
+           weight_review = CASE WHEN EXISTS (SELECT 1 FROM erp.grn_weight_check(p_grn) c WHERE c.line_id = l.id AND c.level <> 'ok') THEN 'pending' ELSE 'not_needed' END
      WHERE id = l.id;
     -- per lot: the lot's amount; otherwise each piece's own value. Shared by weight; the last piece takes the remainder.
     lot_value := CASE WHEN l.rate_basis = 'per_lot' AND l.rate IS NOT NULL THEN erp.grn_lot_value(l.id, l.rate) END;
@@ -788,15 +1036,15 @@ BEGIN
     FOR pc IN SELECT gp.*, w.calc_kg, w.weight_kg FROM erp.grn_piece gp JOIN erp.grn_piece_weights(l.id) w ON w.piece_id = gp.id
                WHERE gp.grn_line_id = l.id ORDER BY gp.seq LOOP
       i := i + 1;
-      no_ := erp.next_piece_no(l.product_id);
       share := CASE WHEN l.rate IS NULL THEN NULL
                     WHEN lot_value IS NOT NULL THEN CASE WHEN i < n THEN round(lot_value * pc.weight_kg / (SELECT actual_weight_kg FROM erp.grn_line WHERE id = l.id), 2) ELSE lot_value - acc END
                     ELSE erp.stock_value(l.rate_basis, l.rate, pc.pieces, pc.length_mm, pc.weight_kg) END;
       acc := acc + coalesce(share, 0);
-      INSERT INTO erp.stock_piece (company_id, product_id, piece_no, number, pieces, length_mm, width_mm, length_status, weight_kg, calc_weight_kg,
+      UPDATE erp.bar_number SET status = 'stock' WHERE number = pc.bar_number;
+      INSERT INTO erp.stock_piece (company_id, product_id, number, pieces, length_mm, width_mm, section, length_status, weight_kg, calc_weight_kg,
                                    rate, rate_basis, value, heat_no, source, grn_line_id, grn_piece_id, received_on, created_by)
-      VALUES (g.company_id, l.product_id, no_, erp.piece_number(l.product_id, no_), pc.pieces, pc.length_mm, pc.width_mm,
-              CASE WHEN pc.length_mm IS NULL THEN NULL WHEN pc.length_measured THEN 'measured' ELSE 'nominal' END,
+      VALUES (g.company_id, l.product_id, pc.bar_number, pc.pieces, pc.length_mm, pc.width_mm, pc.section,
+              CASE WHEN pc.length_mm IS NULL THEN NULL ELSE 'measured' END,   -- Q03 (owner, 13 Nov 2026): measured at receipt
               pc.weight_kg, pc.calc_kg, l.rate, l.rate_basis, share, coalesce(pc.heat_no, l.heat_no), 'grn', l.id, pc.id, p_on, p_user)
       RETURNING id INTO pid;
       INSERT INTO erp.stock_movement (piece_id, kind, on_date, pieces, weight_kg, location, rack_id, grn_id, recorded_by)
@@ -809,7 +1057,7 @@ BEGIN
   UPDATE erp.purchase_order_line pol SET received_qty = pol.received_qty + x.qty
     FROM (SELECT po_line_id, sum(received_qty) AS qty FROM erp.grn_line WHERE grn_id = p_grn AND po_line_id IS NOT NULL GROUP BY po_line_id) x
    WHERE pol.id = x.po_line_id;
-  UPDATE erp.purchase_order po SET status = CASE WHEN NOT EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = po.id AND received_qty < quantity) THEN 'received' ELSE 'partially_received' END
+  UPDATE erp.purchase_order po SET status = CASE WHEN NOT EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = po.id AND received_qty + closed_qty < quantity) THEN 'received' ELSE 'partially_received' END
    WHERE po.id IN (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id WHERE gl.grn_id = p_grn)
      AND po.status IN ('confirmed', 'sent', 'partially_received');
   PERFORM set_config('erp.grn_posting', '', true);
@@ -828,7 +1076,7 @@ BEGIN
     PERFORM set_config('erp.rate_fill', l.grn_id::text, true);
     lot := CASE WHEN l.rate_basis = 'per_lot' THEN erp.grn_lot_value(l.id, l.rate) END;
     n := (SELECT count(*) FROM erp.stock_piece WHERE grn_line_id = l.id); i := 0; acc := 0; total := 0;
-    FOR pc IN SELECT * FROM erp.stock_piece WHERE grn_line_id = l.id ORDER BY piece_no LOOP
+    FOR pc IN SELECT * FROM erp.stock_piece WHERE grn_line_id = l.id ORDER BY id LOOP
       i := i + 1;
       share := CASE WHEN l.rate_basis = 'per_lot' THEN CASE WHEN i < n THEN round(lot * pc.weight_kg / l.actual_weight_kg, 2) ELSE lot - acc END
                     ELSE erp.stock_value(l.rate_basis, l.rate, pc.pieces, pc.length_mm, pc.weight_kg) END;
@@ -840,36 +1088,59 @@ BEGIN
     PERFORM set_config('erp.rate_fill', '', true);
   END LOOP;
   PERFORM set_config('erp.grn_posting', 'on', true);
-  UPDATE erp.purchase_order po SET status = CASE WHEN NOT EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = po.id AND received_qty < quantity) THEN 'received' ELSE 'partially_received' END
+  UPDATE erp.purchase_order po SET status = CASE WHEN NOT EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = po.id AND received_qty + closed_qty < quantity) THEN 'received' ELSE 'partially_received' END
    WHERE po.id = NEW.id;
   PERFORM set_config('erp.grn_posting', '', true);
   RETURN NULL;
 END $$;
 CREATE TRIGGER po_confirmed_after_receipt AFTER UPDATE OF status ON purchase_order FOR EACH ROW EXECUTE FUNCTION po_confirmed_after_receipt();
 
--- Opening stock: the approved batch's pieces and their movements (N11).
+-- Opening stock: the approved batch's pieces and their movements (N11). Each row gets its bar number in the same
+-- format, on the day the batch was entered or imported; its value waits for the value part ("Rate pending").
 CREATE FUNCTION opening_write_stock(p_batch bigint, p_user bigint, p_on date) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE l record; no_ integer; pid bigint; b erp.opening_stock_batch;
+DECLARE l record; pid bigint; b erp.opening_stock_batch; n text;
 BEGIN
   SELECT * INTO b FROM erp.opening_stock_batch WHERE id = p_batch;
   IF NOT erp.po_marked('opening_approve', p_batch) THEN RAISE EXCEPTION 'Opening stock is written only while it is approved' USING ERRCODE = 'restrict_violation'; END IF;
   FOR l IN SELECT * FROM erp.opening_stock_line WHERE batch_id = p_batch ORDER BY line_no LOOP
-    no_ := erp.next_piece_no(l.product_id);
-    INSERT INTO erp.stock_piece (company_id, product_id, piece_no, number, pieces, length_mm, width_mm, length_status, weight_kg, calc_weight_kg,
-                                 rate, rate_basis, value, heat_no, mtc_ref, source, opening_line_id, received_on, created_by)
-    VALUES (b.company_id, l.product_id, no_, erp.piece_number(l.product_id, no_), l.pieces, l.length_mm, l.width_mm,
-            CASE WHEN l.length_mm IS NULL THEN NULL WHEN l.length_measured THEN 'measured' ELSE 'nominal' END,
+    n := erp.issue_bar_number((b.created_at AT TIME ZONE 'Asia/Kolkata')::date, p_user, NULL, p_batch);
+    UPDATE erp.bar_number SET status = 'stock' WHERE number = n;
+    INSERT INTO erp.stock_piece (company_id, product_id, number, pieces, length_mm, width_mm, length_status, weight_kg, calc_weight_kg,
+                                 rate, rate_basis, value, heat_no, mtc_ref, old_marking, source, opening_line_id, received_on, created_by)
+    VALUES (b.company_id, l.product_id, n, l.pieces, l.length_mm, l.width_mm, CASE WHEN l.length_mm IS NULL THEN NULL ELSE 'measured' END,
             l.weight_kg, erp.piece_calc_weight_kg(l.product_id, l.pieces, l.length_mm, l.width_mm),
-            l.rate, 'per_kg', round(l.weight_kg * l.rate, 2), l.heat_no, l.mtc_ref, 'opening', l.id, p_on, p_user)
+            NULL, NULL, NULL, l.heat_no, l.mtc_ref, l.old_marking, 'opening', l.id, p_on, p_user)
     RETURNING id INTO pid;
     INSERT INTO erp.stock_movement (piece_id, kind, on_date, pieces, weight_kg, location, rack_id, opening_batch_id, recorded_by)
     VALUES (pid, 'opening', p_on, l.pieces, l.weight_kg, l.location, l.rack_id, p_batch, p_user);
   END LOOP;
 END $$;
 
+-- The value part of opening stock (owner, 13 Nov 2026): each piece valued at its item's approved rate per kg.
+CREATE FUNCTION opening_write_value(p_batch bigint) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT erp.po_marked('opening_value', p_batch) THEN RAISE EXCEPTION 'Opening stock is valued only while its value is approved' USING ERRCODE = 'restrict_violation'; END IF;
+  UPDATE erp.stock_piece sp SET rate = r.rate, rate_basis = 'per_kg', value = round(sp.weight_kg * r.rate, 2)
+    FROM erp.opening_stock_line l JOIN erp.opening_stock_rate r ON r.batch_id = l.batch_id AND r.product_id = l.product_id
+   WHERE sp.opening_line_id = l.id AND l.batch_id = p_batch AND sp.value IS NULL;
+END $$;
+
 -- -----------------------------------------------------------------------------
--- 9. The order guards (015, 017) allow exactly what a GRN does to an order (O09, N04)
+-- 9. The order guards (015, 017) allow exactly what a GRN does to an order (O09, N04), and closing the balance of
+--    one order line when less arrived (owner, 13 Nov 2026)
 -- -----------------------------------------------------------------------------
+-- N05 / O12 per line: Purchase or an Owner closes what is still to come on one line, with a reason, choosing to send it
+-- back to the requisition ('return') or to close it ('close'). The line is then no longer open for receipt.
+ALTER TABLE purchase_order_line
+  ADD COLUMN closed_qty    numeric(14,3) NOT NULL DEFAULT 0 CONSTRAINT purchase_order_line_closed_check CHECK (closed_qty >= 0),
+  ADD COLUMN close_choice  text CONSTRAINT purchase_order_line_close_choice_check CHECK (close_choice IN ('return', 'close')),
+  ADD COLUMN close_reason  text CONSTRAINT purchase_order_line_close_reason_length CHECK (length(close_reason) <= 300),
+  ADD COLUMN closed_by     bigint REFERENCES app_user,
+  ADD COLUMN closed_at     timestamptz,
+  ADD CONSTRAINT purchase_order_line_closed CHECK ((closed_at IS NULL) = (close_choice IS NULL) AND (closed_at IS NULL) = (closed_by IS NULL)
+                                                   AND (closed_at IS NULL OR btrim(coalesce(close_reason, '')) <> '')
+                                                   AND (closed_at IS NOT NULL OR closed_qty = 0));
+
 CREATE OR REPLACE FUNCTION purchase_order_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   prob text;
@@ -890,6 +1161,12 @@ BEGIN
     IF erp.grn_posting() AND NEW.status IN ('partially_received', 'received')
        AND (to_jsonb(NEW) - 'status' - 'row_version') = (to_jsonb(OLD) - 'status' - 'row_version')
        AND OLD.status IN ('confirmed', 'sent', 'partially_received') THEN
+      RETURN NEW;
+    END IF;
+    -- Closing the last open line's balance makes a partly received order Received (owner, 13 Nov 2026).
+    IF erp.po_marked('po_line_close', OLD.id) AND OLD.status = 'partially_received' AND NEW.status = 'received'
+       AND (to_jsonb(NEW) - 'status' - 'row_version') = (to_jsonb(OLD) - 'status' - 'row_version') THEN
+      PERFORM erp.require_actor('purchase.order.create', 'close the balance of an order line');
       RETURN NEW;
     END IF;
     approving := OLD.approval = 'pending' AND NEW.approval = 'approved' AND NEW.revision = OLD.revision AND NEW.status = OLD.status;
@@ -1027,15 +1304,26 @@ BEGIN
     RAISE EXCEPTION 'A line stays on its order' USING ERRCODE = 'restrict_violation';
   END IF;
   IF TG_OP = 'UPDATE' THEN
-    others := to_jsonb(NEW) - 'received_qty' - 'returned_qty' - 'row_version';
+    others := to_jsonb(NEW) - 'received_qty' - 'returned_qty' - 'closed_qty' - 'close_choice' - 'close_reason' - 'closed_by' - 'closed_at' - 'row_version';
     IF NEW.received_qty IS DISTINCT FROM OLD.received_qty AND NOT erp.grn_posting() THEN
       RAISE EXCEPTION 'Received quantities are set only by a GRN (O09)' USING ERRCODE = 'restrict_violation';
     END IF;
-    IF NEW.returned_qty IS DISTINCT FROM OLD.returned_qty AND NOT erp.po_marked('po_short_close', o.id) THEN
-      RAISE EXCEPTION 'A balance goes back to the requisition only when the order is short-closed (O12)' USING ERRCODE = 'restrict_violation';
+    IF NEW.returned_qty IS DISTINCT FROM OLD.returned_qty AND NOT (erp.po_marked('po_short_close', o.id) OR erp.po_marked('po_line_close', o.id)) THEN
+      RAISE EXCEPTION 'A balance goes back to the requisition only when the order is short-closed, or the balance of its line is closed (O12)' USING ERRCODE = 'restrict_violation';
     END IF;
-    IF others = to_jsonb(OLD) - 'received_qty' - 'returned_qty' - 'row_version' THEN
-      IF NEW.returned_qty IS DISTINCT FROM OLD.returned_qty THEN PERFORM erp.require_actor('purchase.order.create', 'short-close a purchase order'); END IF;
+    IF (NEW.closed_qty, NEW.close_choice, NEW.close_reason, NEW.closed_by, NEW.closed_at)
+       IS DISTINCT FROM (OLD.closed_qty, OLD.close_choice, OLD.close_reason, OLD.closed_by, OLD.closed_at) THEN
+      IF NOT erp.po_marked('po_line_close', o.id) OR OLD.closed_at IS NOT NULL THEN
+        RAISE EXCEPTION 'The balance of an order line is closed once, by closing it, with a reason' USING ERRCODE = 'restrict_violation';
+      END IF;
+      IF o.status NOT IN ('partially_received', 'received') OR NEW.closed_qty <> greatest(OLD.quantity - OLD.received_qty, 0) THEN
+        RAISE EXCEPTION 'Only the balance still to come on a partly received order is closed' USING ERRCODE = 'restrict_violation';
+      END IF;
+    END IF;
+    IF others = to_jsonb(OLD) - 'received_qty' - 'returned_qty' - 'closed_qty' - 'close_choice' - 'close_reason' - 'closed_by' - 'closed_at' - 'row_version' THEN
+      IF NEW.returned_qty IS DISTINCT FROM OLD.returned_qty OR NEW.closed_at IS DISTINCT FROM OLD.closed_at THEN
+        PERFORM erp.require_actor('purchase.order.create', 'short-close a purchase order');
+      END IF;
       RETURN NEW;
     END IF;
   END IF;
@@ -1134,7 +1422,8 @@ BEGIN
                                     WHERE o.id IN (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id WHERE gl.grn_id = g.id)), ''))
       INTO v FROM erp.grn g WHERE g.id = p_id;
   WHEN 'opening_stock' THEN
-    SELECT md5(b.row_version || ':' || coalesce((SELECT string_agg(l.id || '.' || l.row_version, ',' ORDER BY l.id) FROM erp.opening_stock_line l WHERE l.batch_id = b.id), ''))
+    SELECT md5(b.row_version || ':' || coalesce((SELECT string_agg(l.id || '.' || l.row_version, ',' ORDER BY l.id) FROM erp.opening_stock_line l WHERE l.batch_id = b.id), '')
+               || ':' || coalesce((SELECT string_agg(r.product_id || '=' || r.rate, ',' ORDER BY r.product_id) FROM erp.opening_stock_rate r WHERE r.batch_id = b.id), ''))
       INTO v FROM erp.opening_stock_batch b WHERE b.id = p_id;
   WHEN 'import_batch' THEN
     SELECT md5(b.row_version || ':' || coalesce((
@@ -1217,7 +1506,8 @@ BEGIN
       k := 'grn';
     END IF;
   WHEN 'opening_stock_batch' THEN
-    IF o->>'status' = 'draft' AND n->>'status' = 'approved' THEN k := 'opening_stock'; END IF;
+    -- The physical part, then the value part (owner, 13 Nov 2026): each approved on the version reviewed.
+    IF (o->>'status' = 'draft' AND n->>'status' = 'approved') OR (o->>'value_status' = 'pending' AND n->>'value_status' = 'approved') THEN k := 'opening_stock'; END IF;
   END CASE;
   IF k IS NOT NULL AND NOT erp.was_reviewed(k, rid) THEN
     RAISE EXCEPTION 'An approval must say which version was reviewed: open it again, review it, then approve.' USING ERRCODE = 'restrict_violation';
@@ -1245,11 +1535,16 @@ SELECT erp.enable_audit('grn_piece');
 SELECT erp.enable_audit('grn_document', ARRAY['content']);   -- the photo itself never goes into the log
 SELECT erp.enable_audit('opening_stock_batch');
 SELECT erp.enable_audit('opening_stock_line');
+SELECT erp.enable_audit('opening_stock_rate');
 SELECT erp.enable_audit('stock_piece');
+SELECT erp.enable_audit('bar_number');
 
-GRANT SELECT, INSERT, UPDATE ON rack, grn, grn_line, grn_piece, opening_stock_batch, opening_stock_line, stock_piece, stock_piece_counter TO erp_app;
+CREATE TRIGGER zz_opening_stock_rate_row_version BEFORE UPDATE ON opening_stock_rate FOR EACH ROW EXECUTE FUNCTION bump_row_version();
+
+GRANT SELECT, INSERT, UPDATE ON rack, grn, grn_line, grn_piece, opening_stock_batch, opening_stock_line, opening_stock_rate, stock_piece,
+  bar_number, bar_number_day TO erp_app;
 GRANT SELECT, INSERT ON grn_document, stock_movement TO erp_app;
-GRANT DELETE ON grn_line, grn_piece, opening_stock_line TO erp_app;   -- rows of a draft only (guards); logged
+GRANT DELETE ON grn_line, grn_piece, opening_stock_line, opening_stock_rate TO erp_app;   -- rows of a draft only (guards); logged
 GRANT SELECT ON stock_balance TO erp_app;
 GRANT USAGE, SELECT ON SEQUENCE rack_id_seq, grn_id_seq, grn_line_id_seq, grn_piece_id_seq, grn_document_id_seq, opening_stock_batch_id_seq,
   opening_stock_line_id_seq, stock_piece_id_seq, stock_movement_id_seq TO erp_app;

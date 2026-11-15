@@ -23,8 +23,10 @@ export interface StockProduct {
   shapeCode: string;
   sizeKind: SizeKind;
   isActive: boolean;
-  /** The first mill length (P09), the nominal length of a bar received against an order without one. */
+  /** The first mill length (P09). */
   millLength: string | null;
+  /** The shape's cross-section sizes (shape.dims): what an "actual size" may give. */
+  sectionDims: string[];
 }
 
 export async function loadStockProducts(db: Db, ids: number[]): Promise<Map<number, StockProduct>> {
@@ -32,7 +34,8 @@ export async function loadStockProducts(db: Db, ids: number[]): Promise<Map<numb
   const { rows } = await db.query<StockProduct>(
     `SELECT p.id::int AS id, p.code, erp.product_label(p.id) AS label, p.shape_code AS "shapeCode", p.is_active AS "isActive",
             CASE WHEN s.per = 'length' THEN 'length' WHEN p.shape_code = 'PLATE' THEN 'plate' ELSE 'fixed' END AS "sizeKind",
-            (SELECT trim_scale(m.length_mm)::text FROM erp.product_mill_length m WHERE m.product_id = p.id ORDER BY m.seq LIMIT 1) AS "millLength"
+            (SELECT trim_scale(m.length_mm)::text FROM erp.product_mill_length m WHERE m.product_id = p.id ORDER BY m.seq LIMIT 1) AS "millLength",
+            s.dims AS "sectionDims"
        FROM erp.product p JOIN erp.shape s ON s.code = p.shape_code WHERE p.id = ANY ($1)`,
     [ids],
   );
@@ -85,50 +88,63 @@ export interface PieceInput {
   pieces: number;
   lengthMm: string | null;
   widthMm: string | null;
-  /** Q06: true when someone entered or confirmed the length; a length left at the order's mill length is Nominal. */
-  lengthMeasured: boolean;
+  /** The actual cross-section when it differs from the ordered size (Ø51 for an ordered Ø50), mm as text by size key. */
+  section: Record<string, string> | null;
   weighedKg: string | null;
   rackId: number | null;
   heatNo: string | null;
 }
 
+/** The shape's cross-section sizes a piece may give as "actual size" (shape.dims), with their words. */
+export const SECTION_WORDS: Record<string, string> = { dia: 'diameter', width: 'width', thickness: 'thickness', side: 'side', af: 'across flats', od: 'outer diameter', id: 'inner diameter', height: 'height', wall: 'wall' };
+
 /**
- * One piece row of a GRN line (or a bundle: several pieces under one number, Q01). `nominal` is the order's mill
- * length (P09, Q06): a length equal to it stays Nominal unless confirmed; any other length was entered: Measured.
+ * One bar of a GRN line (or a bundle: several small pieces under one number, Q01), as Stores measures it at the
+ * unloading bay (owner, 13 Nov 2026): the ACTUAL length (bars, pipes, blocks) or width × length (plates), the rack,
+ * and — only when it differs from the ordered size — the actual cross-section. The product stays the ordered one.
  */
-export function checkPiece(raw: Record<string, unknown> | undefined, at: string, product: StockProduct, opts: { weighed: boolean; bundle: boolean; nominal: string | null; rackIds: Set<number> }, errors: FieldErrors): PieceInput | null {
+export function checkPiece(raw: Record<string, unknown> | undefined, at: string, product: StockProduct & { sectionDims?: string[] }, opts: { weighed: boolean; bundle: boolean; rackIds: Set<number> }, errors: FieldErrors): PieceInput | null {
   const before = Object.keys(errors).length;
   const c = parseCount(raw?.pieces ?? '1', 'pieces');
   if (c.error) errors[`${at}.pieces`] = c.error;
-  else if (c.value! > 1 && !opts.bundle) errors[`${at}.pieces`] = 'One number per piece: tick “Bundle” to keep several small pieces under one number (Q01).';
+  else if (c.value! > 1 && !opts.bundle) errors[`${at}.pieces`] = 'One number per bar: tick “Bundle” to keep several small pieces under one number (Q01).';
   let lengthMm: string | null = null;
   let widthMm: string | null = null;
   if (product.sizeKind === 'length' || product.sizeKind === 'plate') {
-    const l = parseMm(raw?.lengthMm, 'length', true);
+    const l = parseMm(raw?.lengthMm, 'measured length', true);
     if (l.error) errors[`${at}.lengthMm`] = l.error;
     else lengthMm = l.value!;
   } else if (clean(raw?.lengthMm)) errors[`${at}.lengthMm`] = `A ${product.label} has a fixed size: no length per piece.`;
   if (product.sizeKind === 'plate') {
-    const w = parseMm(raw?.widthMm, 'width', true);
+    const w = parseMm(raw?.widthMm, 'measured width', true);
     if (w.error) errors[`${at}.widthMm`] = w.error;
     else widthMm = w.value!;
   } else if (clean(raw?.widthMm)) errors[`${at}.widthMm`] = 'Only a plate has a width per piece.';
+  let section: Record<string, string> | null = null;
+  const rawSection = raw?.section && typeof raw.section === 'object' ? (raw.section as Record<string, unknown>) : {};
+  for (const [k, v] of Object.entries(rawSection)) {
+    if (!clean(v)) continue;
+    if (!(product.sectionDims ?? []).includes(k)) {
+      errors[`${at}.section.${k}`] = `A ${product.label} has no ${SECTION_WORDS[k] ?? k}.`;
+      continue;
+    }
+    const d = parseMm(v, `actual ${SECTION_WORDS[k] ?? k}`, true);
+    if (d.error) errors[`${at}.section.${k}`] = d.error;
+    else section = { ...(section ?? {}), [k]: d.value! };
+  }
   let weighedKg: string | null = null;
-  if (opts.weighed) {
-    const w = parseKgValue(raw?.weighedKg, 'weight of this piece', true);
+  if (opts.weighed && clean(raw?.weighedKg)) {
+    const w = parseKgValue(raw?.weighedKg, 'weight of this bar', true);
     if (w.error) errors[`${at}.weighedKg`] = w.error;
     else weighedKg = w.value!;
-  }
+  } else if (opts.weighed && raw?.weighedKg !== undefined && typeof raw.weighedKg !== 'string') errors[`${at}.weighedKg`] = 'Send the weight of this bar as text.';
   const rackId = typeof raw?.rackId === 'number' && Number.isSafeInteger(raw.rackId) ? raw.rackId : /^\d+$/.test(clean(raw?.rackId)) ? Number(clean(raw?.rackId)) : null;
   if (rackId === null) errors[`${at}.rackId`] = 'Choose the rack (Q11).';
   else if (!opts.rackIds.has(rackId)) errors[`${at}.rackId`] = 'This rack is not in use: choose one from the rack list (Q11).';
   const heatNo = clean(raw?.heatNo) || null;
   if (heatNo && heatNo.length > 40) errors[`${at}.heatNo`] = 'The heat number is longer than 40 characters.';
   if (Object.keys(errors).length > before) return null;
-  const nominal = opts.nominal === null ? null : parseDecimal(opts.nominal, 2);
-  const sameAsNominal = nominal !== null && nominal.ok && lengthMm !== null && nominal.value === lengthMm;
-  const lengthMeasured = lengthMm === null ? false : raw?.lengthMeasured === true || !sameAsNominal;
-  return { pieces: c.value!, lengthMm, widthMm, lengthMeasured, weighedKg, rackId, heatNo };
+  return { pieces: c.value!, lengthMm, widthMm, section, weighedKg, rackId, heatNo };
 }
 
 /** The racks in use, by id and by code (the forms pick by id, the import by code). */
@@ -156,16 +172,18 @@ export interface OpeningRowInput {
   lengthMm: string | null;
   widthMm: string | null;
   weightKg: string;
-  rate: string;
   location: Location;
   rackId: number;
   heatNo: string | null;
   mtcRef: string | null;
+  /** What is already painted on the bar (owner, 13 Nov 2026): kept and searchable. */
+  oldMarking: string | null;
 }
 
 /**
- * One opening-stock row, from the form or the import (N11): product, pieces, size or length, weight, a rate above 0
- * (₹ per kg) and the rack. Heat number and MTC are optional — listed as missing, never refused.
+ * One opening-stock row, from the form or the import (N11): the physical part only (owner, 13 Nov 2026) — product,
+ * pieces, size or length, weight, rack and the old marking. Heat number and MTC are optional — listed as missing,
+ * never refused. The value (rate per kg of each item) is entered separately by the Accounts head or an Owner.
  */
 export function checkOpeningRow(raw: Record<string, unknown>, at: string, product: StockProduct | undefined, rackIds: Set<number>, errors: FieldErrors): OpeningRowInput | null {
   const before = Object.keys(errors).length;
@@ -190,8 +208,6 @@ export function checkOpeningRow(raw: Record<string, unknown>, at: string, produc
   } else if (clean(raw.widthMm)) errors[`${at}.widthMm`] = 'Only a plate has a width per piece.';
   const w = parseKgValue(raw.weightKg, 'weight', true);
   if (w.error) errors[`${at}.weightKg`] = w.error;
-  const r = parseRateValue(raw.rate, 'rate (₹ per kg)', true);
-  if (r.error) errors[`${at}.rate`] = r.error;
   const location = (clean(raw.location) || 'main') as Location;
   if (!(LOCATIONS as readonly string[]).includes(location)) errors[`${at}.location`] = 'Choose Main stock, QC hold, Samples or Rejected — return to vendor.';
   const rackId = typeof raw.rackId === 'number' && Number.isSafeInteger(raw.rackId) ? raw.rackId : /^\d+$/.test(clean(raw.rackId)) ? Number(clean(raw.rackId)) : null;
@@ -202,7 +218,10 @@ export function checkOpeningRow(raw: Record<string, unknown>, at: string, produc
   const mtcRef = clean(raw.mtcRef) || null;
   if (mtcRef && mtcRef.length > 80) errors[`${at}.mtcRef`] = 'The MTC reference is longer than 80 characters.';
   if (Object.keys(errors).length > before) return null;
-  return { productId: product.id, pieces: c.value!, lengthMm, widthMm, weightKg: w.value!, rate: r.value!, location, rackId: rackId!, heatNo, mtcRef };
+  const oldMarking = clean(raw.oldMarking) || null;
+  if (oldMarking && oldMarking.length > 40) errors[`${at}.oldMarking`] = 'The old marking is longer than 40 characters.';
+  if (Object.keys(errors).length > before) return null;
+  return { productId: product.id, pieces: c.value!, lengthMm, widthMm, weightKg: w.value!, location, rackId: rackId!, heatNo, mtcRef, oldMarking };
 }
 
 /** What a row lacks that is optional (N11): listed as "missing", never refused. */
@@ -213,9 +232,9 @@ export async function saveOpeningRows(db: Db, batchId: number, rows: OpeningRowI
   await db.query('DELETE FROM erp.opening_stock_line WHERE batch_id = $1', [batchId]);
   for (const [i, r] of rows.entries()) {
     await db.query(
-      `INSERT INTO erp.opening_stock_line (batch_id, line_no, product_id, pieces, length_mm, width_mm, weight_kg, rate, location, rack_id, heat_no, mtc_ref)
-       VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric, $8::numeric, $9, $10, $11, $12)`,
-      [batchId, i + 1, r.productId, r.pieces, r.lengthMm, r.widthMm, r.weightKg, r.rate, r.location, r.rackId, r.heatNo, r.mtcRef],
+      `INSERT INTO erp.opening_stock_line (batch_id, line_no, product_id, pieces, length_mm, width_mm, weight_kg, location, rack_id, heat_no, mtc_ref, old_marking)
+       VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10, $11, $12)`,
+      [batchId, i + 1, r.productId, r.pieces, r.lengthMm, r.widthMm, r.weightKg, r.location, r.rackId, r.heatNo, r.mtcRef, r.oldMarking],
     );
   }
 }

@@ -39,8 +39,15 @@ async function receive(note: string, challanNo: string, kg: string) {
   const poId = await id(`SELECT id::int AS id FROM erp.purchase_order WHERE note = '${note}'`);
   const line = lines.find((l) => l.poId === poId)!;
   expect(line, `${note} is offered for receipt`).toBeDefined();
-  const g = await send('stores', 'POST', '/grns', { vendorId, challanNo, challanDate: today(), lines: [{ poLineId: line.poLineId, actualWeightKg: kg, pieces: [{ lengthMm: '5500', rackId }, { lengthMm: '5500', rackId }] }] });
+  const g = await send('stores', 'POST', '/grns', { vendorId, challanNo, challanDate: today(), lines: [{ poLineId: line.poLineId, actualWeightKg: kg }] });
   expect(g.statusCode, g.body).toBe(201);
+  // Each bar gets its number the moment Stores adds it (Masters P01, owner 13 Nov 2026).
+  const lineId = (await send('stores', 'GET', `/grns/${g.json().id}`)).json().lines[0].id as number;
+  for (let i = 0; i < 2; i++) {
+    const b = await send('stores', 'POST', `/grns/${g.json().id}/lines/${lineId}/bars`, { lengthMm: '5500', rackId });
+    expect(b.statusCode, b.body).toBe(201);
+    expect(b.json().barNumber).toMatch(/^\d{9}$/);
+  }
   const version = (await send('stores', 'GET', `/grns/${g.json().id}`)).json().grn.version;
   const p = await send('stores', 'POST', `/grns/${g.json().id}/post`, { version });
   expect(p.statusCode, p.body).toBe(200);
@@ -48,9 +55,9 @@ async function receive(note: string, challanNo: string, kg: string) {
 }
 
 describe('Upgrade to 020 — orders written by the previous version are received', () => {
-  it('O09 — Upgrade: the order sent before the update is received in part; the settings keep the Owner’s limits and add the 2% tolerance', async () => {
+  it('O09 — Upgrade: the order sent before the update is received in part; the settings keep the Owner’s limits and add the weight tolerances and upper limit', async () => {
     const s = (await send('owner', 'GET', '/purchase-settings')).json().settings;
-    expect(s).toMatchObject({ staffPct: '3.00', ownerPct: '8.00', tolerancePct: '2.00' });
+    expect(s).toMatchObject({ staffPct: '3.00', ownerPct: '8.00', tolerancePct: '2.00', calcTolerancePct: '2.00', weightLimitPct: '5.00' });
     const { poId, posted } = await receive('DEMO U20 SENT', 'DEMO U20 CH1', '169.540');
     expect(posted).toMatchObject({ status: 'posted', number: expect.stringMatching(/^GRN\/\d\d-\d\d\/0001$/) });
     const po = (await send('purchase', 'GET', `/purchase-orders/${poId}`)).json();

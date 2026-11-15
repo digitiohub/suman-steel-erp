@@ -2,12 +2,13 @@
 // opening-stock form (stock/rules.ts checkOpeningRow, and the database's own erp.opening_line_problem):
 //
 //   read   → the file's columns and a proposed mapping
-//   check  → every row checked: product, size or length, weight, a rate above 0, a rack in use; heat number and
+//   check  → every row checked: product, size or length, weight, a rack in use, old marking; heat number and
 //            MTC are optional and listed as "missing"; nothing saved
-//   commit → the ready rows become ONE draft opening-stock batch. It counts only after an Owner approves it
-//            (stock.opening.approve, on the version he reviewed); then each row gets its piece number.
+//   commit → the ready rows become ONE draft opening-stock batch. It counts only after Stores approves it
+//            (opening_stock.approve, on the version reviewed); then each row gets its bar number. Its value (rate
+//            per kg of each item) is entered and approved by the Accounts head or an Owner.
 //
-// Importing needs master.import and stock.adjust.enter (the routes check both).
+// Importing needs opening_stock.approve (Stores, Owners — owner, 13 Nov 2026); the value comes separately.
 
 import ExcelJS from 'exceljs';
 import { FlowError } from '../auth/flows.js';
@@ -28,10 +29,10 @@ export const OPENING_FIELDS: FieldDef[] = [
   { key: 'lengthMm', label: 'Length (mm)', required: false, help: 'Bars, pipes, blocks and plates: the length of each piece in mm. Empty for rings and circles (a fixed size).', example: '3000', synonyms: ['length', 'length mm', 'l mm', 'l'] },
   { key: 'widthMm', label: 'Width (mm) — plates only', required: false, help: 'Plates only: the width of each piece in mm (the thickness is the product’s).', example: '', synonyms: ['width', 'width mm', 'w mm', 'w'] },
   { key: 'weightKg', label: 'Weight (kg)', required: true, help: 'The weight of this row in kg, at most 3 decimals.', example: '46.230', synonyms: ['weight', 'weight kg', 'kg', 'qty kg'] },
-  { key: 'rate', label: 'Rate (₹ per kg)', required: true, help: 'The rate in rupees per kg, above 0 (N11), at most 2 decimals.', example: '95.50', synonyms: ['rate', 'rate per kg', 'rate rs', 'cost'] },
   { key: 'location', label: 'Location', required: false, help: 'Main stock, QC hold, Samples or Rejected — return to vendor. Empty = Main stock. Only Main stock is ever sold.', example: 'Main stock', synonyms: ['location', 'stock location'] },
   { key: 'rack', label: 'Rack code', required: true, help: 'A rack in use, by its code, for example W-A/R12/C3 (see the Racks sheet).', example: 'W-A/R01/C1', synonyms: ['rack', 'rack code', 'bin'] },
   { key: 'heatNo', label: 'Heat number', required: false, help: 'Optional. A row without one is listed as “Heat number missing”.', example: 'H-1234', synonyms: ['heat', 'heat no', 'heat number'] },
+  { key: 'oldMarking', label: 'Old marking', required: false, help: 'Optional: what is already painted on the bar (an old number or code). Kept and searchable in Stock.', example: 'A-117', synonyms: ['old marking', 'marking', 'old number', 'old code', 'painted'] },
   { key: 'mtcRef', label: 'MTC reference', required: false, help: 'Optional: the mill test certificate number. A row without one is listed as “MTC missing”.', example: '', synonyms: ['mtc', 'mtc ref', 'mtc no', 'test certificate'] },
 ];
 
@@ -47,7 +48,9 @@ export const OPENING_IMPORT_UNIQUE_RULES: Record<string, { checkedAgainstErp: st
 
 /** Every CHECK constraint on them, and the shared rule in stock/rules.ts (the form's too) that covers it. */
 export const OPENING_IMPORT_CHECK_RULES: Record<string, string> = {
-  opening_stock_batch_approved: 'by construction: the import makes a draft batch, approved later by an Owner',
+  opening_stock_batch_approved: 'by construction: the import makes a draft batch, approved later by Stores (opening_stock.approve)',
+  opening_stock_batch_value_status_check: 'by construction: value "pending" (the value part is approved separately)',
+  opening_stock_batch_valued: 'by construction: the value is not approved by the import',
   opening_stock_batch_cancel_reason: 'by construction: the import makes a draft batch',
   opening_stock_batch_file_length: 'by construction: the file name is cut to 255 characters',
   opening_stock_batch_note_length: 'by construction: the import writes no note',
@@ -60,16 +63,16 @@ export const OPENING_IMPORT_CHECK_RULES: Record<string, string> = {
   opening_stock_line_mtc_length: 'checkOpeningRow: the MTC reference at most 80 characters',
   opening_stock_line_no_check: 'by construction: at most 5000 rows (MAX_ROWS)',
   opening_stock_line_pieces_check: 'checkOpeningRow: parseCount (1 to 100000)',
-  opening_stock_line_rate_check: 'checkOpeningRow: parseRateValue (above 0, N11)',
+  opening_stock_line_old_marking_length: 'checkOpeningRow: the old marking at most 40 characters',
   opening_stock_line_weight_check: 'checkOpeningRow: parseKgValue (more than 0)',
   opening_stock_line_width_check: 'checkOpeningRow: parseMm (more than 0)',
 };
 
 /** Every trigger that can refuse a row on them (activity-log triggers aside). */
 export const OPENING_IMPORT_TRIGGER_RULES: Record<string, string> = {
-  opening_stock_batch_guard: 'the import needs stock.adjust.enter (route); it inserts a draft batch',
+  opening_stock_batch_guard: 'the import needs opening_stock.approve (route); it inserts a draft batch with its value pending',
   opening_stock_batch_no_delete: 'by construction: the import never deletes',
-  opening_stock_line_guard: 'checkOpeningRow (an active product, a rack in use) and openingProblems (erp.opening_line_problem, the database\'s own size check); stock.adjust.enter (route)',
+  opening_stock_line_guard: 'checkOpeningRow (an active product, a rack in use) and openingProblems (erp.opening_line_problem, the database\'s own size check); opening_stock.approve (route)',
   zz_opening_stock_batch_review_guard: 'never refuses an insert: it guards the Owner\'s approval (reviewed version)',
   zz_opening_stock_batch_row_version: 'never refuses: it raises the record’s version on a change; the import inserts',
   zz_opening_stock_line_row_version: 'never refuses: it raises the record’s version on a change; the import inserts',
@@ -144,7 +147,7 @@ export async function checkOpeningSheet(db: Db, sheet: Sheet, mapping: Mapping, 
     if (known) r.label = `${known.code} ${known.label} — ${rackCode || 'no rack'}`;
     if (!rackCode) errors.rack = 'Enter the rack code (Q11).';
     else if (rackId === undefined) errors.rack = `No rack ${rackCode} in use: use a code from the Racks sheet (Q11).`;
-    const raw = { pieces: clean(v.pieces) || '1', lengthMm: v.lengthMm, widthMm: v.widthMm, weightKg: v.weightKg, rate: v.rate, location: location ?? 'main', rackId: rackId ?? '', heatNo: v.heatNo, mtcRef: v.mtcRef };
+    const raw = { pieces: clean(v.pieces) || '1', lengthMm: v.lengthMm, widthMm: v.widthMm, weightKg: v.weightKg, location: location ?? 'main', rackId: rackId ?? '', heatNo: v.heatNo, mtcRef: v.mtcRef, oldMarking: v.oldMarking };
     const line = errors.product || !clean(v.product) ? null : checkOpeningRow(raw, 'row', products.get(productId!), racks.ids, errors);
     if (!clean(v.product)) errors.product = 'Enter the product code, for example P-00012.';
     // The rack messages above say it better than the form's “choose the rack”.
@@ -230,7 +233,7 @@ export async function openingTemplateWorkbook(db: Db): Promise<Buffer> {
   ];
   help.getRow(1).font = { bold: true };
   help.addRow({ label: 'Row 2 of the first sheet', required: '', help: `An example. Delete it, or leave it: a row containing “${EXAMPLE_MARK}” is never imported.` });
-  help.addRow({ label: 'One row = one piece', required: '', help: 'Each row becomes one stock piece with its own number (P-00012/0001 …) once an Owner approves the batch (N11). Several small pieces may share one number: a bundle.' });
+  help.addRow({ label: 'One row = one piece', required: '', help: 'Each row becomes one stock piece with its own bar number (YYMMDD + serial, like 261113001) once Stores approves the batch (N11). Several small pieces may share one number: a bundle. The rate per kg of each item is entered afterwards by the Accounts head or an Owner.' });
   for (const f of OPENING_FIELDS) help.addRow({ label: f.label, required: f.required ? 'Yes' : '', help: f.help });
   help.getColumn('help').alignment = { wrapText: true, vertical: 'top' };
   const products = wb.addWorksheet('Products');

@@ -56,6 +56,8 @@ import {
   type OpeningKind,
 } from '../stock/openingImport.js';
 
+/** The import routes: master.import, or (opening stock only) opening_stock.approve — checked per kind in every route. */
+const IMPORT_ANY = 'any:master.import|opening_stock.approve';
 type KindPath = 'customers' | 'vendors' | 'hsn-codes' | 'charges' | 'tally-ledgers' | 'stock-items' | 'grades' | 'products' | 'opening-stock';
 const kindParam = { type: 'object', required: ['kind'], properties: { kind: { type: 'string', enum: ['customers', 'vendors', ...Object.keys(TAX_KIND_PATHS), ...Object.keys(PRODUCT_KIND_PATHS), ...Object.keys(OPENING_KIND_PATHS)] } } };
 // 5 MB of file is about 6.7 MB of base64.
@@ -112,7 +114,11 @@ const kindKey = (w: Which): Kind | TaxKind | ProductKind | OpeningKind => (w.par
 function requireKindPermission(request: FastifyRequest, w: Which): void {
   if (w.product === 'grade' && !may(request, 'grade.manage')) throw new FlowError(403, 'Only an Owner adds grades (P03), so only an Owner imports them.');
   if (w.product === 'product' && !may(request, 'product.create')) throw new FlowError(403, 'You do not have permission to add products.');
-  if (w.opening && !may(request, 'stock.adjust.enter')) throw new FlowError(403, 'You do not have permission to enter opening stock (N11).');
+  // Owner, 13 Nov 2026: Stores imports the physical opening stock (opening_stock.approve) without master.import;
+  // every other import needs master.import.
+  if (w.opening) {
+    if (!may(request, 'opening_stock.approve')) throw new FlowError(403, 'You do not have permission to enter opening stock (N11).');
+  } else if (!may(request, 'master.import')) throw new FlowError(403, 'You do not have permission to import.');
 }
 
 async function sheetOf(request: FastifyRequest<{ Body: FileBody }>, w: Which): Promise<{ sheet: Sheet; fileName: string }> {
@@ -143,7 +149,7 @@ async function checkOf(app: FastifyInstance, request: FastifyRequest, w: Which, 
 export function registerImportRoutes(app: FastifyInstance): void {
   app.get<{ Params: { kind: KindPath } }>(
     '/imports/:kind/template.xlsx',
-    { config: { permission: 'master.import' }, schema: { params: kindParam } },
+    { config: { permission: IMPORT_ANY }, schema: { params: kindParam } },
     async (request, reply) => {
       const w = whichOf(request.params);
       requireKindPermission(request, w);
@@ -155,7 +161,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
   // Step 0: what is in the file, and which column we think feeds which field.
   app.post<{ Params: { kind: KindPath }; Body: FileBody }>(
     '/imports/:kind/read',
-    { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
+    { config: { permission: IMPORT_ANY }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request) => {
       const w = whichOf(request.params);
       const { sheet } = await sheetOf(request, w);
@@ -174,7 +180,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
   // Step 1: check every row with the same rules as the form. Nothing is saved.
   app.post<{ Params: { kind: KindPath }; Body: FileBody }>(
     '/imports/:kind/check',
-    { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
+    { config: { permission: IMPORT_ANY }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request) => {
       const w = whichOf(request.params);
       const { sheet, fileName } = await sheetOf(request, w);
@@ -192,7 +198,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
   // The red rows, in the template's columns with a Reason column, to fix and upload again.
   app.post<{ Params: { kind: KindPath }; Body: FileBody }>(
     '/imports/:kind/problems.xlsx',
-    { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
+    { config: { permission: IMPORT_ANY }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request, reply) => {
       const w = whichOf(request.params);
       const { sheet, fileName } = await sheetOf(request, w);
@@ -207,7 +213,7 @@ export function registerImportRoutes(app: FastifyInstance): void {
   // Step 2: the ready rows in one transaction — all or none — as one import batch.
   app.post<{ Params: { kind: KindPath }; Body: FileBody }>(
     '/imports/:kind/commit',
-    { config: { permission: 'master.import' }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
+    { config: { permission: IMPORT_ANY }, bodyLimit: BODY_LIMIT, schema: { params: kindParam, body: fileBody } },
     async (request, reply) => {
       const w = whichOf(request.params);
       const { sheet, fileName } = await sheetOf(request, w);
@@ -266,8 +272,9 @@ export function registerImportRoutes(app: FastifyInstance): void {
   );
 
   // The template's columns, in order, for the guide on the import screen.
-  app.get<{ Params: { kind: KindPath } }>('/imports/:kind/fields', { config: { permission: 'master.import' }, schema: { params: kindParam } }, async (request) => {
+  app.get<{ Params: { kind: KindPath } }>('/imports/:kind/fields', { config: { permission: IMPORT_ANY }, schema: { params: kindParam } }, async (request) => {
     const w = whichOf(request.params);
+    requireKindPermission(request, w);
     const fields = w.opening ? OPENING_FIELDS : w.party ? templateFields(w.party) : w.product ? PRODUCT_FIELDS[w.product] : taxTemplateFields(w.tax!);
     return {
       fields: fields.map((f) => ({ key: f.key, label: f.label, required: f.required, help: f.help })),

@@ -500,6 +500,45 @@ describe('Purchase order (O01–O16)', () => {
     expect((await reqLines(r2))[0]).toMatchObject({ ordered: '100', received: '40', balance: '0' });
   });
 
+  it('O12 / N05 — Less than ordered: the balance of one line stays open until Purchase closes it with a reason — back to the requisition, or closed', async () => {
+    const r = await requisition('stores', [{ product: 'EN31 Round Ø50', quantity: '1000' }, { product: 'D2 Plate 20 thick', quantity: '300' }]);
+    const lines = await reqLines(r);
+    const id = await draft('DEMO Mumbai Alloys', [
+      { requisitionLineId: lines[0]!.id, quantity: '1000', rate: '95', rateBasis: 'per_kg' },
+      { requisitionLineId: lines[1]!.id, quantity: '300', rate: '140', rateBasis: 'per_kg' },
+    ]);
+    await confirm(id);
+    // Nothing has arrived yet: a line balance is not closed (the order is revised or short-closed instead).
+    const before = await detail(id);
+    expect((await send('purchase', 'POST', `/purchase-orders/${id}/lines/${before.lines[0].id}/close-balance`, { reason: 'DEMO', choice: 'close', version: before.order.version })).statusCode).toBe(409);
+    await grn(id, { 1: '600', 2: '100' });
+    const d = await detail(id);
+    // The balance stays open on its own (keep the balance open).
+    expect(d.lines[0]).toMatchObject({ received: '600', balance: '400', closed: '0', closeChoice: null, mayCloseBalance: true });
+    // Stores does not close it; the reason and the choice are needed.
+    expect((await send('stores', 'POST', `/purchase-orders/${id}/lines/${d.lines[0].id}/close-balance`, { reason: 'DEMO', choice: 'close', version: d.order.version })).statusCode).toBe(403);
+    expect((await send('purchase', 'POST', `/purchase-orders/${id}/lines/${d.lines[0].id}/close-balance`, { reason: '', choice: 'close', version: d.order.version })).statusCode).toBe(400);
+    expect((await send('purchase', 'POST', `/purchase-orders/${id}/lines/${d.lines[0].id}/close-balance`, { reason: 'DEMO', choice: '', version: d.order.version })).json().fields.choice).toMatch(/back to the requisition, or close it/);
+    // Line 1: the balance goes back to the requisition, to be ordered again.
+    const back = await send('purchase', 'POST', `/purchase-orders/${id}/lines/${d.lines[0].id}/close-balance`, { reason: 'DEMO mill has no more Ø50', choice: 'return', version: d.order.version });
+    expect(back.json(), back.body).toMatchObject({ ok: true, closed: '400', orderStatus: 'partially_received' });
+    expect((await reqLines(r))[0]).toMatchObject({ ordered: '600', received: '600', balance: '400', free: '400' });
+    const after = await detail(id);
+    expect(after.lines[0]).toMatchObject({ closed: '400', closeChoice: 'return', closeReason: 'DEMO mill has no more Ø50', closedBy: 'DEMO purchase', balance: '0', mayCloseBalance: false });
+    // A second close of the same line is refused.
+    expect((await send('purchase', 'POST', `/purchase-orders/${id}/lines/${d.lines[0].id}/close-balance`, { reason: 'DEMO', choice: 'close', version: after.order.version })).statusCode).toBe(409);
+    // Line 2: closed completely; with no line open the order is Received.
+    const shut = await send('owner', 'POST', `/purchase-orders/${id}/lines/${d.lines[1].id}/close-balance`, { reason: 'DEMO 100 kg is enough', choice: 'close', version: (await detail(id, 'owner')).order.version });
+    expect(shut.json(), shut.body).toMatchObject({ closed: '200', orderStatus: 'received' });
+    expect((await reqLines(r))[1]).toMatchObject({ ordered: '300', received: '100', balance: '0' });
+    expect((await detail(id)).order.status).toBe('received');
+    // Both closings are in the activity log with their reasons.
+    const log = await t.pool.query(`SELECT reason FROM erp.activity_log WHERE table_name = 'purchase_order_line' AND action = 'update' AND reason LIKE 'DEMO%' ORDER BY id`);
+    expect(log.rows.map((x: { reason: string }) => x.reason)).toEqual(expect.arrayContaining(['DEMO mill has no more Ø50', 'DEMO 100 kg is enough']));
+    // The database refuses a close outside this route (second line of defence).
+    await expect(t.pool.query(`UPDATE erp.purchase_order_line SET closed_qty = 1 WHERE id = $1`, [d.lines[0].id])).rejects.toThrow();
+  });
+
   it('O01 — Repeat order copies the vendor, products, quantities and rates into a new draft', async () => {
     const id = await draft('DEMO Gujarat Mills', [{ productId: p['EN31 Round Ø50'], quantity: '75.5', unit: 'kg', rate: '93.25', rateBasis: 'per_kg' }]);
     await confirm(id);
