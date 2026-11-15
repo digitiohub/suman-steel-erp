@@ -110,7 +110,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
       shape: { type: 'string', maxLength: 20 },
       location: { type: 'string', enum: ['', ...LOCATIONS] },
       rackId: id,
-      status: { type: 'string', enum: ['', 'rate_pending', 'nominal', 'measured', 'bundle', 'heat_missing'] },
+      status: { type: 'string', enum: ['', 'rate_pending', 'nominal', 'measured', 'bundle', 'heat_missing', 'mtc_pending'] },
       page: { type: 'integer', minimum: 1, maximum: 100000 },
       pageSize: { type: 'integer', minimum: 1, maximum: 200 },
       // The list screen sends its sort; the register keeps its own order.
@@ -125,7 +125,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
   const stockWhere = `($1 = '' OR sp.number ILIKE $2 OR p.code ILIKE $2 OR g.code ILIKE $2 OR erp.product_label(p.id) ILIKE $2 OR sp.heat_no ILIKE $2 OR gr.number ILIKE $2 OR sp.old_marking ILIKE $2)
                       AND ($3 = '' OR p.shape_code = $3) AND ($4 = '' OR b.location = $4) AND ($5::bigint IS NULL OR b.rack_id = $5)
                       AND ($6 = '' OR ($6 = 'rate_pending' AND sp.value IS NULL) OR ($6 = 'nominal' AND sp.length_status = 'nominal')
-                           OR ($6 = 'measured' AND sp.length_status = 'measured') OR ($6 = 'bundle' AND sp.pieces > 1) OR ($6 = 'heat_missing' AND sp.heat_no IS NULL))`;
+                           OR ($6 = 'measured' AND sp.length_status = 'measured') OR ($6 = 'bundle' AND sp.pieces > 1) OR ($6 = 'heat_missing' AND sp.heat_no IS NULL) OR ($6 = 'mtc_pending' AND sp.mtc_pending))`;
   const stockParams = (r: StockQ) => {
     const q = clean(r.q);
     return [q, likePattern(q), clean(r.shape), clean(r.location), r.rackId ?? null, clean(r.status)];
@@ -143,7 +143,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
                 r.code AS rack, b.pieces, b.weight_kg::text AS "weightKg", trim_scale(sp.length_mm)::text AS "lengthMm", trim_scale(sp.width_mm)::text AS "widthMm",
                 sp.length_status AS "lengthStatus", (CASE WHEN sp.length_mm IS NOT NULL AND s.per = 'length' THEN b.pieces * sp.length_mm END)::text AS "totalLengthMm",
                 ${VALUE}::text AS value, sp.value IS NULL AS "ratePending", sp.rate::text AS rate, sp.rate_basis AS "rateBasis", sp.heat_no AS "heatNo",
-                sp.source, gr.number AS "grnNumber", to_char(sp.received_on, 'YYYY-MM-DD') AS "receivedOn", sp.old_marking AS "oldMarking",
+                sp.source, gr.number AS "grnNumber", to_char(sp.received_on, 'YYYY-MM-DD') AS "receivedOn", sp.old_marking AS "oldMarking", sp.mtc_pending AS "mtcPending",
                 CASE WHEN sp.section IS NOT NULL THEN erp.size_label(p.shape_code, erp.product_dims(p) || sp.section) END AS "actualSize"
            ${STOCK_FROM} WHERE ${stockWhere} ORDER BY p.code, sp.number, b.location ${all ? '' : 'LIMIT $7 OFFSET $8'}`,
         all ? params : [...params, pageSize, (page - 1) * pageSize],
@@ -156,13 +156,14 @@ export function registerStockRoutes(app: FastifyInstance): void {
         basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null,
         value: money ? r.value : null,
         rate: money ? r.rate : null,
+        mtcPendingText: r.mtcPending ? 'MTC pending' : '',
       }));
       if (all) {
         return sendWorkbook(reply, 'stock.xlsx', 'Stock', [
           ['Piece', 'number'], ['Product', 'productCode'], ['Description', 'product'], ['Grade', 'grade'], ['Shape', 'shape'], ['Location', 'locationLabel'], ['Rack', 'rack'],
           ['Pieces', 'pieces'], ['Length mm', 'lengthMm'], ['Width mm', 'widthMm'], ['Length', 'lengthLabel'], ['kg', 'weightKg'],
           ...(money ? ([['Value ₹', 'value'], ['Rate ₹', 'rate'], ['Basis', 'basisWord']] as [string, string][]) : []),
-          ['Heat no.', 'heatNo'], ['Old marking', 'oldMarking'], ['Actual size', 'actualSize'], ['From', 'sourceLabel'], ['Received on', 'receivedOn'],
+          ['Heat no.', 'heatNo'], ['MTC pending', 'mtcPendingText'], ['Old marking', 'oldMarking'], ['Actual size', 'actualSize'], ['From', 'sourceLabel'], ['Received on', 'receivedOn'],
         ], shown);
       }
       const totals = await app.db.query<{ rows: number; pieces: string; kg: string; length: string; value: string | null; pending: number }>(
@@ -206,7 +207,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
               trim_scale(sp.width_mm)::text AS "widthMm", sp.length_status AS "lengthStatus", sp.weight_kg::text AS "weightKg", sp.calc_weight_kg::text AS "calcWeightKg",
               sp.rate::text AS rate, sp.rate_basis AS "rateBasis", sp.value::text AS value, sp.heat_no AS "heatNo", sp.mtc_ref AS "mtcRef", sp.source,
               gr.id::int AS "grnId", gr.number AS "grnNumber", sp.opening_line_id IS NOT NULL AS opening, to_char(sp.received_on, 'YYYY-MM-DD') AS "receivedOn",
-              sp.old_marking AS "oldMarking", CASE WHEN sp.section IS NOT NULL THEN erp.size_label(p.shape_code, erp.product_dims(p) || sp.section) END AS "actualSize"
+              sp.old_marking AS "oldMarking", sp.mtc_pending AS "mtcPending", CASE WHEN sp.section IS NOT NULL THEN erp.size_label(p.shape_code, erp.product_dims(p) || sp.section) END AS "actualSize"
          FROM erp.stock_piece sp JOIN erp.product p ON p.id = sp.product_id LEFT JOIN erp.grn_line gl ON gl.id = sp.grn_line_id LEFT JOIN erp.grn gr ON gr.id = gl.grn_id
         WHERE sp.id = $1`,
       [request.params.id],
@@ -255,7 +256,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
     const { rows } = await app.db.query(
       `SELECT l.id::int AS id, l.line_no AS "lineNo", l.product_id::int AS "productId", p.code AS "productCode", erp.product_label(l.product_id) AS product, l.pieces,
               trim_scale(l.length_mm)::text AS "lengthMm", trim_scale(l.width_mm)::text AS "widthMm", l.weight_kg::text AS "weightKg", rt.rate::text AS rate,
-              round(l.weight_kg * rt.rate, 2)::text AS value, l.location, l.rack_id::int AS "rackId", r.code AS rack, l.heat_no AS "heatNo", l.mtc_ref AS "mtcRef",
+              round(l.weight_kg * rt.rate, 2)::text AS value, l.location, l.rack_id::int AS "rackId", r.code AS rack, l.heat_no AS "heatNo", l.mtc_ref AS "mtcRef", l.mtc_required AS "mtcRequired",
               l.old_marking AS "oldMarking", (SELECT sp.number FROM erp.stock_piece sp WHERE sp.opening_line_id = l.id) AS "pieceNumber"
          FROM erp.opening_stock_line l JOIN erp.product p ON p.id = l.product_id JOIN erp.rack r ON r.id = l.rack_id
          LEFT JOIN erp.opening_stock_rate rt ON rt.batch_id = l.batch_id AND rt.product_id = l.product_id

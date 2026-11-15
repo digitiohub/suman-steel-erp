@@ -33,6 +33,7 @@ export const OPENING_FIELDS: FieldDef[] = [
   { key: 'rack', label: 'Rack code', required: true, help: 'A rack in use, by its code, for example W-A/R12/C3 (see the Racks sheet).', example: 'W-A/R01/C1', synonyms: ['rack', 'rack code', 'bin'] },
   { key: 'heatNo', label: 'Heat number', required: false, help: 'Optional. A row without one is listed as “Heat number missing”.', example: 'H-1234', synonyms: ['heat', 'heat no', 'heat number'] },
   { key: 'oldMarking', label: 'Old marking', required: false, help: 'Optional: what is already painted on the bar (an old number or code). Kept and searchable in Stock.', example: 'A-117', synonyms: ['old marking', 'marking', 'old number', 'old code', 'painted'] },
+  { key: 'mtcRequired', label: 'MTC required', required: false, help: 'Optional: Yes when this piece must have an MTC that is not on file yet — it is marked “MTC pending”. Empty = no.', example: '', synonyms: ['mtc required', 'mtc needed', 'needs mtc'] },
   { key: 'mtcRef', label: 'MTC reference', required: false, help: 'Optional: the mill test certificate number. A row without one is listed as “MTC missing”.', example: '', synonyms: ['mtc', 'mtc ref', 'mtc no', 'test certificate'] },
 ];
 
@@ -147,7 +148,7 @@ export async function checkOpeningSheet(db: Db, sheet: Sheet, mapping: Mapping, 
     if (known) r.label = `${known.code} ${known.label} — ${rackCode || 'no rack'}`;
     if (!rackCode) errors.rack = 'Enter the rack code (Q11).';
     else if (rackId === undefined) errors.rack = `No rack ${rackCode} in use: use a code from the Racks sheet (Q11).`;
-    const raw = { pieces: clean(v.pieces) || '1', lengthMm: v.lengthMm, widthMm: v.widthMm, weightKg: v.weightKg, location: location ?? 'main', rackId: rackId ?? '', heatNo: v.heatNo, mtcRef: v.mtcRef, oldMarking: v.oldMarking };
+    const raw = { pieces: clean(v.pieces) || '1', lengthMm: v.lengthMm, widthMm: v.widthMm, weightKg: v.weightKg, location: location ?? 'main', rackId: rackId ?? '', heatNo: v.heatNo, mtcRef: v.mtcRef, mtcRequired: v.mtcRequired, oldMarking: v.oldMarking };
     const line = errors.product || !clean(v.product) ? null : checkOpeningRow(raw, 'row', products.get(productId!), racks.ids, errors);
     if (!clean(v.product)) errors.product = 'Enter the product code, for example P-00012.';
     // The rack messages above say it better than the form's “choose the rack”.

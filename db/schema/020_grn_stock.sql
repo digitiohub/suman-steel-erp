@@ -214,16 +214,21 @@ CREATE TABLE grn (
   no_po_reason         text CONSTRAINT grn_no_po_reason_length CHECK (length(no_po_reason) <= 300),
   no_po_approved_by    bigint REFERENCES app_user,
   no_po_approved_at    timestamptz,
+  -- Codex P1 (15 Nov 2026): every approval stores the content it was given on (grn_content_version); a change to what
+  -- was reviewed makes it stale, and posting refuses a stale approval.
+  no_po_approved_version text,
   -- Q05 (owner, 13 Nov 2026): a weight difference above the tolerance is posted with a reason and the photo by someone
   -- with grn.weight.post_with_difference (level 'difference'); above the upper limit an Owner approves it (level 'limit').
   weight_approval      text NOT NULL DEFAULT 'not_needed' CONSTRAINT grn_weight_approval_check CHECK (weight_approval IN ('not_needed', 'pending', 'approved')),
   weight_level         text CONSTRAINT grn_weight_level_check CHECK (weight_level IN ('difference', 'limit')),   -- the level the approval covers
   weight_approved_by   bigint REFERENCES app_user,
   weight_approved_at   timestamptz,
+  weight_approved_version text,
   weight_note          text CONSTRAINT grn_weight_note_length CHECK (length(weight_note) <= 300),            -- the reason given
   over_approval        text NOT NULL DEFAULT 'not_needed' CONSTRAINT grn_over_approval_check CHECK (over_approval IN ('not_needed', 'pending', 'approved')),
   over_approved_by     bigint REFERENCES app_user,
   over_approved_at     timestamptz,
+  over_approved_version text,
   submitted_by         bigint REFERENCES app_user,                               -- who asked to post it
   submitted_at         timestamptz,
   posted_by            bigint REFERENCES app_user,
@@ -238,11 +243,12 @@ CREATE TABLE grn (
                                  AND (number IS NULL) = (posted_at IS NULL) AND (posted_at IS NULL) = (posted_by IS NULL)),
   CONSTRAINT grn_no_po CHECK (without_po OR (no_po_reason IS NULL AND no_po_approved_by IS NULL)),
   CONSTRAINT grn_no_po_reason_given CHECK (NOT without_po OR btrim(coalesce(no_po_reason, '')) <> ''),
-  CONSTRAINT grn_no_po_approved CHECK ((no_po_approved_by IS NULL) = (no_po_approved_at IS NULL)),
+  CONSTRAINT grn_no_po_approved CHECK ((no_po_approved_by IS NULL) = (no_po_approved_at IS NULL) AND (no_po_approved_at IS NULL) = (no_po_approved_version IS NULL)),
   CONSTRAINT grn_weight_approved CHECK ((weight_approval = 'approved') = (weight_approved_by IS NOT NULL) AND (weight_approved_by IS NULL) = (weight_approved_at IS NULL)
-                                        AND (weight_approved_by IS NULL) = (weight_level IS NULL)),
+                                        AND (weight_approved_by IS NULL) = (weight_level IS NULL) AND (weight_approved_by IS NULL) = (weight_approved_version IS NULL)),
   CONSTRAINT grn_weight_reason CHECK (weight_approval <> 'approved' OR btrim(coalesce(weight_note, '')) <> ''),
-  CONSTRAINT grn_over_approved CHECK ((over_approval = 'approved') = (over_approved_by IS NOT NULL) AND (over_approved_by IS NULL) = (over_approved_at IS NULL)),
+  CONSTRAINT grn_over_approved CHECK ((over_approval = 'approved') = (over_approved_by IS NOT NULL) AND (over_approved_by IS NULL) = (over_approved_at IS NULL)
+                                      AND (over_approved_by IS NULL) = (over_approved_version IS NULL)),
   CONSTRAINT grn_cancel_reason CHECK (status <> 'cancelled' OR btrim(coalesce(status_reason, '')) <> ''),
   CONSTRAINT grn_challan_not_after CHECK (challan_date <= grn_date)
 );
@@ -272,6 +278,8 @@ CREATE TABLE grn_line (
   received_qty       numeric(14,3),                                            -- in the order's unit, set at post
   value              numeric(14,2),                                            -- N09: stock value, set at post (or when the rate comes)
   heat_no            text CONSTRAINT grn_line_heat_length CHECK (length(heat_no) <= 40),
+  -- O08 (Codex P2, 15 Nov 2026): the order line's "MTC required", copied by the database; its pieces are "MTC pending".
+  mtc_required       boolean NOT NULL DEFAULT false,
   note               text CONSTRAINT grn_line_note_length CHECK (length(note) <= 300),
   -- Q05 (owner, 13 Nov 2026): a line posted with a weight difference waits for the Owner's review: Accepted, or Claim
   -- from vendor (listed for the purchase bill / debit note in step 3c, D03 short weight).
@@ -396,6 +404,22 @@ $$;
 -- -----------------------------------------------------------------------------
 -- 4. One set of checks before posting (N01–N06, N09, Q03–Q06, Q11) and the approvals it needs (Q05, O14)
 -- -----------------------------------------------------------------------------
+-- Codex P1 (15 Nov 2026): what an approval of a GRN covers — the vendor, the challan, receiving without an order and
+-- its reason, every line (order line, product, unit, rate and basis typed on the GRN, reason, location, weights, heat)
+-- and every bar (number, pieces, sizes, weight, rack). A line that takes its order's rate is "the order's rate": the
+-- order itself is covered by review_version('grn') and by the recheck at posting. Each approval stores this version;
+-- posting refuses an approval whose version is no longer the GRN's.
+CREATE FUNCTION grn_content_version(p_grn bigint) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT md5(concat_ws('|',
+    (SELECT concat_ws(';', g.vendor_id, g.challan_no, g.challan_date, g.without_po, g.no_po_reason) FROM erp.grn g WHERE g.id = p_grn),
+    (SELECT string_agg(concat_ws(';', l.id, l.line_no, l.po_line_id, l.product_id, l.unit,
+                                 CASE WHEN l.po_line_id IS NOT NULL AND btrim(coalesce(l.rate_reason, '')) = '' THEN 'order rate' ELSE concat_ws('/', l.rate, l.rate_basis, l.rate_reason) END,
+                                 l.location, l.split_mode, l.bundle, l.vendor_weight_kg, coalesce(l.actual_weight_kg::text, '-'), l.heat_no), ',' ORDER BY l.line_no)
+       FROM erp.grn_line l WHERE l.grn_id = p_grn),
+    (SELECT string_agg(concat_ws(';', p.id, p.bar_number, p.pieces, p.length_mm, p.width_mm, p.section::text, p.weighed_kg, p.rack_id, p.heat_no), ',' ORDER BY p.id)
+       FROM erp.grn_piece p JOIN erp.grn_line l ON l.id = p.grn_line_id WHERE l.grn_id = p_grn)))
+$$;
+
 CREATE FUNCTION grn_problems(p_grn bigint) RETURNS text[] LANGUAGE plpgsql STABLE AS $$
 DECLARE
   g erp.grn; l record; out text[] := '{}'; s erp.shape; earlier text; o record; n integer;
@@ -408,6 +432,8 @@ BEGIN
   END IF;
   IF g.without_po AND g.no_po_approved_at IS NULL THEN
     out := out || 'Receiving without a purchase order needs an Owner''s approval first (N03).'::text;
+  ELSIF g.without_po AND g.no_po_approved_version IS DISTINCT FROM erp.grn_content_version(p_grn) THEN
+    out := out || 'The GRN was changed after the Owner approved receiving without an order: the Owner approves it again (N03).'::text;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM erp.grn_line WHERE grn_id = p_grn) THEN out := out || 'Add at least one line.'::text; END IF;
   FOR l IN SELECT x.*, erp.product_label(x.product_id) AS label, pr.shape_code, pr.is_active AS product_active,
@@ -554,15 +580,16 @@ BEGIN
     RAISE EXCEPTION 'A GRN''s maker never changes' USING ERRCODE = 'restrict_violation';
   END IF;
   -- N03: an Owner approves receiving without an order (purchase.order.approve; a Purchase-head role comes later).
-  IF NEW.no_po_approved_at IS DISTINCT FROM OLD.no_po_approved_at THEN
+  -- Codex P1: the approval covers exactly the content reviewed (its version); a change clears it (anyone who may change
+  -- the GRN), and a stale approval is refused at posting (grn_problems).
+  IF NEW.no_po_approved_at IS NOT NULL AND (NEW.no_po_approved_at IS DISTINCT FROM OLD.no_po_approved_at OR NEW.no_po_approved_version IS DISTINCT FROM OLD.no_po_approved_version) THEN
     PERFORM erp.require_actor('purchase.order.approve', 'approve receiving without a purchase order');
     IF NEW.no_po_approved_by IS DISTINCT FROM a AND a IS NOT NULL THEN
       RAISE EXCEPTION 'The approval is recorded under the name of the person approving' USING ERRCODE = 'restrict_violation';
     END IF;
-  END IF;
-  IF (NEW.without_po, NEW.no_po_reason, NEW.vendor_id) IS DISTINCT FROM (OLD.without_po, OLD.no_po_reason, OLD.vendor_id) AND OLD.no_po_approved_at IS NOT NULL
-     AND NEW.no_po_approved_at IS NOT DISTINCT FROM OLD.no_po_approved_at THEN
-    RAISE EXCEPTION 'Receiving without an order was approved for this vendor and reason: they no longer change' USING ERRCODE = 'restrict_violation';
+    IF NEW.no_po_approved_version IS DISTINCT FROM erp.grn_content_version(OLD.id) THEN
+      RAISE EXCEPTION 'The approval must be given on the GRN as it is now: open it again, review it, then approve (N03)' USING ERRCODE = 'restrict_violation';
+    END IF;
   END IF;
   -- Q05 (owner, 13 Nov 2026): a weight difference is covered by someone allowed at its level, with a reason and the
   -- weighbridge photo — up to the upper limit Stores, Owners, Accounts head; above it an Owner.
@@ -575,6 +602,9 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM erp.grn_document WHERE grn_id = OLD.id) THEN
       RAISE EXCEPTION 'Attach the weighbridge photo first (Q05)' USING ERRCODE = 'restrict_violation';
     END IF;
+    IF NEW.weight_approved_version IS DISTINCT FROM erp.grn_content_version(OLD.id) THEN
+      RAISE EXCEPTION 'The weight is approved on the GRN as it is now: open it again, review it, then approve (Q05)' USING ERRCODE = 'restrict_violation';
+    END IF;
   END IF;
   -- O14: the over-receipt accepted by someone allowed at its level.
   IF NEW.over_approval = 'approved' AND OLD.over_approval <> 'approved' AND a IS NOT NULL THEN
@@ -584,6 +614,9 @@ BEGIN
       RAISE EXCEPTION '%', CASE needs.over WHEN 'owner' THEN 'More than the first over-receipt limit is accepted only by an Owner (O14)'
                                            ELSE 'An over-receipt is accepted by Purchase or an Owner (O14)' END USING ERRCODE = 'restrict_violation';
     END IF;
+  END IF;
+  IF NEW.over_approval = 'approved' AND OLD.over_approval <> 'approved' AND NEW.over_approved_version IS DISTINCT FROM erp.grn_content_version(OLD.id) THEN
+    RAISE EXCEPTION 'The extra is accepted on the GRN as it is now: open it again, review it, then accept (O14)' USING ERRCODE = 'restrict_violation';
   END IF;
   IF NEW.weight_approval IS DISTINCT FROM OLD.weight_approval AND NEW.weight_approval <> 'approved' THEN
     PERFORM erp.require_actor('purchase.receive', 'post a GRN');
@@ -615,6 +648,11 @@ BEGIN
       IF needs.over IS NOT NULL AND NOT erp.may_accept_over(NEW.over_approved_by, needs.over) THEN
         RAISE EXCEPTION 'The over-receipt is now above the limit its acceptance covered: only an Owner accepts it (O14)' USING ERRCODE = 'restrict_violation';
       END IF;
+      -- Codex P1 (15 Nov 2026): an approval counts only for the content it was given on.
+      IF (NEW.weight_approval = 'approved' AND NEW.weight_approved_version IS DISTINCT FROM erp.grn_content_version(OLD.id))
+         OR (NEW.over_approval = 'approved' AND NEW.over_approved_version IS DISTINCT FROM erp.grn_content_version(OLD.id)) THEN
+        RAISE EXCEPTION 'The GRN was changed after its approval: it is approved again on what it says now' USING ERRCODE = 'restrict_violation';
+      END IF;
     END IF;
   END IF;
   -- What the GRN says changes only while it is a draft (the lines too: grn_line_guard).
@@ -639,9 +677,9 @@ BEGIN
   IF TG_OP = 'UPDATE' AND NEW.grn_id IS DISTINCT FROM OLD.grn_id THEN RAISE EXCEPTION 'A line stays on its GRN' USING ERRCODE = 'restrict_violation'; END IF;
   IF TG_OP = 'UPDATE' AND erp.po_marked('grn_post', g.id) AND g.status = 'posted'
         AND (to_jsonb(NEW) - 'calc_weight_kg' - 'received_qty' - 'value' - 'actual_weight_kg' - 'weight_review' - 'weight_review_note'
-                           - 'weight_reviewed_by' - 'weight_reviewed_at' - 'row_version')
+                           - 'weight_reviewed_by' - 'weight_reviewed_at' - 'mtc_required' - 'row_version')
             = (to_jsonb(OLD) - 'calc_weight_kg' - 'received_qty' - 'value' - 'actual_weight_kg' - 'weight_review' - 'weight_review_note'
-                             - 'weight_reviewed_by' - 'weight_reviewed_at' - 'row_version') THEN
+                             - 'weight_reviewed_by' - 'weight_reviewed_at' - 'mtc_required' - 'row_version') THEN
     NULL;   -- posting writes the frozen figures (and marks a line with a weight difference for the Owner's review)
   ELSIF TG_OP = 'UPDATE' AND g.status = 'posted' AND OLD.weight_review = 'pending' AND NEW.weight_review IN ('accepted', 'claim')
         AND (to_jsonb(NEW) - 'weight_review' - 'weight_review_note' - 'weight_reviewed_by' - 'weight_reviewed_at' - 'row_version')
@@ -668,6 +706,10 @@ BEGIN
     RAISE EXCEPTION 'A GRN''s lines change only while it is a draft' USING ERRCODE = 'restrict_violation';
   END IF;
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  -- O08: "MTC required" always comes from the order line (no order: not required), never typed.
+  IF g.status = 'draft' THEN
+    NEW.mtc_required := coalesce((SELECT o.mtc_required FROM erp.purchase_order_line x JOIN erp.purchase_order o ON o.id = x.po_id WHERE x.id = NEW.po_line_id), false);
+  END IF;
   IF TG_OP = 'INSERT' OR NEW.product_id IS DISTINCT FROM OLD.product_id OR NEW.po_line_id IS DISTINCT FROM OLD.po_line_id THEN
     IF NOT EXISTS (SELECT 1 FROM erp.product WHERE id = NEW.product_id AND is_active) THEN
       RAISE EXCEPTION 'Product % is deactivated: pick an active product (P12)', erp.product_label(NEW.product_id) USING ERRCODE = 'restrict_violation';
@@ -784,6 +826,7 @@ CREATE TABLE opening_stock_line (
   rack_id         bigint NOT NULL REFERENCES rack,
   heat_no         text CONSTRAINT opening_stock_line_heat_length CHECK (length(heat_no) <= 40),
   mtc_ref         text CONSTRAINT opening_stock_line_mtc_length CHECK (length(mtc_ref) <= 80),
+  mtc_required    boolean NOT NULL DEFAULT false,                           -- O08: only when ticked; its piece is "MTC pending"
   row_version     bigint NOT NULL DEFAULT 1,
   CONSTRAINT opening_stock_line_no_uq UNIQUE (batch_id, line_no)
 );
@@ -901,6 +944,9 @@ CREATE TABLE stock_piece (
   value            numeric(14,2),                                            -- NULL: rate pending (N04)
   heat_no          text,
   mtc_ref          text,
+  -- O08: received against an order that required an MTC (or opening stock ticked "MTC required"), and the MTC is not
+  -- on file yet. Uploading the MTC and clearing the mark come in step 3b2.
+  mtc_pending      boolean NOT NULL DEFAULT false,
   old_marking      text,                                                     -- opening stock: what was painted on it before
   source           text NOT NULL CONSTRAINT stock_piece_source_check CHECK (source IN ('grn', 'opening')),
   grn_line_id      bigint REFERENCES grn_line,
@@ -1033,6 +1079,8 @@ BEGIN
     UPDATE erp.grn_line SET actual_weight_kg = coalesce(l.actual_weight_kg, (SELECT sum(weighed_kg) FROM erp.grn_piece WHERE grn_line_id = l.id)),
            calc_weight_kg = (SELECT sum(calc_kg) FROM erp.grn_piece_weights(l.id)),
            received_qty = erp.grn_line_received(l.id),
+           -- O08: the order's "MTC required" as it is at posting.
+           mtc_required = coalesce((SELECT o.mtc_required FROM erp.purchase_order_line x JOIN erp.purchase_order o ON o.id = x.po_id WHERE x.id = l.po_line_id), false),
            -- Q05: a line posted with a weight difference waits for the Owner's review (Accepted / Claim from vendor).
            weight_review = CASE WHEN EXISTS (SELECT 1 FROM erp.grn_weight_check(p_grn) c WHERE c.line_id = l.id AND c.level <> 'ok') THEN 'pending' ELSE 'not_needed' END
      WHERE id = l.id;
@@ -1048,10 +1096,11 @@ BEGIN
       acc := acc + coalesce(share, 0);
       UPDATE erp.bar_number SET status = 'stock' WHERE number = pc.bar_number;
       INSERT INTO erp.stock_piece (company_id, product_id, number, pieces, length_mm, width_mm, section, length_status, weight_kg, calc_weight_kg,
-                                   rate, rate_basis, value, heat_no, source, grn_line_id, grn_piece_id, received_on, created_by)
+                                   rate, rate_basis, value, heat_no, mtc_pending, source, grn_line_id, grn_piece_id, received_on, created_by)
       VALUES (g.company_id, l.product_id, pc.bar_number, pc.pieces, pc.length_mm, pc.width_mm, pc.section,
               CASE WHEN pc.length_mm IS NULL THEN NULL ELSE 'measured' END,   -- Q03 (owner, 13 Nov 2026): measured at receipt
-              pc.weight_kg, pc.calc_kg, l.rate, l.rate_basis, share, coalesce(pc.heat_no, l.heat_no), 'grn', l.id, pc.id, p_on, p_user)
+              pc.weight_kg, pc.calc_kg, l.rate, l.rate_basis, share, coalesce(pc.heat_no, l.heat_no),
+              (SELECT mtc_required FROM erp.grn_line WHERE id = l.id), 'grn', l.id, pc.id, p_on, p_user)
       RETURNING id INTO pid;
       INSERT INTO erp.stock_movement (piece_id, kind, on_date, pieces, weight_kg, location, rack_id, grn_id, recorded_by)
       VALUES (pid, 'receipt', p_on, pc.pieces, pc.weight_kg, l.location, pc.rack_id, p_grn, p_user);
@@ -1112,10 +1161,10 @@ BEGIN
     n := erp.issue_bar_number((b.created_at AT TIME ZONE 'Asia/Kolkata')::date, p_user, NULL, p_batch);
     UPDATE erp.bar_number SET status = 'stock' WHERE number = n;
     INSERT INTO erp.stock_piece (company_id, product_id, number, pieces, length_mm, width_mm, length_status, weight_kg, calc_weight_kg,
-                                 rate, rate_basis, value, heat_no, mtc_ref, old_marking, source, opening_line_id, received_on, created_by)
+                                 rate, rate_basis, value, heat_no, mtc_ref, mtc_pending, old_marking, source, opening_line_id, received_on, created_by)
     VALUES (b.company_id, l.product_id, n, l.pieces, l.length_mm, l.width_mm, CASE WHEN l.length_mm IS NULL THEN NULL ELSE 'measured' END,
             l.weight_kg, erp.piece_calc_weight_kg(l.product_id, l.pieces, l.length_mm, l.width_mm),
-            NULL, NULL, NULL, l.heat_no, l.mtc_ref, l.old_marking, 'opening', l.id, p_on, p_user)
+            NULL, NULL, NULL, l.heat_no, l.mtc_ref, l.mtc_required, l.old_marking, 'opening', l.id, p_on, p_user)
     RETURNING id INTO pid;
     INSERT INTO erp.stock_movement (piece_id, kind, on_date, pieces, weight_kg, location, rack_id, opening_batch_id, recorded_by)
     VALUES (pid, 'opening', p_on, l.pieces, l.weight_kg, l.location, l.rack_id, p_batch, p_user);
@@ -1511,6 +1560,9 @@ BEGIN
        OR (o->>'over_approval' <> 'approved' AND n->>'over_approval' = 'approved') OR (o->>'no_po_approved_at' IS NULL AND n->>'no_po_approved_at' IS NOT NULL) THEN
       k := 'grn';
     END IF;
+  WHEN 'grn_line' THEN
+    -- Q05: the Owner's review of a weight difference (Accepted / Claim from vendor) is given on the GRN reviewed.
+    IF o->>'weight_review' = 'pending' AND n->>'weight_review' IN ('accepted', 'claim') THEN k := 'grn'; rid := (n->>'grn_id')::bigint; END IF;
   WHEN 'opening_stock_batch' THEN
     -- The physical part, then the value part (owner, 13 Nov 2026): each approved on the version reviewed.
     IF (o->>'status' = 'draft' AND n->>'status' = 'approved') OR (o->>'value_status' = 'pending' AND n->>'value_status' = 'approved') THEN k := 'opening_stock'; END IF;
@@ -1529,6 +1581,7 @@ BEGIN
   END LOOP;
 END $$;
 CREATE TRIGGER zz_grn_review_guard BEFORE UPDATE ON grn FOR EACH ROW EXECUTE FUNCTION review_guard();
+CREATE TRIGGER zz_grn_line_review_guard BEFORE UPDATE ON grn_line FOR EACH ROW EXECUTE FUNCTION review_guard();
 CREATE TRIGGER zz_opening_stock_batch_review_guard BEFORE UPDATE ON opening_stock_batch FOR EACH ROW EXECUTE FUNCTION review_guard();
 
 -- -----------------------------------------------------------------------------

@@ -37,6 +37,8 @@ export function DashboardScreen({ me }: { me: Me }) {
       : []),
     ...(can('customer.view') ? [{ key: 'customers', label: 'Active customers', list: '/customers', filter: 'status=active', note: 'Customers · Status: active', tone: 'white' as const, kpi: 'navy' as const }] : []),
     ...(can('vendor.view') ? [{ key: 'vendors', label: 'Active vendors', list: '/vendors', filter: 'status=active', note: 'Vendors (with transporters) · Status: active', tone: 'white' as const, kpi: 'navy' as const }] : []),
+    // O08: pieces received without the MTC their order (or opening row) requires.
+    ...(can('stock.view') ? [{ key: 'mtc-pending', label: 'Pieces with MTC pending', list: '/stock', filter: 'status=mtc_pending', note: 'Stock · Status: MTC pending', tone: 'orange' as const, kpi: 'gold' as const }] : []),
     ...(can('product.view') ? [{ key: 'products', label: 'Active products', list: '/products', filter: 'status=active', note: 'Products · Status: active', tone: 'green' as const, kpi: 'green' as const }] : []),
   ];
 

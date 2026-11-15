@@ -96,6 +96,7 @@ Prototype today: Payment terms and freight terms are printed on the order but do
 ### O08 — Mill test certificate  
 Status: Updated from owner's note · Flag: problem  
 **Rule:** If the order says MTC required, the GRN can still be posted, with a warning “MTC pending”. The bars stay marked “MTC pending” until the certificate is uploaded.  
+Built (15 Nov 2026, step 3b1): the order line's "MTC required" is copied by the database onto the GRN line and onto every stock piece made from it ("MTC pending" badge on the GRN, the stock enquiry with its "MTC pending" filter, the piece, and a count on the dashboard). Opening stock has no MTC requirement unless "MTC required" is ticked on its row. Uploading the MTC and clearing the mark come in step 3b2.  
 Prototype today: Ticking “MTC required” is not enforced, yet the printed terms tell the vendor that material without an MTC will not be accepted.  
 Owner's earlier note: “GRN can be posted with a Warning "MTC is pending "”  
 Earlier wording: ~~If the order says MTC required, the GRN cannot be posted without the MTC uploaded — unless the Owner or QC accepts the material “pending MTC”, with a reason.~~
@@ -161,7 +162,7 @@ Prototype today: The same vendor + challan number is blocked across all years, i
 
 ### N03 — Receiving without a purchase order  
 Status: Agreed · Flag: problem  
-**Rule:** Allowed only after the Owner or Purchase Head approves it in the system.  
+**Rule:** Allowed only after the Owner or Purchase Head approves it in the system. The approval covers exactly the GRN reviewed: any later change to the vendor, lines, products, quantities, rates, rate basis, bars or reason clears it, the GRN waits for the Owner again and the Owners are alerted; the database refuses to post on an approval given to another version (15 Nov 2026). The same holds for every approval on a GRN (weight, extra quantity, the Owner's weight review) and on opening stock (the count, the value).  
 Prototype today: Allowed for exceptional types with a reason. The approver’s name is typed in, not checked.  
 
 ### N04 — Receiving before the order is confirmed  

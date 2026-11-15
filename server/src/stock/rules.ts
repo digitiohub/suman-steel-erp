@@ -176,6 +176,8 @@ export interface OpeningRowInput {
   rackId: number;
   heatNo: string | null;
   mtcRef: string | null;
+  /** O08: only when ticked — its piece is "MTC pending" until the MTC is received (step 3b2). */
+  mtcRequired: boolean;
   /** What is already painted on the bar (owner, 13 Nov 2026): kept and searchable. */
   oldMarking: string | null;
 }
@@ -218,10 +220,17 @@ export function checkOpeningRow(raw: Record<string, unknown>, at: string, produc
   const mtcRef = clean(raw.mtcRef) || null;
   if (mtcRef && mtcRef.length > 80) errors[`${at}.mtcRef`] = 'The MTC reference is longer than 80 characters.';
   if (Object.keys(errors).length > before) return null;
+  // O08: "MTC required" only when ticked (true, or yes in the import); anything else that is not empty or no is refused.
+  const m = raw.mtcRequired;
+  const mText = typeof m === 'string' ? m.trim().toLowerCase() : '';
+  const mtcRequired = m === true || ['yes', 'y', 'true', '1'].includes(mText);
+  if (!(m === undefined || m === null || typeof m === 'boolean' || ['', 'no', 'n', 'false', '0', 'yes', 'y', 'true', '1'].includes(mText))) {
+    errors[`${at}.mtcRequired`] = 'MTC required: write Yes, or leave it empty.';
+  }
   const oldMarking = clean(raw.oldMarking) || null;
   if (oldMarking && oldMarking.length > 40) errors[`${at}.oldMarking`] = 'The old marking is longer than 40 characters.';
   if (Object.keys(errors).length > before) return null;
-  return { productId: product.id, pieces: c.value!, lengthMm, widthMm, weightKg: w.value!, location, rackId: rackId!, heatNo, mtcRef, oldMarking };
+  return { productId: product.id, pieces: c.value!, lengthMm, widthMm, weightKg: w.value!, location, rackId: rackId!, heatNo, mtcRef, mtcRequired, oldMarking };
 }
 
 /** What a row lacks that is optional (N11): listed as "missing", never refused. */
@@ -232,9 +241,9 @@ export async function saveOpeningRows(db: Db, batchId: number, rows: OpeningRowI
   await db.query('DELETE FROM erp.opening_stock_line WHERE batch_id = $1', [batchId]);
   for (const [i, r] of rows.entries()) {
     await db.query(
-      `INSERT INTO erp.opening_stock_line (batch_id, line_no, product_id, pieces, length_mm, width_mm, weight_kg, location, rack_id, heat_no, mtc_ref, old_marking)
-       VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10, $11, $12)`,
-      [batchId, i + 1, r.productId, r.pieces, r.lengthMm, r.widthMm, r.weightKg, r.location, r.rackId, r.heatNo, r.mtcRef, r.oldMarking],
+      `INSERT INTO erp.opening_stock_line (batch_id, line_no, product_id, pieces, length_mm, width_mm, weight_kg, location, rack_id, heat_no, mtc_ref, old_marking, mtc_required)
+       VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10, $11, $12, $13)`,
+      [batchId, i + 1, r.productId, r.pieces, r.lengthMm, r.widthMm, r.weightKg, r.location, r.rackId, r.heatNo, r.mtcRef, r.oldMarking, r.mtcRequired],
     );
   }
 }

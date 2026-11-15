@@ -213,7 +213,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
                 pr.code AS "productCode", l.unit, l.rate_basis AS "rateBasis", l.rate::text AS rate, l.rate_reason AS "rateReason", l.location, l.split_mode AS "splitMode",
                 l.bundle, l.vendor_weight_kg::text AS "vendorWeightKg", l.actual_weight_kg::text AS "actualWeightKg", l.calc_weight_kg::text AS "calcWeightKg",
                 l.received_qty::text AS "receivedQty", l.value::text AS value, l.heat_no AS "heatNo", l.note,
-                l.weight_review AS "weightReview", l.weight_review_note AS "weightReviewNote", rv.full_name AS "weightReviewedBy", l.weight_reviewed_at AS "weightReviewedAt",
+                l.weight_review AS "weightReview", l.mtc_required AS "mtcRequired", l.weight_review_note AS "weightReviewNote", rv.full_name AS "weightReviewedBy", l.weight_reviewed_at AS "weightReviewedAt",
                 coalesce(o.number, o.draft_number) AS "poNumber", o.id::int AS "poId", o.status AS "poStatus", pol.line_no AS "poLineNo",
                 pol.quantity::text AS ordered, pol.received_qty::text AS "receivedBefore", pol.rate::text AS "poRate", pol.rate_basis AS "poRateBasis",
                 coalesce(trim_scale(pol.length_mm), (SELECT trim_scale(m.length_mm) FROM erp.product_mill_length m WHERE m.product_id = l.product_id ORDER BY m.seq LIMIT 1))::text AS "nominalMm",
@@ -231,7 +231,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         `SELECT p.id::int AS id, p.grn_line_id::int AS "lineId", p.seq, p.pieces, trim_scale(p.length_mm)::text AS "lengthMm", trim_scale(p.width_mm)::text AS "widthMm",
                 p.bar_number AS "barNumber", p.section, CASE WHEN p.section IS NOT NULL THEN erp.size_label(pr.shape_code, erp.product_dims(pr) || p.section) END AS "actualSize",
                 p.weighed_kg::text AS "weighedKg", p.rack_id::int AS "rackId", r.code AS rack, p.heat_no AS "heatNo",
-                w.calc_kg::text AS "calcKg", w.weight_kg::text AS "weightKg", sp.number AS "pieceNumber", sp.value::text AS "pieceValue"
+                w.calc_kg::text AS "calcKg", w.weight_kg::text AS "weightKg", sp.number AS "pieceNumber", sp.value::text AS "pieceValue", sp.mtc_pending AS "mtcPending"
            FROM erp.grn_piece p JOIN erp.grn_line l ON l.id = p.grn_line_id JOIN erp.product pr ON pr.id = l.product_id LEFT JOIN erp.rack r ON r.id = p.rack_id
            LEFT JOIN LATERAL (SELECT * FROM erp.grn_piece_weights(l.id) x WHERE x.piece_id = p.id) w ON true
            LEFT JOIN erp.stock_piece sp ON sp.grn_piece_id = p.id
@@ -280,6 +280,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         overReceipt: over?.rows ?? [],
         challanWarnings: earlier.rows.map((e) => `The same challan number of this vendor is on ${e.number ?? 'a GRN'} of ${e.fy}: an earlier year, so it is allowed — check it is not the same challan (N02).`),
         ratePending: lines.rows.some((l) => l.rate === null && status === 'posted'),
+        // O08 (Codex P2, 15 Nov 2026): the order requires an MTC — posting is allowed, the bars are marked "MTC pending".
+        mtcWarnings: lines.rows.filter((l) => l.mtcRequired).map((l) => `Line ${l.lineNo} (${l.product}): MTC is pending — the order requires an MTC; ${status === 'posted' ? 'its bars are' : 'its bars will be'} marked “MTC pending” until it is received (O08).`),
       },
       lines: lines.rows.map((l) => ({
         ...l,
@@ -503,7 +505,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       const header = await checkHeader(request.body, today, request.params.id);
       const money = may(request, 'cost.view');
       let lines = await checkLines(request.body.lines, header, money);
-      await withActor(app.db, actorOf(request), async (db) => {
+      return withActor(app.db, actorOf(request), async (db) => {
         const cur = await lockGrn(db, request.params.id);
         if (cur.status !== 'draft') throw new FlowError(409, 'Only a draft GRN is changed (a GRN waiting for approval is taken back to draft first).');
         if (!money) {
@@ -515,13 +517,15 @@ export function registerGrnRoutes(app: FastifyInstance): void {
             return k ? { ...l, rate: k.rate, rateBasis: k.rateBasis, rateReason: k.rateReason } : l;
           });
         }
+        // No longer "without an order": an approval to receive without one no longer applies.
+        if (!header.withoutPo) await db.query('UPDATE erp.grn SET no_po_approved_by = NULL, no_po_approved_at = NULL, no_po_approved_version = NULL WHERE id = $1 AND no_po_approved_at IS NOT NULL', [request.params.id]);
         await db.query(
           `UPDATE erp.grn SET vendor_id = $2, challan_no = $3, challan_date = $4::date, without_po = $5, no_po_reason = $6, note = $7, grn_date = $8::date WHERE id = $1`,
           [request.params.id, header.vendorId, header.challanNo, header.challanDate, header.withoutPo, header.noPoReason, header.note, today],
         );
         await saveLines(db, request.params.id, lines);
-      }).catch(rethrowDb);
-      return { ok: true };
+        return clearStaleNoPo(db, request.params.id);
+      }).catch(rethrowDb).then((message) => ({ ok: true, ...(message ? { message } : {}) }));
     },
   );
 
@@ -562,7 +566,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
            RETURNING id::int AS id, erp.piece_calc_weight_kg($11, pieces, length_mm, width_mm, section)::text AS calc`,
           [request.params.lineId, line.seq + 1, number, bar.pieces, bar.lengthMm, bar.widthMm, bar.section ? JSON.stringify(bar.section) : null, bar.weighedKg, bar.rackId, bar.heatNo, line.productId],
         );
-        return { id: rows[0]!.id, barNumber: number, seq: line.seq + 1, calcKg: rows[0]!.calc };
+        const message = await clearStaleNoPo(db, request.params.id);
+        return { id: rows[0]!.id, barNumber: number, seq: line.seq + 1, calcKg: rows[0]!.calc, ...(message ? { message } : {}) };
       }).catch(rethrowDb);
       return reply.code(201).send(result);
     },
@@ -573,7 +578,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
     { config: { permission: 'purchase.receive' }, schema: { params: { type: 'object', properties: { id, barId: id } }, body: barBody } },
     async (request) => {
       const racks = await activeRacks(app.db);
-      await withActor(app.db, actorOf(request), async (db) => {
+      return withActor(app.db, actorOf(request), async (db) => {
         const lineId = (await db.query<{ l: number }>('SELECT p.grn_line_id::int AS l FROM erp.grn_piece p JOIN erp.grn_line l ON l.id = p.grn_line_id WHERE p.id = $1 AND l.grn_id = $2', [request.params.barId, request.params.id])).rows[0]?.l;
         if (!lineId) throw notFound('bar');
         const { line, product } = await loadLineForBar(db, request.params.id, lineId);
@@ -584,8 +589,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
           `UPDATE erp.grn_piece SET pieces = $2, length_mm = $3::numeric, width_mm = $4::numeric, section = $5::jsonb, weighed_kg = $6::numeric, rack_id = $7, heat_no = $8 WHERE id = $1`,
           [request.params.barId, bar.pieces, bar.lengthMm, bar.widthMm, bar.section ? JSON.stringify(bar.section) : null, bar.weighedKg, bar.rackId, bar.heatNo],
         );
-      }).catch(rethrowDb);
-      return { ok: true };
+        return clearStaleNoPo(db, request.params.id);
+      }).catch(rethrowDb).then((message) => ({ ok: true, ...(message ? { message } : {}) }));
     },
   );
 
@@ -603,9 +608,9 @@ export function registerGrnRoutes(app: FastifyInstance): void {
           [request.params.barId, request.params.id],
         );
         if (!rows[0]) throw notFound('bar');
-        return rows[0].n;
+        return { n: rows[0].n, message: await clearStaleNoPo(db, request.params.id) };
       }).catch(rethrowDb);
-      return { ok: true, barNumber: number, status: 'void' };
+      return { ok: true, barNumber: number.n, status: 'void', ...(number.message ? { message: number.message } : {}) };
     },
   );
 
@@ -669,7 +674,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         await requireReviewed(db, 'grn', request.params.id, request.body.version);
         if (cur.status !== 'draft' || !cur.withoutPo) throw new FlowError(409, 'This GRN is not waiting for approval to receive without an order.');
         if (cur.noPoApproved) throw new FlowError(409, 'Receiving without an order is already approved.');
-        await db.query('UPDATE erp.grn SET no_po_approved_by = $2, no_po_approved_at = now() WHERE id = $1', [request.params.id, request.user!.id]);
+        // Codex P1 (15 Nov 2026): the approval covers exactly this content; any later change clears it (clearStaleNoPo).
+        await db.query('UPDATE erp.grn SET no_po_approved_by = $2, no_po_approved_at = now(), no_po_approved_version = erp.grn_content_version(id) WHERE id = $1', [request.params.id, request.user!.id]);
       }).catch(rethrowDb);
       return { ok: true };
     },
@@ -704,7 +710,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
             if (!reason) errors.weightReason = 'Give the reason for the weight difference (Q05).';
             if (!cur.documents) errors.document = 'Attach the weighbridge photo first (Q05).';
             if (Object.keys(errors).length) throw new FieldsError(errors, 'The weight is above the tolerance:');
-            await db.query(`UPDATE erp.grn SET weight_approval = 'approved', weight_level = $2, weight_approved_by = $3, weight_approved_at = now(), weight_note = $4 WHERE id = $1`,
+            await db.query(`UPDATE erp.grn SET weight_approval = 'approved', weight_level = $2, weight_approved_by = $3, weight_approved_at = now(), weight_note = $4,
+                                    weight_approved_version = erp.grn_content_version(id) WHERE id = $1`,
               [request.params.id, needs.weight, me, reason]);
             weightCovered = true;
           } else if (reason) {
@@ -726,7 +733,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
           if (!weightCovered || needs.over === 'owner') await alertOwners(db, request.params.id, `waits for an Owner: ${waitsFor.join('; ')}.`);
           return { status: 'waiting', needsWeight: weightCovered ? null : needs.weight, needsOver: mayOver ? null : needs.over };
         }
-        if (needs.over !== null) await db.query(`UPDATE erp.grn SET over_approval = 'approved', over_approved_by = $2, over_approved_at = now() WHERE id = $1`, [request.params.id, me]);
+        if (needs.over !== null) await db.query(`UPDATE erp.grn SET over_approval = 'approved', over_approved_by = $2, over_approved_at = now(), over_approved_version = erp.grn_content_version(id) WHERE id = $1`, [request.params.id, me]);
         return postNow(db, request, request.params.id);
       }).catch(rethrowDb),
   );
@@ -747,7 +754,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         if (decision === 'claim' && !note) errors.note = 'Say what is claimed from the vendor (for the purchase bill, D03).';
         if (Object.keys(errors).length) throw new FieldsError(errors);
         await db.query(
-          `UPDATE erp.grn SET weight_approval = 'approved', weight_level = 'limit', weight_approved_by = $2, weight_approved_at = now(),
+          `UPDATE erp.grn SET weight_approval = 'approved', weight_level = 'limit', weight_approved_by = $2, weight_approved_at = now(), weight_approved_version = erp.grn_content_version(id),
                   weight_note = coalesce(weight_note, $3, 'Approved above the upper limit') WHERE id = $1`,
           [request.params.id, request.user!.id, note],
         );
@@ -764,15 +771,17 @@ export function registerGrnRoutes(app: FastifyInstance): void {
   );
 
   // ---------- Q05: the Owner's review of a weight difference posted by Stores: Accepted, or Claim from vendor ----------
-  app.post<{ Params: { id: number; lineId: number }; Body: { decision?: string; note?: string } }>(
+  app.post<{ Params: { id: number; lineId: number }; Body: { decision?: string; note?: string; version?: string } }>(
     '/grns/:id/lines/:lineId/weight-review',
-    { config: { permission: 'grn.weight.review' }, schema: { params: { type: 'object', properties: { id, lineId: id } }, body: { type: 'object', properties: { decision: { type: 'string', enum: ['accepted', 'claim'] }, note: { type: 'string', maxLength: 300 } } } } },
+    { config: { permission: 'grn.weight.review' }, schema: { params: { type: 'object', properties: { id, lineId: id } }, body: { type: 'object', properties: { decision: { type: 'string', enum: ['accepted', 'claim'] }, note: { type: 'string', maxLength: 300 }, version: { type: 'string', maxLength: 100 } } } } },
     async (request) => {
       const decision = request.body.decision;
       const note = clean(request.body.note) || null;
       if (!decision) throw new FieldsError({ decision: 'Choose Accepted or Claim from vendor.' });
       if (decision === 'claim' && !note) throw new FieldsError({ note: 'Say what is claimed from the vendor (for the purchase bill, D03).' });
       await withActor(app.db, actorOf(request, note ?? undefined), async (db) => {
+        // Codex P1 sweep (15 Nov 2026): the review is given on the GRN as the Owner saw it.
+        await requireReviewed(db, 'grn', request.params.id, request.body.version);
         const { rowCount } = await db.query(
           `UPDATE erp.grn_line SET weight_review = $3, weight_review_note = $4, weight_reviewed_by = $5, weight_reviewed_at = now()
             WHERE id = $1 AND grn_id = $2 AND weight_review = 'pending'`,
@@ -796,7 +805,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         const needs = (await db.query<{ over: string | null }>('SELECT over FROM erp.grn_needs($1)', [request.params.id])).rows[0]!;
         const ok = (await db.query<{ ok: boolean }>('SELECT erp.may_accept_over($1, $2) AS ok', [request.user!.id, needs.over])).rows[0]!.ok;
         if (!ok) throw new FlowError(403, needs.over === 'owner' ? 'More than the first over-receipt limit is accepted only by an Owner (O14).' : 'An over-receipt is accepted by Purchase or an Owner (O14).');
-        await db.query(`UPDATE erp.grn SET over_approval = 'approved', over_approved_by = $2, over_approved_at = now() WHERE id = $1`, [request.params.id, request.user!.id]);
+        await db.query(`UPDATE erp.grn SET over_approval = 'approved', over_approved_by = $2, over_approved_at = now(), over_approved_version = erp.grn_content_version(id) WHERE id = $1`, [request.params.id, request.user!.id]);
         return finishIfApproved(db, request, request.params.id);
       }).catch(rethrowDb),
   );
@@ -813,8 +822,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         await requireReviewed(db, 'grn', request.params.id, typeof request.body.version === 'string' ? request.body.version : undefined);
         if (cur.status !== 'waiting') throw new FlowError(409, 'Only a GRN waiting for approval is taken back to draft.');
         await db.query(
-          `UPDATE erp.grn SET status = 'draft', weight_approval = 'not_needed', weight_level = NULL, weight_approved_by = NULL, weight_approved_at = NULL, weight_note = NULL,
-                  over_approval = 'not_needed', over_approved_by = NULL, over_approved_at = NULL WHERE id = $1`,
+          `UPDATE erp.grn SET status = 'draft', weight_approval = 'not_needed', weight_level = NULL, weight_approved_by = NULL, weight_approved_at = NULL, weight_approved_version = NULL, weight_note = NULL,
+                  over_approval = 'not_needed', over_approved_by = NULL, over_approved_at = NULL, over_approved_version = NULL WHERE id = $1`,
           [request.params.id],
         );
       }).catch(rethrowDb);
@@ -866,7 +875,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       if (!covered) {
         weightAgain = needs.weight;
         reasons.push(needs.weight === 'limit' ? 'the weight difference is now above the upper limit: an Owner approves it' : 'the weight difference needs a reason and the weighbridge photo');
-        await db.query(`UPDATE erp.grn SET weight_approval = 'pending', weight_level = NULL, weight_approved_by = NULL, weight_approved_at = NULL WHERE id = $1`, [grnId]);
+        await db.query(`UPDATE erp.grn SET weight_approval = 'pending', weight_level = NULL, weight_approved_by = NULL, weight_approved_at = NULL, weight_approved_version = NULL WHERE id = $1`, [grnId]);
       }
     }
     if (needs.over !== null) {
@@ -874,7 +883,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       if (!covered) {
         overAgain = needs.over;
         reasons.push(needs.over === 'owner' ? 'another receipt has taken it above the first over-receipt limit: only an Owner accepts it now (O14)' : 'the extra quantity waits to be accepted (O14)');
-        await db.query(`UPDATE erp.grn SET over_approval = 'pending', over_approved_by = NULL, over_approved_at = NULL WHERE id = $1`, [grnId]);
+        await db.query(`UPDATE erp.grn SET over_approval = 'pending', over_approved_by = NULL, over_approved_at = NULL, over_approved_version = NULL WHERE id = $1`, [grnId]);
       }
     }
     if (reasons.length) {
@@ -885,6 +894,22 @@ export function registerGrnRoutes(app: FastifyInstance): void {
     const problems = (await db.query<{ p: string[] }>('SELECT erp.grn_problems($1) AS p', [grnId])).rows[0]!.p;
     if (problems.length) throw new FieldsError({ post: problems.join('\n') }, 'The GRN cannot be posted yet:');
     return postNow(db, request, grnId);
+  }
+
+  /**
+   * Codex P1 (15 Nov 2026): an Owner's approval to receive without an order covers exactly the content reviewed. After
+   * any change to the GRN (vendor, lines, products, quantities, rates, basis, reason, bars) the approval is cleared, the
+   * GRN waits for the Owner again and the Owners are alerted. (Posting refuses a stale approval in the database too.)
+   */
+  async function clearStaleNoPo(db: pg.PoolClient, grnId: number): Promise<string | undefined> {
+    const { rowCount } = await db.query(
+      `UPDATE erp.grn SET no_po_approved_by = NULL, no_po_approved_at = NULL, no_po_approved_version = NULL
+        WHERE id = $1 AND no_po_approved_at IS NOT NULL AND no_po_approved_version IS DISTINCT FROM erp.grn_content_version(id)`,
+      [grnId],
+    );
+    if (!rowCount) return undefined;
+    await alertOwners(db, grnId, 'was changed after an Owner approved receiving it without an order: it waits for an Owner’s approval again (N03).');
+    return 'Changed after the Owner approved receiving without an order: it waits for the Owner’s approval again (N03).';
   }
 
   /** An Owner alert about a GRN (shown on the Alerts screen with a link to the GRN). */
@@ -938,7 +963,9 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       const text = diffs.rows.map((d) => `line ${d.line_no} ${d.label}: vendor ${d.vendor ?? '—'} kg, calculated ${d.calc ?? '—'} kg, weighed ${d.actual} kg (${d.vd === null ? 'no vendor weight' : `${signed(d.vd)}% vs vendor`}, ${d.cd === null ? '—' : `${signed(d.cd)}% vs calculated`})`).join('; ');
       await alertOwners(db, grnId, `posted with a weight difference by ${request.user!.fullName} — ${text}. Reason: ${reason ?? '—'}. Mark it Accepted or Claim from vendor.`);
     }
-    return { status: 'posted', number: doc.formatted, poNotes: notes };
+    // O08: posting is allowed without the MTC an order requires; the bars carry "MTC pending".
+    const mtc = (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM erp.stock_piece sp JOIN erp.grn_line l ON l.id = sp.grn_line_id WHERE l.grn_id = $1 AND sp.mtc_pending', [grnId])).rows[0]!.n;
+    return { status: 'posted', number: doc.formatted, poNotes: notes, ...(mtc ? { warning: `MTC is pending: ${mtc} ${mtc === 1 ? 'bar is' : 'bars are'} marked “MTC pending” (O08).` } : {}) };
   }
 
   /** N04: posting a GRN confirms a fully rated draft order — the same checks as Confirm (O03) and the O04 approval rule. */

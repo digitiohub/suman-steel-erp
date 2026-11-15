@@ -149,7 +149,10 @@ SELECT pg_temp.act('DEMO GRN Owner');
 SELECT pg_temp.ok('N03', 'The Owner approves the version he reviewed (both GRNs)',
   $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
      SELECT require_reviewed('grn', pg_temp.g('DEMO G2'), review_version('grn', pg_temp.g('DEMO G2')));
-     UPDATE grn SET no_po_approved_by = pg_temp.uid('DEMO GRN Owner'), no_po_approved_at = now() WHERE note IN ('DEMO G1', 'DEMO G2')$q$);
+     UPDATE grn SET no_po_approved_by = pg_temp.uid('DEMO GRN Owner'), no_po_approved_at = now(), no_po_approved_version = grn_content_version(id) WHERE note IN ('DEMO G1', 'DEMO G2')$q$);
+SELECT pg_temp.refused('N03', 'An approval is given only on the GRN as it is (its content version)',
+  $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
+     UPDATE grn SET no_po_approved_at = now(), no_po_approved_version = 'an older version' WHERE note = 'DEMO G1'$q$, 'as it is now');
 
 -- ---------- Q05 (owner, 13 Nov 2026): three weights, two checks, levels ----------
 SELECT pg_temp.eq('Q05', 'G1: weighed 250 vs the vendor''s 251 (−0.40%) and vs the calculated 251.581 (−0.63%): within both tolerances',
@@ -163,17 +166,35 @@ SELECT pg_temp.eq('Q05', 'Now: +2.45% vs the vendor (above 2%), within the 5% li
   (SELECT vendor_diff_pct || ' ' || level FROM grn_weight_check(pg_temp.g('DEMO G1'))), '2.45 difference');
 SELECT pg_temp.refused('Q05', 'A difference is not covered without the weighbridge photo',
   $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
-     UPDATE grn SET weight_approval = 'approved', weight_level = 'difference', weight_approved_by = pg_temp.uid('DEMO GRN Stores'), weight_approved_at = now(), weight_note = 'DEMO wet bars' WHERE note = 'DEMO G1'$q$, 'weighbridge photo');
+     UPDATE grn SET weight_approval = 'approved', weight_level = 'difference', weight_approved_by = pg_temp.uid('DEMO GRN Stores'), weight_approved_at = now(), weight_note = 'DEMO wet bars', weight_approved_version = grn_content_version(id) WHERE note = 'DEMO G1'$q$, 'weighbridge photo');
 SELECT pg_temp.ok('Q05', 'Stores attaches the photo', $q$INSERT INTO grn_document (grn_id, file_name, content_type, content, uploaded_by) VALUES (pg_temp.g('DEMO G1'), 'wb.png', 'image/png', '\x89504e470d0a1a0a00'::bytea, pg_temp.uid('DEMO GRN Stores'))$q$);
 SELECT pg_temp.refused('Q05', 'A difference is never covered without a reason',
   $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
-     UPDATE grn SET weight_approval = 'approved', weight_level = 'difference', weight_approved_by = pg_temp.uid('DEMO GRN Stores'), weight_approved_at = now() WHERE note = 'DEMO G1'$q$, 'grn_weight_reason');
+     UPDATE grn SET weight_approval = 'approved', weight_level = 'difference', weight_approved_by = pg_temp.uid('DEMO GRN Stores'), weight_approved_at = now(), weight_approved_version = grn_content_version(id) WHERE note = 'DEMO G1'$q$, 'grn_weight_reason');
 SELECT pg_temp.refused('Q05', 'Stores cannot approve above the upper limit (grn.weight.review: Owners)',
   $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
-     UPDATE grn SET weight_approval = 'approved', weight_level = 'limit', weight_approved_by = pg_temp.uid('DEMO GRN Stores'), weight_approved_at = now(), weight_note = 'DEMO' WHERE note = 'DEMO G1'$q$, 'weight');
+     UPDATE grn SET weight_approval = 'approved', weight_level = 'limit', weight_approved_by = pg_temp.uid('DEMO GRN Stores'), weight_approved_at = now(), weight_note = 'DEMO', weight_approved_version = grn_content_version(id) WHERE note = 'DEMO G1'$q$, 'weight');
 SELECT pg_temp.ok('Q05', 'Stores covers the difference with a reason and the photo (grn.weight.post_with_difference)',
   $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
-     UPDATE grn SET weight_approval = 'approved', weight_level = 'difference', weight_approved_by = pg_temp.uid('DEMO GRN Stores'), weight_approved_at = now(), weight_note = 'DEMO wet bars' WHERE note = 'DEMO G1'$q$);
+     UPDATE grn SET weight_approval = 'approved', weight_level = 'difference', weight_approved_by = pg_temp.uid('DEMO GRN Stores'), weight_approved_at = now(), weight_note = 'DEMO wet bars', weight_approved_version = grn_content_version(id) WHERE note = 'DEMO G1'$q$);
+
+-- ---------- Codex P1 (15 Nov 2026): the Owner's no-order approval covers exactly what was reviewed ----------
+CREATE FUNCTION pg_temp.post_now(g text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM erp.require_reviewed('grn', pg_temp.g(g), erp.review_version('grn', pg_temp.g(g)));
+  PERFORM set_config('erp.grn_post', pg_temp.g(g)::text, true);
+  UPDATE erp.grn SET status = 'posted', number = n.formatted, document_number_id = n.id, posted_by = pg_temp.uid('DEMO GRN Stores'), posted_at = now(),
+                 submitted_by = pg_temp.uid('DEMO GRN Stores'), submitted_at = now()
+    FROM erp.next_document_number('grn', 'grn', DATE '2026-11-13', pg_temp.uid('DEMO GRN Stores')) n WHERE erp.grn.note = g;
+END $$;
+SELECT pg_temp.eq('N03', 'The weights were changed after the Owner approved receiving without an order: posting waits for his approval again',
+  grn_problems(pg_temp.g('DEMO G1')), ARRAY['The GRN was changed after the Owner approved receiving without an order: the Owner approves it again (N03).']);
+SELECT pg_temp.refused('N03', 'The database refuses to post on the stale approval', $q$SELECT pg_temp.post_now('DEMO G1')$q$, 'changed after the Owner approved');
+SELECT pg_temp.act('DEMO GRN Owner');
+SELECT pg_temp.ok('N03', 'The Owner approves the GRN as it is now',
+  $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
+     UPDATE grn SET no_po_approved_by = pg_temp.uid('DEMO GRN Owner'), no_po_approved_at = now(), no_po_approved_version = grn_content_version(id) WHERE note = 'DEMO G1'$q$);
+SELECT pg_temp.act('DEMO GRN Stores');
 
 -- ---------- N01, O09, Q01: posting writes the pieces with their bar numbers ----------
 SELECT pg_temp.refused('Q01', 'A stock piece never appears without its posting',
@@ -200,9 +221,13 @@ SELECT pg_temp.refused('Q05', 'Stores cannot mark the difference (grn.weight.rev
   $q$UPDATE grn_line SET weight_review = 'accepted', weight_reviewed_by = pg_temp.uid('DEMO GRN Stores'), weight_reviewed_at = now() WHERE grn_id = pg_temp.g('DEMO G1')$q$, 'weight difference');
 SELECT pg_temp.act('DEMO GRN Owner');
 SELECT pg_temp.refused('Q05', 'A claim needs a note (for the purchase bill, D03)',
-  $q$UPDATE grn_line SET weight_review = 'claim', weight_reviewed_by = pg_temp.uid('DEMO GRN Owner'), weight_reviewed_at = now() WHERE grn_id = pg_temp.g('DEMO G1')$q$, 'grn_line_claim_note');
+  $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
+     UPDATE grn_line SET weight_review = 'claim', weight_reviewed_by = pg_temp.uid('DEMO GRN Owner'), weight_reviewed_at = now() WHERE grn_id = pg_temp.g('DEMO G1')$q$, 'grn_line_claim_note');
+SELECT pg_temp.refused('Q05', 'The Owner''s review says which version of the GRN was reviewed',
+  $q$UPDATE grn_line SET weight_review = 'claim', weight_review_note = 'DEMO claim 6 kg short', weight_reviewed_by = pg_temp.uid('DEMO GRN Owner'), weight_reviewed_at = now() WHERE grn_id = pg_temp.g('DEMO G1')$q$, 'which version was reviewed');
 SELECT pg_temp.ok('Q05', 'The Owner marks it Claim from vendor, with a note',
-  $q$UPDATE grn_line SET weight_review = 'claim', weight_review_note = 'DEMO claim 6 kg short', weight_reviewed_by = pg_temp.uid('DEMO GRN Owner'), weight_reviewed_at = now() WHERE grn_id = pg_temp.g('DEMO G1')$q$);
+  $q$SELECT require_reviewed('grn', pg_temp.g('DEMO G1'), review_version('grn', pg_temp.g('DEMO G1')));
+     UPDATE grn_line SET weight_review = 'claim', weight_review_note = 'DEMO claim 6 kg short', weight_reviewed_by = pg_temp.uid('DEMO GRN Owner'), weight_reviewed_at = now() WHERE grn_id = pg_temp.g('DEMO G1')$q$);
 SELECT pg_temp.refused('Q05', 'The review is given once', $q$UPDATE grn_line SET weight_review = 'accepted', weight_review_note = NULL WHERE grn_id = pg_temp.g('DEMO G1')$q$, '');
 SELECT pg_temp.act('DEMO GRN Stores');
 SELECT pg_temp.eq('N09', 'Stock value at the rate on its basis: 251 kg × ₹95.50', (SELECT sum(value) FROM stock_piece WHERE source = 'grn'), 23970.50::numeric);

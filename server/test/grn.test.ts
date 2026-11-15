@@ -70,8 +70,8 @@ let challans = 0;
 const challan = () => `DEMO-CH-${++challans}`;
 
 /** A purchase order as Purchase makes it: confirmed (or left a draft). Returns the order and its line ids. */
-async function order(vendor: string, lines: Record<string, unknown>[], confirm = true): Promise<{ id: number; lines: number[] }> {
-  const r = await send('purchase', 'POST', '/purchase-orders', { vendorId: v[vendor], deliveryDate: plusDays(today(), 3), deliveryLateReason: '', paymentDays: '', freightTerms: 'paid', mtcRequired: false, lines });
+async function order(vendor: string, lines: Record<string, unknown>[], confirm = true, mtcRequired = false): Promise<{ id: number; lines: number[] }> {
+  const r = await send('purchase', 'POST', '/purchase-orders', { vendorId: v[vendor], deliveryDate: plusDays(today(), 3), deliveryLateReason: '', paymentDays: '', freightTerms: 'paid', mtcRequired, lines });
   expect(r.statusCode, r.body).toBe(201);
   const id = r.json().id as number;
   if (confirm) {
@@ -295,13 +295,17 @@ describe('Challans, weights and over-receipt (N02, Q05, O14, N05)', () => {
     const lineId = after.lines[0].id;
     expect((await send('head', 'POST', `/grns/${id}/lines/${lineId}/weight-review`, { decision: 'accepted' })).statusCode).toBe(403);
     expect((await send('owner', 'POST', `/grns/${id}/lines/${lineId}/weight-review`, { decision: 'claim' })).json().fields.note).toMatch(/claimed from the vendor/);
-    expect((await send('owner', 'POST', `/grns/${id}/lines/${lineId}/weight-review`, { decision: 'claim', note: 'DEMO claim 15 kg short on the bill' })).statusCode).toBe(200);
+    // The review is given on the GRN as the Owner saw it (Codex P1 sweep): no version, or an old one, is refused.
+    expect((await send('owner', 'POST', `/grns/${id}/lines/${lineId}/weight-review`, { decision: 'claim', note: 'DEMO claim 15 kg short on the bill' })).statusCode).toBe(409);
+    expect((await send('owner', 'POST', `/grns/${id}/lines/${lineId}/weight-review`, { decision: 'claim', note: 'DEMO claim 15 kg short on the bill', version: 'an older version' })).statusCode).toBe(409);
+    expect((await send('owner', 'POST', `/grns/${id}/lines/${lineId}/weight-review`, { decision: 'claim', note: 'DEMO claim 15 kg short on the bill', version: (await grn(id, 'owner')).grn.version })).statusCode).toBe(200);
     expect((await grn(id, 'owner')).lines[0]).toMatchObject({ weightReview: 'claim', weightReviewLabel: 'Claim from vendor', weightReviewNote: 'DEMO claim 15 kg short on the bill', weightReviewedBy: 'DEMO owner', mayReview: false });
     // Claims are listed for the purchase bill / debit note (3c, D03).
     expect((await send('owner', 'GET', '/grns?weight=claim')).json().grns.map((g: { id: number }) => g.id)).toEqual([id]);
     // Decided once: a second review is refused, and the database refuses a review by anyone but an Owner.
-    expect((await send('owner', 'POST', `/grns/${id}/lines/${lineId}/weight-review`, { decision: 'accepted' })).statusCode).toBe(409);
+    expect((await send('owner', 'POST', `/grns/${id}/lines/${lineId}/weight-review`, { decision: 'accepted', version: (await grn(id, 'owner')).grn.version })).statusCode).toBe(409);
     await expect(asUser(users.stores!.id, (c) => c.query(`UPDATE erp.grn_line SET weight_review = 'accepted', weight_reviewed_by = $2, weight_reviewed_at = now() WHERE id = $1`, [lineId, users.stores!.id]))).rejects.toThrow();
+    await expect(asUser(users.owner!.id, (c) => c.query(`UPDATE erp.grn_line SET weight_review = 'accepted', weight_reviewed_by = $2, weight_reviewed_at = now() WHERE id = $1`, [lineId, users.owner!.id]))).rejects.toThrow();
   });
 
   it('Q05 — Check B: the weighed weight against the weight calculated from the measured sizes, with no vendor weight', async () => {
@@ -743,6 +747,119 @@ describe('Receiving against a draft order, and without an order (N04, N03)', () 
   });
 });
 
+describe('Approvals cover exactly what was reviewed (Codex P1, 15 Nov 2026)', () => {
+  const noPoBody = () => ({ vendorId: v['DEMO Pune Forgings'], challanNo: challan(), challanDate: today(), withoutPo: true, noPoReason: 'DEMO sample lot', lines: [{ productId: p['EN31 Round Ø80'], rate: '99', rateBasis: 'per_kg', actualWeightKg: '39.5' }] });
+  async function approvedNoPo() {
+    const r = await send('purchase', 'POST', '/grns', noPoBody());
+    expect(r.statusCode, r.body).toBe(201);
+    const id = r.json().id as number;
+    expect((await addBar('purchase', id, (await grn(id, 'purchase')).lines[0].id, bars(['1000'])[0]!)).statusCode).toBe(201);
+    expect((await send('owner', 'POST', `/grns/${id}/approve-without-po`, { version: (await grn(id, 'owner')).grn.version })).statusCode).toBe(200);
+    return id;
+  }
+
+  it('N03 — The Owner approves receiving without an order; the quantity is changed afterwards: the approval is cleared, the Owner is alerted, and posting waits until he approves again', async () => {
+    const id = await approvedNoPo();
+    expect((await grn(id, 'owner')).grn.noPoApprovedBy).toBe('DEMO owner');
+    const d = await grn(id, 'purchase');
+    // Purchase changes the weight received (the quantity) after the approval.
+    const put = await send('purchase', 'PUT', `/grns/${id}`, { ...noPoBody(), challanNo: d.grn.challanNo, lines: [{ ...noPoBody().lines[0], id: d.lines[0].id, actualWeightKg: '39.8' }] });
+    expect(put.json(), put.body).toMatchObject({ ok: true, message: expect.stringMatching(/waits for the Owner’s approval again \(N03\)/) });
+    expect((await grn(id, 'owner')).grn).toMatchObject({ noPoApprovedBy: null, noPoApprovedAt: null, problems: expect.arrayContaining([expect.stringMatching(/needs an Owner's approval first \(N03\)/)]) });
+    expect((await alerts(id)).at(-1)).toMatch(/was changed after an Owner approved receiving it without an order/);
+    expect((await post('purchase', id)).json().fields.post).toMatch(/needs an Owner's approval first \(N03\)/);
+    // Approved again on what it says now: it posts.
+    expect((await send('owner', 'POST', `/grns/${id}/approve-without-po`, { version: (await grn(id, 'owner')).grn.version })).statusCode).toBe(200);
+    const r = await post('purchase', id);
+    expect(r.json(), r.body).toMatchObject({ status: 'posted' });
+    expect((await grn(id, 'owner')).lines[0].actualWeightKg).toBe('39.800');
+  });
+
+  it('N03 — The same for a rate, a bar added or removed, or a changed reason; the database refuses to post on a stale approval and refuses an approval of another version', async () => {
+    const changes: ((id: number) => Promise<unknown>)[] = [
+      async (id) => { const d = await grn(id, 'purchase'); return send('purchase', 'PUT', `/grns/${id}`, { ...noPoBody(), challanNo: d.grn.challanNo, lines: [{ ...noPoBody().lines[0], id: d.lines[0].id, rate: '120' }] }); },
+      async (id) => { const d = await grn(id, 'purchase'); return send('purchase', 'PUT', `/grns/${id}`, { ...noPoBody(), challanNo: d.grn.challanNo, noPoReason: 'DEMO another reason', lines: [{ ...noPoBody().lines[0], id: d.lines[0].id }] }); },
+      async (id) => addBar('purchase', id, (await grn(id, 'purchase')).lines[0].id, bars(['1000'])[0]!),
+      async (id) => send('purchase', 'POST', `/grns/${id}/bars/${(await grn(id, 'purchase')).lines[0].pieces[0].id}/remove`, { reason: 'DEMO wrong bar' }),
+    ];
+    for (const change of changes) {
+      const id = await approvedNoPo();
+      const r = (await change(id)) as { json: () => { message?: string } };
+      expect(r.json().message).toMatch(/waits for the Owner’s approval again/);
+      expect((await grn(id, 'owner')).grn.noPoApprovedBy).toBeNull();
+    }
+    // Second line of defence: an approval whose stored version is not the GRN's is refused at posting and when given.
+    const id = await approvedNoPo();
+    await t.pool.query(`ALTER TABLE erp.grn DISABLE TRIGGER grn_guard`);
+    await t.pool.query(`UPDATE erp.grn SET no_po_approved_version = 'an older version' WHERE id = $1`, [id]);
+    await t.pool.query(`ALTER TABLE erp.grn ENABLE TRIGGER grn_guard`);
+    expect((await post('purchase', id)).json().fields.post).toMatch(/changed after the Owner approved receiving without an order/);
+    await expect(asUser(users.owner!.id, async (c) => {
+      await c.query(`SELECT erp.require_reviewed('grn', $1, erp.review_version('grn', $1))`, [id]);
+      await c.query(`UPDATE erp.grn SET no_po_approved_at = now(), no_po_approved_version = 'an older version' WHERE id = $1`, [id]);
+    })).rejects.toThrow(/as it is now/);
+  });
+
+  it('Q05 / O14 — A weight approval and an over-receipt acceptance are tied to the GRN they were given on: the database refuses one given on another version, or posting on one that no longer matches', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '96', rateBasis: 'per_kg' }]);
+    const id = await makeGrn('stores', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], vendorWeightKg: '98', actualWeightKg: '104', pieces: bars(['2650']) }]);
+    await photo(id);
+    expect((await post('stores', id, 'DEMO')).json()).toMatchObject({ status: 'waiting', needsWeight: 'limit', needsOver: 'staff' });
+    const stored = (await t.pool.query(`SELECT erp.grn_content_version(id) AS v FROM erp.grn WHERE id = $1`, [id])).rows[0].v as string;
+    // Given on another version: refused.
+    await expect(asUser(users.owner!.id, async (c) => {
+      await c.query(`SELECT erp.require_reviewed('grn', $1, erp.review_version('grn', $1))`, [id]);
+      await c.query(`UPDATE erp.grn SET weight_approval = 'approved', weight_level = 'limit', weight_approved_by = $2, weight_approved_at = now(), weight_note = 'DEMO', weight_approved_version = 'x' WHERE id = $1`, [id, users.owner!.id]);
+    })).rejects.toThrow(/approved on the GRN as it is now/);
+    await expect(asUser(users.purchase!.id, async (c) => {
+      await c.query(`SELECT erp.require_reviewed('grn', $1, erp.review_version('grn', $1))`, [id]);
+      await c.query(`UPDATE erp.grn SET over_approval = 'approved', over_approved_by = $2, over_approved_at = now(), over_approved_version = 'x' WHERE id = $1`, [id, users.purchase!.id]);
+    })).rejects.toThrow(/accepted on the GRN as it is now/);
+    // Through the screens both are given on the version stored: the GRN posts.
+    expect((await send('purchase', 'POST', `/grns/${id}/approve-over`, { version: (await grn(id, 'purchase')).grn.version })).json().status).toBe('waiting');
+    const ok = await send('owner', 'POST', `/grns/${id}/approve-weight`, { version: (await grn(id, 'owner')).grn.version, decision: 'accepted' });
+    expect(ok.json(), ok.body).toMatchObject({ status: 'posted' });
+    const g = (await t.pool.query(`SELECT weight_approved_version AS w, over_approved_version AS o FROM erp.grn WHERE id = $1`, [id])).rows[0];
+    expect(g).toEqual({ w: stored, o: stored });
+  });
+});
+
+describe('MTC required on the order (O08, Codex P2, 15 Nov 2026)', () => {
+  it('O08 — An order that requires an MTC: the GRN posts with the warning “MTC is pending”; its bars are marked MTC pending in the GRN, the stock enquiry (filter) and the piece', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '200', unit: 'kg', rate: '95', rateBasis: 'per_kg' }], true, true);
+    const id = await makeGrn('stores', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], actualWeightKg: '169.5', pieces: bars(['5500', '5500']) }]);
+    const d = await grn(id);
+    expect(d.lines[0].mtcRequired).toBe(true);
+    expect(d.grn.mtcWarnings[0]).toMatch(/MTC is pending — the order requires an MTC/);
+    const r = await post('stores', id);
+    expect(r.json(), r.body).toMatchObject({ status: 'posted', warning: 'MTC is pending: 2 bars are marked “MTC pending” (O08).' });
+    const after = await grn(id, 'owner');
+    expect(after.lines[0].pieces.map((x: { mtcPending: boolean }) => x.mtcPending)).toEqual([true, true]);
+    const pending = (await send('stores', 'GET', '/stock?status=mtc_pending&pageSize=200')).json();
+    const numbers = after.lines[0].pieces.map((x: { barNumber: string }) => x.barNumber);
+    expect(pending.pieces.filter((x: { number: string }) => numbers.includes(x.number)).map((x: { mtcPending: boolean }) => x.mtcPending)).toEqual([true, true]);
+    expect(pending.pieces.every((x: { mtcPending: boolean }) => x.mtcPending)).toBe(true);
+    const pieceId = pending.pieces.find((x: { number: string }) => x.number === numbers[0]).id;
+    expect((await send('stores', 'GET', `/stock/pieces/${pieceId}`)).json().piece.mtcPending).toBe(true);
+    // The mark is the database's: never typed on a GRN line, never changed on a piece by hand.
+    await expect(t.pool.query(`UPDATE erp.stock_piece SET mtc_pending = false WHERE id = $1`, [pieceId])).rejects.toThrow(/never changes/);
+  });
+
+  it('O08 — An order without the MTC requirement: no mark; a GRN line cannot be marked by hand', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '200', unit: 'kg', rate: '95', rateBasis: 'per_kg' }]);
+    const id = await makeGrn('stores', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], actualWeightKg: '84.77', pieces: bars(['5500']) }]);
+    expect((await grn(id)).grn.mtcWarnings).toEqual([]);
+    // Typed true, the database puts back the order's "no".
+    const lineId = (await grn(id)).lines[0].id;
+    const v = await asUser(users.stores!.id, async (c) => (await c.query(`UPDATE erp.grn_line SET mtc_required = true WHERE id = $1 RETURNING mtc_required AS m`, [lineId])).rows[0].m);
+    expect(v).toBe(false);
+    const r = await post('stores', id);
+    expect(r.json().status).toBe('posted');
+    expect(r.json().warning).toBeUndefined();
+    expect((await grn(id, 'owner')).lines[0].pieces[0].mtcPending).toBe(false);
+  });
+});
+
 describe('Opening stock (N11)', () => {
   const row = (product: string, extra: Record<string, unknown> = {}) => ({ productId: p[product], pieces: '1', lengthMm: '2500', weightKg: '38.530', location: 'main', rackId: rack['W-A/R01/C1'], heatNo: 'DEMO-OH1', mtcRef: 'DEMO-MTC-1', ...extra });
 
@@ -826,6 +943,19 @@ describe('Opening stock (N11)', () => {
     // The value never changes after its approval.
     expect((await send('head', 'PUT', `/opening-stock/${id}/rates`, { rates: [{ productId: p['EN31 Round Ø80'], rate: '99' }] })).statusCode).toBe(409);
     await expect(t.pool.query(`UPDATE erp.opening_stock_rate SET rate = 99 WHERE batch_id = $1`, [id])).rejects.toThrow();
+  });
+
+  it('O08 / N11 — Opening stock needs no MTC unless “MTC required” is ticked: only that piece is marked MTC pending', async () => {
+    const r = await send('stores', 'POST', '/opening-stock', { lines: [row('EN31 Round Ø80', { lengthMm: '1000', weightKg: '39.460', mtcRef: '', mtcRequired: true }), row('EN31 Round Ø80', { lengthMm: '1000', weightKg: '39.460' })] });
+    expect(r.statusCode, r.body).toBe(201);
+    const id = r.json().id as number;
+    expect((await send('stores', 'POST', '/opening-stock', { lines: [row('EN31 Round Ø80', { mtcRequired: 'perhaps' })] })).json().fields['lines.1.mtcRequired']).toMatch(/Yes/);
+    const d = (await send('stores', 'GET', `/opening-stock/${id}`)).json();
+    expect(d.lines.map((l: { mtcRequired: boolean }) => l.mtcRequired)).toEqual([true, false]);
+    expect((await send('stores', 'POST', `/opening-stock/${id}/approve`, { version: d.batch.version })).statusCode).toBe(200);
+    const numbers = (await send('stores', 'GET', `/opening-stock/${id}`)).json().lines.map((l: { pieceNumber: string }) => l.pieceNumber);
+    const pending = (await send('stores', 'GET', '/stock?status=mtc_pending&pageSize=200')).json().pieces.map((x: { number: string }) => x.number);
+    expect(numbers.map((n: string) => pending.includes(n))).toEqual([true, false]);
   });
 
   it('N11 — Opening stock from Excel by Stores: Check shows each problem row with a plain reason; Import makes exactly the green rows into one draft batch', async () => {

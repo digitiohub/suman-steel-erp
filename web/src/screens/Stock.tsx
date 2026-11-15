@@ -238,6 +238,7 @@ interface StockRow {
   heatNo: string | null;
   oldMarking: string | null;
   actualSize: string | null;
+  mtcPending: boolean;
   sourceLabel: string;
   receivedOn: string;
 }
@@ -300,6 +301,7 @@ export function StockScreen() {
               { value: 'measured', label: 'Length measured' },
               { value: 'bundle', label: 'Bundles' },
               { value: 'heat_missing', label: 'Heat number missing' },
+              { value: 'mtc_pending', label: 'MTC pending' },
             ],
           },
         ]}
@@ -344,6 +346,7 @@ export function StockScreen() {
           { key: 'location', label: 'Location', render: (r) => r.locationLabel },
           { key: 'rack', label: 'Rack', render: (r) => (r.rack ? <code>{r.rack}</code> : '—') },
           { key: 'value', label: 'Value', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : rupees(r.value)) },
+          { key: 'mtc', label: 'MTC', render: (r) => (r.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null) },
           { key: 'from', label: 'From', render: (r) => <span className="small">{r.sourceLabel}</span> },
         ]}
         open={(r) => `/stock/pieces/${r.id}`}
@@ -356,7 +359,7 @@ export function StockScreen() {
 
 export function PieceViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<{
-    piece: { number: string; product: string; productCode: string; pieces: number; lengthMm: string | null; widthMm: string | null; lengthStatus: string | null; weightKg: string; calcWeightKg: string | null; rate: string | null; basisWord: string | null; value: string | null; heatNo: string | null; mtcRef: string | null; grnId: number | null; grnNumber: string | null; opening: boolean; receivedOn: string; oldMarking: string | null; actualSize: string | null };
+    piece: { number: string; product: string; productCode: string; pieces: number; lengthMm: string | null; widthMm: string | null; lengthStatus: string | null; weightKg: string; calcWeightKg: string | null; rate: string | null; basisWord: string | null; value: string | null; heatNo: string | null; mtcRef: string | null; grnId: number | null; grnNumber: string | null; opening: boolean; receivedOn: string; oldMarking: string | null; actualSize: string | null; mtcPending: boolean };
     movements: { id: number; kindLabel: string; onDate: string; pieces: number; weightKg: string; locationLabel: string; rack: string; recordedBy: string | null; grnNumber: string | null }[];
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -385,7 +388,7 @@ export function PieceViewScreen({ id }: { id: number }) {
           </h2>
           <div>
             {p.pieces > 1 ? <Badge kind="info">Bundle of {p.pieces}</Badge> : null} {p.lengthStatus ? <Badge kind={p.lengthStatus === 'nominal' ? 'warn' : 'ok'}>{p.lengthStatus === 'nominal' ? 'Length nominal' : 'Length measured'}</Badge> : null}{' '}
-            {p.value === null ? <Badge kind="warn">Rate pending</Badge> : null}
+            {p.value === null ? <Badge kind="warn">Rate pending</Badge> : null} {p.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null}
           </div>
         </div>
       </div>
@@ -614,9 +617,10 @@ interface OpeningRowForm {
   rackId: string;
   heatNo: string;
   mtcRef: string;
+  mtcRequired: boolean;
   oldMarking: string;
 }
-const emptyOpeningRow = (): OpeningRowForm => ({ product: null, pieces: '1', lengthMm: '', widthMm: '', weightKg: '', location: 'main', rackId: '', heatNo: '', mtcRef: '', oldMarking: '' });
+const emptyOpeningRow = (): OpeningRowForm => ({ product: null, pieces: '1', lengthMm: '', widthMm: '', weightKg: '', location: 'main', rackId: '', heatNo: '', mtcRef: '', mtcRequired: false, oldMarking: '' });
 
 export function OpeningStockFormScreen({ id }: { id?: number }) {
   const [rows, setRows] = useState<OpeningRowForm[]>([emptyOpeningRow()]);
@@ -636,7 +640,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
     // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
     let live = true;
     if (!id) return;
-    api<{ batch: { note: string | null }; lines: { productId: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; location: string; rackId: number; heatNo: string | null; mtcRef: string | null; oldMarking: string | null }[] }>('GET', `/opening-stock/${id}`)
+    api<{ batch: { note: string | null }; lines: { productId: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; location: string; rackId: number; heatNo: string | null; mtcRef: string | null; mtcRequired: boolean; oldMarking: string | null }[] }>('GET', `/opening-stock/${id}`)
       .then((r) => {
         if (!live) return;
         setNote(r.batch.note ?? '');
@@ -651,6 +655,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
             rackId: String(l.rackId),
             heatNo: l.heatNo ?? '',
             mtcRef: l.mtcRef ?? '',
+            mtcRequired: l.mtcRequired,
             oldMarking: l.oldMarking ?? '',
           })),
         );
@@ -671,7 +676,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
     try {
       const body = {
         note,
-        lines: rows.map((r) => ({ productId: r.product?.id ?? null, pieces: r.pieces, lengthMm: r.lengthMm, widthMm: r.widthMm, weightKg: r.weightKg, location: r.location, rackId: r.rackId, heatNo: r.heatNo, mtcRef: r.mtcRef, oldMarking: r.oldMarking })),
+        lines: rows.map((r) => ({ productId: r.product?.id ?? null, pieces: r.pieces, lengthMm: r.lengthMm, widthMm: r.widthMm, weightKg: r.weightKg, location: r.location, rackId: r.rackId, heatNo: r.heatNo, mtcRef: r.mtcRef, mtcRequired: r.mtcRequired, oldMarking: r.oldMarking })),
       };
       const batchId = id ? (await api('PUT', `/opening-stock/${id}`, body), id) : (await api<{ id: number }>('POST', '/opening-stock', body)).id;
       navigate(`/opening-stock/${batchId}`);
@@ -748,6 +753,9 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
                   <td>
                     <input name={`lines.${i}.heatNo`} aria-label={`Row ${i + 1} heat number`} placeholder="heat no." size={9} value={r.heatNo} onChange={(e) => set(i, { heatNo: e.target.value })} />
                     <input name={`lines.${i}.mtcRef`} aria-label={`Row ${i + 1} MTC`} placeholder="MTC" size={9} value={r.mtcRef} onChange={(e) => set(i, { mtcRef: e.target.value })} />
+                    <label className="small">
+                      <input type="checkbox" name={`lines.${i}.mtcRequired`} checked={r.mtcRequired} onChange={(e) => set(i, { mtcRequired: e.target.checked })} /> MTC required
+                    </label>
                   </td>
                   <td>
                     <input name={`lines.${i}.oldMarking`} aria-label={`Row ${i + 1} old marking`} placeholder="e.g. A-117" size={8} value={r.oldMarking} onChange={(e) => set(i, { oldMarking: e.target.value })} />
@@ -793,7 +801,7 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
       id: number; status: string; source: string; fileName: string | null; note: string | null; statusReason: string | null; createdBy: string; createdAt: string; approvedBy: string | null; approvedAt: string | null;
       valueStatus: 'pending' | 'approved'; valueApprovedBy: string | null; valueApprovedAt: string | null; version: string; totals: { kg: string; value: string | null; pieces: string }; missingCount: number;
     };
-    lines: { id: number; lineNo: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; rate: string | null; value: string | null; locationLabel: string; rack: string; heatNo: string | null; mtcRef: string | null; oldMarking: string | null; pieceNumber: string | null; missing: string[] }[];
+    lines: { id: number; lineNo: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; rate: string | null; value: string | null; locationLabel: string; rack: string; heatNo: string | null; mtcRef: string | null; mtcRequired: boolean; oldMarking: string | null; pieceNumber: string | null; missing: string[] }[];
     items: { productId: number; productCode: string; product: string; rows: number; pieces: string; kg: string; rate: string | null; value: string | null }[];
     may: { money: boolean; edit: boolean; approve: boolean; cancel: boolean; enterRates: boolean; approveValue: boolean; history: boolean };
   } | null>(null);
@@ -972,6 +980,11 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                 </td>
                 <td className="small">
                   {l.heatNo ?? ''} {l.mtcRef ?? ''}
+                  {l.mtcRequired ? (
+                    <div>
+                      <Badge kind="warn">MTC required — pending</Badge>
+                    </div>
+                  ) : null}
                   {l.missing.map((m) => (
                     <div key={m}>
                       <Badge kind="missing">{m}</Badge>

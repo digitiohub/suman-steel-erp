@@ -533,6 +533,7 @@ interface Bar {
   calcKg: string | null;
   weightKg: string | null;
   pieceValue: string | null;
+  mtcPending: boolean | null;
 }
 
 interface WeightCheck {
@@ -556,6 +557,7 @@ interface GrnLine {
   poRate: string | null; rateReason: string | null; rateChanged: boolean; locationLabel: string; splitMode: 'length' | 'weighed'; bundle: boolean; vendorWeightKg: string | null;
   actualWeightKg: string | null; calcWeightKg: string | null; calcPreviewKg: string | null; received: string; value: string | null; heatNo: string | null;
   sizeKind: 'length' | 'plate' | 'fixed'; sectionFields: { key: string; label: string; ordered: string | null }[];
+  mtcRequired: boolean;
   weightReview: 'not_needed' | 'pending' | 'accepted' | 'claim'; weightReviewLabel: string; weightReviewNote: string | null; weightReviewedBy: string | null; mayReview: boolean;
   pieces: Bar[];
 }
@@ -568,7 +570,7 @@ interface GrnDetail {
     statusReason: string | null; createdBy: string; createdAt: string; version: string; problems: string[]; needsWeight: 'difference' | 'limit' | null; needsWeightLabel: string | null; needsOver: string | null;
     weightChecks: WeightCheck[];
     overReceipt: { label: string; ordered: string; before: string; now: string; overPct: string; staffPct: string; ownerPct: string | null }[];
-    challanWarnings: string[]; ratePending: boolean;
+    challanWarnings: string[]; ratePending: boolean; mtcWarnings: string[];
   };
   lines: GrnLine[];
   documents: { id: number; fileName: string; size: number; uploadedBy: string; uploadedAt: string }[];
@@ -578,7 +580,7 @@ interface GrnDetail {
   };
 }
 
-type PostResult = { status: string; number?: string; poNotes?: string[]; message?: string; needsWeight?: string | null; needsOver?: string | null };
+type PostResult = { status: string; number?: string; poNotes?: string[]; message?: string; warning?: string; needsWeight?: string | null; needsOver?: string | null };
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const LEVEL_KIND: Record<string, 'ok' | 'warn' | 'missing'> = { ok: 'ok', difference: 'warn', limit: 'missing' };
@@ -659,7 +661,7 @@ function AddBar({ grnId, line, racks, onAdded }: { grnId: number; line: GrnLine;
     setProblem(null);
     try {
       const filled = Object.fromEntries(Object.entries(section).filter(([, v]) => v.trim() !== ''));
-      const r = await api<{ barNumber: string; calcKg: string | null }>('POST', `/grns/${grnId}/lines/${line.id}/bars`, {
+      const r = await api<{ barNumber: string; calcKg: string | null; message?: string }>('POST', `/grns/${grnId}/lines/${line.id}/bars`, {
         pieces: line.bundle ? bar.pieces : '1',
         lengthMm: kind === 'fixed' ? '' : bar.lengthMm,
         widthMm: kind === 'plate' ? bar.widthMm : '',
@@ -669,6 +671,7 @@ function AddBar({ grnId, line, racks, onAdded }: { grnId: number; line: GrnLine;
         heatNo: bar.heatNo,
       });
       setLast(r);
+      if (r.message) setProblem(r.message);
       // The next bar usually goes to the same rack; its size is measured again.
       setBar({ ...bar, lengthMm: '', widthMm: '', weighedKg: '', pieces: '1' });
       await onAdded();
@@ -742,9 +745,10 @@ function AddBar({ grnId, line, racks, onAdded }: { grnId: number; line: GrnLine;
 }
 
 /** Q05: an Owner marks a weight difference posted by Stores — Accepted, or Claim from vendor (with a note for the bill, D03). */
-function WeightReview({ grnId, line, onDone }: { grnId: number; line: GrnLine; onDone: () => Promise<void> }) {
+function WeightReview({ grnId, version, line, onDone }: { grnId: number; version: string; line: GrnLine; onDone: () => Promise<void> }) {
   const [note, setNote] = useState('');
-  const review = (decision: 'accepted' | 'claim') => api('POST', `/grns/${grnId}/lines/${line.id}/weight-review`, { decision, note }).then(onDone);
+  // Given on the GRN as shown (Codex P1 sweep): a GRN changed since is refused and shown again.
+  const review = (decision: 'accepted' | 'claim') => api('POST', `/grns/${grnId}/lines/${line.id}/weight-review`, { decision, note, version }).then(onDone);
   return (
     <div className="row" aria-label={`Review the weight difference of line ${line.lineNo}`}>
       <input aria-label={`Line ${line.lineNo} review note`} placeholder="Note (needed for a claim)" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -789,7 +793,7 @@ export function GrnViewScreen({ id }: { id: number }) {
   if (!data) return <Problem message={problem ?? 'Loading…'} />;
   const g = data.grn;
   const after = async (r: PostResult) => {
-    if (r.status === 'posted') setNotice(`Posted as ${r.number}. The bars are in stock and the order is updated.${r.poNotes?.length ? ` ${r.poNotes.join(' ')}` : ''}`);
+    if (r.status === 'posted') setNotice(`Posted as ${r.number}. The bars are in stock and the order is updated.${r.poNotes?.length ? ` ${r.poNotes.join(' ')}` : ''}${r.warning ? ` ${r.warning}` : ''}`);
     else
       setNotice(
         r.message ??
@@ -839,6 +843,16 @@ export function GrnViewScreen({ id }: { id: number }) {
       {g.challanWarnings.map((w) => (
         <Notice key={w}>{w}</Notice>
       ))}
+      {g.mtcWarnings.length ? (
+        <WarnPanel title="MTC is pending (O08)">
+          <ul>
+            {g.mtcWarnings.map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+          {g.status === 'draft' ? <p className="small">Posting is allowed. The MTC is uploaded and the mark cleared in the next step (3b2).</p> : null}
+        </WarnPanel>
+      ) : null}
       {g.status === 'draft' && g.problems.length ? (
         <WarnPanel title="Before it can be posted">
           <ul>
@@ -974,6 +988,11 @@ export function GrnViewScreen({ id }: { id: number }) {
             ) : null}
             {data.may.money && l.value ? <Fact label="Stock value">{rupees(l.value)}</Fact> : null}
             <Fact label="Heat number">{l.heatNo ?? <Badge kind="missing">Missing</Badge>}</Fact>
+            {l.mtcRequired ? (
+              <Fact label="MTC">
+                <Badge kind="warn">MTC required by the order — MTC pending</Badge>
+              </Fact>
+            ) : null}
             {l.weightReview !== 'not_needed' ? (
               <Fact label="Weight difference">
                 <Badge kind={REVIEW_KIND[l.weightReview] ?? 'plain'}>{l.weightReviewLabel}</Badge>
@@ -981,7 +1000,7 @@ export function GrnViewScreen({ id }: { id: number }) {
               </Fact>
             ) : null}
           </Facts>
-          {l.mayReview ? <WeightReview grnId={id} line={l} onDone={load} /> : null}
+          {l.mayReview ? <WeightReview grnId={id} version={g.version} line={l} onDone={load} /> : null}
           <table className="list lines-table" aria-label={`Bars of line ${l.lineNo}`}>
             <thead>
               <tr>
@@ -1005,6 +1024,11 @@ export function GrnViewScreen({ id }: { id: number }) {
                   </td>
                   <td>{p.pieces > 1 ? <Badge kind="info">Bundle of {p.pieces}</Badge> : p.pieces}</td>
                   <td>
+                    {p.mtcPending ? (
+                      <>
+                        <Badge kind="warn">MTC pending</Badge>{' '}
+                      </>
+                    ) : null}
                     {p.widthMm ? `${p.widthMm} × ${p.lengthMm} mm` : p.lengthMm ? `${p.lengthMm} mm` : 'Fixed size'}
                     {p.actualSize ? (
                       <>
@@ -1023,7 +1047,7 @@ export function GrnViewScreen({ id }: { id: number }) {
                         label="Remove"
                         kind="secondary"
                         placeholder="Why? The number stays on record as void"
-                        onConfirm={(reason) => api('POST', `/grns/${id}/bars/${p.id}/remove`, { reason }).then(async () => (setNotice(`Bar ${p.barNumber} removed: its number is kept as void and never given again.`), await load()))}
+                        onConfirm={(reason) => api<{ message?: string }>('POST', `/grns/${id}/bars/${p.id}/remove`, { reason }).then(async (r) => (setNotice(`Bar ${p.barNumber} removed: its number is kept as void and never given again.${r.message ? ` ${r.message}` : ''}`), await load()))}
                       />
                     </td>
                   ) : null}
