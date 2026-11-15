@@ -10,6 +10,7 @@ import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage
 import { CorrectGstin, ReplaceAction, ReplaceLinks, type PartyRef } from '../masters/party';
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
+import { HowToButton } from '../howto/HowTo';
 import { Notice, Problem } from '../ui';
 import { AddAddress, AddContact, GstinBlock, PurposeWarnings, Registration, RegistrationChoice, RequestList, type ChangeRequest } from './Customers';
 import { vendorPurposeWarnings } from '../masters/purposes';
@@ -77,11 +78,14 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
       greyed={(r) => r.status !== 'active'}
       open={(r) => `${transporters ? '/transporters' : '/vendors'}/${r.id}`}
       actions={
-        canCreate ? (
-          <button className="primary" type="button" onClick={() => navigate(transporters ? '/transporters/new' : '/vendors/new')}>
-            {transporters ? 'Add a transporter' : 'Add a vendor'}
-          </button>
-        ) : null
+        <>
+          {transporters ? null : <HowToButton slug="vendors" />}
+          {canCreate ? (
+            <button className="primary" type="button" onClick={() => navigate(transporters ? '/transporters/new' : '/vendors/new')}>
+              {transporters ? 'Add a transporter' : 'Add a vendor'}
+            </button>
+          ) : null}
+        </>
       }
       filters={[
         {

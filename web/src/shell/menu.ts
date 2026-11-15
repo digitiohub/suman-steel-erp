@@ -33,7 +33,8 @@ export function permissions(me: Me) {
   // Phase 3b1: the GRN register is a report too (report.view); racks are seen by whoever receives or sees stock.
   const canReadGrns = can('purchase.receive') || can('report.view');
   const canReadRacks = can('stock.view') || can('purchase.receive') || can('stock.rack.manage');
-  const canOpening = can('stock.adjust.enter') || can('stock.opening.approve');
+  // Opening stock (owner, 13 Nov 2026): Stores keeps the physical part, the Accounts head (or an Owner) the value.
+  const canOpening = can('opening_stock.approve') || can('opening_stock.value.approve');
   return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening };
 }
 
@@ -52,8 +53,8 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/stock', label: 'Stock', show: can('stock.view'), group: 'Inventory', icon: 'boxes', tone: 'navy', about: 'What is in stock now, piece by piece: length, kg, location and rack.' },
     { path: '/rate-pending', label: 'Rate pending', show: can('stock.view'), group: 'Inventory', icon: 'rupee', tone: 'orange', about: 'Stock received against a draft order whose rate is not entered yet.' },
     { path: '/racks', label: 'Racks', show: canReadRacks, group: 'Inventory', icon: 'rack', tone: 'teal', about: 'The racks pieces are put on, by warehouse and area.' },
-    { path: '/opening-stock', label: 'Opening stock', show: canOpening, group: 'Inventory', icon: 'requisition', tone: 'gold', about: 'The stock already in the godown when the ERP starts, approved by an Owner.' },
-    { path: '/import/opening-stock', label: 'Import opening stock', show: can('master.import') && can('stock.adjust.enter'), group: 'Inventory', icon: 'import', tone: 'green', about: `Load opening stock from an Excel file. ${fromExcel}` },
+    { path: '/opening-stock', label: 'Opening stock', show: canOpening, group: 'Inventory', icon: 'requisition', tone: 'gold', about: 'The stock already in the godown when the ERP starts: counted and approved by Stores, valued by the Accounts head.' },
+    { path: '/import/opening-stock', label: 'Import opening stock', show: can('opening_stock.approve'), group: 'Inventory', icon: 'import', tone: 'green', about: `Load opening stock from an Excel file. ${fromExcel}` },
 
     { path: '/transporters', label: 'Transporters', show: can('vendor.view'), group: 'Logistics', icon: 'truck', tone: 'orange', about: 'Transport companies with their vehicles and freight contracts.' },
 
@@ -128,7 +129,7 @@ export function moduleTabs(me: Me, path: string): ModuleTab[] {
     mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),
     mod('/purchase-orders', ['Order list', canReadOrders], ['New order', can('purchase.order.create')], null),
     mod('/grns', ['GRN list', canReadGrns], ['Receive goods', can('purchase.receive')], null),
-    mod('/opening-stock', ['Batch list', canOpening], ['Enter opening stock', can('stock.adjust.enter')], ['/import/opening-stock', imp && can('stock.adjust.enter')]),
+    mod('/opening-stock', ['Batch list', canOpening], ['Enter opening stock', can('opening_stock.approve')], ['/import/opening-stock', can('opening_stock.approve')]),
     mod('/hsn-codes', ['Code list', true], ['New code', can('tax.edit')], ['/import/hsn-codes', imp]),
     mod('/charges', ['Charge list', true], ['New charge', can('tax.edit')], ['/import/charges', imp]),
     mod('/tally-ledgers', ['Ledger list', true], ['', false], ['/import/tally-ledgers', imp]),

@@ -1,8 +1,10 @@
 // Phase 3b1 — goods receipt (GRN): one vendor, its challan, lines from that vendor's open order lines (draft orders
-// too, N04), three weights on every line (Q03), each piece with its rack (Q11), split of the actual weight by length or
-// weighed piece by piece (Q04), Nominal or Measured lengths (Q06). Posting takes the GRN number, puts the pieces in
-// stock and updates the orders (O09). Outside the weight tolerance (Q05) or above the order (O14) it waits for the
-// right person. The server checks every permission and rule; the buttons only follow what it says each person may do.
+// too, N04). Stores opens the GRN, then adds the bars one by one at the unloading bay: the measured length (and width
+// for plates), the actual cross-section when it differs, the rack — and the bar gets its number at once (YYMMDD + the
+// day's serial, Masters P01, owner 13 Nov 2026), shown large to be painted on the bar end. Three weights and two
+// checks (Q03, Q05): within the tolerance it posts; above it Stores posts with a reason and the weighbridge photo and
+// an Owner is alerted; above the upper limit an Owner approves first. Above the order (O14) it waits for the right
+// person. The server checks every permission and rule; the buttons only follow what it says each person may do.
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, message } from '../api';
@@ -10,6 +12,7 @@ import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonActi
 import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
 import { dayText } from './Requisitions';
+import { HowToButton } from '../howto/HowTo';
 import { ActualWeightInput, LOCATION_OPTIONS, ProductSearch, RackSelect, type ProductChoice, type Rack } from './Stock';
 import { readFileBase64 } from './Vendors';
 
@@ -29,12 +32,15 @@ interface GrnRow {
   orders: string | null;
   actualKg: string;
   value: string | null;
+  weightReview: 'pending' | 'claim' | null;
 }
 
 export function GrnsScreen({ canCreate }: { canCreate: boolean }) {
   return (
     <>
-      <p className="muted">Goods received from a vendor, against its challan. Each piece gets its own number and rack; posting puts it in stock and updates the order (N01, O09).</p>
+      <p className="muted">
+        Goods received from a vendor, against its challan. Each bar gets its own number the moment it is added, and its rack; posting puts it in stock and updates the order (N01, O09). <HowToButton slug="grn" />
+      </p>
       <ListPage<GrnRow>
         endpoint="/grns"
         dataKey="grns"
@@ -52,6 +58,15 @@ export function GrnsScreen({ canCreate }: { canCreate: boolean }) {
               { value: 'cancelled', label: 'Cancelled' },
             ],
           },
+          {
+            key: 'weight',
+            label: 'Weight difference',
+            options: [
+              { value: '', label: 'All' },
+              { value: 'pending', label: 'Waiting for the Owner’s review' },
+              { value: 'claim', label: 'Claim from vendor' },
+            ],
+          },
         ]}
         dateFilters={[
           { key: 'from', label: 'From' },
@@ -66,6 +81,7 @@ export function GrnsScreen({ canCreate }: { canCreate: boolean }) {
           { key: 'products', label: 'Products', render: (r) => r.products },
           { key: 'kg', label: 'Actual kg', render: (r) => r.actualKg },
           { key: 'status', label: 'Status', render: (r) => <Badge kind={STATUS_KIND[r.status] ?? 'plain'}>{r.statusLabel}</Badge> },
+          { key: 'weight', label: 'Weight', render: (r) => (r.weightReview === 'claim' ? <Badge kind="info">Claim from vendor</Badge> : r.weightReview === 'pending' ? <Badge kind="warn">Owner to review</Badge> : null) },
         ]}
         open={(r) => `/grns/${r.id}`}
         greyed={(r) => r.status === 'cancelled'}
@@ -82,7 +98,7 @@ export function GrnsScreen({ canCreate }: { canCreate: boolean }) {
   );
 }
 
-// ---------- the form ----------
+// ---------- the form: the vendor, the challan and the lines (the bars are added one by one on the open GRN) ----------
 
 interface OpenLine {
   poLineId: number;
@@ -98,7 +114,6 @@ interface OpenLine {
   received: string;
   balance: string;
   lengthMm: string | null;
-  /** The order's length, else the product's first mill length (P09): a bar's length until measured (Q06). */
   nominalMm: string | null;
   rate: string | null;
   rateBasis: string | null;
@@ -107,22 +122,13 @@ interface OpenLine {
   draft: boolean;
 }
 
-interface PieceForm {
-  pieces: string;
-  lengthMm: string;
-  widthMm: string;
-  /** Q06: the length was entered or confirmed (Measured); a length left at the order's mill length is Nominal. */
-  lengthMeasured: boolean;
-  weighedKg: string;
-  rackId: string;
-}
-
 interface LineForm {
+  /** The saved line's id (when the GRN is changed): its bars stay with it. */
+  id: number | null;
   poLineId: number | null;
   product: ProductChoice | null;
   orderText: string;
   unitWord: string;
-  nominal: string | null;
   poRate: string | null;
   basisWord: string | null;
   rate: string;
@@ -135,7 +141,7 @@ interface LineForm {
   actualWeightKg: string;
   heatNo: string;
   note: string;
-  pieces: PieceForm[];
+  bars: number;
 }
 
 const BASES = [
@@ -147,20 +153,13 @@ const BASES = [
   { value: 'per_service', label: 'per service' },
 ];
 
-function newPiece(line: Pick<LineForm, 'nominal' | 'product'>, rackId = ''): PieceForm {
-  const hasLength = line.product?.sizeKind === 'length';
-  return { pieces: '1', lengthMm: hasLength ? (line.nominal ?? '') : '', widthMm: '', lengthMeasured: false, weighedKg: '', rackId };
-}
-
 function lineFromOpen(o: OpenLine): LineForm {
-  const product: ProductChoice = { id: o.productId, code: '', label: o.product, sizeKind: o.sizeKind, millLength: o.nominalMm };
-  const base = { nominal: o.nominalMm, product };
   return {
+    id: null,
     poLineId: o.poLineId,
-    product,
+    product: { id: o.productId, code: '', label: o.product, sizeKind: o.sizeKind, millLength: o.nominalMm },
     orderText: `${o.poNumber ?? 'Draft order'} line ${o.lineNo}: ordered ${o.ordered} ${o.unitWord}, received ${o.received}, balance ${o.balance}${o.draft ? ' — draft order' : ''}`,
     unitWord: o.unitWord,
-    nominal: o.nominalMm,
     poRate: o.rate,
     basisWord: o.basisWord,
     rate: '',
@@ -173,16 +172,16 @@ function lineFromOpen(o: OpenLine): LineForm {
     actualWeightKg: '',
     heatNo: '',
     note: '',
-    pieces: [newPiece(base)],
+    bars: 0,
   };
 }
 
 const emptyFreeLine = (): LineForm => ({
+  id: null,
   poLineId: null,
   product: null,
   orderText: 'Without an order (N03)',
   unitWord: 'kg',
-  nominal: null,
   poRate: null,
   basisWord: null,
   rate: '',
@@ -195,31 +194,33 @@ const emptyFreeLine = (): LineForm => ({
   actualWeightKg: '',
   heatNo: '',
   note: '',
-  pieces: [],
+  bars: 0,
 });
 
 const todayText = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
 export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: boolean }) {
   const [vendors, setVendors] = useState<{ id: number; code: string; name: string; hasOpen: boolean }[]>([]);
-  const [racks, setRacks] = useState<Rack[]>([]);
-  const [tolerance, setTolerance] = useState<string | null>(null);
+  const [settings, setSettings] = useState<{ tolerance: string; calcTolerance: string; limit: string } | null>(null);
   const [header, setHeader] = useState({ vendorId: '', challanNo: '', challanDate: todayText(), withoutPo: false, noPoReason: '', note: '' });
   const [open, setOpen] = useState<OpenLine[]>([]);
   const [lines, setLines] = useState<LineForm[]>([]);
-  const [addCount, setAddCount] = useState<Record<number, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(!id);
 
   useEffect(() => {
+    let live = true;
     api<{ vendors: typeof vendors }>('GET', '/grns/vendor-choices')
-      .then((r) => setVendors(r.vendors))
-      .catch((err) => setProblem(message(err)));
-    api<{ racks: Rack[]; settings: { tolerance: string } }>('GET', '/grns/defaults')
-      .then((r) => (setRacks(r.racks), setTolerance(r.settings.tolerance)))
-      .catch(() => setRacks([]));
+      .then((r) => live && setVendors(r.vendors))
+      .catch((err) => live && setProblem(message(err)));
+    api<{ settings: { tolerance: string; calcTolerance: string; limit: string } }>('GET', '/grns/defaults')
+      .then((r) => live && setSettings(r.settings))
+      .catch(() => live && setSettings(null));
+    return () => {
+      live = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -240,10 +241,9 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
     api<{
       grn: { vendorId: number; challanNo: string; challanDate: string; withoutPo: boolean; noPoReason: string | null; note: string | null };
       lines: {
-        poLineId: number | null; productId: number; productCode: string; product: string; sizeKind: 'length' | 'plate' | 'fixed'; unitWord: string; poNumber: string | null; poLineNo: number | null;
+        id: number; poLineId: number | null; productId: number; productCode: string; product: string; sizeKind: 'length' | 'plate' | 'fixed'; unitWord: string; poNumber: string | null; poLineNo: number | null;
         ordered: string | null; nominalMm: string | null; poRate: string | null; basisWord: string | null; rate: string | null; rateBasis: string | null; rateReason: string | null; location: string;
-        splitMode: 'length' | 'weighed'; bundle: boolean; vendorWeightKg: string | null; actualWeightKg: string | null; heatNo: string | null; note: string | null;
-        pieces: { pieces: number; lengthMm: string | null; widthMm: string | null; lengthMeasured: boolean; weighedKg: string | null; rackId: number | null }[];
+        splitMode: 'length' | 'weighed'; bundle: boolean; vendorWeightKg: string | null; actualWeightKg: string | null; heatNo: string | null; note: string | null; pieces: unknown[];
       }[];
     }>('GET', `/grns/${id}`)
       .then((r) => {
@@ -252,11 +252,11 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
         setHeader({ vendorId: String(g.vendorId), challanNo: g.challanNo, challanDate: g.challanDate, withoutPo: g.withoutPo, noPoReason: g.noPoReason ?? '', note: g.note ?? '' });
         setLines(
           r.lines.map((l) => ({
+            id: l.id,
             poLineId: l.poLineId,
             product: { id: l.productId, code: l.productCode, label: l.product, sizeKind: l.sizeKind, millLength: l.nominalMm },
             orderText: l.poLineId ? `${l.poNumber ?? 'Draft order'} line ${l.poLineNo}: ordered ${l.ordered} ${l.unitWord}` : 'Without an order (N03)',
             unitWord: l.unitWord,
-            nominal: l.nominalMm,
             poRate: l.poRate,
             basisWord: l.basisWord,
             rate: l.rateReason ? (l.rate ?? '') : l.poLineId ? '' : (l.rate ?? ''),
@@ -269,7 +269,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
             actualWeightKg: l.actualWeightKg ?? '',
             heatNo: l.heatNo ?? '',
             note: l.note ?? '',
-            pieces: l.pieces.map((p) => ({ pieces: String(p.pieces), lengthMm: p.lengthMm ?? '', widthMm: p.widthMm ?? '', lengthMeasured: p.lengthMeasured, weighedKg: p.weighedKg ?? '', rackId: p.rackId ? String(p.rackId) : '' })),
+            bars: l.pieces.length,
           })),
         );
         setLoaded(true);
@@ -281,9 +281,8 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
   }, [id]);
 
   const setLine = (i: number, patch: Partial<LineForm>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
-  const setPiece = (i: number, k: number, patch: Partial<PieceForm>) => setLine(i, { pieces: lines[i]!.pieces.map((p, j) => (j === k ? { ...p, ...patch } : p)) });
 
-  async function save(thenPost: boolean) {
+  async function save() {
     setBusy(true);
     setProblem(null);
     setErrors({});
@@ -296,6 +295,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
         noPoReason: header.noPoReason,
         note: header.note,
         lines: lines.map((l) => ({
+          ...(l.id ? { id: l.id } : {}),
           poLineId: l.poLineId,
           productId: l.product?.id ?? null,
           ...(canSeeRates ? { rate: l.rate, rateBasis: l.rateBasis, rateReason: l.rateReason } : {}),
@@ -306,18 +306,9 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
           actualWeightKg: l.splitMode === 'weighed' ? '' : l.actualWeightKg,
           heatNo: l.heatNo,
           note: l.note,
-          pieces: l.pieces.map((p) => ({ pieces: p.pieces, lengthMm: p.lengthMm, widthMm: p.widthMm, lengthMeasured: p.lengthMeasured, weighedKg: l.splitMode === 'weighed' ? p.weighedKg : '', rackId: p.rackId })),
         })),
       };
       const grnId = id ? (await api('PUT', `/grns/${id}`, body), id) : (await api<{ id: number }>('POST', '/grns', body)).id;
-      if (thenPost) {
-        const version = (await api<{ grn: { version: string } }>('GET', `/grns/${grnId}`)).grn.version;
-        try {
-          await api('POST', `/grns/${grnId}/post`, { version });
-        } catch {
-          // Saved; the view shows what still stops the posting.
-        }
-      }
       navigate(`/grns/${grnId}`);
     } catch (err) {
       if (err instanceof ApiError) setErrors(err.fields);
@@ -423,12 +414,11 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
       {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
       {lines.map((l, i) => {
         const at = `lines.${i + 1}`;
-        const kind = l.product?.sizeKind;
         return (
           <Section key={i} title={`Line ${i + 1}: ${l.product?.label ?? 'choose the product'}`} aside={l.orderText}>
             {l.poLineId === null ? (
               <FormField label="Product" required error={err(`${at}.productId`)}>
-                <ProductSearch name={`${at}.productId`} label={`Line ${i + 1} product`} value={l.product} onChange={(p) => setLine(i, { product: p, nominal: p?.millLength ?? null, pieces: p ? [newPiece({ product: p, nominal: p.millLength })] : [] })} />
+                <ProductSearch name={`${at}.productId`} label={`Line ${i + 1} product`} value={l.product} onChange={(p) => setLine(i, { product: p })} />
               </FormField>
             ) : null}
             {err(`${at}.poLineId`) ? <p className="field-error">{err(`${at}.poLineId`)}</p> : null}
@@ -438,12 +428,16 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
               </FormField>
               <FormField label="How the weight is taken" error={err(`${at}.splitMode`)}>
                 <select name={`${at}.splitMode`} value={l.splitMode} onChange={(e) => setLine(i, { splitMode: e.target.value as LineForm['splitMode'] })}>
-                  <option value="length">Weighed together — split by length / size</option>
+                  <option value="length">Weighed together — split by calculated weight</option>
                   <option value="weighed">Weighed piece by piece</option>
                 </select>
               </FormField>
               {l.splitMode === 'length' ? (
-                <FormField label="Actual weight (weighed here)" required error={err(`${at}.actualWeightKg`)} hint={tolerance ? `Outside ${tolerance}% of the vendor’s (or calculated) weight it waits for approval (Q05)` : undefined}>
+                <FormField
+                  label="Actual weight (weighed here)"
+                  error={err(`${at}.actualWeightKg`)}
+                  hint={settings ? `Checked against the vendor’s weight (${settings.tolerance}%) and the weight calculated from the bars (${settings.calcTolerance}%); above ${settings.limit}% an Owner approves it (Q05)` : undefined}
+                >
                   <ActualWeightInput name={`${at}.actualWeightKg`} label={`Line ${i + 1} actual weight`} value={l.actualWeightKg} onChange={(kg) => setLine(i, { actualWeightKg: kg })} />
                 </FormField>
               ) : null}
@@ -494,89 +488,11 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
             <label className="small">
               <input type="checkbox" name={`${at}.bundle`} checked={l.bundle} onChange={(e) => setLine(i, { bundle: e.target.checked })} /> Bundle: several small pieces under one number (Q01)
             </label>
-            {err(`${at}.pieces`) ? <p className="field-error">{err(`${at}.pieces`)}</p> : null}
-            <table className="lines-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  {l.bundle ? <th>Pieces</th> : null}
-                  {kind === 'plate' ? <th>Width mm</th> : null}
-                  {kind !== 'fixed' ? <th>Length mm</th> : null}
-                  {l.splitMode === 'weighed' ? <th>Weight</th> : null}
-                  <th>Rack</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {l.pieces.map((p, k) => {
-                  const pe = (f: string) => err(`${at}.pieces.${k + 1}.${f}`);
-                  const nominal = kind === 'length' && !p.lengthMeasured && l.nominal !== null && p.lengthMm === l.nominal;
-                  return (
-                    <tr key={k}>
-                      <td>{k + 1}</td>
-                      {l.bundle ? (
-                        <td>
-                          <input name={`${at}.pieces.${k}.pieces`} aria-label={`Line ${i + 1} piece ${k + 1} count`} inputMode="numeric" size={4} value={p.pieces} onChange={(e) => setPiece(i, k, { pieces: e.target.value })} />
-                          {pe('pieces') ? <div className="field-error">{pe('pieces')}</div> : null}
-                        </td>
-                      ) : null}
-                      {kind === 'plate' ? (
-                        <td>
-                          <input name={`${at}.pieces.${k}.widthMm`} aria-label={`Line ${i + 1} piece ${k + 1} width`} inputMode="decimal" size={7} value={p.widthMm} onChange={(e) => setPiece(i, k, { widthMm: e.target.value })} />
-                          {pe('widthMm') ? <div className="field-error">{pe('widthMm')}</div> : null}
-                        </td>
-                      ) : null}
-                      {kind !== 'fixed' ? (
-                        <td>
-                          <input name={`${at}.pieces.${k}.lengthMm`} aria-label={`Line ${i + 1} piece ${k + 1} length`} inputMode="decimal" size={7} value={p.lengthMm} onChange={(e) => setPiece(i, k, { lengthMm: e.target.value, lengthMeasured: false })} />{' '}
-                          {kind === 'length' ? (
-                            nominal ? (
-                              <>
-                                <Badge kind="warn">Nominal</Badge>{' '}
-                                <button type="button" className="link-button" onClick={() => setPiece(i, k, { lengthMeasured: true })}>
-                                  Confirm measured
-                                </button>
-                              </>
-                            ) : p.lengthMm ? (
-                              <Badge kind="ok">Measured</Badge>
-                            ) : null
-                          ) : null}
-                          {pe('lengthMm') ? <div className="field-error">{pe('lengthMm')}</div> : null}
-                        </td>
-                      ) : null}
-                      {l.splitMode === 'weighed' ? (
-                        <td>
-                          <ActualWeightInput name={`${at}.pieces.${k}.weighedKg`} label={`Line ${i + 1} piece ${k + 1} weight`} value={p.weighedKg} onChange={(kg) => setPiece(i, k, { weighedKg: kg })} error={pe('weighedKg')} />
-                        </td>
-                      ) : null}
-                      <td>
-                        <RackSelect name={`${at}.pieces.${k}.rackId`} label={`Line ${i + 1} piece ${k + 1} rack`} racks={racks} value={p.rackId} onChange={(v) => setPiece(i, k, { rackId: v })} error={pe('rackId')} />
-                      </td>
-                      <td>
-                        <button type="button" className="link-button" onClick={() => setLine(i, { pieces: l.pieces.filter((_, j) => j !== k) })}>
-                          Remove
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
             <div className="row">
-              <input aria-label={`Line ${i + 1} how many pieces to add`} inputMode="numeric" size={3} value={addCount[i] ?? '1'} onChange={(e) => setAddCount({ ...addCount, [i]: e.target.value })} />
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  const n = /^\d{1,3}$/.test(addCount[i] ?? '1') ? Number(addCount[i] ?? '1') : 1;
-                  setLine(i, { pieces: [...l.pieces, ...Array.from({ length: Math.max(1, n) }, () => newPiece(l))] });
-                }}
-              >
-                Add pieces
-              </button>
+              <span className="small muted">{l.bars ? `${l.bars} bar${l.bars > 1 ? 's' : ''} added — see the GRN.` : 'The bars are added one by one on the GRN after it is saved: each gets its number at once.'}</span>
               <span className="grow" />
               <button type="button" className="link-button" onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-                Remove this line
+                Remove this line{l.bars ? ' and its bars' : ''}
               </button>
             </div>
           </Section>
@@ -590,11 +506,8 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
       </Section>
       <Problem message={problem && Object.keys(errors).length ? 'Some details need correcting. They are marked next to each line.' : problem} />
       <div className="row">
-        <button type="button" className="secondary" disabled={busy} onClick={() => void save(false)}>
-          Save draft
-        </button>
-        <button type="button" className="primary" disabled={busy} onClick={() => void save(true)}>
-          Save and post
+        <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
+          {id ? 'Save' : 'Open the GRN — then add the bars'}
         </button>
         <button type="button" className="link-button" onClick={() => navigate(id ? `/grns/${id}` : '/grns')}>
           Cancel
@@ -604,29 +517,72 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
   );
 }
 
-// ---------- the view ----------
+// ---------- the view: the bars, the weight checks, posting and the approvals ----------
+
+interface Bar {
+  id: number;
+  seq: number;
+  pieces: number;
+  lengthMm: string | null;
+  widthMm: string | null;
+  barNumber: string;
+  actualSize: string | null;
+  weighedKg: string | null;
+  rack: string | null;
+  heatNo: string | null;
+  calcKg: string | null;
+  weightKg: string | null;
+  pieceValue: string | null;
+}
+
+interface WeightCheck {
+  lineId: number;
+  lineNo: number;
+  label: string;
+  actual: string | null;
+  vendor: string | null;
+  calc: string | null;
+  vendorDiffPct: string | null;
+  calcDiffPct: string | null;
+  vendorTolerance: string;
+  calcTolerance: string;
+  limitPct: string;
+  level: 'ok' | 'difference' | 'limit';
+  levelLabel: string;
+}
+
+interface GrnLine {
+  id: number; lineNo: number; product: string; poNumber: string | null; poId: number | null; poLineNo: number | null; unitWord: string; basisWord: string | null; rate: string | null;
+  poRate: string | null; rateReason: string | null; rateChanged: boolean; locationLabel: string; splitMode: 'length' | 'weighed'; bundle: boolean; vendorWeightKg: string | null;
+  actualWeightKg: string | null; calcWeightKg: string | null; calcPreviewKg: string | null; received: string; value: string | null; heatNo: string | null;
+  sizeKind: 'length' | 'plate' | 'fixed'; sectionFields: { key: string; label: string; ordered: string | null }[];
+  weightReview: 'not_needed' | 'pending' | 'accepted' | 'claim'; weightReviewLabel: string; weightReviewNote: string | null; weightReviewedBy: string | null; mayReview: boolean;
+  pieces: Bar[];
+}
 
 interface GrnDetail {
   grn: {
     id: number; number: string | null; status: string; statusLabel: string; grnDate: string; vendor: string; vendorCode: string; challanNo: string; challanDate: string;
-    withoutPo: boolean; noPoReason: string | null; noPoApprovedBy: string | null; weightApproval: string; weightApprovedBy: string | null; weightNote: string | null;
+    withoutPo: boolean; noPoReason: string | null; noPoApprovedBy: string | null; weightApproval: string; weightLevel: string | null; weightApprovedBy: string | null; weightNote: string | null;
     overApproval: string; overApprovedBy: string | null; submittedBy: string | null; postedBy: string | null; postedAt: string | null; poNote: string | null; note: string | null;
-    statusReason: string | null; createdBy: string; createdAt: string; version: string; problems: string[]; needsWeight: boolean; needsOver: string | null;
-    weightOutside: { lineNo: number; label: string; actual: string; reference: string; kind: string; diffPct: string; tolerance: string }[];
+    statusReason: string | null; createdBy: string; createdAt: string; version: string; problems: string[]; needsWeight: 'difference' | 'limit' | null; needsWeightLabel: string | null; needsOver: string | null;
+    weightChecks: WeightCheck[];
     overReceipt: { label: string; ordered: string; before: string; now: string; overPct: string; staffPct: string; ownerPct: string | null }[];
     challanWarnings: string[]; ratePending: boolean;
   };
-  lines: {
-    id: number; lineNo: number; product: string; poNumber: string | null; poId: number | null; poLineNo: number | null; unitWord: string; basisWord: string | null; rate: string | null;
-    poRate: string | null; rateReason: string | null; rateChanged: boolean; locationLabel: string; splitMode: string; bundle: boolean; vendorWeightKg: string | null;
-    actualWeightKg: string | null; calcWeightKg: string | null; calcPreviewKg: string | null; received: string; value: string | null; heatNo: string | null;
-    pieces: { id: number; seq: number; pieces: number; lengthMm: string | null; widthMm: string | null; lengthMeasured: boolean; rack: string | null; calcKg: string | null; weightKg: string | null; pieceNumber: string | null; lengthStatus: string | null; pieceValue: string | null }[];
-  }[];
+  lines: GrnLine[];
   documents: { id: number; fileName: string; size: number; uploadedBy: string; uploadedAt: string }[];
-  may: { money: boolean; edit: boolean; post: boolean; attach: boolean; approveWeight: boolean; approveOver: boolean; approveNoPo: boolean; reopen: boolean; cancel: boolean; openDocument: boolean; openOrder: boolean; history: boolean };
+  may: {
+    money: boolean; edit: boolean; post: boolean; attach: boolean; postWithDifference: boolean; approveWeight: boolean; addBar: boolean; approveOver: boolean; approveNoPo: boolean;
+    reopen: boolean; cancel: boolean; openDocument: boolean; openOrder: boolean; history: boolean;
+  };
 }
 
+type PostResult = { status: string; number?: string; poNotes?: string[]; message?: string; needsWeight?: string | null; needsOver?: string | null };
+
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const LEVEL_KIND: Record<string, 'ok' | 'warn' | 'missing'> = { ok: 'ok', difference: 'warn', limit: 'missing' };
+const REVIEW_KIND: Record<string, 'ok' | 'warn' | 'info'> = { pending: 'warn', accepted: 'ok', claim: 'info' };
 
 /** A yellow panel that names itself (the order screen's “Before it can be confirmed” panel, the same way). */
 function WarnPanel({ title, children }: { title: string; children: ReactNode }) {
@@ -638,11 +594,174 @@ function WarnPanel({ title, children }: { title: string; children: ReactNode }) 
   );
 }
 
+const pct = (v: string | null) => (v === null ? '—' : `${v.startsWith('-') ? '' : '+'}${v}%`);
+
+/** Q05: the three weights and the two checks of every line, side by side. */
+function WeightChecks({ checks, draft }: { checks: WeightCheck[]; draft: boolean }) {
+  if (!checks.length) return null;
+  const c0 = checks[0]!;
+  return (
+    <Card title="Weight check (Q05)" wide>
+      <p className="small muted">
+        Check A: weighed here against the vendor’s weight (tolerance {c0.vendorTolerance}%). Check B: weighed here against the weight calculated from the bars as measured (tolerance {c0.calcTolerance}%). Above {c0.limitPct}% an Owner approves it before it is posted.
+        {draft ? ' While bars are still being added, the calculated weight counts only the bars added so far.' : ''}
+      </p>
+      <table className="list lines-table" aria-label="Weight check">
+        <thead>
+          <tr>
+            <th>Line</th>
+            <th className="num">Vendor kg</th>
+            <th className="num">Calculated kg</th>
+            <th className="num">Weighed kg</th>
+            <th className="num">Check A</th>
+            <th className="num">Check B</th>
+            <th>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {checks.map((c) => (
+            <tr key={c.lineId}>
+              <td>
+                {c.lineNo}. {c.label}
+              </td>
+              <td className="num">{c.vendor ?? '—'}</td>
+              <td className="num">{c.calc ?? '—'}</td>
+              <td className="num">
+                <strong>{c.actual ?? '—'}</strong>
+              </td>
+              <td className="num">{pct(c.vendorDiffPct)}</td>
+              <td className="num">{pct(c.calcDiffPct)}</td>
+              <td>
+                <Badge kind={LEVEL_KIND[c.level] ?? 'plain'}>{c.levelLabel}</Badge>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
+  );
+}
+
+/** "Add bar" (P01, Q01, Q03): Stores measures the bar, chooses the rack and adds it; the number is shown large at once. */
+function AddBar({ grnId, line, racks, onAdded }: { grnId: number; line: GrnLine; racks: Rack[]; onAdded: () => Promise<void> }) {
+  const [bar, setBar] = useState({ pieces: '1', lengthMm: '', widthMm: '', weighedKg: '', rackId: '', heatNo: '' });
+  const [section, setSection] = useState<Record<string, string>>({});
+  const [showSection, setShowSection] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const [last, setLast] = useState<{ barNumber: string; calcKg: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const kind = line.sizeKind;
+  const n = line.lineNo;
+  async function add() {
+    setBusy(true);
+    setErrors({});
+    setProblem(null);
+    try {
+      const filled = Object.fromEntries(Object.entries(section).filter(([, v]) => v.trim() !== ''));
+      const r = await api<{ barNumber: string; calcKg: string | null }>('POST', `/grns/${grnId}/lines/${line.id}/bars`, {
+        pieces: line.bundle ? bar.pieces : '1',
+        lengthMm: kind === 'fixed' ? '' : bar.lengthMm,
+        widthMm: kind === 'plate' ? bar.widthMm : '',
+        ...(Object.keys(filled).length ? { section: filled } : {}),
+        weighedKg: line.splitMode === 'weighed' ? bar.weighedKg : '',
+        rackId: bar.rackId,
+        heatNo: bar.heatNo,
+      });
+      setLast(r);
+      // The next bar usually goes to the same rack; its size is measured again.
+      setBar({ ...bar, lengthMm: '', widthMm: '', weighedKg: '', pieces: '1' });
+      await onAdded();
+    } catch (err) {
+      if (err instanceof ApiError) setErrors(err.fields);
+      setProblem(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const e = (k: string) => errors[`bar.${k}`];
+  return (
+    <div className="add-bar" aria-label={`Add a bar to line ${n}`}>
+      <div className="fields">
+        {line.bundle ? (
+          <FormField label="Pieces in the bundle" error={e('pieces')}>
+            <input name={`bar.${n}.pieces`} aria-label={`Line ${n} pieces in the bundle`} inputMode="numeric" size={4} value={bar.pieces} onChange={(x) => setBar({ ...bar, pieces: x.target.value })} />
+          </FormField>
+        ) : null}
+        {kind === 'plate' ? (
+          <FormField label="Width measured (mm)" required error={e('widthMm')}>
+            <input name={`bar.${n}.widthMm`} aria-label={`Line ${n} bar width`} inputMode="decimal" size={7} value={bar.widthMm} onChange={(x) => setBar({ ...bar, widthMm: x.target.value })} />
+          </FormField>
+        ) : null}
+        {kind !== 'fixed' ? (
+          <FormField label="Length measured (mm)" required error={e('lengthMm')}>
+            <input name={`bar.${n}.lengthMm`} aria-label={`Line ${n} bar length`} inputMode="decimal" size={7} value={bar.lengthMm} onChange={(x) => setBar({ ...bar, lengthMm: x.target.value })} />
+          </FormField>
+        ) : null}
+        {line.splitMode === 'weighed' ? (
+          <FormField label="Weight of this bar" required error={e('weighedKg')}>
+            <ActualWeightInput name={`bar.${n}.weighedKg`} label={`Line ${n} bar weight`} value={bar.weighedKg} onChange={(kg) => setBar({ ...bar, weighedKg: kg })} />
+          </FormField>
+        ) : null}
+        <FormField label="Rack" required error={e('rackId')}>
+          <RackSelect name={`bar.${n}.rackId`} label={`Line ${n} bar rack`} racks={racks} value={bar.rackId} onChange={(v) => setBar({ ...bar, rackId: v })} />
+        </FormField>
+        <FormField label="Heat number (if different)" error={e('heatNo')}>
+          <input name={`bar.${n}.heatNo`} aria-label={`Line ${n} bar heat number`} size={10} value={bar.heatNo} onChange={(x) => setBar({ ...bar, heatNo: x.target.value })} />
+        </FormField>
+      </div>
+      {line.sectionFields.length ? (
+        <label className="small">
+          <input type="checkbox" checked={showSection} onChange={(x) => (setShowSection(x.target.checked), x.target.checked ? null : setSection({}))} /> The actual size differs from the ordered one (for example Ø51 instead of Ø50)
+        </label>
+      ) : null}
+      {showSection ? (
+        <div className="fields">
+          {line.sectionFields.map((f) => (
+            <FormField key={f.key} label={`Actual ${f.label} (mm)`} hint={f.ordered ? `Ordered ${f.ordered}` : undefined} error={e(`section.${f.key}`)}>
+              <input name={`bar.${n}.section.${f.key}`} aria-label={`Line ${n} actual ${f.label}`} inputMode="decimal" size={7} value={section[f.key] ?? ''} onChange={(x) => setSection({ ...section, [f.key]: x.target.value })} />
+            </FormField>
+          ))}
+        </div>
+      ) : null}
+      <Problem message={problem && Object.keys(errors).length ? 'Some details of the bar need correcting.' : problem} />
+      <div className="row">
+        <button type="button" className="primary" disabled={busy} onClick={() => void add()}>
+          Add bar
+        </button>
+      </div>
+      {last ? (
+        <div className="bar-number" role="status" aria-label="Bar number given">
+          <span className="small">Write this number on the bar end with the paint marker:</span>
+          <strong>{last.barNumber}</strong>
+          {last.calcKg ? <span className="small muted">Calculated {last.calcKg} kg</span> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Q05: an Owner marks a weight difference posted by Stores — Accepted, or Claim from vendor (with a note for the bill, D03). */
+function WeightReview({ grnId, line, onDone }: { grnId: number; line: GrnLine; onDone: () => Promise<void> }) {
+  const [note, setNote] = useState('');
+  const review = (decision: 'accepted' | 'claim') => api('POST', `/grns/${grnId}/lines/${line.id}/weight-review`, { decision, note }).then(onDone);
+  return (
+    <div className="row" aria-label={`Review the weight difference of line ${line.lineNo}`}>
+      <input aria-label={`Line ${line.lineNo} review note`} placeholder="Note (needed for a claim)" value={note} onChange={(e) => setNote(e.target.value)} />
+      <ActButton label="Accepted" run={() => review('accepted')} />
+      <ActButton label="Claim from vendor" kind="primary" run={() => review('claim')} />
+    </div>
+  );
+}
+
 export function GrnViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<GrnDetail | null>(null);
+  const [racks, setRacks] = useState<Rack[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [photo, setPhoto] = useState<File | null>(null);
+  const [weightReason, setWeightReason] = useState('');
+  const [decision, setDecision] = useState<'accepted' | 'claim'>('accepted');
   const [weightNote, setWeightNote] = useState('');
   const [key, setKey] = useState(0);
   const load = useCallback(async () => {
@@ -656,16 +775,29 @@ export function GrnViewScreen({ id }: { id: number }) {
   useEffect(() => {
     void load();
   }, [load]);
+  const addBar = data?.may.addBar ?? false;
+  useEffect(() => {
+    let live = true;
+    if (!addBar) return;
+    api<{ racks: Rack[] }>('GET', '/grns/defaults')
+      .then((r) => live && setRacks(r.racks))
+      .catch(() => live && setRacks([]));
+    return () => {
+      live = false;
+    };
+  }, [addBar]);
   if (!data) return <Problem message={problem ?? 'Loading…'} />;
   const g = data.grn;
-  const after = async (r: { status: string; number?: string; poNotes?: string[]; needsWeight?: boolean; needsOver?: string | null }) => {
-    if (r.status === 'posted') setNotice(`Posted as ${r.number}. The pieces are in stock and the order is updated.${r.poNotes?.length ? ` ${r.poNotes.join(' ')}` : ''}`);
+  const after = async (r: PostResult) => {
+    if (r.status === 'posted') setNotice(`Posted as ${r.number}. The bars are in stock and the order is updated.${r.poNotes?.length ? ` ${r.poNotes.join(' ')}` : ''}`);
     else
       setNotice(
-        `Waiting: ${[r.needsWeight ? 'the weight is outside the tolerance — someone else with permission approves it, with the weighbridge photo (Q05)' : '', r.needsOver ? `more than ordered — ${r.needsOver === 'owner' ? 'only an Owner' : 'Purchase or an Owner'} accepts it (O14)` : ''].filter(Boolean).join('; ')}.`,
+        r.message ??
+          `Waiting: ${[r.needsWeight ? 'the weight difference is above the upper limit — an Owner approves it, with the weighbridge photo (Q05)' : '', r.needsOver ? `more than ordered — ${r.needsOver === 'owner' ? 'only an Owner' : 'Purchase or an Owner'} accepts it (O14)` : ''].filter(Boolean).join('; ')}.`,
       );
     await load();
   };
+  const difference = g.status === 'draft' && g.needsWeight !== null;
   return (
     <div className="view">
       <div className="view-head card card-wide">
@@ -675,7 +807,7 @@ export function GrnViewScreen({ id }: { id: number }) {
               Goods receipts
             </a>
           </div>
-          <h2>{g.number ? <code>{g.number}</code> : 'Draft GRN'}</h2>
+          <h2>{g.number ? <code>{g.number}</code> : g.status === 'draft' ? 'Open GRN (draft)' : 'Draft GRN'}</h2>
           <div>
             <Badge kind={STATUS_KIND[g.status] ?? 'plain'}>{g.statusLabel}</Badge> {g.withoutPo ? <Badge kind="warn">Without an order</Badge> : null} {g.ratePending ? <Badge kind="warn">Rate pending</Badge> : null}{' '}
             <span className="small muted">
@@ -686,18 +818,21 @@ export function GrnViewScreen({ id }: { id: number }) {
           {g.statusReason ? <div className="small">Reason: {g.statusReason}</div> : null}
         </div>
         <div className="view-actions">
+          <HowToButton slug="grn" />
           {data.may.edit ? (
             <button type="button" className="secondary" onClick={() => navigate(`/grns/${id}/edit`)}>
-              Change
+              Change the lines
             </button>
           ) : null}
           {data.may.approveNoPo ? (
             <ActButton label="Approve receiving without an order" kind="primary" run={() => api('POST', `/grns/${id}/approve-without-po`, { version: g.version }).then(async () => (setNotice('Approved: it can be posted now (N03).'), await load()))} />
           ) : null}
-          {data.may.post ? <ActButton label="Post" kind="primary" run={() => api<Parameters<typeof after>[0]>('POST', `/grns/${id}/post`, { version: g.version }).then(after)} /> : null}
-          {data.may.approveOver ? <ActButton label="Accept the extra quantity" kind="primary" run={() => api<Parameters<typeof after>[0]>('POST', `/grns/${id}/approve-over`, { version: g.version }).then(after)} /> : null}
+          {data.may.post && !(g.needsWeight === 'difference' && !data.may.postWithDifference) ? (
+            <ActButton label="Post" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/post`, { version: g.version, weightReason }).then(after)} />
+          ) : null}
+          {data.may.approveOver ? <ActButton label="Accept the extra quantity" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/approve-over`, { version: g.version }).then(after)} /> : null}
           {data.may.reopen ? <ReasonAction label="Take back to draft" placeholder="Why? e.g. weight re-checked" onConfirm={(reason) => api('POST', `/grns/${id}/reopen`, { reason, version: g.version }).then(async () => (setNotice('Back to draft: it can be changed and posted again.'), await load()))} /> : null}
-          {data.may.cancel ? <ReasonAction label="Cancel the GRN" kind="danger" placeholder="Why? e.g. goods sent back" onConfirm={(reason) => api('POST', `/grns/${id}/cancel`, { reason }).then(async () => (setNotice('Cancelled. It stays on record.'), await load()))} /> : null}
+          {data.may.cancel ? <ReasonAction label="Cancel the GRN" kind="danger" placeholder="Why? e.g. goods sent back" onConfirm={(reason) => api('POST', `/grns/${id}/cancel`, { reason }).then(async () => (setNotice('Cancelled. It stays on record; its bar numbers are kept as void.'), await load()))} /> : null}
         </div>
       </div>
       {notice ? <Notice>{notice}</Notice> : null}
@@ -713,18 +848,32 @@ export function GrnViewScreen({ id }: { id: number }) {
           </ul>
         </WarnPanel>
       ) : null}
-      {g.weightOutside.length ? (
-        <WarnPanel title={g.weightApproval === 'approved' ? `Weight approved by ${g.weightApprovedBy}` : 'Weight outside the tolerance (Q05)'}>
-          <ul>
-            {g.weightOutside.map((w) => (
-              <li key={w.lineNo}>
-                Line {w.lineNo} ({w.label}): weighed {w.actual} kg against the {w.kind === 'vendor' ? 'vendor’s' : 'calculated'} {w.reference} kg — {w.diffPct}% off (tolerance {w.tolerance}%).
-              </li>
-            ))}
-          </ul>
-          {g.status === 'waiting' && g.weightApproval === 'pending' ? <p className="small">A different person with permission approves it, with the weighbridge photo attached below.</p> : null}
-          {g.weightNote ? <p className="small">Note: {g.weightNote}</p> : null}
+      <WeightChecks checks={g.weightChecks} draft={g.status === 'draft'} />
+      {difference ? (
+        <WarnPanel title={g.needsWeight === 'limit' ? 'Weight difference above the upper limit (Q05)' : 'Weight difference above the tolerance (Q05)'}>
+          {g.needsWeight === 'difference' ? (
+            data.may.postWithDifference ? (
+              <p className="small">Give the reason and attach the weighbridge photo, then post. The stock can be used at once; an Owner is told and later marks it Accepted or Claim from vendor.</p>
+            ) : (
+              <p className="small">Stores, an Owner or the Accounts head posts it, with the reason and the weighbridge photo.</p>
+            )
+          ) : (
+            <p className="small">Posting sends it to an Owner, who approves it with the weighbridge photo before it counts as stock.</p>
+          )}
+          {data.may.post && (g.needsWeight === 'limit' || data.may.postWithDifference) ? (
+            <FormField label="Reason for the difference" required={g.needsWeight === 'difference'}>
+              <input name="weightReason" value={weightReason} onChange={(e) => setWeightReason(e.target.value)} placeholder="e.g. weighbridge slip shows 515 kg" />
+            </FormField>
+          ) : null}
         </WarnPanel>
+      ) : null}
+      {g.status !== 'draft' && g.weightApproval === 'approved' ? (
+        <Notice>
+          {g.weightLevel === 'limit' ? 'Weight difference above the upper limit — approved by' : 'Weight difference — posted with a reason by'} {g.weightApprovedBy} with the weighbridge photo (Q05){g.weightNote ? `: ${g.weightNote}` : ''}.
+        </Notice>
+      ) : null}
+      {g.status === 'waiting' && g.weightApproval === 'pending' ? (
+        <WarnPanel title="Waiting for an Owner: the weight difference is above the upper limit">{g.weightNote ? <p className="small">Reason given: {g.weightNote}</p> : null}</WarnPanel>
       ) : null}
       {g.overReceipt.length ? (
         <WarnPanel title={g.overApproval === 'approved' ? `More than ordered — accepted by ${g.overApprovedBy}` : 'More than ordered (O14)'}>
@@ -738,11 +887,6 @@ export function GrnViewScreen({ id }: { id: number }) {
         </WarnPanel>
       ) : null}
       {g.status === 'posted' && g.overApproval === 'approved' ? <Notice>More than ordered — accepted by {g.overApprovedBy} (O14).</Notice> : null}
-      {g.status === 'posted' && g.weightApproval === 'approved' ? (
-        <Notice>
-          Weight outside the tolerance — approved by {g.weightApprovedBy} with the weighbridge photo (Q05){g.weightNote ? `: ${g.weightNote}` : ''}.
-        </Notice>
-      ) : null}
       {g.poNote ? <Notice>{g.poNote}</Notice> : null}
       {g.withoutPo ? <p className="small">Without an order: {g.noPoReason}{g.noPoApprovedBy ? ` — approved by ${g.noPoApprovedBy}` : ' — waiting for an Owner’s approval (N03)'}</p> : null}
       {data.may.approveWeight || data.may.attach || data.documents.length ? (
@@ -784,9 +928,13 @@ export function GrnViewScreen({ id }: { id: number }) {
             </div>
           ) : null}
           {data.may.approveWeight ? (
-            <div className="row">
-              <input aria-label="Note with the weight approval" placeholder="Note (optional)" value={weightNote} onChange={(e) => setWeightNote(e.target.value)} />
-              <ActButton label="Approve the weight" kind="primary" run={() => api<Parameters<typeof after>[0]>('POST', `/grns/${id}/approve-weight`, { version: g.version, note: weightNote }).then(after)} />
+            <div className="row" aria-label="Owner’s weight approval">
+              <select aria-label="Decision on the weight" value={decision} onChange={(e) => setDecision(e.target.value as 'accepted' | 'claim')}>
+                <option value="accepted">Accepted</option>
+                <option value="claim">Claim from vendor</option>
+              </select>
+              <input aria-label="Note with the weight approval" placeholder={decision === 'claim' ? 'What is claimed (needed)' : 'Note (optional)'} value={weightNote} onChange={(e) => setWeightNote(e.target.value)} />
+              <ActButton label="Approve the weight" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/approve-weight`, { version: g.version, decision, note: weightNote }).then(after)} />
             </div>
           ) : null}
         </Card>
@@ -807,7 +955,7 @@ export function GrnViewScreen({ id }: { id: number }) {
               )}
             </Fact>
             <Fact label="Weights (Q03)">
-              Vendor {l.vendorWeightKg ?? '—'} kg · calculated {l.calcWeightKg ?? l.calcPreviewKg ?? '—'} kg · actual <strong>{l.actualWeightKg ?? '—'} kg</strong>
+              Vendor {l.vendorWeightKg ?? '—'} kg · calculated {l.calcWeightKg ?? l.calcPreviewKg ?? '—'} kg · weighed <strong>{l.actualWeightKg ?? '—'} kg</strong>
             </Fact>
             <Fact label="Received">
               {l.received} {l.unitWord}
@@ -826,38 +974,71 @@ export function GrnViewScreen({ id }: { id: number }) {
             ) : null}
             {data.may.money && l.value ? <Fact label="Stock value">{rupees(l.value)}</Fact> : null}
             <Fact label="Heat number">{l.heatNo ?? <Badge kind="missing">Missing</Badge>}</Fact>
+            {l.weightReview !== 'not_needed' ? (
+              <Fact label="Weight difference">
+                <Badge kind={REVIEW_KIND[l.weightReview] ?? 'plain'}>{l.weightReviewLabel}</Badge>
+                {l.weightReviewedBy ? <span className="small"> — {l.weightReviewedBy}{l.weightReviewNote ? `: ${l.weightReviewNote}` : ''}</span> : null}
+              </Fact>
+            ) : null}
           </Facts>
-          <table className="list lines-table">
+          {l.mayReview ? <WeightReview grnId={id} line={l} onDone={load} /> : null}
+          <table className="list lines-table" aria-label={`Bars of line ${l.lineNo}`}>
             <thead>
               <tr>
                 <th>#</th>
-                <th>Piece number</th>
+                <th>Bar number</th>
                 <th>Pcs</th>
-                <th>Size</th>
-                <th>Calculated kg</th>
-                <th>kg</th>
+                <th>Size measured</th>
+                <th className="num">Calculated kg</th>
+                <th className="num">kg</th>
                 <th>Rack</th>
-                {data.may.money ? <th>Value</th> : null}
+                {data.may.money ? <th className="num">Value</th> : null}
+                {data.may.addBar ? <th /> : null}
               </tr>
             </thead>
             <tbody>
               {l.pieces.map((p) => (
                 <tr key={p.id}>
                   <td>{p.seq}</td>
-                  <td>{p.pieceNumber ? <code>{p.pieceNumber}</code> : <span className="muted small">at posting</span>}</td>
+                  <td>
+                    <code>{p.barNumber}</code>
+                  </td>
                   <td>{p.pieces > 1 ? <Badge kind="info">Bundle of {p.pieces}</Badge> : p.pieces}</td>
                   <td>
-                    {p.widthMm ? `${p.widthMm} × ${p.lengthMm} mm` : p.lengthMm ? `${p.lengthMm} mm` : 'Fixed size'}{' '}
-                    {p.lengthMm && !p.widthMm ? <Badge kind={(p.lengthStatus ?? (p.lengthMeasured ? 'measured' : 'nominal')) === 'nominal' ? 'warn' : 'ok'}>{(p.lengthStatus ?? (p.lengthMeasured ? 'measured' : 'nominal')) === 'nominal' ? 'Nominal' : 'Measured'}</Badge> : null}
+                    {p.widthMm ? `${p.widthMm} × ${p.lengthMm} mm` : p.lengthMm ? `${p.lengthMm} mm` : 'Fixed size'}
+                    {p.actualSize ? (
+                      <>
+                        {' '}
+                        <Badge kind="info">Actual {p.actualSize}</Badge>
+                      </>
+                    ) : null}
                   </td>
-                  <td>{p.calcKg ?? '—'}</td>
-                  <td>{p.weightKg ?? '—'}</td>
+                  <td className="num">{p.calcKg ?? '—'}</td>
+                  <td className="num">{p.weightKg ?? '—'}</td>
                   <td>{p.rack ? <code>{p.rack}</code> : '—'}</td>
-                  {data.may.money ? <td>{g.status === 'posted' ? (p.pieceValue ? rupees(p.pieceValue) : <Badge kind="warn">Rate pending</Badge>) : '—'}</td> : null}
+                  {data.may.money ? <td className="num">{g.status === 'posted' ? (p.pieceValue ? rupees(p.pieceValue) : <Badge kind="warn">Rate pending</Badge>) : '—'}</td> : null}
+                  {data.may.addBar ? (
+                    <td>
+                      <ReasonAction
+                        label="Remove"
+                        kind="secondary"
+                        placeholder="Why? The number stays on record as void"
+                        onConfirm={(reason) => api('POST', `/grns/${id}/bars/${p.id}/remove`, { reason }).then(async () => (setNotice(`Bar ${p.barNumber} removed: its number is kept as void and never given again.`), await load()))}
+                      />
+                    </td>
+                  ) : null}
                 </tr>
               ))}
+              {l.pieces.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="muted">
+                    No bars yet.
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
+          {data.may.addBar ? <AddBar grnId={id} line={l} racks={racks} onAdded={load} /> : null}
         </Card>
       ))}
       {data.may.history ? (

@@ -3,11 +3,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
+import { navigate } from '../router';
 import { Card, Problem } from '../ui';
 
 interface Alert {
   id: number;
   kind: string;
+  ref_table: string | null;
+  ref_id: string | number | null;
   message: string;
   created_at: string;
   seen_at: string | null;
@@ -47,7 +50,7 @@ export function AlertsScreen() {
 
   return (
     <Card title="Alerts" wide>
-      <p className="small muted">Things the Owners should know about: locked accounts, login attempts from outside the office, and later low margins and new products.</p>
+      <p className="small muted">Things the Owners should know about: locked accounts, login attempts from outside the office, goods received with a weight difference (Q05), and later low margins and new products.</p>
       <Problem message={problem} />
       <label className="row small mb-3">
         <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show alerts already seen
@@ -69,6 +72,14 @@ export function AlertsScreen() {
                 <td className="small">{when(a.created_at)}</td>
                 <td>
                   {a.message}
+                  {a.ref_table === 'grn' && a.ref_id ? (
+                    <>
+                      {' '}
+                      <a href={`/grns/${a.ref_id}`} onClick={(e) => (e.preventDefault(), navigate(`/grns/${a.ref_id}`))}>
+                        Open the GRN
+                      </a>
+                    </>
+                  ) : null}
                   {a.seen_at ? <span className="muted small"> — seen {when(a.seen_at)}</span> : null}
                 </td>
                 <td>

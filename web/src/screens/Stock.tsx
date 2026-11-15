@@ -1,5 +1,6 @@
 // Phase 3b1 — racks (Q11), the stock enquiry built from the stock register (RP04), the "rate pending" report (N04)
-// and opening stock (N11). Every piece has its own number (P-00123/0007, Q01). Values are shown only to people who
+// and opening stock (N11). Every piece has its own bar number (YYMMDD + the day's serial, Masters P01, owner 13 Nov 2026)
+// and may keep an old marking (searchable). Values are shown only to people who
 // may "See purchase rates" (cost.view). The server checks every permission and rule; the buttons only follow what it
 // says each person may do. Weights, lengths and rates travel as text, never as numbers.
 
@@ -8,6 +9,7 @@ import { api, ApiError, message } from '../api';
 import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, rupees, Section, when } from '../masters/kit';
 import { navigate } from '../router';
 import { Card, Notice, Problem, SummaryBanner } from '../ui';
+import { HowToButton } from '../howto/HowTo';
 import { dayText } from './Requisitions';
 
 export const LOCATION_OPTIONS = [
@@ -234,6 +236,8 @@ interface StockRow {
   value: string | null;
   ratePending: boolean;
   heatNo: string | null;
+  oldMarking: string | null;
+  actualSize: string | null;
   sourceLabel: string;
   receivedOn: string;
 }
@@ -275,13 +279,13 @@ export function StockScreen() {
   return (
     <>
       <p className="muted">
-        Worked out from every receipt and movement (RP04). Only Main stock is ever sold. A length marked <strong>Nominal</strong> is the mill length, not yet measured (Q06).
+        Worked out from every receipt and movement (RP04). Only Main stock is ever sold. Every bar has its number painted on its end; an old marking from before the ERP is kept and can be searched. <HowToButton slug="stock" />
       </p>
       <ListPage<StockRow>
         endpoint="/stock"
         dataKey="pieces"
         noun={['piece', 'pieces']}
-        searchHint="Search by piece number, product, grade, heat or GRN"
+        searchHint="Search by bar number, old marking, product, grade, heat or GRN"
         filters={[
           { key: 'shape', label: 'Shape', options: SHAPE_OPTIONS },
           { key: 'location', label: 'Location', options: [{ value: '', label: 'All' }, ...LOCATION_OPTIONS] },
@@ -316,9 +320,24 @@ export function StockScreen() {
           );
         }}
         columns={[
-          { key: 'number', label: 'Piece', render: (r) => <code>{r.number}</code> },
+          { key: 'number', label: 'Bar number', render: (r) => <code>{r.number}</code> },
+          { key: 'old', label: 'Old marking', render: (r) => r.oldMarking ?? '' },
           { key: 'product', label: 'Product', render: (r) => r.product },
-          { key: 'size', label: 'Size', render: (r) => (r.widthMm ? `${r.widthMm} × ${r.lengthMm} mm` : r.lengthMm ? `${r.lengthMm} mm` : 'Fixed size') },
+          {
+            key: 'size',
+            label: 'Size',
+            render: (r) => (
+              <>
+                {r.widthMm ? `${r.widthMm} × ${r.lengthMm} mm` : r.lengthMm ? `${r.lengthMm} mm` : 'Fixed size'}
+                {r.actualSize ? (
+                  <>
+                    {' '}
+                    <Badge kind="info">Actual {r.actualSize}</Badge>
+                  </>
+                ) : null}
+              </>
+            ),
+          },
           { key: 'length', label: 'Length', render: (r) => (r.lengthLabel ? <Badge kind={r.lengthLabel === 'Nominal' ? 'warn' : 'ok'}>{r.lengthLabel}</Badge> : '—') },
           { key: 'pieces', label: 'Pcs', render: (r) => (r.pieces > 1 ? <Badge kind="info">Bundle of {r.pieces}</Badge> : r.pieces), narrow: true },
           { key: 'kg', label: 'kg', render: (r) => r.weightKg },
@@ -337,7 +356,7 @@ export function StockScreen() {
 
 export function PieceViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<{
-    piece: { number: string; product: string; productCode: string; pieces: number; lengthMm: string | null; widthMm: string | null; lengthStatus: string | null; weightKg: string; calcWeightKg: string | null; rate: string | null; basisWord: string | null; value: string | null; heatNo: string | null; mtcRef: string | null; grnId: number | null; grnNumber: string | null; opening: boolean; receivedOn: string };
+    piece: { number: string; product: string; productCode: string; pieces: number; lengthMm: string | null; widthMm: string | null; lengthStatus: string | null; weightKg: string; calcWeightKg: string | null; rate: string | null; basisWord: string | null; value: string | null; heatNo: string | null; mtcRef: string | null; grnId: number | null; grnNumber: string | null; opening: boolean; receivedOn: string; oldMarking: string | null; actualSize: string | null };
     movements: { id: number; kindLabel: string; onDate: string; pieces: number; weightKg: string; locationLabel: string; rack: string; recordedBy: string | null; grnNumber: string | null }[];
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -366,13 +385,15 @@ export function PieceViewScreen({ id }: { id: number }) {
           </h2>
           <div>
             {p.pieces > 1 ? <Badge kind="info">Bundle of {p.pieces}</Badge> : null} {p.lengthStatus ? <Badge kind={p.lengthStatus === 'nominal' ? 'warn' : 'ok'}>{p.lengthStatus === 'nominal' ? 'Length nominal' : 'Length measured'}</Badge> : null}{' '}
-            {p.value === null && !p.opening ? <Badge kind="warn">Rate pending</Badge> : null}
+            {p.value === null ? <Badge kind="warn">Rate pending</Badge> : null}
           </div>
         </div>
       </div>
       <Card title="The piece" wide>
         <Facts>
           <Fact label="Size">{p.widthMm ? `${p.widthMm} × ${p.lengthMm} mm` : p.lengthMm ? `${p.lengthMm} mm` : 'Fixed size'}</Fact>
+          {p.actualSize ? <Fact label="Actual size (measured)">{p.actualSize}</Fact> : null}
+          {p.oldMarking ? <Fact label="Old marking">{p.oldMarking}</Fact> : null}
           <Fact label="Weight">
             {p.weightKg} kg{p.calcWeightKg ? <span className="small muted"> (calculated {p.calcWeightKg} kg)</span> : null}
           </Fact>
@@ -431,7 +452,7 @@ export function PieceViewScreen({ id }: { id: number }) {
 }
 
 export function RatePendingScreen() {
-  const [rows, setRows] = useState<{ id: number; number: string; product: string; pieces: number; weightKg: string; grnNumber: string; grnId: number; order: string; poId: number | null; vendor: string; receivedOn: string }[] | null>(null);
+  const [rows, setRows] = useState<{ id: number; number: string; product: string; pieces: number; weightKg: string; grnNumber: string | null; grnId: number | null; order: string | null; poId: number | null; vendor: string | null; openingBatchId: number | null; receivedOn: string }[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -445,7 +466,9 @@ export function RatePendingScreen() {
   if (!rows) return <Problem message={problem ?? 'Loading…'} />;
   return (
     <>
-      <p className="muted">Stock received against a draft order whose rate is not entered yet (N04). When Purchase enters the rates and confirms the order, the value fills in by itself.</p>
+      <p className="muted">
+        Stock received against a draft order whose rate is not entered yet (N04), and opening stock counted by Stores whose value the Accounts head has not approved yet (N11). When the rates are entered and approved, the value fills in by itself.
+      </p>
       <Card title={`${rows.length} ${rows.length === 1 ? 'piece' : 'pieces'} with rate pending`} wide>
         <table className="list">
           <thead>
@@ -456,7 +479,7 @@ export function RatePendingScreen() {
               <th>kg</th>
               <th>Received</th>
               <th>Vendor</th>
-              <th>Draft order</th>
+              <th>Waiting for</th>
             </tr>
           </thead>
           <tbody>
@@ -469,11 +492,15 @@ export function RatePendingScreen() {
                 <td>{r.pieces}</td>
                 <td>{r.weightKg}</td>
                 <td>
-                  {dayText(r.receivedOn)} — {r.grnNumber}
+                  {dayText(r.receivedOn)} — {r.grnNumber ?? 'Opening stock'}
                 </td>
-                <td>{r.vendor}</td>
+                <td>{r.vendor ?? '—'}</td>
                 <td>
-                  {r.poId ? (
+                  {r.openingBatchId ? (
+                    <a href={`/opening-stock/${r.openingBatchId}`} onClick={(e) => (e.stopPropagation(), e.preventDefault(), navigate(`/opening-stock/${r.openingBatchId}`))}>
+                      Value of opening-stock batch #{r.openingBatchId}
+                    </a>
+                  ) : r.poId ? (
                     <a href={`/purchase-orders/${r.poId}`} onClick={(e) => (e.stopPropagation(), e.preventDefault(), navigate(`/purchase-orders/${r.poId}`))}>
                       {r.order}
                     </a>
@@ -500,7 +527,7 @@ export function RatePendingScreen() {
 // ---------- opening stock (N11) ----------
 
 const BATCH_STATUS: Record<string, { label: string; kind: 'plain' | 'ok' | 'off' | 'warn' }> = {
-  draft: { label: 'Waiting for an Owner', kind: 'warn' },
+  draft: { label: 'Counted — waiting for Stores’ approval', kind: 'warn' },
   approved: { label: 'Approved — in stock', kind: 'ok' },
   cancelled: { label: 'Cancelled', kind: 'off' },
 };
@@ -520,7 +547,9 @@ export function OpeningStockScreen({ canCreate, canImport }: { canCreate: boolea
   if (!data) return <Problem message={problem ?? 'Loading…'} />;
   return (
     <>
-      <p className="muted">The stock already in the godown on the day the ERP starts. Enter it here or import it from Excel; it counts only after an Owner approves the batch he reviewed. Each row then gets its piece number (N11).</p>
+      <p className="muted">
+        The stock already in the godown on the day the ERP starts. Stores counts it — enters it here or imports it from Excel — and approves the count it reviewed: each row then gets its bar number and is in stock as “Rate pending”. The Accounts head (or an Owner) enters the rate of each item and approves the value (N11). <HowToButton slug="opening-stock" />
+      </p>
       <div className="row">
         {canCreate ? (
           <button type="button" className="primary" onClick={() => navigate('/opening-stock/new')}>
@@ -581,13 +610,13 @@ interface OpeningRowForm {
   lengthMm: string;
   widthMm: string;
   weightKg: string;
-  rate: string;
   location: string;
   rackId: string;
   heatNo: string;
   mtcRef: string;
+  oldMarking: string;
 }
-const emptyOpeningRow = (): OpeningRowForm => ({ product: null, pieces: '1', lengthMm: '', widthMm: '', weightKg: '', rate: '', location: 'main', rackId: '', heatNo: '', mtcRef: '' });
+const emptyOpeningRow = (): OpeningRowForm => ({ product: null, pieces: '1', lengthMm: '', widthMm: '', weightKg: '', location: 'main', rackId: '', heatNo: '', mtcRef: '', oldMarking: '' });
 
 export function OpeningStockFormScreen({ id }: { id?: number }) {
   const [rows, setRows] = useState<OpeningRowForm[]>([emptyOpeningRow()]);
@@ -607,7 +636,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
     // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
     let live = true;
     if (!id) return;
-    api<{ batch: { note: string | null }; lines: { productId: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; rate: string | null; location: string; rackId: number; heatNo: string | null; mtcRef: string | null }[] }>('GET', `/opening-stock/${id}`)
+    api<{ batch: { note: string | null }; lines: { productId: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; location: string; rackId: number; heatNo: string | null; mtcRef: string | null; oldMarking: string | null }[] }>('GET', `/opening-stock/${id}`)
       .then((r) => {
         if (!live) return;
         setNote(r.batch.note ?? '');
@@ -618,11 +647,11 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
             lengthMm: l.lengthMm ?? '',
             widthMm: l.widthMm ?? '',
             weightKg: l.weightKg,
-            rate: l.rate ?? '',
             location: l.location,
             rackId: String(l.rackId),
             heatNo: l.heatNo ?? '',
             mtcRef: l.mtcRef ?? '',
+            oldMarking: l.oldMarking ?? '',
           })),
         );
         setLoaded(true);
@@ -642,7 +671,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
     try {
       const body = {
         note,
-        lines: rows.map((r) => ({ productId: r.product?.id ?? null, pieces: r.pieces, lengthMm: r.lengthMm, widthMm: r.widthMm, weightKg: r.weightKg, rate: r.rate, location: r.location, rackId: r.rackId, heatNo: r.heatNo, mtcRef: r.mtcRef })),
+        lines: rows.map((r) => ({ productId: r.product?.id ?? null, pieces: r.pieces, lengthMm: r.lengthMm, widthMm: r.widthMm, weightKg: r.weightKg, location: r.location, rackId: r.rackId, heatNo: r.heatNo, mtcRef: r.mtcRef, oldMarking: r.oldMarking })),
       };
       const batchId = id ? (await api('PUT', `/opening-stock/${id}`, body), id) : (await api<{ id: number }>('POST', '/opening-stock', body)).id;
       navigate(`/opening-stock/${batchId}`);
@@ -657,7 +686,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
   if (!loaded) return <Problem message={problem ?? 'Loading…'} />;
   return (
     <section className="card card-wide">
-      <Section title="Rows" aside="One row per piece (or a bundle of small pieces): product, size, weight, a rate above 0 and the rack. Heat number and MTC may be left empty: they are listed as missing.">
+      <Section title="Rows" aside="The physical part, counted by Stores: one row per piece (or a bundle of small pieces) — product, size, weight and rack. Heat number, MTC and the old marking painted on the bar may be left empty. The rates are entered afterwards by the Accounts head (N11).">
         {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
         <table className="lines-table">
           <thead>
@@ -667,9 +696,9 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
               <th>Pcs</th>
               <th>Length / width (mm)</th>
               <th>Weight</th>
-              <th>Rate ₹/kg</th>
               <th>Location and rack</th>
               <th>Heat no. / MTC</th>
+              <th>Old marking</th>
               <th />
             </tr>
           </thead>
@@ -707,10 +736,6 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
                     <ActualWeightInput name={`lines.${i}.weightKg`} label={`Row ${i + 1} weight`} value={r.weightKg} onChange={(kg) => set(i, { weightKg: kg })} error={err('weightKg')} />
                   </td>
                   <td>
-                    <input name={`lines.${i}.rate`} aria-label={`Row ${i + 1} rate`} inputMode="decimal" size={7} value={r.rate} onChange={(e) => set(i, { rate: e.target.value })} />
-                    {err('rate') ? <div className="field-error">{err('rate')}</div> : null}
-                  </td>
-                  <td>
                     <select name={`lines.${i}.location`} aria-label={`Row ${i + 1} location`} value={r.location} onChange={(e) => set(i, { location: e.target.value })}>
                       {LOCATION_OPTIONS.map((o) => (
                         <option key={o.value} value={o.value}>
@@ -723,6 +748,10 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
                   <td>
                     <input name={`lines.${i}.heatNo`} aria-label={`Row ${i + 1} heat number`} placeholder="heat no." size={9} value={r.heatNo} onChange={(e) => set(i, { heatNo: e.target.value })} />
                     <input name={`lines.${i}.mtcRef`} aria-label={`Row ${i + 1} MTC`} placeholder="MTC" size={9} value={r.mtcRef} onChange={(e) => set(i, { mtcRef: e.target.value })} />
+                  </td>
+                  <td>
+                    <input name={`lines.${i}.oldMarking`} aria-label={`Row ${i + 1} old marking`} placeholder="e.g. A-117" size={8} value={r.oldMarking} onChange={(e) => set(i, { oldMarking: e.target.value })} />
+                    {err('oldMarking') ? <div className="field-error">{err('oldMarking')}</div> : null}
                   </td>
                   <td>
                     {rows.length > 1 ? (
@@ -741,14 +770,14 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
         </button>
       </Section>
       <Section title="Note">
-        <FormField label="Note for the Owner" error={errors.note}>
+        <FormField label="Note" error={errors.note}>
           <input name="note" value={note} onChange={(e) => setNote(e.target.value)} />
         </FormField>
       </Section>
       <Problem message={problem && Object.keys(errors).length ? 'Some details need correcting. They are marked next to each row.' : problem} />
       <div className="row">
         <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
-          Save for the Owner’s approval
+          Save — then review and approve it
         </button>
         <button type="button" className="link-button" onClick={() => navigate(id ? `/opening-stock/${id}` : '/opening-stock')}>
           Cancel
@@ -760,16 +789,24 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
 
 export function OpeningStockViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<{
-    batch: { id: number; status: string; source: string; fileName: string | null; note: string | null; statusReason: string | null; createdBy: string; createdAt: string; approvedBy: string | null; approvedAt: string | null; version: string; totals: { kg: string; value: string | null; pieces: string }; missingCount: number };
-    lines: { id: number; lineNo: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; rate: string | null; value: string | null; locationLabel: string; rack: string; heatNo: string | null; mtcRef: string | null; pieceNumber: string | null; missing: string[] }[];
-    may: { money: boolean; edit: boolean; approve: boolean; cancel: boolean; history: boolean };
+    batch: {
+      id: number; status: string; source: string; fileName: string | null; note: string | null; statusReason: string | null; createdBy: string; createdAt: string; approvedBy: string | null; approvedAt: string | null;
+      valueStatus: 'pending' | 'approved'; valueApprovedBy: string | null; valueApprovedAt: string | null; version: string; totals: { kg: string; value: string | null; pieces: string }; missingCount: number;
+    };
+    lines: { id: number; lineNo: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; rate: string | null; value: string | null; locationLabel: string; rack: string; heatNo: string | null; mtcRef: string | null; oldMarking: string | null; pieceNumber: string | null; missing: string[] }[];
+    items: { productId: number; productCode: string; product: string; rows: number; pieces: string; kg: string; rate: string | null; value: string | null }[];
+    may: { money: boolean; edit: boolean; approve: boolean; cancel: boolean; enterRates: boolean; approveValue: boolean; history: boolean };
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [key, setKey] = useState(0);
+  const [rates, setRates] = useState<Record<number, string>>({});
+  const [rateErrors, setRateErrors] = useState<Record<string, string>>({});
   const load = useCallback(async () => {
     try {
-      setData(await api('GET', `/opening-stock/${id}`));
+      const d = await api<NonNullable<typeof data>>('GET', `/opening-stock/${id}`);
+      setData(d);
+      setRates(Object.fromEntries(d.items.map((i) => [i.productId, i.rate ?? ''])));
       setKey((n) => n + 1);
     } catch (err) {
       setProblem(message(err));
@@ -794,12 +831,14 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
             <Badge kind={BATCH_STATUS[b.status]?.kind ?? 'plain'}>{BATCH_STATUS[b.status]?.label ?? b.status}</Badge>{' '}
             <span className="small muted">
               {b.source === 'import' ? `Imported from ${b.fileName}` : 'Entered on screen'} by {b.createdBy}, {when(b.createdAt)}
-              {b.approvedBy ? `; approved by ${b.approvedBy}, ${when(b.approvedAt!)}` : ''}
-            </span>
+              {b.approvedBy ? `; counted and approved by ${b.approvedBy}, ${when(b.approvedAt!)}` : ''}
+            </span>{' '}
+            {b.status === 'approved' ? <Badge kind={b.valueStatus === 'approved' ? 'ok' : 'warn'}>{b.valueStatus === 'approved' ? `Valued — approved by ${b.valueApprovedBy}` : 'Rate pending'}</Badge> : null}
           </div>
           {b.statusReason ? <div className="small">Reason: {b.statusReason}</div> : null}
         </div>
         <div className="view-actions">
+          <HowToButton slug="opening-stock" />
           {data.may.edit ? (
             <button type="button" className="secondary" onClick={() => navigate(`/opening-stock/${id}/edit`)}>
               Change
@@ -807,9 +846,9 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
           ) : null}
           {data.may.approve ? (
             <ActButton
-              label="Approve — put it in stock"
+              label="Approve the count — put it in stock"
               kind="primary"
-              run={() => api<{ pieces: number }>('POST', `/opening-stock/${id}/approve`, { version: b.version }).then(async (r) => (setNotice(`Approved: ${r.pieces} ${r.pieces === 1 ? 'piece is' : 'pieces are'} now in stock, each with its number.`), await load()))}
+              run={() => api<{ pieces: number }>('POST', `/opening-stock/${id}/approve`, { version: b.version }).then(async (r) => (setNotice(`Approved: ${r.pieces} ${r.pieces === 1 ? 'piece is' : 'pieces are'} now in stock, each with its bar number. The value follows when the Accounts head approves the rates.`), await load()))}
             />
           ) : null}
           {data.may.cancel ? <ReasonAction label="Cancel the batch" kind="danger" placeholder="Why? e.g. wrong file" onConfirm={(reason) => api('POST', `/opening-stock/${id}/cancel`, { reason }).then(async () => (setNotice('The batch is cancelled. It stays on record.'), await load()))} /> : null}
@@ -828,6 +867,77 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
         ]}
       />
       {b.note ? <p>{b.note}</p> : null}
+      {data.may.enterRates || data.may.approveValue || (data.may.money && b.valueStatus === 'approved') ? (
+        <Card title="Value — rate per kg of each item (N11)" wide>
+          <p className="small muted">
+            {b.valueStatus === 'approved'
+              ? `The value was approved by ${b.valueApprovedBy}, ${when(b.valueApprovedAt!)}.`
+              : b.status === 'approved'
+                ? 'The pieces are in stock as “Rate pending” until the rates are entered and approved.'
+                : 'Rates may be entered now; the value is approved once Stores has approved the count.'}
+          </p>
+          <table className="list lines-table" aria-label="Rates per item">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th className="num">Rows</th>
+                <th className="num">Pieces</th>
+                <th className="num">kg</th>
+                <th className="num">Rate ₹ per kg</th>
+                <th className="num">Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.items.map((it, n) => (
+                <tr key={it.productId}>
+                  <td>
+                    <code>{it.productCode}</code> {it.product}
+                  </td>
+                  <td className="num">{it.rows}</td>
+                  <td className="num">{it.pieces}</td>
+                  <td className="num">{it.kg}</td>
+                  <td className="num">
+                    {data.may.enterRates ? (
+                      <>
+                        <input name={`rates.${n + 1}.rate`} aria-label={`Rate of ${it.product}`} inputMode="decimal" size={8} value={rates[it.productId] ?? ''} onChange={(e) => setRates({ ...rates, [it.productId]: e.target.value })} />
+                        {rateErrors[`rates.${n + 1}.rate`] ? <div className="field-error">{rateErrors[`rates.${n + 1}.rate`]}</div> : null}
+                      </>
+                    ) : (
+                      rupees(it.rate)
+                    )}
+                  </td>
+                  <td className="num">{it.value ? rupees(it.value) : <Badge kind="warn">Rate pending</Badge>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="row">
+            {data.may.enterRates ? (
+              <ActButton
+                label="Save the rates"
+                run={async () => {
+                  setRateErrors({});
+                  try {
+                    await api('PUT', `/opening-stock/${id}/rates`, { rates: data.items.map((it) => ({ productId: it.productId, rate: rates[it.productId] ?? '' })) });
+                  } catch (err) {
+                    if (err instanceof ApiError) setRateErrors(err.fields);
+                    throw err;
+                  }
+                  setNotice('Rates saved.');
+                  await load();
+                }}
+              />
+            ) : null}
+            {data.may.approveValue ? (
+              <ActButton
+                label="Approve the value"
+                kind="primary"
+                run={() => api<{ value: string }>('POST', `/opening-stock/${id}/approve-value`, { version: b.version }).then(async (r) => (setNotice(`Value approved: ${rupees(r.value)}. The pieces are no longer “Rate pending”.`), await load()))}
+              />
+            ) : null}
+          </div>
+        </Card>
+      ) : null}
       <Card title="Rows" wide>
         <table className="list lines-table">
           <thead>
@@ -841,7 +951,8 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
               {data.may.money ? <th>Value</th> : null}
               <th>Location, rack</th>
               <th>Heat / MTC</th>
-              <th>Piece number</th>
+              <th>Old marking</th>
+              <th>Bar number</th>
             </tr>
           </thead>
           <tbody>
@@ -854,8 +965,8 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                 <td>{l.pieces}</td>
                 <td>{l.widthMm ? `${l.widthMm} × ${l.lengthMm} mm` : l.lengthMm ? `${l.lengthMm} mm` : 'Fixed size'}</td>
                 <td>{l.weightKg}</td>
-                {data.may.money ? <td>{rupees(l.rate)}</td> : null}
-                {data.may.money ? <td>{rupees(l.value)}</td> : null}
+                {data.may.money ? <td>{l.rate ? rupees(l.rate) : <Badge kind="warn">Rate pending</Badge>}</td> : null}
+                {data.may.money ? <td>{l.value ? rupees(l.value) : '—'}</td> : null}
                 <td>
                   {l.locationLabel}, <code>{l.rack}</code>
                 </td>
@@ -867,6 +978,7 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                     </div>
                   ))}
                 </td>
+                <td>{l.oldMarking ?? ''}</td>
                 <td>{l.pieceNumber ? <code>{l.pieceNumber}</code> : <span className="muted small">after approval</span>}</td>
               </tr>
             ))}

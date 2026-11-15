@@ -37,6 +37,7 @@ This repository holds the production ERP for **SUMAN STEELS INDIA LLP**, a stock
 - Keep `main` working: the schema loads and all tests pass.
 - When a phase checkpoint is ready, say in plain words what the owner should try and what result to expect.
 - **Recordings are for the owner to watch at his own pace.** In every recorded browser flow, start each step with `step(page, 'Sales asks to make the customer active again')` (plain English, one action and its result). `npm run e2e:record` then pauses 2.5 s after each step and 4 s on the result, shows the caption bar, types visibly, highlights each button before the click, and writes for each flow a GIF under 8 MB, an MP4 and a numbered picture strip (`<flow>-steps.png`). A recorded flow without steps fails. See `tools/e2e/support.ts`.
+- **Every new screen ships with its how-to page** (owner, 13 Nov 2026): one simple page in `docs/sop/` (who, when, 5–10 numbered steps, what the colours and warnings mean, 2–4 pictures from the recordings, plain English) and a **How to** button on the screen that opens the same text (`web/src/howto/HowTo.tsx`, one source). `web/test/howto.test.ts` checks that every guide and picture exists.
 - **The DEMO preview** (`.devcontainer/`, `docs/ops/demo_preview.md`) lets the owner try a branch in GitHub Codespaces. DEMO data only; it must keep starting with the CI check "DEMO preview starts".
 
 ## Technology

@@ -1,0 +1,23 @@
+# How-to guides (SOP)
+
+One short page per screen: who uses it, when, the steps, and what the colours and warnings mean.
+The same text opens inside the ERP with the **How to** button on each screen — these files are the only copy.
+
+**Rule from now on:** every new screen ships with its how-to page here, and its screen gets the **How to** button.
+
+| Screen | Page |
+|---|---|
+| Customers | [customers.md](customers.md) |
+| Vendors | [vendors.md](vendors.md) |
+| Products | [products.md](products.md) |
+| Purchase requisition | [requisition.md](requisition.md) |
+| Purchase order | [purchase_order.md](purchase_order.md) |
+| Goods receipt (GRN) | [grn.md](grn.md) |
+| Stores routine at the unloading bay | [stores_receiving.md](stores_receiving.md) |
+| Stock enquiry | [stock_enquiry.md](stock_enquiry.md) |
+| Opening stock | [opening_stock.md](opening_stock.md) |
+| Approvals | [approvals.md](approvals.md) |
+
+Writing a page: plain English, short sentences, 5–10 numbered steps, 2–4 pictures in `img/` (900 px wide at most).
+The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bold**, `code`, pictures
+(`![what it shows](img/name.png)`) and links to other guides (`[text](grn.md)`). Nothing else.

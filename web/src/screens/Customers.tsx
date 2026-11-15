@@ -10,6 +10,7 @@ import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage
 import { CorrectGstin, PartyPicker, ReplaceAction, ReplaceLinks, SimilarNames, useSimilarCustomers, type PartyRef } from '../masters/party';
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
+import { HowToButton } from '../howto/HowTo';
 import { Notice, Problem } from '../ui';
 
 // ---------- list ----------
@@ -52,11 +53,14 @@ export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
       greyed={(r) => r.status !== 'active'}
       open={(r) => `/customers/${r.id}`}
       actions={
-        canCreate ? (
-          <button className="primary" type="button" onClick={() => navigate('/customers/new')}>
-            Add a customer
-          </button>
-        ) : null
+        <>
+          <HowToButton slug="customers" />
+          {canCreate ? (
+            <button className="primary" type="button" onClick={() => navigate('/customers/new')}>
+              Add a customer
+            </button>
+          ) : null}
+        </>
       }
       filters={[
         {

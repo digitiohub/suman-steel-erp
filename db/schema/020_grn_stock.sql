@@ -1,13 +1,19 @@
 -- =============================================================================
 -- SUMAN STEELS ERP — Phase 3b1: goods receipt (GRN), stock pieces, weights, racks and opening stock
--- 15 Nov 2026 · rules N01–N07, N09, N11, Q01, Q03–Q06, Q11, O09, O13, O14 (docs/blueprint/Purchase.md);
--- P01, P06, P08, P09 (Masters); owner's answers of 12 Nov 2026 (GRN against a draft PO, sent or not).
+-- 15 Nov 2026 · rules N01–N07, N09, N11, Q01, Q03–Q06, Q11, O09, O12, O13, O14 (docs/blueprint/Purchase.md);
+-- P01, P06, P08, P09 (Masters); owner's answers of 12 Nov 2026 (GRN against a draft PO, sent or not) and of
+-- 13 Nov 2026 (bar numbers YYMMDD + daily serial given at "Add bar"; actual sizes, three weights and two checks;
+-- weight-difference levels; closing the balance of one order line; opening stock: physical by Stores, value by the
+-- Accounts head). Edited in place while the pull request is open; the 019 → 020 upgrade test covers it.
 --
 -- What the database itself guarantees (the server checks first and says it in plain words):
---   * who may receive, post, approve a weight or an over-receipt, keep racks, approve opening stock
+--   * who may receive, post, post a weight difference, review it, accept an over-receipt, keep racks,
+--     approve the opening count and its value
+--   * a bar number only from the day's counter, never changed, deleted or given twice (void stays void) P01
 --   * GRN/26-27/0001 only when a GRN is posted; a posted GRN never changes (corrections: reversal, 3b2)
 --   * the same vendor + challan number once per financial year (spaces and capitals ignored)            N02
---   * a GRN is posted only when its checks pass and its approvals are given (weight: a DIFFERENT person) Q05
+--   * a GRN is posted only when its checks pass and its approvals still cover the weight level and the
+--     cumulative extra at that moment (an approval counts only for its level)                       Q05, O14
 --   * stock pieces and stock movements come only from a posted GRN or an approved opening-stock batch;
 --     movements are never changed or deleted, and no piece's stock goes below zero                       RP04
 --   * received quantities on the order only by a GRN (O09, 015's guard)

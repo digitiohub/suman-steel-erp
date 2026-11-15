@@ -1,5 +1,8 @@
-// Phase 3b1 — goods receipt (GRN), racks, stock and opening stock, in a real browser on the demo data. Four recorded
-// flows for the owner, then every other new button pressed once and its result checked on screen.
+// Phase 3b1 — goods receipt (GRN), racks, stock and opening stock, in a real browser on the demo data, with the
+// owner's answers of 13 Nov 2026: bars added one by one with their number at once (YYMMDD + the day's serial), the
+// actual size, three weights and two checks, the weight-difference levels, closing the balance of an order line,
+// opening stock counted by Stores and valued by the Accounts head, and the How-to guides. Eight recorded flows for the
+// owner, then every other new button pressed once and its result checked on screen.
 //
 //   npm run e2e          runs these with the other flows (also in CI)
 //   npm run e2e:record   also writes the GIFs, MP4s, picture strips and screenshots to docs/screens/phase3b1/
@@ -97,81 +100,206 @@ async function order(vendorName: string, product: string, quantity: string, rate
   }
 }
 
+const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('DEMO weighbridge slip')]);
+const barNumber = (page: Page) => page.getByRole('status', { name: 'Bar number given' }).locator('strong');
+
+/** Stores opens a GRN for the vendor's challan: the vendor, the challan, the order line and its weights. */
+async function openGrn(page: Page, vendorName: string, challan: string, product: string, weights: { vendor?: string; actual?: string }): Promise<string> {
+  await actAs(page, 'stores', '/grns/new');
+  await pick(page, 'vendorId', vendorName);
+  await field(page, 'challanNo').fill(challan);
+  await page.getByRole('row').filter({ hasText: product }).getByRole('button', { name: 'Receive this' }).click();
+  if (weights.vendor) await field(page, 'lines.1.vendorWeightKg').fill(weights.vendor);
+  if (weights.actual) await field(page, 'lines.1.actualWeightKg').fill(weights.actual);
+  await page.getByRole('button', { name: 'Open the GRN — then add the bars' }).click();
+  await expect(page.locator('.view-head h2')).toHaveText('Open GRN (draft)');
+  return new URL(page.url()).pathname;
+}
+/** "Add bar": the measured length, the rack (and the actual size); returns the number shown large. */
+async function addBar(page: Page, lengthMm: string, rack: string, actualDia?: string): Promise<string> {
+  const before = (await barNumber(page).count()) ? await barNumber(page).textContent() : null;
+  await field(page, 'bar.1.lengthMm').fill(lengthMm);
+  await pick(page, 'bar.1.rackId', rack);
+  if (actualDia) {
+    await page.getByLabel(/The actual size differs/).check();
+    await field(page, 'bar.1.section.dia').fill(actualDia);
+  }
+  await page.getByRole('button', { name: 'Add bar', exact: true }).click();
+  await expect(barNumber(page)).not.toHaveText(before ?? '—');
+  const n = (await barNumber(page).textContent())!;
+  expect(n).toMatch(/^\d{9,}$/);
+  return n;
+}
+const serial = (n: string) => Number(n.slice(6));
+
 test.describe.configure({ mode: 'serial' });
 
-test('O09 / Q03 / Q06 — Stores receives an order in part, then the rest: three weights, a nominal and a measured length, a rack for each piece; the order shows what is received', async ({ page }, testInfo) => {
+test('P01 / Q01 / Q03 — Two lorries at once: Stores opens two GRNs and adds the bars one by one; each bar gets the next number of the day, across both GRNs, shown large to paint on the bar end', async ({ page }, testInfo) => {
   await vendor('DEMO Nashik Bright Bars', 'AAKCN4410K');
-  const poId = await order('DEMO Nashik Bright Bars', 'P20 Flat 100 × 50', '300', '182.00', true);
+  await vendor('DEMO Kolhapur Forge Works', 'AAKCK4413N');
+  await order('DEMO Nashik Bright Bars', 'P20 Flat 100 × 50', '300', '182.00', true);
+  await order('DEMO Kolhapur Forge Works', 'EN31 Round Ø50', '200', '95.00', true);
   await startRecording(page);
 
-  await step(page, 'Stores opens Goods receipts and clicks “Receive goods”');
-  await actAs(page, 'stores', '/grns');
-  await expect(page.getByRole('row').filter({ hasText: 'Waiting for approval' })).toHaveCount(1);
-  await page.getByRole('button', { name: 'Receive goods' }).first().click();
-
-  await step(page, 'Stores chooses the vendor and types the challan number: the vendor’s open order lines are listed (300 kg of P20 flat)');
-  await pick(page, 'vendorId', 'DEMO Nashik Bright Bars');
-  await field(page, 'challanNo').fill('DEMO-NBB/0412');
-  const openLine = page.getByRole('row').filter({ hasText: 'P20 Flat 100 × 50' });
-  await expect(openLine).toContainText('300');
-  await beat(page);
-  await openLine.getByRole('button', { name: 'Receive this' }).click();
-
-  await step(page, 'The first bar comes in at the product’s mill length: 2200 mm, shown as “Nominal” until someone measures it (Q06)');
-  await expect(field(page, 'lines.1.pieces.0.lengthMm')).toHaveValue('2200');
-  await expect(page.getByText('Nominal', { exact: true }).first()).toBeVisible();
-  await pick(page, 'lines.1.pieces.0.rackId', 'W-A/R02/C1');
+  await step(page, 'The first lorry: Stores opens a GRN for DEMO Nashik Bright Bars — challan DEMO-NBB/0412, vendor’s weight 160 kg, weighed here 159.4 kg');
+  const grnA = await openGrn(page, 'DEMO Nashik Bright Bars', 'DEMO-NBB/0412', 'P20 Flat 100 × 50', { vendor: '160', actual: '159.4' });
   await beat(page);
 
-  await step(page, 'Stores adds a second bar and types its measured length, 1850 mm, on the same rack');
-  await page.getByRole('button', { name: 'Add pieces' }).click();
-  await field(page, 'lines.1.pieces.1.lengthMm').fill('1850');
-  await pick(page, 'lines.1.pieces.1.rackId', 'W-A/R02/C1');
-  await expect(page.getByText('Measured', { exact: true }).first()).toBeVisible();
+  await step(page, 'Stores measures the first bar — 2200 mm — chooses its rack and presses “Add bar”: its number appears at once, large');
+  const n1 = await addBar(page, '2200', 'W-A/R02/C1');
+  await snap(page, '01-grn-add-bar-number');
+  await beat(page, 1500);
 
-  await step(page, 'Three weights (Q03): the vendor’s challan says 160 kg; weighed here 159.4 kg (the calculated weight comes from the shape)');
-  await field(page, 'lines.1.vendorWeightKg').fill('160');
-  await field(page, 'lines.1.actualWeightKg').fill('159.4');
-  await snap(page, '01-grn-form-part-receipt');
+  await step(page, `Stores paints ${n1} on the bar end. Meanwhile a second lorry arrives: Stores opens a GRN for DEMO Kolhapur Forge Works as well`);
+  const grnB = await openGrn(page, 'DEMO Kolhapur Forge Works', 'DEMO-KFW/88', 'EN31 Round Ø50', { vendor: '88', actual: '88.2' });
+
+  await step(page, 'This bar is Ø51, not the Ø50 ordered: Stores ticks “The actual size differs”, types 51 and the length 5500 mm, and adds it — the next number of the day');
+  const n2 = await addBar(page, '5500', 'W-A/R01/C1', '51');
+  expect(serial(n2)).toBe(serial(n1) + 1);
+  await expect(page.getByRole('table', { name: 'Bars of line 1' })).toContainText('Actual Round Ø51');
+  await expect(page.getByRole('table', { name: 'Bars of line 1' })).toContainText('88.199');
+  await beat(page, 1500);
+
+  await step(page, 'Back to the first lorry: the second bar measures 1850 mm — it gets the number after that, across both GRNs (one counter for the day)');
+  await page.goto(grnA);
+  const n3 = await addBar(page, '1850', 'W-A/R02/C1');
+  expect(serial(n3)).toBe(serial(n1) + 2);
+  await expect(page.getByRole('table', { name: 'Bars of line 1' })).toContainText(n1);
   await beat(page, 1200);
 
-  await step(page, 'Stores clicks “Save and post”: the GRN takes its number, each bar its piece number, and the weight is split by length (Q04)');
-  await page.getByRole('button', { name: 'Save and post' }).click();
+  await step(page, 'The weight check (Q05): vendor 160 kg, calculated from the measured bars 158.963 kg, weighed 159.4 kg — both differences within the tolerance');
+  const check = page.getByRole('table', { name: 'Weight check' });
+  await expect(check).toContainText('158.963');
+  await expect(check).toContainText('Within tolerance');
+  await snap(page, '02-grn-weight-check');
+  await beat(page, 1500);
+
+  await step(page, 'Stores presses “Post”: the GRN takes its number and both bars are in stock with the numbers painted on them');
+  await page.getByRole('button', { name: 'Post', exact: true }).click();
   await expect(page.locator('.view-head h2')).toHaveText(/^GRN\/\d\d-\d\d\/\d{4}$/);
   await expect(page.locator('.view-head .tag').first()).toHaveText('Posted');
-  await expect(page.getByRole('cell', { name: /^P-00003\/\d{4}$/ })).toHaveCount(2);
-  await expect(page.getByText(/Vendor 160\.000 kg · calculated 158\.963 kg · actual 159\.400 kg/)).toBeVisible();
-  await snap(page, '02-grn-posted-pieces');
 
-  await step(page, 'Purchase opens the order: 159.4 kg received, 140.6 kg still to come — it stays open for the balance');
-  const grnPath = new URL(page.url()).pathname;
-  await actAs(page, 'purchase', grnPath);
-  await page.getByRole('link', { name: /line 1$/ }).click();
-  await expect(page).toHaveURL(new RegExp(`/purchase-orders/${poId}$`));
+  await step(page, 'The second GRN is posted too. Stock shows the Ø51 bar under the ordered product, with its actual size');
+  await page.goto(grnB);
+  await page.getByRole('button', { name: 'Post', exact: true }).click();
+  await expect(page.locator('.view-head .tag').first()).toHaveText('Posted');
+  await actAs(page, 'owner', '/stock');
+  await page.getByRole('searchbox', { name: 'Search pieces' }).fill(n2);
+  await expect(page.getByRole('row').filter({ hasText: n2 })).toContainText('Actual Round Ø51');
+  await snap(page, '03-stock-actual-size');
+  await beat(page, 1500);
+  await saveGif(page, testInfo, 'flow-3b1-1-two-grns-bar-numbers', OUT_3B1);
+});
+
+test('O12 / N05 — Less than ordered: the balance stays open; Purchase closes the balance of that line with a reason, and the order is Received', async ({ page }, testInfo) => {
+  const poId = (await sql<{ id: number }>(`SELECT o.id::int AS id FROM erp.purchase_order o JOIN erp.vendor v ON v.id = o.vendor_id WHERE v.legal_name = 'DEMO Nashik Bright Bars'`))[0]!.id;
+  await startRecording(page);
+
+  await step(page, 'Purchase opens the order to DEMO Nashik Bright Bars: 159.4 kg of 300 kg received, 140.6 kg still to come — the balance stays open');
+  await actAs(page, 'purchase', `/purchase-orders/${poId}`);
   await expect(page.locator('.view-head .tag').first()).toHaveText('Partially received');
-  await expect(page.getByRole('row').filter({ hasText: 'P20 Flat 100 × 50' })).toContainText('159.4');
+  const line = page.getByRole('row').filter({ hasText: 'P20 Flat 100 × 50' });
+  await expect(line).toContainText('140.6 still to come');
   await beat(page, 1200);
 
-  await step(page, 'The rest arrives on the next challan: Stores receives 140.6 kg in one bar of 3580 mm and posts');
-  await actAs(page, 'stores', '/grns/new');
-  await pick(page, 'vendorId', 'DEMO Nashik Bright Bars');
-  await field(page, 'challanNo').fill('DEMO-NBB/0431');
-  await page.getByRole('row').filter({ hasText: 'P20 Flat 100 × 50' }).getByRole('button', { name: 'Receive this' }).click();
-  await field(page, 'lines.1.pieces.0.lengthMm').fill('3580');
-  await pick(page, 'lines.1.pieces.0.rackId', 'W-A/R02/C1');
-  await field(page, 'lines.1.actualWeightKg').fill('140.6');
-  await page.getByRole('button', { name: 'Save and post' }).click();
-  await expect(page.locator('.view-head .tag').first()).toHaveText('Posted');
+  await step(page, 'The vendor says the rest will not come. Purchase presses “Close the balance”, chooses “Close it” and gives the reason');
+  await line.getByRole('button', { name: 'Close the balance' }).click();
+  const box = page.getByLabel('Close the balance of line 1');
+  await box.getByLabel(/Close it — nothing more comes/).check();
+  await box.getByRole('textbox').fill('DEMO mill has no more P20 flat this month');
+  await snap(page, '04-close-balance');
+  await beat(page);
+  await box.getByRole('button', { name: 'Close the balance' }).click();
 
-  await step(page, 'The order is now fully received; Stock shows the three bars with their racks, lengths and weights');
-  await actAs(page, 'purchase', `/purchase-orders/${poId}`);
+  await step(page, 'The balance is closed — who, how much and why is on the line — and with nothing else open the order is Received');
+  await expect(page.locator('.notice').first()).toContainText('Line 1: 140.6 kg closed. Nothing else is open: the order is Received.');
   await expect(page.locator('.view-head .tag').first()).toHaveText('Received');
-  await page.goto('/stock');
-  await page.getByRole('searchbox', { name: 'Search pieces' }).fill('P20 Flat');
-  await expect(page.getByRole('row').filter({ hasText: 'W-A/R02/C1' }).first()).toBeVisible();
-  await snap(page, '03-stock-after-receipt');
+  await expect(page.getByRole('row').filter({ hasText: 'P20 Flat 100 × 50' })).toContainText('Balance closed');
+  await snap(page, '05-balance-closed');
   await beat(page, 1500);
-  await saveGif(page, testInfo, 'flow-3b1-1-receive-in-part-then-rest', OUT_3B1);
+  await saveGif(page, testInfo, 'flow-3b1-2-less-than-ordered-close-balance', OUT_3B1);
+});
+
+test('Q05 — A weight difference within the upper limit: Stores posts it with a reason and the weighbridge photo; the Owner is alerted and marks it “Claim from vendor”', async ({ page }, testInfo) => {
+  await vendor('DEMO Pune Precision Steels', 'AAKCP4412M');
+  await order('DEMO Pune Precision Steels', 'EN31 Round Ø50', '600', '95.00', true);
+  await startRecording(page);
+
+  await step(page, 'Stores opens a GRN: the challan says 247 kg; three bars of 5500 mm are added; weighed here 254.3 kg');
+  const path = await openGrn(page, 'DEMO Pune Precision Steels', 'DEMO-PPS/1', 'EN31 Round Ø50', { vendor: '247', actual: '254.3' });
+  for (let i = 0; i < 3; i++) await addBar(page, '5500', 'W-A/R01/C1');
+
+  await step(page, 'The weight check: 2.96% above the vendor’s weight — above the 2% tolerance, within the 5% limit. Stores types the reason');
+  await expect(page.getByRole('table', { name: 'Weight check' })).toContainText('Above tolerance');
+  await expect(page.getByRole('table', { name: 'Weight check' })).toContainText('+2.96%');
+  await field(page, 'weightReason').fill('DEMO weighbridge slip shows 254.3 kg; challan under-states');
+  await snap(page, '06-weight-difference-reason');
+  await beat(page, 1200);
+
+  await step(page, 'Stores attaches the photo of the weighbridge slip and presses “Post”: posted, and the stock can be used at once');
+  await page.getByLabel('Weighbridge photo').setInputFiles({ name: 'weighbridge.png', mimeType: 'image/png', buffer: PNG });
+  await page.getByRole('button', { name: 'Attach the photo' }).click();
+  await expect(page.locator('.notice').first()).toContainText('Photo attached.');
+  await page.getByRole('button', { name: 'Post', exact: true }).click();
+  await expect(page.locator('.view-head .tag').first()).toHaveText('Posted');
+  await expect(page.getByText('Weight difference — waiting for the Owner')).toBeVisible();
+
+  await step(page, 'The Owner sees the alert at once: the three weights, both differences and the reason — and opens the GRN');
+  await actAs(page, 'owner', '/alerts');
+  const alert = page.getByRole('row').filter({ hasText: 'posted with a weight difference by DEMO Stores' }).first();
+  await expect(alert).toContainText('254.300');
+  await snap(page, '07-owner-alert');
+  await beat(page, 1500);
+  await alert.getByRole('link', { name: 'Open the GRN' }).click();
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+
+  await step(page, 'The Owner marks the line “Claim from vendor” with a note for the purchase bill');
+  await page.getByRole('textbox', { name: 'Line 1 review note' }).fill('DEMO claim the 7.3 kg on the purchase bill');
+  await page.getByRole('button', { name: 'Claim from vendor' }).click();
+  await expect(page.getByText('Claim from vendor', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('DEMO Owner: DEMO claim the 7.3 kg on the purchase bill')).toBeVisible();
+  await snap(page, '08-claim-from-vendor');
+
+  await step(page, 'The GRN list shows the claims from vendors, for the purchase bill in step 3c');
+  await page.goto('/grns');
+  await page.getByLabel('Weight difference').selectOption('claim');
+  await expect(page.getByRole('row').filter({ hasText: 'DEMO Pune Precision Steels' })).toContainText('Claim from vendor');
+  await beat(page, 1500);
+  await saveGif(page, testInfo, 'flow-3b1-3-weight-difference-claim', OUT_3B1);
+});
+
+test('Q05 — Above the upper limit the GRN waits: nothing is in stock until an Owner approves it with the weighbridge photo', async ({ page }, testInfo) => {
+  await vendor('DEMO Thane Alloy House', 'AAKCT4414P');
+  await order('DEMO Thane Alloy House', 'EN31 Round Ø50', '300', '95.00', true);
+  await startRecording(page);
+
+  await step(page, 'Stores opens a GRN: the challan says 79 kg, one bar of 5500 mm, weighed here 84.8 kg — 7.34% more, above the 5% upper limit');
+  const path = await openGrn(page, 'DEMO Thane Alloy House', 'DEMO-TAH/5', 'EN31 Round Ø50', { vendor: '79', actual: '84.8' });
+  await addBar(page, '5500', 'W-A/R01/C2');
+  await expect(page.getByRole('table', { name: 'Weight check' })).toContainText('Above the upper limit');
+  await page.getByLabel('Weighbridge photo').setInputFiles({ name: 'weighbridge.png', mimeType: 'image/png', buffer: PNG });
+  await page.getByRole('button', { name: 'Attach the photo' }).click();
+  await expect(page.locator('.notice').first()).toContainText('Photo attached.');
+  await field(page, 'weightReason').fill('DEMO the challan looks wrong');
+  await beat(page);
+
+  await step(page, 'Stores presses “Post”: it waits for an Owner — the bar is not in stock yet');
+  await page.getByRole('button', { name: 'Post', exact: true }).click();
+  await expect(page.locator('.view-head .tag').first()).toHaveText('Waiting for approval');
+  await expect(page.getByRole('status', { name: 'Waiting for an Owner: the weight difference is above the upper limit' })).toBeVisible();
+  await snap(page, '09-above-limit-waiting');
+  await beat(page, 1500);
+
+  await step(page, 'The Owner opens it, chooses “Accepted” and presses “Approve the weight”: the GRN is posted');
+  await actAs(page, 'owner', path);
+  await page.getByLabel('Decision on the weight').selectOption('accepted');
+  await page.getByRole('textbox', { name: 'Note with the weight approval' }).fill('DEMO checked the slip with the vendor');
+  await page.getByRole('button', { name: 'Approve the weight' }).click();
+  await expect(page.locator('.notice').first()).toContainText(/Posted as GRN\//);
+  await expect(page.getByText(/above the upper limit — approved by DEMO Owner/)).toBeVisible();
+  await snap(page, '10-above-limit-approved');
+  await beat(page, 1500);
+  await saveGif(page, testInfo, 'flow-3b1-4-above-limit-waits-for-owner', OUT_3B1);
 });
 
 test('O14 / N05 — More than 5% above the order waits for an Owner: Stores cannot accept it; the Owner accepts it and the GRN is posted', async ({ page }, testInfo) => {
@@ -182,12 +310,11 @@ test('O14 / N05 — More than 5% above the order waits for an Owner: Stores cann
   await expect(page.locator('.view-head .tag').first()).toHaveText('Waiting for approval');
   await expect(page.getByRole('status', { name: 'More than ordered (O14)' })).toContainText('6.67% over');
   await expect(page.getByRole('button', { name: 'Accept the extra quantity' })).toHaveCount(0);
-  await snap(page, '04-over-receipt-waiting');
+  await snap(page, '11-over-receipt-waiting');
   await beat(page, 1500);
 
   await step(page, 'Above the 5% that Purchase may accept, only an Owner accepts it (O14). The Owner opens the same GRN');
-  const url = page.url();
-  await actAs(page, 'owner', new URL(url).pathname);
+  await actAs(page, 'owner', new URL(page.url()).pathname);
   await expect(page.getByRole('button', { name: 'Accept the extra quantity' })).toBeVisible();
   await beat(page);
 
@@ -195,9 +322,8 @@ test('O14 / N05 — More than 5% above the order waits for an Owner: Stores cann
   await page.getByRole('button', { name: 'Accept the extra quantity' }).click();
   await expect(page.locator('.notice').first()).toContainText(/Posted as GRN\/\d\d-\d\d\/\d{4}/);
   await expect(page.getByText('More than ordered — accepted by DEMO Owner (O14).')).toBeVisible();
-  await snap(page, '05-over-receipt-accepted');
   await beat(page, 1500);
-  await saveGif(page, testInfo, 'flow-3b1-2-over-receipt-waits-for-owner', OUT_3B1);
+  await saveGif(page, testInfo, 'flow-3b1-5-over-receipt-waits-for-owner', OUT_3B1);
 });
 
 test('N04 — A GRN against a draft order without rates: the stock waits as “Rate pending”; Purchase enters the rate and confirms, and the value fills in', async ({ page }, testInfo) => {
@@ -205,38 +331,28 @@ test('N04 — A GRN against a draft order without rates: the stock waits as “R
   const poId = await order('DEMO Satara Tool Steels', 'EN31 Round Ø50', '200', null, false);
   await startRecording(page);
 
-  await step(page, 'Purchase has a draft order of 200 kg EN31 Ø50 to DEMO Satara Tool Steels; the rate is not agreed yet. The goods arrive');
-  await actAs(page, 'stores', '/grns/new');
-  await pick(page, 'vendorId', 'DEMO Satara Tool Steels');
-  await field(page, 'challanNo').fill('DEMO-STS/77');
-  const line = page.getByRole('row').filter({ hasText: 'EN31 Round Ø50' });
-  await expect(line).toContainText('Draft order');
-  await line.getByRole('button', { name: 'Receive this' }).click();
+  await step(page, 'Purchase has a draft order of 200 kg EN31 Ø50 to DEMO Satara Tool Steels; the rate is not agreed yet. The goods arrive: Stores opens the GRN');
+  await openGrn(page, 'DEMO Satara Tool Steels', 'DEMO-STS/77', 'EN31 Round Ø50', { actual: '169.5' });
 
-  await step(page, 'Stores receives two bars at the mill length (5500 mm each), weighed 169.5 kg, and posts the GRN');
-  await pick(page, 'lines.1.pieces.0.rackId', 'W-A/R01/C2');
-  await page.getByRole('button', { name: 'Add pieces' }).click();
-  await pick(page, 'lines.1.pieces.1.rackId', 'W-A/R01/C2');
-  await field(page, 'lines.1.actualWeightKg').fill('169.5');
-  await page.getByRole('button', { name: 'Save and post' }).click();
+  await step(page, 'Stores adds the two bars (5500 mm each) and posts the GRN');
+  await addBar(page, '5500', 'W-A/R01/C2');
+  await addBar(page, '5500', 'W-A/R01/C2');
+  await page.getByRole('button', { name: 'Post', exact: true }).click();
   await expect(page.locator('.view-head .tag').first()).toHaveText('Posted');
   await expect(page.locator('.view-head')).toContainText('Rate pending');
-  await expect(page.locator('.notice').filter({ hasText: 'received — rate pending' })).toBeVisible();
-  await snap(page, '06-grn-rate-pending');
+  await expect(page.locator('.notice').filter({ hasText: 'received — rate pending' }).first()).toBeVisible();
 
-  await step(page, 'The pieces are in stock and on the “Rate pending” report: the value is not known yet');
+  await step(page, 'The bars are in stock and on the “Rate pending” report: the value is not known yet');
   await actAs(page, 'owner', '/rate-pending');
   await expect(page.getByRole('row').filter({ hasText: 'DEMO Satara Tool Steels' })).toHaveCount(2);
   await beat(page, 1200);
 
-  await step(page, 'Purchase opens the draft order, types the agreed rate ₹96.00 per kg and saves');
+  await step(page, 'Purchase opens the draft order, types the agreed rate ₹96.00 per kg, saves and confirms: the stock value fills in by itself');
   await actAs(page, 'purchase', `/purchase-orders/${poId}`);
   await page.getByRole('button', { name: 'Change', exact: true }).click();
   await field(page, 'lines.0.rate').fill('96');
   await page.getByRole('button', { name: 'Save draft' }).click();
   await expect(page.getByRole('status', { name: 'Before it can be confirmed' })).toHaveCount(0);
-
-  await step(page, 'Purchase confirms the order: it takes its PO number, and the stock value of both pieces fills in by itself');
   await page.getByRole('button', { name: 'Confirm', exact: true }).click();
   await expect(page.locator('.view-head h2')).toHaveText(/^PO\/\d\d-\d\d\/\d{4}$/);
   await actAs(page, 'owner', '/rate-pending');
@@ -244,69 +360,96 @@ test('N04 — A GRN against a draft order without rates: the stock waits as “R
   await page.goto('/stock');
   await page.getByRole('searchbox', { name: 'Search pieces' }).fill('Round Ø50');
   await expect(page.getByRole('row').filter({ hasText: '₹8,136' }).first()).toBeVisible();
-  await snap(page, '07-stock-value-filled');
   await beat(page, 1500);
-  await saveGif(page, testInfo, 'flow-3b1-3-draft-without-rate-then-value', OUT_3B1);
+  await saveGif(page, testInfo, 'flow-3b1-6-draft-without-rate-then-value', OUT_3B1);
 });
 
-test('N11 — Opening stock from Excel: Check shows the problem rows, Import makes one batch, the Owner approves it, and the pieces are in the stock enquiry', async ({ page }, testInfo) => {
+test('N11 — Opening stock: Stores imports and approves the count (bar numbers, “Rate pending”); the Accounts head enters the rates and approves the value', async ({ page }, testInfo) => {
   const codes = await sql<{ code: string; label: string }>(`SELECT code, erp.product_label(id) AS label FROM erp.product`);
   const code = (label: string) => codes.find((c) => c.label === label)!.code;
-  const headers = ['Product code', 'Pieces', 'Length (mm)', 'Width (mm) — plates only', 'Weight (kg)', 'Rate (₹ per kg)', 'Location', 'Rack code', 'Heat number', 'MTC reference'];
+  const headers = ['Product code', 'Pieces', 'Length (mm)', 'Width (mm) — plates only', 'Weight (kg)', 'Location', 'Rack code', 'Heat number', 'Old marking', 'MTC reference'];
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Opening stock');
   ws.addRow(headers);
-  ws.addRow([code('INCONEL 718 Round Ø40'), '1', '2400', '', '24.700', '2450', 'Main stock', 'W-A/R01/C2', 'DEMO-IN-0611', 'DEMO-MTC-0611']);
-  ws.addRow([code('D2 Plate 20 thick'), '1', '800', '500', '62.800', '168', 'Main stock', 'W-B/R01/C1', 'DEMO-D2-140', '']);
-  ws.addRow([code('P20 Block 200 × 100'), '1', '300', '', '47.100', '0', 'Main stock', 'W-B/R01/C1', '', '']);
-  ws.addRow([code('D2 Ring OD 160 × ID 80 × H 40'), '6', '', '', '27.900', '175', 'Main stock', 'W-B/BIN-03', '', '']);
+  ws.addRow([code('INCONEL 718 Round Ø40'), '1', '2400', '', '24.700', 'Main stock', 'W-A/R01/C2', 'DEMO-IN-0611', 'IN-22', 'DEMO-MTC-0611']);
+  ws.addRow([code('D2 Plate 20 thick'), '1', '800', '500', '62.800', 'Main stock', 'W-B/R01/C1', 'DEMO-D2-140', '', '']);
+  ws.addRow([code('P20 Block 200 × 100'), '1', '300', '', '47.100', 'Main stock', 'W-Q/NONE', '', '', '']);
+  ws.addRow([code('D2 Ring OD 160 × ID 80 × H 40'), '6', '', '', '27.900', 'Main stock', 'W-B/BIN-03', '', '', '']);
   const file = Buffer.from(await wb.xlsx.writeBuffer());
   await startRecording(page);
 
-  await step(page, 'The Accounts head opens “Import opening stock” and chooses the Excel file counted in the godown');
-  await actAs(page, 'head', '/import/opening-stock');
+  await step(page, 'Stores opens “Import opening stock” and chooses the Excel file counted in the godown — no rates in it, an old marking where the bar has one');
+  await actAs(page, 'stores', '/import/opening-stock');
   await page.locator('input[type="file"]').setInputFiles({ name: 'DEMO-opening-stock.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: file });
   await expect(page.getByRole('button', { name: 'Check the file' })).toBeVisible();
   await beat(page);
 
-  await step(page, 'Check: 3 rows are ready; the block with rate 0 is a problem row with a plain reason; a missing MTC is only noted (N11)');
+  await step(page, 'Check: 3 rows are ready; the block on a rack that does not exist is a problem row with a plain reason');
   await page.getByRole('button', { name: 'Check the file' }).click();
   await expect(page.locator('.counts')).toContainText('3 ready');
-  await expect(page.getByRole('row').filter({ hasText: 'P20 Block' })).toContainText('must be above 0 (N11)');
-  await expect(page.getByRole('row').filter({ hasText: 'D2 Plate' })).toContainText('MTC missing');
-  await snap(page, '08-opening-import-check');
+  await expect(page.getByRole('row').filter({ hasText: 'P20 Block' })).toContainText('No rack W-Q/NONE in use');
+  await snap(page, '12-opening-import-check');
   await beat(page, 1500);
 
-  await step(page, 'Import: the 3 good rows become one batch that waits for an Owner — nothing is in stock yet');
+  await step(page, 'Import: the 3 good rows become one batch. Stores reviews it and presses “Approve the count — put it in stock”');
   await page.getByRole('button', { name: /Import 3 good rows/ }).click();
   await expect(page.locator('.view-head h2')).toHaveText(/^Opening stock — batch #\d+$/);
-  await expect(page.locator('.view-head .tag').first()).toHaveText('Waiting for an Owner');
-  await expect(page.getByRole('button', { name: /Approve/ })).toHaveCount(0);
   const batchPath = new URL(page.url()).pathname;
+  await page.getByRole('button', { name: 'Approve the count — put it in stock' }).click();
+  await expect(page.locator('.notice').first()).toContainText('3 pieces are now in stock, each with its bar number');
+  await expect(page.getByRole('cell', { name: /^\d{9,}$/ })).toHaveCount(3);
+  await expect(page.locator('.view-head')).toContainText('Rate pending');
+
+  await step(page, 'Until valued, the pieces are on the “Rate pending” report, with a link to the batch');
+  await page.goto('/rate-pending');
+  await expect(page.getByRole('link', { name: /Value of opening-stock batch #\d+/ }).first()).toBeVisible();
   await beat(page, 1200);
 
-  await step(page, 'The Owner opens the batch he is asked to approve: rows, weights, values, and what is missing');
-  await actAs(page, 'owner', batchPath);
-  await expect(page.getByText('after approval').first()).toBeVisible();
-  await snap(page, '09-opening-batch-for-owner');
+  await step(page, 'The Accounts head opens the batch and types the rate per kg of each item, then presses “Save the rates”');
+  await actAs(page, 'head', batchPath);
+  await page.getByRole('textbox', { name: 'Rate of INCONEL 718 Round Ø40' }).fill('2450');
+  await page.getByRole('textbox', { name: 'Rate of D2 Plate 20 thick' }).fill('168');
+  await page.getByRole('textbox', { name: 'Rate of D2 Ring OD 160 × ID 80 × H 40' }).fill('175');
+  await page.getByRole('button', { name: 'Save the rates' }).click();
+  await expect(page.locator('.notice').first()).toContainText('Rates saved.');
+  await snap(page, '13-opening-rates');
   await beat(page, 1200);
 
-  await step(page, 'The Owner clicks “Approve — put it in stock”: each row gets its piece number');
-  await page.getByRole('button', { name: 'Approve — put it in stock' }).click();
-  await expect(page.locator('.notice').first()).toContainText('3 pieces are now in stock');
-  await expect(page.locator('.view-head .tag').first()).toHaveText('Approved — in stock');
-  await expect(page.getByRole('cell', { name: /^P-\d{5}\/\d{4}$/ })).toHaveCount(3);
+  await step(page, 'The Accounts head presses “Approve the value”: the pieces are valued and no longer “Rate pending”');
+  await page.getByRole('button', { name: 'Approve the value' }).click();
+  await expect(page.locator('.notice').first()).toContainText('Value approved: ₹75,947.90');
+  await expect(page.locator('.view-head')).toContainText('Valued — approved by DEMO Accounts Head');
 
-  await step(page, 'The stock enquiry shows the new pieces: the bundle of 6 rings in its bin, the plate and the bar, with kg and value');
+  await step(page, 'The stock enquiry finds a bar by its old marking: IN-22');
   await page.goto('/stock');
-  await page.getByLabel('Rack').selectOption({ label: 'W-B/BIN-03' });
-  await expect(page.getByRole('row').filter({ hasText: 'Bundle of 6' })).toBeVisible();
-  await snap(page, '10-stock-enquiry-after-opening');
+  await page.getByRole('searchbox', { name: 'Search pieces' }).fill('IN-22');
+  await expect(page.getByRole('row').filter({ hasText: 'IN-22' })).toContainText('INCONEL 718 Round Ø40');
+  await snap(page, '14-stock-old-marking');
   await beat(page, 1500);
-  await saveGif(page, testInfo, 'flow-3b1-4-opening-stock-import-approve', OUT_3B1);
+  await saveGif(page, testInfo, 'flow-3b1-7-opening-stock-count-then-value', OUT_3B1);
 });
 
-test('Every other new button: racks, filters and export, the weight photo and approval, take back, cancel, opening stock by hand, settings', async ({ page }) => {
+test('How to — the GRN screen’s “How to” button opens its guide: the same text as docs/sop/grn.md', async ({ page }, testInfo) => {
+  await startRecording(page);
+  await step(page, 'Stores opens Goods receipts and presses “How to”');
+  await actAs(page, 'stores', '/grns');
+  await page.getByRole('link', { name: 'How to' }).first().click();
+  await expect(page).toHaveURL(/\/how-to\/grn$/);
+
+  await step(page, 'The guide opens: who, when, the numbered steps and what the colours mean — read only');
+  await expect(page.getByRole('heading', { name: 'Add the bars, one by one' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'What the colours mean' })).toBeVisible();
+  await snap(page, '15-how-to-grn');
+  await beat(page, 1500);
+
+  await step(page, 'A link inside the guide opens the Stores routine at the unloading bay');
+  await page.getByRole('link', { name: 'Stores: receiving at the unloading bay' }).first().click();
+  await expect(page.getByText('Write it on the bar end with the paint marker', { exact: false }).first()).toBeVisible();
+  await beat(page, 1500);
+  await saveGif(page, testInfo, 'flow-3b1-8-how-to-guide', OUT_3B1);
+});
+
+test('Every other new button: racks, filters and export, remove a bar, take back, cancel, opening stock by hand, settings', async ({ page }) => {
   // Racks: add, rename, deactivate with a reason, use again.
   await actAs(page, 'stores', '/racks');
   await field(page, 'code').fill('w-c/r09/c1');
@@ -331,75 +474,64 @@ test('Every other new button: racks, filters and export, the weight photo and ap
   await page.getByLabel('Location').selectOption('qc_hold');
   await expect(page.getByRole('row').filter({ hasText: 'QC hold' }).first()).toBeVisible();
   await expect(page.getByRole('link', { name: 'Export to Excel' })).toHaveAttribute('href', /location=qc_hold/);
-  await page.getByLabel('Status').selectOption('nominal');
   await page.getByLabel('Location').selectOption('');
-  await openRow(page, 'Nominal');
-  await expect(page.getByRole('heading', { name: /P-\d{5}\/\d{4}/ })).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: 'Received' })).toBeVisible();
+  await page.getByRole('searchbox', { name: 'Search pieces' }).fill('A-117');
+  await openRow(page, 'A-117');
+  await expect(page.getByRole('heading', { name: /^\d{9,}/ })).toBeVisible();
+  await expect(page.getByText('Old marking')).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'Opening stock' }).filter({ hasText: 'Main stock' })).toBeVisible();
   // Stores sees no values.
   await expect(page.getByText('Value', { exact: true })).toHaveCount(0);
 
-  // A GRN outside the weight tolerance: the photo is attached, the Accounts head approves; take back and cancel.
-  await vendor('DEMO Pune Precision Steels', 'AAKCP4412M');
-  await order('DEMO Pune Precision Steels', 'EN31 Round Ø50', '500', '95.00', true);
-  await actAs(page, 'stores', '/grns/new');
-  await pick(page, 'vendorId', 'DEMO Pune Precision Steels');
-  await field(page, 'challanNo').fill('DEMO-PPS/1');
-  await page.getByRole('row').filter({ hasText: 'EN31 Round Ø50' }).getByRole('button', { name: 'Receive this' }).click();
-  await pick(page, 'lines.1.pieces.0.rackId', 'W-A/R01/C1');
-  await field(page, 'lines.1.vendorWeightKg').fill('80');
-  await field(page, 'lines.1.actualWeightKg').fill('84.77');
-  await page.getByRole('button', { name: 'Save draft' }).click();
-  await expect(page.locator('.view-head .tag').first()).toHaveText('Draft');
-  await page.getByRole('button', { name: 'Post', exact: true }).click();
-  await expect(page.locator('.notice').first()).toContainText('the weight is outside the tolerance');
-  await withReason(page, 'Take back to draft', 'DEMO weight re-checked');
-  await expect(page.locator('.view-head .tag').first()).toHaveText('Draft');
+  // A GRN: a bar refused without its rack, a bar removed (its number void), back to draft and cancel.
+  await vendor('DEMO Vasai Steel Centre', 'AAKCV4415Q');
+  await order('DEMO Vasai Steel Centre', 'EN31 Round Ø50', '500', '95.00', true);
+  const path = await openGrn(page, 'DEMO Vasai Steel Centre', 'DEMO-VSC/1', 'EN31 Round Ø50', { vendor: '79', actual: '84.8' });
+  await field(page, 'bar.1.lengthMm').fill('5500');
+  await page.getByRole('button', { name: 'Add bar', exact: true }).click();
+  await expect(page.getByText('Choose the rack (Q11).')).toBeVisible();
+  const n = await addBar(page, '5500', 'W-A/R01/C1');
+  const extra = await addBar(page, '5500', 'W-A/R01/C1');
+  await withReason(page, 'Remove', 'DEMO bar of another lot');
+  await expect(page.locator('.notice').first()).toContainText(`Bar ${n} removed: its number is kept as void`);
+  await expect(page.getByRole('table', { name: 'Bars of line 1' })).toContainText(extra);
   await page.getByRole('button', { name: 'Post', exact: true }).click();
   await expect(page.locator('.view-head .tag').first()).toHaveText('Waiting for approval');
-  await page.getByLabel('Weighbridge photo').setInputFiles({ name: 'weighbridge.png', mimeType: 'image/png', buffer: Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('DEMO')]) });
-  await page.getByRole('button', { name: 'Attach the photo' }).click();
-  await expect(page.locator('.notice').first()).toContainText('Photo attached.');
-  await expect(page.getByRole('button', { name: 'Approve the weight' })).toHaveCount(0);
-  const grnPath = new URL(page.url()).pathname;
-  await actAs(page, 'head', grnPath);
-  await page.getByRole('textbox', { name: 'Note with the weight approval' }).fill('DEMO weighbridge slip seen');
-  await page.getByRole('button', { name: 'Approve the weight' }).click();
-  await expect(page.locator('.notice').first()).toContainText(/Posted as GRN\//);
-  // A second draft, cancelled with a reason.
-  await actAs(page, 'stores', '/grns/new');
-  await pick(page, 'vendorId', 'DEMO Pune Precision Steels');
-  await field(page, 'challanNo').fill('DEMO-PPS/2');
-  await page.getByRole('row').filter({ hasText: 'EN31 Round Ø50' }).getByRole('button', { name: 'Receive this' }).click();
-  await page.getByRole('button', { name: 'Save draft' }).click();
-  await expect(page.getByText('Choose the rack (Q11).')).toBeVisible();
-  await expect(page.getByText('Line 1: Enter the actual weight in kg. (Q03)')).toBeVisible();
-  await pick(page, 'lines.1.pieces.0.rackId', 'W-A/R01/C1');
-  await field(page, 'lines.1.actualWeightKg').fill('84.77');
-  await page.getByRole('button', { name: 'Save draft' }).click();
+  await withReason(page, 'Take back to draft', 'DEMO weight re-checked');
   await expect(page.locator('.view-head .tag').first()).toHaveText('Draft');
+  // Change the lines: the bars stay with their line.
+  await page.getByRole('button', { name: 'Change the lines' }).click();
+  await field(page, 'lines.1.vendorWeightKg').fill('84');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`${path}$`));
+  await expect(page.getByRole('table', { name: 'Bars of line 1' })).toContainText(extra);
   await withReason(page, 'Cancel the GRN', 'DEMO entered twice');
   await expect(page.locator('.view-head .tag').first()).toHaveText('Cancelled');
 
-  // Opening stock by hand: the Accounts head enters a row, the Owner cancels it.
-  await actAs(page, 'head', '/opening-stock');
+  // Opening stock by hand: Stores enters a row with its old marking, then cancels the batch.
+  await actAs(page, 'stores', '/opening-stock');
   await page.getByRole('button', { name: 'Enter opening stock' }).click();
   await page.getByRole('searchbox', { name: 'Row 1 product: search' }).fill('Hex');
   await pick(page, 'lines.0.productId', 'P-00002');
   await field(page, 'lines.0.lengthMm').fill('1200');
   await field(page, 'lines.0.weightKg').fill('3.264');
-  await field(page, 'lines.0.rate').fill('98');
+  await field(page, 'lines.0.oldMarking').fill('H-7');
   await pick(page, 'lines.0.rackId', 'W-A/R02/C1');
-  await page.getByRole('button', { name: 'Save for the Owner’s approval' }).click();
-  await expect(page.locator('.view-head .tag').first()).toHaveText('Waiting for an Owner');
+  await page.getByRole('button', { name: 'Save — then review and approve it' }).click();
+  await expect(page.locator('.view-head .tag').first()).toHaveText('Counted — waiting for Stores’ approval');
   await expect(page.getByText('Heat number missing')).toBeVisible();
   await withReason(page, 'Cancel the batch', 'DEMO counted again');
   await expect(page.locator('.view-head .tag').first()).toHaveText('Cancelled');
 
-  // Purchase settings: the weight tolerance (Q05), set by the Owner.
+  // Purchase settings: the two tolerances and the upper limit (Q05), set by the Owner.
   await actAs(page, 'owner', '/purchase-settings');
   await expect(field(page, 'tolerancePct')).toHaveValue('2');
-  await field(page, 'tolerancePct').fill('2.5');
+  await expect(field(page, 'calcTolerancePct')).toHaveValue('2');
+  await expect(field(page, 'weightLimitPct')).toHaveValue('5');
+  await field(page, 'weightLimitPct').fill('1');
+  await page.getByRole('button', { name: 'Save the purchase settings' }).click();
+  await expect(page.getByText('The upper limit is never below a tolerance (Q05).')).toBeVisible();
+  await field(page, 'weightLimitPct').fill('6');
   await page.getByRole('button', { name: 'Save the purchase settings' }).click();
   await expect(page.getByText('Saved. The change is in the History.')).toBeVisible();
 });

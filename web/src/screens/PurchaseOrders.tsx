@@ -24,6 +24,7 @@ import {
   when,
 } from "../masters/kit";
 import { navigate } from "../router";
+import { HowToButton } from "../howto/HowTo";
 import { Card, Notice, Problem } from "../ui";
 import { dayText, usePurchaseProducts } from "./Requisitions";
 
@@ -94,7 +95,7 @@ export function PurchaseOrdersScreen({ canCreate }: { canCreate: boolean }) {
       <p className="muted">
         Every purchase order, newest first. An order gets its number
         PO/26-27/0001 when it is confirmed; above the Owner’s limit it waits for
-        an Owner’s approval before it can be sent (O04).
+        an Owner’s approval before it can be sent (O04). <HowToButton slug="purchase-order" />
       </p>
       <ListPage<OrderRow>
         endpoint="/purchase-orders"
@@ -1020,6 +1021,14 @@ interface OrderLineView {
   requisitionId: number | null;
   requisitionNumber: string | null;
   requisitionLineNo: number | null;
+  /** O12 (owner, 13 Nov 2026): the balance of one line closed with a reason. */
+  closed: string;
+  closeChoice: "return" | "close" | null;
+  closeReason: string | null;
+  closedBy: string | null;
+  closedOn: string | null;
+  balance: string;
+  mayCloseBalance: boolean;
 }
 interface OrderView {
   order: Record<string, unknown> & {
@@ -1329,6 +1338,57 @@ function ShortCloseBox({
           className="link-button"
           onClick={() => setOpen(false)}
         >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * O12 / N05 (owner, 13 Nov 2026): less than ordered on one line. The balance stays open for the next GRN, until
+ * Purchase or an Owner closes it with a reason: back to the requisition (to be ordered again), or closed.
+ */
+function CloseBalanceBox({ orderId, version, line, onDone }: { orderId: number; version: string; line: OrderLineView; onDone: (t: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [choice, setChoice] = useState<"return" | "close" | "">("");
+  const [reason, setReason] = useState("");
+  if (!open)
+    return (
+      <button type="button" className="secondary" onClick={() => setOpen(true)}>
+        Close the balance
+      </button>
+    );
+  return (
+    <div className="send-box card" aria-label={`Close the balance of line ${line.lineNo}`}>
+      <p className="small">
+        {line.balance} {line.unitWord} of line {line.lineNo} are still to come. Close the balance?
+      </p>
+      {line.requisitionId ? (
+        <label className="check">
+          <input type="radio" name={`closeChoice${line.id}`} value="return" checked={choice === "return"} onChange={() => setChoice("return")} /> Send it back to the requisition, to be ordered again
+        </label>
+      ) : null}
+      <label className="check">
+        <input type="radio" name={`closeChoice${line.id}`} value="close" checked={choice === "close"} onChange={() => setChoice("close")} /> Close it — nothing more comes on this line
+      </label>
+      <FormField label="Reason" required>
+        <input name={`closeReason${line.id}`} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </FormField>
+      <div className="row">
+        <ActButton
+          label="Close the balance"
+          kind="primary"
+          run={() =>
+            api<{ closed: string; orderStatus: string }>("POST", `/purchase-orders/${orderId}/lines/${line.id}/close-balance`, { reason, choice, version }).then(async (r) => {
+              setOpen(false);
+              await onDone(
+                `Line ${line.lineNo}: ${r.closed} ${line.unitWord} ${choice === "return" ? "sent back to the requisition" : "closed"}.${r.orderStatus === "received" ? " Nothing else is open: the order is Received." : ""}`,
+              );
+            })
+          }
+        />
+        <button type="button" className="link-button" onClick={() => setOpen(false)}>
           Cancel
         </button>
       </div>
@@ -1694,11 +1754,19 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
                 ) : null}
                 <td>
                   {l.received === "0" ? "—" : l.received}
-                  {l.returned !== "0" ? (
+                  {l.returned !== "0" && !l.closeChoice ? (
                     <div className="small muted">
                       {l.returned} back to the requisition
                     </div>
                   ) : null}
+                  {l.closeChoice ? (
+                    <div className="small">
+                      <Badge kind="off">Balance closed</Badge> {l.closed} {l.closeChoice === "return" ? "back to the requisition" : "closed"} by {l.closedBy}: {l.closeReason}
+                    </div>
+                  ) : l.received !== "0" && l.balance !== "0" ? (
+                    <div className="small muted">{l.balance} still to come</div>
+                  ) : null}
+                  {l.mayCloseBalance ? <CloseBalanceBox orderId={id} version={String(o.version)} line={l} onDone={done} /> : null}
                 </td>
                 <td className="small">
                   {l.requisitionId ? (
@@ -1810,6 +1878,8 @@ export function PurchaseSettingsScreen() {
       staffPct: string;
       ownerPct: string | null;
       tolerancePct: string;
+      calcTolerancePct: string;
+      weightLimitPct: string;
       updatedBy: string | null;
       updatedAt: string | null;
     };
@@ -1820,6 +1890,8 @@ export function PurchaseSettingsScreen() {
     staffPct: "",
     ownerPct: "",
     tolerancePct: "",
+    calcTolerancePct: "",
+    weightLimitPct: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
@@ -1833,6 +1905,8 @@ export function PurchaseSettingsScreen() {
       staffPct: trimmed(r.settings.staffPct),
       ownerPct: trimmed(r.settings.ownerPct),
       tolerancePct: trimmed(r.settings.tolerancePct),
+      calcTolerancePct: trimmed(r.settings.calcTolerancePct),
+      weightLimitPct: trimmed(r.settings.weightLimitPct),
     });
     setKey((n) => n + 1);
   }, []);
@@ -1861,26 +1935,55 @@ export function PurchaseSettingsScreen() {
           />
         </FormField>
       </Card>
-      <Card title="Weight tolerance at receipt (Q05)" wide>
+      <Card title="Weight checks at receipt (Q05)" wide>
         <p>
-          When the weight weighed here differs from the vendor’s weight (or,
-          without it, the calculated weight) by more than this, the goods
-          receipt waits until a different person with permission approves it,
-          with the weighbridge photo.
+          Every GRN line is weighed here and checked twice: against the
+          vendor’s weight (check A) and against the weight calculated from
+          the bars as measured (check B). Within both tolerances it posts
+          normally. Above a tolerance, up to the upper limit, Stores posts it
+          with a reason and the weighbridge photo, and an Owner is told at
+          once. Above the upper limit it waits for an Owner’s approval.
         </p>
-        <FormField
-          label="Weight tolerance (%)"
-          error={errors.tolerancePct}
-          hint="Example: 2 — 500 kg on the challan, 515 kg weighed (3%) waits for approval"
-        >
-          <input
-            name="tolerancePct"
-            inputMode="decimal"
-            disabled={!data.may.edit}
-            value={form.tolerancePct}
-            onChange={(e) => setForm({ ...form, tolerancePct: e.target.value })}
-          />
-        </FormField>
+        <Fields>
+          <FormField
+            label="Tolerance A — against the vendor’s weight (%)"
+            error={errors.tolerancePct}
+            hint="Example: 2 — 500 kg on the challan, 515 kg weighed (3%) needs a reason"
+          >
+            <input
+              name="tolerancePct"
+              inputMode="decimal"
+              disabled={!data.may.edit}
+              value={form.tolerancePct}
+              onChange={(e) => setForm({ ...form, tolerancePct: e.target.value })}
+            />
+          </FormField>
+          <FormField
+            label="Tolerance B — against the calculated weight (%)"
+            error={errors.calcTolerancePct}
+          >
+            <input
+              name="calcTolerancePct"
+              inputMode="decimal"
+              disabled={!data.may.edit}
+              value={form.calcTolerancePct}
+              onChange={(e) => setForm({ ...form, calcTolerancePct: e.target.value })}
+            />
+          </FormField>
+          <FormField
+            label="Upper limit — above it an Owner approves (%)"
+            error={errors.weightLimitPct}
+            hint="Never below a tolerance. Example: 5 — 530 kg weighed for 500 kg (6%) waits for an Owner"
+          >
+            <input
+              name="weightLimitPct"
+              inputMode="decimal"
+              disabled={!data.may.edit}
+              value={form.weightLimitPct}
+              onChange={(e) => setForm({ ...form, weightLimitPct: e.target.value })}
+            />
+          </FormField>
+        </Fields>
       </Card>
       <Card title="Receiving more than ordered (O14)" wide>
         <p>

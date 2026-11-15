@@ -116,10 +116,11 @@ Status: Agreed · Flag: keep
 Prototype today: Cancelling needs a reason and is refused once anything has been received.  
 
 ### O12 — Short-closing an order  
-Status: Updated from owner's note · Flag: keep  
-**Rule:** Short-closing is allowed only from Partially Received, with a reason. When you short-close, you choose: send the unreceived balance back to the requisition so it can be ordered again, or close it completely.  
+Status: Updated from owner's note (13 Nov 2026) · Flag: keep  
+**Rule:** Short-closing is allowed only from Partially Received, with a reason. When you short-close, you choose: send the unreceived balance back to the requisition so it can be ordered again, or close it completely. **The balance of one line** can also be closed on its own (less than ordered, N05): Purchase or an Owner presses "Close the balance" on that line, gives the reason and makes the same choice — back to the requisition (when the line came from one) or closed. The other lines stay open. When no line is still open, the order is Received. Every closing is in the activity log.  
+Example: ordered 300 kg P20 flat, 159.4 kg arrived and the mill has no more. Purchase closes the balance of 140.6 kg on that line with the reason; the order shows "Balance closed — 140.6 kg by DEMO Purchase" and becomes Received.  
 Prototype today: Allowed only from Partially Received, with a reason.  
-Owner's earlier note: “Need to give an option either  unreceived balance goes back to the requisition or close the PO.”  
+Owner's earlier note: “Need to give an option either  unreceived balance goes back to the requisition or close the PO.” Owner 13 Nov 2026: “Keep the balance open, and allow closing the balance of one PO line with a reason (Purchase or an Owner), choosing return-to-requisition or close.”  
 Earlier wording: ~~Keep. The unreceived balance goes back to the requisition (see R06).~~
 
 ### O13 — Revising an order  
@@ -171,9 +172,9 @@ Prototype today: Draft orders appear on the GRN screen and their kg lines can be
 Owner's earlier note: “It can be confirmed after receiving the material”  
 Earlier wording: ~~Only Confirmed or Sent orders can be received against.~~
 
-### N05 — Extra kg received  
-Status: Updated from owner's note · Flag: problem  
-**Rule:** Extra kg follow the same rule as pieces: up to 5% extra can be accepted by the Owner, a Manager or Purchase; above 5% only with the Owner’s approval.  
+### N05 — Extra kg received, and less than ordered  
+Status: Updated from owner's note (13 Nov 2026) · Flag: problem  
+**Rule:** Extra kg follow the same rule as pieces: up to 5% extra can be accepted by the Owner, a Manager or Purchase; above 5% only with the Owner’s approval. An acceptance counts only for the extra it was given for: if another receipt on the same order line makes the total extra larger, the GRN waits again for the person who may accept the new total. **Less than ordered:** the balance stays open for the next GRN; Purchase or an Owner may close the balance of that line with a reason (O12).  
 Prototype today: Kg received above the order is shown but not stopped.  
 Owner's earlier note: “It can be accepted after approval of owner if beyond 5% rule”  
 Earlier wording: ~~The same 5% rule as pieces (O14).~~
@@ -206,17 +207,16 @@ Prototype today: Bars earmarked for a customer are not actually reserved — the
 Earlier wording: ~~Bars earmarked against a sales order are reserved and cannot be picked for another order unless released.~~
 
 ### N11 — Opening stock  
-Status: Agreed · Flag: problem  
-**Rule:** Opening stock needs product, length, weight and a rate above 0. Heat and MTC are optional but listed as missing. Import uses the same checks.  
+Status: Updated from owner's note (13 Nov 2026) · Flag: problem  
+**Rule:** Opening stock has two parts. **The physical part** — pieces, sizes, lengths, weights, racks, heat number, MTC and the old marking — is entered or imported and approved by Stores (or an Owner). On approval each row becomes a stock piece with its bar number (Masters P01) and counts as stock, "Rate pending". **The value part** — the rate per kg of each item — is entered and approved by the Accounts head or an Owner; then the pieces are valued. Until then they are listed in the same "Rate pending" report as goods received against a draft order (N04). Heat and MTC are optional but listed as missing. Import uses the same checks (Check = Import).  
 Prototype today: Heat number is optional, there is no MTC, the rate can be 0, and bars imported from CSV get weight 0.  
-
-
-## Bars, weights and quality check
+Earlier wording: ~~Opening stock needs product, length, weight and a rate above 0. Heat and MTC are optional but listed as missing. Import uses the same checks.~~
 
 ### Q01 — Bar numbers  
-Status: Agreed · Flag: problem  
-**Rule:** Product code + running number, as in Masters P01: P-00123/0007. Bundle mode stays for small sizes.  
+Status: Updated from owner's note (13 Nov 2026) · Flag: problem  
+**Rule:** As in Masters P01: the GRN day YYMMDD + the day's serial (261113001), given the moment Stores adds the bar and shown large after "Add bar", so that Stores paints it on the bar end. Never reused; removed or cancelled bars keep their number as void. Bundle mode stays for small sizes: one number with a piece count.  
 Prototype today: Bar codes are date + serial number and have nothing to do with the product. Codes typed in by hand are ignored.  
+Earlier wording: ~~Product code + running number, as in Masters P01: P-00123/0007. Bundle mode stays for small sizes.~~
 
 ### Q02 — Printing bar labels  
 Status: Updated from owner's note · Flag: problem  
@@ -226,24 +226,33 @@ Owner's earlier note: “You marked Wrong: leave label printing out for now.”
 Earlier wording: ~~A bar label is a sticker with the bar number, grade, size, heat and weight, plus a barcode, put on each bar at receipt so it can be found and scanned later. You don’t use labels today. Mark Correct = include label printing (reprint any time). Mark Wrong = leave it out for now; bars are marked by hand.~~
 
 ### Q03 — Three weights  
-Status: Agreed · Flag: keep  
-**Rule:** Keep all three on every line.  
+Status: Updated from owner's note (13 Nov 2026) · Flag: keep  
+**Rule:** Keep all three on every line: the vendor's weight, the weight weighed here, and the calculated weight. Stores enters the **actual measured length** of each bar (and the width of a plate), and — only when it differs — the actual cross-section (for example Ø51 instead of the Ø50 ordered). The product stays the ordered one; the actual size is stored and shown. The calculated weight comes from the actual sizes.  
+Example: ordered EN31 Ø50; a bar measures Ø51 × 5500 mm: calculated 88.199 kg instead of 84.774 kg.  
 Prototype today: Every line keeps three weights: the vendor’s, the calculated one and the actual weighed one.  
+Earlier wording: ~~Keep all three on every line.~~
 
 ### Q04 — Splitting the actual weight  
-Status: Agreed · Flag: problem  
-**Rule:** Split in proportion to each bar’s length — or weighed bar by bar when you choose.  
+Status: Updated from owner's note (13 Nov 2026) · Flag: problem  
+**Rule:** The stock weight of each bar is the weighed weight of the line split in proportion to each bar's calculated weight (from its actual sizes) — or weighed bar by bar when you choose. The parts always add up exactly to the weighed weight.  
 Prototype today: Actual weight is entered per line and split equally across the bars, whatever each bar’s length.  
+Earlier wording: ~~Split in proportion to each bar’s length — or weighed bar by bar when you choose.~~
 
 ### Q05 — Weight tolerance  
-Status: Agreed · Flag: problem  
-**Rule:** Tolerance is set by the Owner in settings. Outside tolerance needs approval by a different person, plus the weighbridge photo.  
+Status: Updated from owner's note (13 Nov 2026) · Flag: problem  
+**Rule:** Two checks on every line, shown side by side with the % difference: **check A** — weighed against the vendor's weight; **check B** — weighed against the calculated weight. The Owner sets tolerance A, tolerance B and an upper limit in Purchase settings (start: 2%, 2% and 5% [PENDING Q05 — owner to confirm the starting values]). The levels:  
+- **Within both tolerances:** posts normally.  
+- **Above a tolerance, up to the upper limit:** Stores (or an Owner, or the Accounts head) may post it with a reason and the weighbridge photo. The stock can be used. An Owner alert is raised at once with the three weights and both differences. The Owner later marks the GRN line "Accepted" or "Claim from vendor" (with a note). Claims are listed for the purchase bill / debit note in step 3c (D03).  
+- **Above the upper limit:** waits for an Owner's approval (with the photo) before it is posted.  
+An approval counts only for the level it was given at: at posting the level is worked out again; if it is now higher than the approver could accept, the approval is cleared, the GRN waits again with a plain message, and the right approver is alerted. Permissions: `grn.weight.post_with_difference` → Stores, Owners, Accounts head; `grn.weight.review` (Accepted / Claim, and approval above the limit) → Owners.  
 Prototype today: Tolerance is ±2% and the operator can change it. “Supervisor approval” is an OK click by the same person. A weighbridge photo is required outside tolerance.  
+Earlier wording: ~~Tolerance is set by the Owner in settings. Outside tolerance needs approval by a different person, plus the weighbridge photo.~~
 
 ### Q06 — Bar lengths  
-Status: Agreed · Flag: problem  
-**Rule:** Length defaults to the order’s mill length (Masters P09) and is marked “Nominal”. It becomes “Measured” only when someone enters or confirms it.  
+Status: Updated from owner's note (13 Nov 2026) · Flag: problem  
+**Rule:** Stores measures every bar at the unloading bay and enters its actual length when adding it (Q03): every length on a GRN is "Measured". The order's mill length (Masters P09) is only the expected length.  
 Prototype today: Every length defaults to 3000 mm and is marked “Measured” even if nobody measured it.  
+Earlier wording: ~~Length defaults to the order’s mill length (Masters P09) and is marked “Nominal”. It becomes “Measured” only when someone enters or confirms it.~~
 
 ### Q07 — Heat number and MTC  
 Status: Updated from owner's note · Flag: decide  

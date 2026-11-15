@@ -112,12 +112,15 @@ export function ImportScreen({ kind }: { kind: Kind }) {
   const [batches, setBatches] = useState<{ batches: Batch[]; mayUndo: boolean } | null>(null);
 
   const loadBatches = useCallback(async () => {
+    // Opening stock is imported by Stores (opening_stock.approve), who does not see the master imports: its batches
+    // are on the Opening stock screen instead (owner, 13 Nov 2026).
+    if (kind === 'opening-stock') return setBatches({ batches: [], mayUndo: false });
     try {
       setBatches(await api('GET', '/import-batches'));
     } catch (err) {
       setProblem(message(err));
     }
-  }, []);
+  }, [kind]);
   useEffect(() => {
     void loadBatches();
   }, [loadBatches]);
