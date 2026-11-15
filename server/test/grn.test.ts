@@ -867,6 +867,54 @@ describe('Codex review of 15 Nov 2026, second round', () => {
   });
 });
 
+describe('Codex review of 15 Nov 2026, third round', () => {
+  it('N09 — A per-lot price is capped at the lot whatever order the GRNs are posted in: the newer receipt first, then the older one, still ₹10,000 in all', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '10000', rateBasis: 'per_lot' }]);
+    const older = await makeGrn('owner', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], actualWeightKg: '1', pieces: bars(['25']) }]);
+    const newer = await makeGrn('owner', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], actualWeightKg: '100', pieces: bars(['2534']) }]);
+    expect((await post('owner', newer)).json().status).toBe('posted');
+    expect((await post('owner', older)).json().status).toBe('posted');
+    expect([(await grn(newer, 'owner')).lines[0].value, (await grn(older, 'owner')).lines[0].value]).toEqual(['10000.00', '0.00']);
+    const total = await t.pool.query(`SELECT sum(sp.value)::text AS v FROM erp.stock_piece sp JOIN erp.grn_line l ON l.id = sp.grn_line_id WHERE l.po_line_id = $1`, [o.lines[0]]);
+    expect(total.rows[0].v).toBe('10000.00');
+  });
+
+  it('N01 / Q03 — The order line is changed to another product after the GRN was made: posting is refused until the line is received again', async () => {
+    const o = await order('DEMO Pune Forgings', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '97', rateBasis: 'per_kg' }], false);
+    const id = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '39.5', pieces: bars(['1000']) }]);
+    const d = await po(o.id);
+    const put = await send('purchase', 'PUT', `/purchase-orders/${o.id}`, { vendorId: v['DEMO Pune Forgings'], deliveryDate: d.order.deliveryDate, deliveryLateReason: 'DEMO', paymentDays: '', freightTerms: 'paid', mtcRequired: false, version: d.order.version, lines: [{ id: d.lines[0].id, productId: p['EN31 Round Ø50'], quantity: '100', unit: 'kg', rate: '97', rateBasis: 'per_kg' }] });
+    expect(put.statusCode, put.body).toBe(200);
+    const r = await post('stores', id);
+    expect(r.statusCode).toBe(400);
+    expect(r.json().fields.post).toMatch(/was changed to EN31 Round Ø50 in kg since this GRN was made/);
+    expect((await t.pool.query(`SELECT count(*)::int AS n FROM erp.stock_piece WHERE grn_line_id IN (SELECT id FROM erp.grn_line WHERE grn_id = $1)`, [id])).rows[0].n).toBe(0);
+  });
+
+  it('N03 / N09 — Stores saves the weights of a without-order GRN: the rate the Owner or Purchase entered (which Stores cannot see) is kept', async () => {
+    const body = { vendorId: v['DEMO Mumbai Alloys'], challanNo: challan(), challanDate: today(), withoutPo: true, noPoReason: 'DEMO urgent sample', lines: [{ productId: p['EN31 Round Ø80'], rate: '99', rateBasis: 'per_kg', actualWeightKg: '39.5' }] };
+    const r = await send('purchase', 'POST', '/grns', body);
+    const id = r.json().id as number;
+    const d = await grn(id, 'stores');
+    expect(d.lines[0].rate).toBeNull();
+    const put = await send('stores', 'PUT', `/grns/${id}`, { ...body, challanNo: d.grn.challanNo, lines: [{ id: d.lines[0].id, productId: p['EN31 Round Ø80'], actualWeightKg: '39.6' }] });
+    expect(put.statusCode, put.body).toBe(200);
+    expect((await grn(id, 'purchase')).lines[0]).toMatchObject({ rate: '99.00', rateBasis: 'per_kg', actualWeightKg: '39.600' });
+  });
+
+  it('N11 — A row’s own opening-stock rate is shown only to those who may see rates: Stores reads none', async () => {
+    const r = await send('stores', 'POST', '/opening-stock', { lines: [{ productId: p['EN31 Round Ø80'], pieces: '1', lengthMm: '1000', weightKg: '39.460', location: 'main', rackId: rack['W-A/R01/C1'] }] });
+    expect(r.statusCode, r.body).toBe(201);
+    const id = r.json().id as number;
+    const lineId = (await send('head', 'GET', `/opening-stock/${id}`)).json().lines[0].id;
+    expect((await send('head', 'PUT', `/opening-stock/${id}/rates`, { rowRates: [{ lineId, rate: '93.00' }] })).statusCode).toBe(200);
+    expect((await send('head', 'GET', `/opening-stock/${id}`)).json().lines[0].rowRate).toBe('93.00');
+    const stores = (await send('stores', 'GET', `/opening-stock/${id}`)).json();
+    expect(stores.lines[0]).toMatchObject({ rowRate: null, rate: null, value: null });
+    expect(JSON.stringify(stores)).not.toContain('93.00');
+  });
+});
+
 describe('MTC required on the order (O08, Codex P2, 15 Nov 2026)', () => {
   it('O08 — An order that requires an MTC: the GRN posts with the warning “MTC is pending”; its bars are marked MTC pending in the GRN, the stock enquiry (filter) and the piece', async () => {
     const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '200', unit: 'kg', rate: '95', rateBasis: 'per_kg' }], true, true);

@@ -444,7 +444,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM erp.grn_line WHERE grn_id = p_grn) THEN out := out || 'Add at least one line.'::text; END IF;
   FOR l IN SELECT x.*, erp.product_label(x.product_id) AS label, pr.shape_code, pr.is_active AS product_active,
                   pol.rate AS po_rate, pol.quantity AS ordered, po.status AS po_status, po.number AS po_number, po.vendor_id AS po_vendor,
-                  pol.closed_at IS NOT NULL AS po_closed, pol.line_no AS po_line_no,
+                  pol.closed_at IS NOT NULL AS po_closed, pol.line_no AS po_line_no, pol.product_id AS po_product, pol.unit AS po_unit,
                   (SELECT count(*) FROM erp.grn_piece WHERE grn_line_id = x.id) AS rows_,
                   (SELECT count(*) FROM erp.grn_piece WHERE grn_line_id = x.id AND rack_id IS NULL) AS no_rack,
                   (SELECT count(*) FROM erp.grn_piece gp JOIN erp.rack r ON r.id = gp.rack_id WHERE gp.grn_line_id = x.id AND NOT r.is_active) AS old_rack,
@@ -461,6 +461,11 @@ BEGIN
     IF l.po_line_id IS NULL AND NOT g.without_po THEN out := out || format('Line %s (%s): choose the order line it comes from.', l.line_no, l.label); END IF;
     IF l.po_line_id IS NOT NULL THEN
       IF l.po_vendor <> g.vendor_id THEN out := out || format('Line %s (%s): order %s is another vendor''s (N01).', l.line_no, l.label, coalesce(l.po_number, 'draft')); END IF;
+      -- Q03 / N01: the order line still asks for this product in this unit (it may have been changed since).
+      IF l.po_product <> l.product_id OR l.po_unit <> l.unit THEN
+        out := out || format('Line %s (%s): order %s line %s was changed to %s in %s since this GRN was made: take the line out and receive the order line again (N01).',
+                             l.line_no, l.label, coalesce(l.po_number, 'draft'), l.po_line_no, erp.product_label(l.po_product), l.po_unit);
+      END IF;
       IF l.po_closed THEN
         out := out || format('Line %s (%s): the balance of order %s line %s was closed (O12): nothing more is received against it.', l.line_no, l.label, coalesce(l.po_number, 'draft'), l.po_line_no);
       END IF;
@@ -1097,14 +1102,14 @@ $$;
 -- A line received without an order is its own lot.
 CREATE FUNCTION grn_lot_value(p_line bigint, p_rate numeric) RETURNS numeric LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN gl.po_line_id IS NULL THEN p_rate
-    ELSE greatest(0, CASE WHEN cum.qty >= pol.quantity THEN p_rate - earlier.v
+    ELSE greatest(0, CASE WHEN earlier.qty + coalesce(gl.received_qty, 0) >= pol.quantity THEN p_rate - earlier.v
                           ELSE least(round(p_rate * coalesce(gl.received_qty, 0) / pol.quantity, 2), p_rate - earlier.v) END) END
     FROM erp.grn_line gl
     LEFT JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id
-    CROSS JOIN LATERAL (SELECT coalesce(sum(x.value), 0) AS v FROM erp.grn_line x JOIN erp.grn g ON g.id = x.grn_id
-                         WHERE x.po_line_id = gl.po_line_id AND x.id < gl.id AND g.status = 'posted') earlier
-    CROSS JOIN LATERAL (SELECT coalesce(sum(x.received_qty), 0) AS qty FROM erp.grn_line x JOIN erp.grn g ON g.id = x.grn_id
-                         WHERE x.po_line_id = gl.po_line_id AND x.id <= gl.id AND g.status = 'posted') cum
+    -- Every other receipt of this order line already valued — whatever the order the GRNs were made or posted in
+    -- (Codex, 15 Nov 2026). While pending rates are filled, the lines are valued one by one in a fixed order.
+    CROSS JOIN LATERAL (SELECT coalesce(sum(x.value), 0) AS v, coalesce(sum(x.received_qty), 0) AS qty FROM erp.grn_line x JOIN erp.grn g ON g.id = x.grn_id
+                         WHERE x.po_line_id = gl.po_line_id AND x.id <> gl.id AND g.status = 'posted' AND x.value IS NOT NULL) earlier
    WHERE gl.id = p_line
 $$;
 

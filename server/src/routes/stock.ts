@@ -265,7 +265,8 @@ export function registerStockRoutes(app: FastifyInstance): void {
     );
     const valuer = may(request, 'opening_stock.value.approve');
     const seeValues = money || valuer;
-    const lines = rows.map((r) => ({ ...r, rate: seeValues ? r.rate : null, value: seeValues ? r.value : null, locationLabel: LOCATION_WORDS[r.location as Location], missing: openingMissing(r) }));
+    // Rates (the item's, the row's own) and values only for those who may see them (Codex, 15 Nov 2026).
+    const lines = rows.map((r) => ({ ...r, rate: seeValues ? r.rate : null, rowRate: seeValues ? r.rowRate : null, value: seeValues ? r.value : null, locationLabel: LOCATION_WORDS[r.location as Location], missing: openingMissing(r) }));
     // The value part, per item (product): pieces, kg and the rate per kg the Accounts head or an Owner enters.
     const items = await app.db.query<{ productId: number; productCode: string; product: string; rows: number; pieces: string; kg: string; rate: string | null; value: string | null }>(
       `SELECT l.product_id::int AS "productId", p.code AS "productCode", erp.product_label(l.product_id) AS product, count(*)::int AS rows,

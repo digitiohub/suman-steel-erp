@@ -510,10 +510,11 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         if (cur.status !== 'draft') throw new FlowError(409, 'Only a draft GRN is changed (a GRN waiting for approval is taken back to draft first).');
         if (!money) {
           // Without cost.view the rates stay as they were saved (the screen never showed them).
-          const kept = await db.query<{ poLineId: number | null; rate: string | null; rateBasis: RateBasis | null; rateReason: string | null }>(
-            `SELECT po_line_id::int AS "poLineId", rate::text AS rate, rate_basis AS "rateBasis", rate_reason AS "rateReason" FROM erp.grn_line WHERE grn_id = $1`, [request.params.id]);
+          // Matched by the saved line (Codex, 15 Nov 2026): a line without an order keeps the rate an Owner entered too.
+          const kept = await db.query<{ id: number; poLineId: number | null; rate: string | null; rateBasis: RateBasis | null; rateReason: string | null }>(
+            `SELECT id::int AS id, po_line_id::int AS "poLineId", rate::text AS rate, rate_basis AS "rateBasis", rate_reason AS "rateReason" FROM erp.grn_line WHERE grn_id = $1`, [request.params.id]);
           lines = lines.map((l) => {
-            const k = kept.rows.find((x) => x.poLineId !== null && x.poLineId === l.poLineId);
+            const k = kept.rows.find((x) => (l.id ? x.id === l.id : x.poLineId !== null && x.poLineId === l.poLineId));
             return k ? { ...l, rate: k.rate, rateBasis: k.rateBasis, rateReason: k.rateReason } : l;
           });
         }
