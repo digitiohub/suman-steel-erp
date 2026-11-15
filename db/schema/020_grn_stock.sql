@@ -225,6 +225,10 @@ CREATE TABLE grn (
   weight_approved_at   timestamptz,
   weight_approved_version text,
   weight_note          text CONSTRAINT grn_weight_note_length CHECK (length(weight_note) <= 300),            -- the reason given
+  -- Above the upper limit the Owner approves and decides at once: Accepted or Claim from vendor (with a note). Kept here
+  -- and applied to the lines when the GRN is posted, whichever approval posts it (Codex P2, 15 Nov 2026).
+  weight_decision      text CONSTRAINT grn_weight_decision_check CHECK (weight_decision IN ('accepted', 'claim')),
+  weight_decision_note text CONSTRAINT grn_weight_decision_note_length CHECK (length(weight_decision_note) <= 300),
   over_approval        text NOT NULL DEFAULT 'not_needed' CONSTRAINT grn_over_approval_check CHECK (over_approval IN ('not_needed', 'pending', 'approved')),
   over_approved_by     bigint REFERENCES app_user,
   over_approved_at     timestamptz,
@@ -247,6 +251,8 @@ CREATE TABLE grn (
   CONSTRAINT grn_weight_approved CHECK ((weight_approval = 'approved') = (weight_approved_by IS NOT NULL) AND (weight_approved_by IS NULL) = (weight_approved_at IS NULL)
                                         AND (weight_approved_by IS NULL) = (weight_level IS NULL) AND (weight_approved_by IS NULL) = (weight_approved_version IS NULL)),
   CONSTRAINT grn_weight_reason CHECK (weight_approval <> 'approved' OR btrim(coalesce(weight_note, '')) <> ''),
+  CONSTRAINT grn_weight_decided CHECK ((weight_decision IS NULL OR (weight_approval = 'approved' AND weight_level = 'limit'))
+                                       AND (weight_decision IS DISTINCT FROM 'claim' OR btrim(coalesce(weight_decision_note, '')) <> '')),
   CONSTRAINT grn_over_approved CHECK ((over_approval = 'approved') = (over_approved_by IS NOT NULL) AND (over_approved_by IS NULL) = (over_approved_at IS NULL)
                                       AND (over_approved_by IS NULL) = (over_approved_version IS NULL)),
   CONSTRAINT grn_cancel_reason CHECK (status <> 'cancelled' OR btrim(coalesce(status_reason, '')) <> ''),
@@ -438,6 +444,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM erp.grn_line WHERE grn_id = p_grn) THEN out := out || 'Add at least one line.'::text; END IF;
   FOR l IN SELECT x.*, erp.product_label(x.product_id) AS label, pr.shape_code, pr.is_active AS product_active,
                   pol.rate AS po_rate, pol.quantity AS ordered, po.status AS po_status, po.number AS po_number, po.vendor_id AS po_vendor,
+                  pol.closed_at IS NOT NULL AS po_closed, pol.line_no AS po_line_no,
                   (SELECT count(*) FROM erp.grn_piece WHERE grn_line_id = x.id) AS rows_,
                   (SELECT count(*) FROM erp.grn_piece WHERE grn_line_id = x.id AND rack_id IS NULL) AS no_rack,
                   (SELECT count(*) FROM erp.grn_piece gp JOIN erp.rack r ON r.id = gp.rack_id WHERE gp.grn_line_id = x.id AND NOT r.is_active) AS old_rack,
@@ -454,6 +461,9 @@ BEGIN
     IF l.po_line_id IS NULL AND NOT g.without_po THEN out := out || format('Line %s (%s): choose the order line it comes from.', l.line_no, l.label); END IF;
     IF l.po_line_id IS NOT NULL THEN
       IF l.po_vendor <> g.vendor_id THEN out := out || format('Line %s (%s): order %s is another vendor''s (N01).', l.line_no, l.label, coalesce(l.po_number, 'draft')); END IF;
+      IF l.po_closed THEN
+        out := out || format('Line %s (%s): the balance of order %s line %s was closed (O12): nothing more is received against it.', l.line_no, l.label, coalesce(l.po_number, 'draft'), l.po_line_no);
+      END IF;
       IF l.po_status NOT IN ('draft', 'confirmed', 'sent', 'partially_received', 'received') THEN
         out := out || format('Line %s (%s): order %s is %s: nothing more is received against it.', l.line_no, l.label, coalesce(l.po_number, 'draft'), replace(l.po_status, '_', '-'));
       END IF;
@@ -605,6 +615,10 @@ BEGIN
     IF NEW.weight_approved_version IS DISTINCT FROM erp.grn_content_version(OLD.id) THEN
       RAISE EXCEPTION 'The weight is approved on the GRN as it is now: open it again, review it, then approve (Q05)' USING ERRCODE = 'restrict_violation';
     END IF;
+  END IF;
+  -- Q05: the decision above the upper limit (Accepted / Claim from vendor) is an Owner's.
+  IF NEW.weight_decision IS NOT NULL AND (NEW.weight_decision, NEW.weight_decision_note) IS DISTINCT FROM (OLD.weight_decision, OLD.weight_decision_note) THEN
+    PERFORM erp.require_actor('grn.weight.review', 'decide on a weight difference');
   END IF;
   -- O14: the over-receipt accepted by someone allowed at its level.
   IF NEW.over_approval = 'approved' AND OLD.over_approval <> 'approved' AND a IS NOT NULL THEN
@@ -1082,7 +1096,12 @@ BEGIN
            -- O08: the order's "MTC required" as it is at posting.
            mtc_required = coalesce((SELECT o.mtc_required FROM erp.purchase_order_line x JOIN erp.purchase_order o ON o.id = x.po_id WHERE x.id = l.po_line_id), false),
            -- Q05: a line posted with a weight difference waits for the Owner's review (Accepted / Claim from vendor).
-           weight_review = CASE WHEN EXISTS (SELECT 1 FROM erp.grn_weight_check(p_grn) c WHERE c.line_id = l.id AND c.level <> 'ok') THEN 'pending' ELSE 'not_needed' END
+           weight_review = CASE WHEN NOT EXISTS (SELECT 1 FROM erp.grn_weight_check(p_grn) c WHERE c.line_id = l.id AND c.level <> 'ok') THEN 'not_needed'
+                                ELSE coalesce(g.weight_decision, 'pending') END,
+           -- the Owner's decision given when approving above the upper limit (Codex P2): recorded on the line at posting
+           weight_review_note = CASE WHEN g.weight_decision IS NOT NULL AND EXISTS (SELECT 1 FROM erp.grn_weight_check(p_grn) c WHERE c.line_id = l.id AND c.level <> 'ok') THEN g.weight_decision_note END,
+           weight_reviewed_by = CASE WHEN g.weight_decision IS NOT NULL AND EXISTS (SELECT 1 FROM erp.grn_weight_check(p_grn) c WHERE c.line_id = l.id AND c.level <> 'ok') THEN g.weight_approved_by END,
+           weight_reviewed_at = CASE WHEN g.weight_decision IS NOT NULL AND EXISTS (SELECT 1 FROM erp.grn_weight_check(p_grn) c WHERE c.line_id = l.id AND c.level <> 'ok') THEN g.weight_approved_at END
      WHERE id = l.id;
     -- per lot: the lot's amount; otherwise each piece's own value. Shared by weight; the last piece takes the remainder.
     lot_value := CASE WHEN l.rate_basis = 'per_lot' AND l.rate IS NOT NULL THEN erp.grn_lot_value(l.id, l.rate) END;

@@ -824,6 +824,49 @@ describe('Approvals cover exactly what was reviewed (Codex P1, 15 Nov 2026)', ()
   });
 });
 
+describe('Codex review of 15 Nov 2026, second round', () => {
+  it('O12 — A GRN opened before the balance of its order line was closed is not posted against the closed balance', async () => {
+    const o = await order('DEMO Pune Forgings', [{ productId: p['EN31 Round Ø50'], quantity: '1000', unit: 'kg', rate: '95', rateBasis: 'per_kg' }]);
+    const first = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '84.77', pieces: bars(['5500']) }]);
+    expect((await post('stores', first)).json().status).toBe('posted');
+    // A second lorry is being received while Purchase closes the balance of that line.
+    const second = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '84.77', pieces: bars(['5500']) }]);
+    const close = await send('purchase', 'POST', `/purchase-orders/${o.id}/lines/${o.lines[0]}/close-balance`, { reason: 'DEMO back to the requisition', choice: 'close', version: (await po(o.id)).order.version });
+    expect(close.statusCode, close.body).toBe(200);
+    const r = await post('stores', second);
+    expect(r.statusCode).toBe(400);
+    expect(r.json().fields.post).toMatch(/the balance of order PO\/\d\d-\d\d\/\d{4} line 1 was closed \(O12\)/);
+    expect((await grn(second)).grn.problems.join(' ')).toMatch(/was closed \(O12\)/);
+    expect((await po(o.id)).lines[0].received).toBe('84.77');
+  });
+
+  it('O14 / Q05 — Purchase submits a GRN whose extra it may accept but whose weight needs an Owner: it waits for the weight, with the acceptance stored on the version it covers', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '96', rateBasis: 'per_kg' }]);
+    const id = await makeGrn('purchase', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], vendorWeightKg: '98', actualWeightKg: '104', pieces: bars(['2650']) }]);
+    const r = await post('purchase', id, 'DEMO challan under-states');
+    expect(r.json(), r.body).toMatchObject({ status: 'waiting', needsWeight: 'limit', needsOver: null });
+    expect((await grn(id, 'owner')).grn).toMatchObject({ overApproval: 'approved', overApprovedBy: 'DEMO purchase', weightApproval: 'pending' });
+    const v = (await t.pool.query(`SELECT over_approved_version = erp.grn_content_version(id) AS same FROM erp.grn WHERE id = $1`, [id])).rows[0].same;
+    expect(v).toBe(true);
+    await photo(id);
+    expect((await send('owner', 'POST', `/grns/${id}/approve-weight`, { version: (await grn(id, 'owner')).grn.version, decision: 'accepted' })).json().status).toBe('posted');
+  });
+
+  it('Q05 — The Owner approves the weight with “Claim from vendor” while the extra still waits: the claim is kept and recorded on the line when another approval posts the GRN', async () => {
+    const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '96', rateBasis: 'per_kg' }]);
+    const id = await makeGrn('stores', 'DEMO Mumbai Alloys', [{ poLineId: o.lines[0], vendorWeightKg: '98', actualWeightKg: '104', pieces: bars(['2650']) }]);
+    await photo(id);
+    expect((await post('stores', id, 'DEMO')).json()).toMatchObject({ status: 'waiting', needsWeight: 'limit', needsOver: 'staff' });
+    const w = await send('owner', 'POST', `/grns/${id}/approve-weight`, { version: (await grn(id, 'owner')).grn.version, decision: 'claim', note: 'DEMO claim 6 kg on the bill' });
+    expect(w.json(), w.body).toMatchObject({ status: 'waiting' });
+    expect((await send('purchase', 'POST', `/grns/${id}/approve-over`, { version: (await grn(id, 'purchase')).grn.version })).json().status).toBe('posted');
+    expect((await grn(id, 'owner')).lines[0]).toMatchObject({ weightReview: 'claim', weightReviewNote: 'DEMO claim 6 kg on the bill', weightReviewedBy: 'DEMO owner' });
+    expect((await send('owner', 'GET', '/grns?weight=claim')).json().grns.map((g: { id: number }) => g.id)).toContain(id);
+    // The decision is an Owner's, also in the database.
+    await expect(asUser(users.stores!.id, (c) => c.query(`UPDATE erp.grn SET weight_decision = 'accepted' WHERE id = $1`, [id]))).rejects.toThrow();
+  });
+});
+
 describe('MTC required on the order (O08, Codex P2, 15 Nov 2026)', () => {
   it('O08 — An order that requires an MTC: the GRN posts with the warning “MTC is pending”; its bars are marked MTC pending in the GRN, the stock enquiry (filter) and the piece', async () => {
     const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '200', unit: 'kg', rate: '95', rateBasis: 'per_kg' }], true, true);

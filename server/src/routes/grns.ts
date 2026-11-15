@@ -725,7 +725,9 @@ export function registerGrnRoutes(app: FastifyInstance): void {
                     weight_approval = CASE WHEN $3 THEN weight_approval ELSE 'pending' END,
                     over_approval = CASE WHEN $4::text IS NULL THEN 'not_needed' WHEN $5 THEN 'approved' ELSE 'pending' END,
                     over_approved_by = CASE WHEN $4::text IS NOT NULL AND $5 THEN $2::bigint END,
-                    over_approved_at = CASE WHEN $4::text IS NOT NULL AND $5 THEN now() END
+                    over_approved_at = CASE WHEN $4::text IS NOT NULL AND $5 THEN now() END,
+                    -- Codex (15 Nov 2026): an acceptance given here stores the content it covers, like every other.
+                    over_approved_version = CASE WHEN $4::text IS NOT NULL AND $5 THEN erp.grn_content_version(id) END
               WHERE id = $1`,
             [request.params.id, me, weightCovered, needs.over, mayOver],
           );
@@ -755,18 +757,13 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         if (Object.keys(errors).length) throw new FieldsError(errors);
         await db.query(
           `UPDATE erp.grn SET weight_approval = 'approved', weight_level = 'limit', weight_approved_by = $2, weight_approved_at = now(), weight_approved_version = erp.grn_content_version(id),
+                  weight_decision = $4, weight_decision_note = $3,
                   weight_note = coalesce(weight_note, $3, 'Approved above the upper limit') WHERE id = $1`,
-          [request.params.id, request.user!.id, note],
+          [request.params.id, request.user!.id, note, decision],
         );
-        const r = await finishIfApproved(db, request, request.params.id);
-        if (r.status === 'posted') {
-          await db.query(
-            `UPDATE erp.grn_line SET weight_review = $2, weight_review_note = $3, weight_reviewed_by = $4, weight_reviewed_at = now()
-              WHERE grn_id = $1 AND weight_review = 'pending'`,
-            [request.params.id, decision, note, request.user!.id],
-          );
-        }
-        return r;
+        // The decision (Accepted / Claim from vendor) is kept on the GRN and applied to its lines whenever it is posted —
+        // also when another approval posts it later (Codex P2, 15 Nov 2026).
+        return finishIfApproved(db, request, request.params.id);
       }).catch(rethrowDb),
   );
 
@@ -822,7 +819,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         await requireReviewed(db, 'grn', request.params.id, typeof request.body.version === 'string' ? request.body.version : undefined);
         if (cur.status !== 'waiting') throw new FlowError(409, 'Only a GRN waiting for approval is taken back to draft.');
         await db.query(
-          `UPDATE erp.grn SET status = 'draft', weight_approval = 'not_needed', weight_level = NULL, weight_approved_by = NULL, weight_approved_at = NULL, weight_approved_version = NULL, weight_note = NULL,
+          `UPDATE erp.grn SET status = 'draft', weight_approval = 'not_needed', weight_level = NULL, weight_approved_by = NULL, weight_approved_at = NULL, weight_approved_version = NULL, weight_note = NULL, weight_decision = NULL, weight_decision_note = NULL,
                   over_approval = 'not_needed', over_approved_by = NULL, over_approved_at = NULL, over_approved_version = NULL WHERE id = $1`,
           [request.params.id],
         );
@@ -875,7 +872,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       if (!covered) {
         weightAgain = needs.weight;
         reasons.push(needs.weight === 'limit' ? 'the weight difference is now above the upper limit: an Owner approves it' : 'the weight difference needs a reason and the weighbridge photo');
-        await db.query(`UPDATE erp.grn SET weight_approval = 'pending', weight_level = NULL, weight_approved_by = NULL, weight_approved_at = NULL, weight_approved_version = NULL WHERE id = $1`, [grnId]);
+        await db.query(`UPDATE erp.grn SET weight_approval = 'pending', weight_level = NULL, weight_approved_by = NULL, weight_approved_at = NULL, weight_approved_version = NULL, weight_decision = NULL, weight_decision_note = NULL WHERE id = $1`, [grnId]);
       }
     }
     if (needs.over !== null) {
