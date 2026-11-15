@@ -286,17 +286,26 @@ SELECT pg_temp.ok('N11', 'The Accounts head enters the rate per kg of each item'
   $q$INSERT INTO opening_stock_rate (batch_id, product_id, rate, entered_by) SELECT id, x.p, x.r, pg_temp.uid('DEMO GRN Head')
        FROM opening_stock_batch, (VALUES (pg_temp.p('EN31 Round Ø50'), 92.50), (pg_temp.p('EN31 Ring OD 200 × ID 100 × H 50'), 110.00)) AS x(p, r) WHERE note = 'DEMO OB1'$q$);
 SELECT pg_temp.refused('N11', 'A rate of 0 is refused', $q$UPDATE opening_stock_rate SET rate = 0$q$, 'opening_stock_rate_rate_check');
+-- Owner, 18 Nov 2026: an optional rate on one row overrides its item's rate (older stock, another make).
+SELECT pg_temp.ok('N11', 'The Accounts head gives the ring row its own rate, ₹120.00 per kg',
+  $q$INSERT INTO opening_stock_line_rate (line_id, batch_id, rate, entered_by) SELECT l.id, l.batch_id, 120.00, pg_temp.uid('DEMO GRN Head')
+       FROM opening_stock_line l JOIN opening_stock_batch b ON b.id = l.batch_id WHERE b.note = 'DEMO OB1' AND l.line_no = 2$q$);
+SELECT pg_temp.refused('N11', 'A row rate of 0 is refused', $q$UPDATE opening_stock_line_rate SET rate = 0$q$, 'opening_stock_line_rate_rate_check');
+SELECT pg_temp.act('DEMO GRN Stores');
+SELECT pg_temp.refused('N11', 'Stores does not enter a row''s rate (opening_stock.value.approve)', $q$UPDATE opening_stock_line_rate SET rate = 121$q$, 'value of opening stock');
+SELECT pg_temp.act('DEMO GRN Head');
 SELECT pg_temp.refused('N11', 'The value approval must say which version was reviewed',
   $q$SELECT set_config('erp.opening_value', id::text, true) FROM opening_stock_batch WHERE note = 'DEMO OB1';
      UPDATE opening_stock_batch SET value_status = 'approved', value_approved_by = pg_temp.uid('DEMO GRN Head'), value_approved_at = now() WHERE note = 'DEMO OB1'$q$, 'which version was reviewed');
-SELECT pg_temp.ok('N11', 'The Accounts head approves the value: every piece is valued at its item''s rate',
+SELECT pg_temp.ok('N11', 'The Accounts head approves the value: every piece is valued at its row''s rate, else its item''s',
   $q$SELECT require_reviewed('opening_stock', id, review_version('opening_stock', id)) FROM opening_stock_batch WHERE note = 'DEMO OB1';
      SELECT set_config('erp.opening_value', id::text, true) FROM opening_stock_batch WHERE note = 'DEMO OB1';
      UPDATE opening_stock_batch SET value_status = 'approved', value_approved_by = pg_temp.uid('DEMO GRN Head'), value_approved_at = now() WHERE note = 'DEMO OB1';
      SELECT opening_write_value(id) FROM opening_stock_batch WHERE note = 'DEMO OB1';
      SELECT set_config('erp.opening_value', '', true)$q$);
-SELECT pg_temp.eq('N11', 'Valued: 38.530 × 92.50 and 37 × 110.00', (SELECT string_agg(value::text, ',' ORDER BY number) FROM stock_piece WHERE source = 'opening'), '3564.03,4070.00');
+SELECT pg_temp.eq('N11', 'Valued: 38.530 × 92.50 (item rate) and 37 × 120.00 (the row''s own rate)', (SELECT string_agg(value::text, ',' ORDER BY number) FROM stock_piece WHERE source = 'opening'), '3564.03,4440.00');
 SELECT pg_temp.refused('N11', 'An approved value never changes', $q$UPDATE opening_stock_rate SET rate = 99$q$, 'until the value is approved');
+SELECT pg_temp.refused('N11', 'An approved row rate never changes', $q$UPDATE opening_stock_line_rate SET rate = 99$q$, 'until the value is approved');
 SELECT pg_temp.eq('RP04', 'Balances still equal the movements: 3 + 2 rows', (SELECT count(*) FROM stock_balance), 5::bigint);
 
 -- ---------- summary ----------

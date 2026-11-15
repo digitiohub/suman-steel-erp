@@ -1,5 +1,5 @@
 -- After migration 020 (Phase 3b1): the Owner's earlier Purchase settings are kept and get the weight tolerances
--- (2% against the vendor's weight, 2% against the calculated weight) and the 5% upper limit [PENDING Q05]; the
+-- (2% against the vendor's weight, 2% against the calculated weight) and the 5% upper limit (defaults confirmed by the owner, 18 Nov 2026); the
 -- existing Owner, Accounts head and Stores users hold the new permissions their roles carry (owner, 13 Nov 2026);
 -- the order sent and the draft written before are still open for receipt, with nothing received or closed, no stock
 -- and no bar numbers yet.

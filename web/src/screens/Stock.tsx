@@ -20,8 +20,8 @@ export const LOCATION_OPTIONS = [
 ];
 
 /**
- * The actual weight, typed in kg (3 decimals). One shared box for every place an actual weight is entered, so that a
- * weighing scale's reading can be fed in here later without changing the screens [PENDING owner: scale make/model].
+ * The actual weight, typed in kg (3 decimals): the weighbridge is not digital, so weights are always typed (owner,
+ * 18 Nov 2026). One shared box for every place an actual weight is entered.
  */
 export function ActualWeightInput({ name, label, value, onChange, error, disabled }: { name: string; label: string; value: string; onChange: (kg: string) => void; error?: string | null; disabled?: boolean }) {
   return (
@@ -801,20 +801,23 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
       id: number; status: string; source: string; fileName: string | null; note: string | null; statusReason: string | null; createdBy: string; createdAt: string; approvedBy: string | null; approvedAt: string | null;
       valueStatus: 'pending' | 'approved'; valueApprovedBy: string | null; valueApprovedAt: string | null; version: string; totals: { kg: string; value: string | null; pieces: string }; missingCount: number;
     };
-    lines: { id: number; lineNo: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; rate: string | null; value: string | null; locationLabel: string; rack: string; heatNo: string | null; mtcRef: string | null; mtcRequired: boolean; oldMarking: string | null; pieceNumber: string | null; missing: string[] }[];
-    items: { productId: number; productCode: string; product: string; rows: number; pieces: string; kg: string; rate: string | null; value: string | null }[];
+    lines: { id: number; lineNo: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; rate: string | null; rowRate: string | null; value: string | null; locationLabel: string; rack: string; heatNo: string | null; mtcRef: string | null; mtcRequired: boolean; oldMarking: string | null; pieceNumber: string | null; missing: string[] }[];
+    items: { productId: number; productCode: string; product: string; rows: number; pieces: string; kg: string; rate: string | null; value: string | null; ownRates: number }[];
     may: { money: boolean; edit: boolean; approve: boolean; cancel: boolean; enterRates: boolean; approveValue: boolean; history: boolean };
   } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [key, setKey] = useState(0);
   const [rates, setRates] = useState<Record<number, string>>({});
+  // Owner, 18 Nov 2026: an optional rate on one row that overrides its item's rate.
+  const [rowRates, setRowRates] = useState<Record<number, string>>({});
   const [rateErrors, setRateErrors] = useState<Record<string, string>>({});
   const load = useCallback(async () => {
     try {
       const d = await api<NonNullable<typeof data>>('GET', `/opening-stock/${id}`);
       setData(d);
       setRates(Object.fromEntries(d.items.map((i) => [i.productId, i.rate ?? ''])));
+      setRowRates(Object.fromEntries(d.lines.map((l) => [l.id, l.rowRate ?? ''])));
       setKey((n) => n + 1);
     } catch (err) {
       setProblem(message(err));
@@ -914,11 +917,17 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                       rupees(it.rate)
                     )}
                   </td>
-                  <td className="num">{it.value ? rupees(it.value) : <Badge kind="warn">Rate pending</Badge>}</td>
+                  <td className="num">
+                    {it.value ? rupees(it.value) : <Badge kind="warn">Rate pending</Badge>}
+                    {it.ownRates ? <div className="small muted">{it.ownRates} {it.ownRates === 1 ? 'row has' : 'rows have'} its own rate</div> : null}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {data.may.enterRates ? (
+            <p className="small muted">A row of older stock or another make may have its own rate: type it in the Rows below (“Own rate”). Empty = the item’s rate.</p>
+          ) : null}
           <div className="row">
             {data.may.enterRates ? (
               <ActButton
@@ -926,7 +935,10 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                 run={async () => {
                   setRateErrors({});
                   try {
-                    await api('PUT', `/opening-stock/${id}/rates`, { rates: data.items.map((it) => ({ productId: it.productId, rate: rates[it.productId] ?? '' })) });
+                    await api('PUT', `/opening-stock/${id}/rates`, {
+                      rates: data.items.map((it) => ({ productId: it.productId, rate: rates[it.productId] ?? '' })),
+                      rowRates: data.lines.map((l) => ({ lineId: l.id, rate: rowRates[l.id] ?? '' })),
+                    });
                   } catch (err) {
                     if (err instanceof ApiError) setRateErrors(err.fields);
                     throw err;
@@ -956,6 +968,7 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
               <th>Size</th>
               <th>kg</th>
               {data.may.money ? <th>Rate per kg</th> : null}
+              {data.may.enterRates ? <th>Own rate (optional)</th> : null}
               {data.may.money ? <th>Value</th> : null}
               <th>Location, rack</th>
               <th>Heat / MTC</th>
@@ -973,7 +986,18 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                 <td>{l.pieces}</td>
                 <td>{l.widthMm ? `${l.widthMm} × ${l.lengthMm} mm` : l.lengthMm ? `${l.lengthMm} mm` : 'Fixed size'}</td>
                 <td>{l.weightKg}</td>
-                {data.may.money ? <td>{l.rate ? rupees(l.rate) : <Badge kind="warn">Rate pending</Badge>}</td> : null}
+                {data.may.money ? (
+                  <td>
+                    {l.rate ? rupees(l.rate) : <Badge kind="warn">Rate pending</Badge>}
+                    {l.rowRate ? <div className="small muted">its own rate</div> : null}
+                  </td>
+                ) : null}
+                {data.may.enterRates ? (
+                  <td>
+                    <input name={`rowRates.${l.lineNo}.rate`} aria-label={`Own rate of row ${l.lineNo}`} inputMode="decimal" size={8} value={rowRates[l.id] ?? ''} onChange={(e) => setRowRates({ ...rowRates, [l.id]: e.target.value })} />
+                    {rateErrors[`rowRates.${l.lineNo}.rate`] ? <div className="field-error">{rateErrors[`rowRates.${l.lineNo}.rate`]}</div> : null}
+                  </td>
+                ) : null}
                 {data.may.money ? <td>{l.value ? rupees(l.value) : '—'}</td> : null}
                 <td>
                   {l.locationLabel}, <code>{l.rack}</code>

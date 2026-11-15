@@ -255,11 +255,11 @@ export function registerStockRoutes(app: FastifyInstance): void {
     const money = may(request, 'cost.view');
     const { rows } = await app.db.query(
       `SELECT l.id::int AS id, l.line_no AS "lineNo", l.product_id::int AS "productId", p.code AS "productCode", erp.product_label(l.product_id) AS product, l.pieces,
-              trim_scale(l.length_mm)::text AS "lengthMm", trim_scale(l.width_mm)::text AS "widthMm", l.weight_kg::text AS "weightKg", rt.rate::text AS rate,
-              round(l.weight_kg * rt.rate, 2)::text AS value, l.location, l.rack_id::int AS "rackId", r.code AS rack, l.heat_no AS "heatNo", l.mtc_ref AS "mtcRef", l.mtc_required AS "mtcRequired",
+              trim_scale(l.length_mm)::text AS "lengthMm", trim_scale(l.width_mm)::text AS "widthMm", l.weight_kg::text AS "weightKg", erp.opening_line_rate(l.id)::text AS rate,
+              lr.rate::text AS "rowRate", round(l.weight_kg * erp.opening_line_rate(l.id), 2)::text AS value, l.location, l.rack_id::int AS "rackId", r.code AS rack, l.heat_no AS "heatNo", l.mtc_ref AS "mtcRef", l.mtc_required AS "mtcRequired",
               l.old_marking AS "oldMarking", (SELECT sp.number FROM erp.stock_piece sp WHERE sp.opening_line_id = l.id) AS "pieceNumber"
          FROM erp.opening_stock_line l JOIN erp.product p ON p.id = l.product_id JOIN erp.rack r ON r.id = l.rack_id
-         LEFT JOIN erp.opening_stock_rate rt ON rt.batch_id = l.batch_id AND rt.product_id = l.product_id
+         LEFT JOIN erp.opening_stock_line_rate lr ON lr.line_id = l.id
         WHERE l.batch_id = $1 ORDER BY l.line_no`,
       [batchId],
     );
@@ -269,16 +269,19 @@ export function registerStockRoutes(app: FastifyInstance): void {
     // The value part, per item (product): pieces, kg and the rate per kg the Accounts head or an Owner enters.
     const items = await app.db.query<{ productId: number; productCode: string; product: string; rows: number; pieces: string; kg: string; rate: string | null; value: string | null }>(
       `SELECT l.product_id::int AS "productId", p.code AS "productCode", erp.product_label(l.product_id) AS product, count(*)::int AS rows,
-              sum(l.pieces)::text AS pieces, sum(l.weight_kg)::text AS kg, rt.rate::text AS rate, sum(round(l.weight_kg * rt.rate, 2))::text AS value
+              sum(l.pieces)::text AS pieces, sum(l.weight_kg)::text AS kg, rt.rate::text AS rate,
+              CASE WHEN bool_and(erp.opening_line_rate(l.id) IS NOT NULL) THEN sum(round(l.weight_kg * erp.opening_line_rate(l.id), 2))::text END AS value,
+              count(lr.line_id)::int AS "ownRates"
          FROM erp.opening_stock_line l JOIN erp.product p ON p.id = l.product_id
          LEFT JOIN erp.opening_stock_rate rt ON rt.batch_id = l.batch_id AND rt.product_id = l.product_id
+         LEFT JOIN erp.opening_stock_line_rate lr ON lr.line_id = l.id
         WHERE l.batch_id = $1 GROUP BY l.product_id, p.code, rt.rate ORDER BY p.code`,
       [batchId],
     );
     const totals = await app.db.query<{ kg: string; value: string | null; pieces: string; rated: boolean }>(
-      `SELECT coalesce(sum(l.weight_kg), 0)::text AS kg, sum(round(l.weight_kg * rt.rate, 2))::text AS value, coalesce(sum(l.pieces), 0)::text AS pieces,
-              bool_and(rt.rate IS NOT NULL) AS rated
-         FROM erp.opening_stock_line l LEFT JOIN erp.opening_stock_rate rt ON rt.batch_id = l.batch_id AND rt.product_id = l.product_id WHERE l.batch_id = $1`,
+      `SELECT coalesce(sum(l.weight_kg), 0)::text AS kg, sum(round(l.weight_kg * erp.opening_line_rate(l.id), 2))::text AS value, coalesce(sum(l.pieces), 0)::text AS pieces,
+              bool_and(erp.opening_line_rate(l.id) IS NOT NULL) AS rated
+         FROM erp.opening_stock_line l WHERE l.batch_id = $1`,
       [batchId],
     );
     const t = totals.rows[0]!;
@@ -306,7 +309,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
     entries: await history(
       app,
       `(l.table_name = 'opening_stock_batch' AND l.record_id = $1::text)
-        OR (l.table_name IN ('opening_stock_line', 'opening_stock_rate') AND coalesce(l.changes->'batch_id'->>'new', l.changes->'batch_id'->>'old') = $1::text)`,
+        OR (l.table_name IN ('opening_stock_line', 'opening_stock_rate', 'opening_stock_line_rate') AND coalesce(l.changes->'batch_id'->>'new', l.changes->'batch_id'->>'old') = $1::text)`,
       [request.params.id],
     ),
   }));
@@ -382,7 +385,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
   );
 
   // The value part: the rate per kg of each item, entered by the Accounts head or an Owner until the value is approved.
-  app.put<{ Params: { id: number }; Body: { rates?: unknown } }>(
+  app.put<{ Params: { id: number }; Body: { rates?: unknown; rowRates?: unknown } }>(
     '/opening-stock/:id/rates',
     { config: { permission: 'opening_stock.value.approve' }, schema: { params: idParams, body: anyObject } },
     async (request) => {
@@ -396,6 +399,16 @@ export function registerStockRoutes(app: FastifyInstance): void {
         if (v.error) errors[`rates.${i + 1}.rate`] = v.error;
         else rates.push({ productId, rate: v.value ?? null });
       });
+      // Owner, 18 Nov 2026: an optional rate on one row overrides its item's rate. Empty = the item's rate.
+      const rowList = Array.isArray(request.body.rowRates) ? (request.body.rowRates as Record<string, unknown>[]) : [];
+      const rowRates: { lineId: number; rate: string | null }[] = [];
+      rowList.slice(0, 100000).forEach((r, i) => {
+        const lineId = idOf(r?.lineId);
+        if (!lineId) return void (errors[`rowRates.${i + 1}.lineId`] = 'Choose the row.');
+        const v = parseRateValue(r?.rate, 'row’s own rate (₹ per kg)', false);
+        if (v.error) errors[`rowRates.${i + 1}.rate`] = v.error;
+        else rowRates.push({ lineId, rate: v.value ?? null });
+      });
       if (Object.keys(errors).length) throw new FieldsError(errors);
       await withActor(app.db, actorOf(request), async (db) => {
         const cur = await db.query<{ status: string; value_status: string }>('SELECT status, value_status FROM erp.opening_stock_batch WHERE id = $1 FOR UPDATE', [request.params.id]);
@@ -408,6 +421,16 @@ export function registerStockRoutes(app: FastifyInstance): void {
               `INSERT INTO erp.opening_stock_rate (batch_id, product_id, rate, entered_by) VALUES ($1, $2, $3::numeric, $4)
                ON CONFLICT (batch_id, product_id) DO UPDATE SET rate = EXCLUDED.rate, entered_by = EXCLUDED.entered_by WHERE erp.opening_stock_rate.rate IS DISTINCT FROM EXCLUDED.rate`,
               [request.params.id, r.productId, r.rate, request.user!.id],
+            );
+          }
+        }
+        for (const r of rowRates) {
+          if (r.rate === null) await db.query('DELETE FROM erp.opening_stock_line_rate WHERE line_id = $1 AND batch_id = $2', [r.lineId, request.params.id]);
+          else {
+            await db.query(
+              `INSERT INTO erp.opening_stock_line_rate (line_id, batch_id, rate, entered_by) VALUES ($1, $2, $3::numeric, $4)
+               ON CONFLICT (line_id) DO UPDATE SET rate = EXCLUDED.rate, entered_by = EXCLUDED.entered_by WHERE erp.opening_stock_line_rate.rate IS DISTINCT FROM EXCLUDED.rate`,
+              [r.lineId, request.params.id, r.rate, request.user!.id],
             );
           }
         }
@@ -428,11 +451,10 @@ export function registerStockRoutes(app: FastifyInstance): void {
         if (cur.rows[0].status !== 'approved') throw new FlowError(409, 'The physical stock is approved by Stores first; then its value.');
         if (cur.rows[0].value_status !== 'pending') throw new FlowError(409, 'The value of this batch is already approved.');
         const missing = await db.query<{ n: number }>(
-          `SELECT count(DISTINCT l.product_id)::int AS n FROM erp.opening_stock_line l
-            WHERE l.batch_id = $1 AND NOT EXISTS (SELECT 1 FROM erp.opening_stock_rate r WHERE r.batch_id = l.batch_id AND r.product_id = l.product_id)`,
+          `SELECT count(*)::int AS n FROM erp.opening_stock_line l WHERE l.batch_id = $1 AND erp.opening_line_rate(l.id) IS NULL`,
           [request.params.id],
         );
-        if (missing.rows[0]!.n) throw new FieldsError({ rates: `Enter the rate of every item first: ${missing.rows[0]!.n} without a rate (N11).` });
+        if (missing.rows[0]!.n) throw new FieldsError({ rates: `Enter the rate of every item (or of each of its rows) first: ${missing.rows[0]!.n} ${missing.rows[0]!.n === 1 ? 'row has' : 'rows have'} no rate (N11).` });
         await db.query(`SELECT set_config('erp.opening_value', $1, true)`, [String(request.params.id)]);
         await db.query(`UPDATE erp.opening_stock_batch SET value_status = 'approved', value_approved_by = $2, value_approved_at = now() WHERE id = $1`, [request.params.id, request.user!.id]);
         await db.query('SELECT erp.opening_write_value($1)', [request.params.id]);

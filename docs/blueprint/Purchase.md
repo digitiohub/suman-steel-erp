@@ -209,7 +209,7 @@ Earlier wording: ~~Bars earmarked against a sales order are reserved and cannot 
 
 ### N11 — Opening stock  
 Status: Updated from owner's note (13 Nov 2026) · Flag: problem  
-**Rule:** Opening stock has two parts. **The physical part** — pieces, sizes, lengths, weights, racks, heat number, MTC and the old marking — is entered or imported and approved by Stores (or an Owner). On approval each row becomes a stock piece with its bar number (Masters P01) and counts as stock, "Rate pending". **The value part** — the rate per kg of each item — is entered and approved by the Accounts head or an Owner; then the pieces are valued. Until then they are listed in the same "Rate pending" report as goods received against a draft order (N04). Heat and MTC are optional but listed as missing. Import uses the same checks (Check = Import).  
+**Rule:** Opening stock has two parts. **The physical part** — pieces, sizes, lengths, weights, racks, heat number, MTC and the old marking — is entered or imported and approved by Stores (or an Owner). On approval each row becomes a stock piece with its bar number (Masters P01) and counts as stock, "Rate pending". **The value part** — the rate per kg of each item, plus an optional rate on an individual row that overrides it (older stock, another make; owner, 18 Nov 2026) — is entered and approved by the Accounts head or an Owner, on the version they saw; then the pieces are valued at the row's own rate, else the item's. Until then they are listed in the same "Rate pending" report as goods received against a draft order (N04). Heat and MTC are optional but listed as missing. Import uses the same checks (Check = Import).  
 Prototype today: Heat number is optional, there is no MTC, the rate can be 0, and bars imported from CSV get weight 0.  
 Earlier wording: ~~Opening stock needs product, length, weight and a rate above 0. Heat and MTC are optional but listed as missing. Import uses the same checks.~~
 
@@ -241,7 +241,7 @@ Earlier wording: ~~Split in proportion to each bar’s length — or weighed bar
 
 ### Q05 — Weight tolerance  
 Status: Updated from owner's note (13 Nov 2026) · Flag: problem  
-**Rule:** Two checks on every line, shown side by side with the % difference: **check A** — weighed against the vendor's weight; **check B** — weighed against the calculated weight. The Owner sets tolerance A, tolerance B and an upper limit in Purchase settings (start: 2%, 2% and 5% [PENDING Q05 — owner to confirm the starting values]). The levels:  
+**Rule:** Two checks on every line, shown side by side with the % difference: **check A** — weighed against the vendor's weight; **check B** — weighed against the calculated weight. The Owner sets tolerance A, tolerance B and an upper limit in Purchase settings (defaults 2%, 2% and 5%, confirmed by the owner on 18 Nov 2026). Weights are typed: the weighbridge is not digital (owner, 18 Nov 2026). The levels:  
 - **Within both tolerances:** posts normally.  
 - **Above a tolerance, up to the upper limit:** Stores (or an Owner, or the Accounts head) may post it with a reason and the weighbridge photo. The stock can be used. An Owner alert is raised at once with the three weights and both differences. The Owner later marks the GRN line "Accepted" or "Claim from vendor" (with a note). Claims are listed for the purchase bill / debit note in step 3c (D03).  
 - **Above the upper limit:** waits for an Owner's approval (with the photo) before it is posted.  

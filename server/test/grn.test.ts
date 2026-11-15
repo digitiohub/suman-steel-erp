@@ -988,6 +988,39 @@ describe('Opening stock (N11)', () => {
     await expect(t.pool.query(`UPDATE erp.opening_stock_rate SET rate = 99 WHERE batch_id = $1`, [id])).rejects.toThrow();
   });
 
+  it('N11 — One rate per kg per item, and an optional rate on a row that overrides it (owner, 18 Nov 2026): entered and approved by the Accounts head on the version seen', async () => {
+    const r = await send('stores', 'POST', '/opening-stock', { lines: [row('EN31 Round Ø80', { lengthMm: '1500', weightKg: '59.180', oldMarking: 'OLD-MAKE' }), row('EN31 Round Ø80', { lengthMm: '1500', weightKg: '59.180' })] });
+    const id = r.json().id as number;
+    expect((await send('stores', 'POST', `/opening-stock/${id}/approve`, { version: (await send('stores', 'GET', `/opening-stock/${id}`)).json().batch.version })).statusCode).toBe(200);
+    const lines = (await send('head', 'GET', `/opening-stock/${id}`)).json().lines as { id: number }[];
+    // Stores keeps the physical part only: no rates, not even a row's.
+    expect((await send('stores', 'PUT', `/opening-stock/${id}/rates`, { rowRates: [{ lineId: lines[0]!.id, rate: '95' }] })).statusCode).toBe(403);
+    expect((await send('head', 'PUT', `/opening-stock/${id}/rates`, { rowRates: [{ lineId: lines[0]!.id, rate: 95 }] })).json().fields['rowRates.1.rate']).toMatch(/as text/);
+    // The older bar of another make gets its own rate; the other row has none yet: the value cannot be approved.
+    expect((await send('head', 'PUT', `/opening-stock/${id}/rates`, { rowRates: [{ lineId: lines[0]!.id, rate: '95.00' }] })).statusCode).toBe(200);
+    const one = (await send('head', 'GET', `/opening-stock/${id}`)).json();
+    expect(one.lines.map((l: { rowRate: string | null; rate: string | null }) => [l.rowRate, l.rate])).toEqual([['95.00', '95.00'], [null, null]]);
+    expect(one.may.approveValue).toBe(false);
+    expect((await send('head', 'POST', `/opening-stock/${id}/approve-value`, { version: one.batch.version })).json().fields.rates).toMatch(/1 row has no rate/);
+    // The item's rate covers the other row.
+    expect((await send('head', 'PUT', `/opening-stock/${id}/rates`, { rates: [{ productId: p['EN31 Round Ø80'], rate: '92.50' }] })).statusCode).toBe(200);
+    const seen = (await send('head', 'GET', `/opening-stock/${id}`)).json();
+    expect(seen.lines.map((l: { rate: string; value: string }) => [l.rate, l.value])).toEqual([['95.00', '5622.10'], ['92.50', '5474.15']]);
+    expect(seen.items[0]).toMatchObject({ rate: '92.50', value: '11096.25', ownRates: 1 });
+    // A row's rate changed after the head opened it: the approval is refused until it is looked at again.
+    expect((await send('owner', 'PUT', `/opening-stock/${id}/rates`, { rowRates: [{ lineId: lines[0]!.id, rate: '96.00' }] })).statusCode).toBe(200);
+    expect((await send('head', 'POST', `/opening-stock/${id}/approve-value`, { version: seen.batch.version })).statusCode).toBe(409);
+    const again = (await send('head', 'GET', `/opening-stock/${id}`)).json();
+    const ok = await send('head', 'POST', `/opening-stock/${id}/approve-value`, { version: again.batch.version });
+    expect(ok.json(), ok.body).toMatchObject({ value: '11155.43' });
+    const numbers = again.lines.map((l: { pieceNumber: string }) => l.pieceNumber);
+    const stock = (await send('owner', 'GET', '/stock?q=Round Ø80&pageSize=200')).json().pieces.filter((x: { number: string }) => numbers.includes(x.number));
+    expect(stock.map((x: { value: string }) => x.value)).toEqual(['5681.28', '5474.15']);
+    // After approval a row's rate never changes.
+    expect((await send('head', 'PUT', `/opening-stock/${id}/rates`, { rowRates: [{ lineId: lines[0]!.id, rate: '99' }] })).statusCode).toBe(409);
+    await expect(t.pool.query(`UPDATE erp.opening_stock_line_rate SET rate = 99 WHERE line_id = $1`, [lines[0]!.id])).rejects.toThrow();
+  });
+
   it('O08 / N11 — Opening stock needs no MTC unless “MTC required” is ticked: only that piece is marked MTC pending', async () => {
     const r = await send('stores', 'POST', '/opening-stock', { lines: [row('EN31 Round Ø80', { lengthMm: '1000', weightKg: '39.460', mtcRef: '', mtcRequired: true }), row('EN31 Round Ø80', { lengthMm: '1000', weightKg: '39.460' })] });
     expect(r.statusCode, r.body).toBe(201);

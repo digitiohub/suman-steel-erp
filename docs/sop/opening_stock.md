@@ -16,7 +16,7 @@
 ## The value part (Accounts head or an Owner)
 
 7. Open the batch. The **Value** card lists each item with its pieces and kilos.
-8. Type the **rate per kg** of each item and press **Save the rates**.
+8. Type the **rate per kg** of each item. A row of older stock or another make may have its **own rate** (in the Rows table); empty means the item's rate. Press **Save the rates**.
 9. Press **Approve the value**. The pieces get their value and are no longer **Rate pending**.
 
 ![The Accounts head enters the rates and approves the value](img/opening-2-value.png)

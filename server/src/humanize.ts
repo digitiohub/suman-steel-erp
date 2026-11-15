@@ -98,6 +98,7 @@ const TABLE_WORDS: Record<string, string> = {
   opening_stock_line: 'Opening-stock row',
   stock_piece: 'Stock piece',
   opening_stock_rate: 'Opening-stock rate',
+  opening_stock_line_rate: 'Opening-stock row rate',
   bar_number: 'Bar number',
 };
 

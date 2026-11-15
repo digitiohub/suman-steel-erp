@@ -92,7 +92,7 @@ $$;
 --   Check A (money): weighed here vs the vendor's weight — weight_tolerance_pct.
 --   Check B (measurement): weighed here vs the calculated weight — calc_tolerance_pct.
 --   Above a tolerance up to the upper limit (weight_limit_pct): posted with a reason and the photo, the Owner alerted;
---   above the upper limit: an Owner approves before posting. [PENDING Q05: 2%, 2% and 5% to start]
+--   above the upper limit: an Owner approves before posting. Defaults 2%, 2% and 5% (confirmed by the owner, 18 Nov 2026).
 ALTER TABLE purchase_settings
   ADD COLUMN weight_tolerance_pct numeric(5,2) NOT NULL DEFAULT 2.00
       CONSTRAINT purchase_settings_tolerance_check CHECK (weight_tolerance_pct BETWEEN 0 AND 100),
@@ -857,6 +857,17 @@ CREATE TABLE opening_stock_rate (
   PRIMARY KEY (batch_id, product_id)
 );
 
+-- Owner, 18 Nov 2026: an optional rate on one row that overrides its item's rate (older stock, another make). Entered
+-- and approved with the value part, by the Accounts head or an Owner — never by Stores, who keeps the physical part.
+CREATE TABLE opening_stock_line_rate (
+  line_id      bigint PRIMARY KEY REFERENCES opening_stock_line ON DELETE CASCADE,
+  batch_id     bigint NOT NULL REFERENCES opening_stock_batch,
+  rate         numeric(14,2) NOT NULL CONSTRAINT opening_stock_line_rate_rate_check CHECK (rate > 0),   -- ₹ per kg
+  entered_by   bigint REFERENCES app_user,
+  row_version  bigint NOT NULL DEFAULT 1
+);
+CREATE INDEX opening_stock_line_rate_batch_ix ON opening_stock_line_rate (batch_id);
+
 -- The size problems of an opening-stock row (the form, the import and this guard ask the same function).
 CREATE FUNCTION opening_line_problem(p_product bigint, p_pieces integer, p_length numeric, p_width numeric) RETURNS text LANGUAGE plpgsql STABLE AS $$
 DECLARE p erp.product; s erp.shape;
@@ -889,8 +900,9 @@ BEGIN
       PERFORM erp.require_actor('opening_stock.value.approve', 'approve the value of opening stock');
       IF NOT erp.po_marked('opening_value', OLD.id) THEN RAISE EXCEPTION 'Opening stock is valued only by approving its value' USING ERRCODE = 'restrict_violation'; END IF;
       IF EXISTS (SELECT 1 FROM erp.opening_stock_line l WHERE l.batch_id = OLD.id
-                  AND NOT EXISTS (SELECT 1 FROM erp.opening_stock_rate r WHERE r.batch_id = OLD.id AND r.product_id = l.product_id)) THEN
-        RAISE EXCEPTION 'Enter the rate of every item before approving the value (N11)' USING ERRCODE = 'restrict_violation';
+                  AND NOT EXISTS (SELECT 1 FROM erp.opening_stock_rate r WHERE r.batch_id = OLD.id AND r.product_id = l.product_id)
+                  AND NOT EXISTS (SELECT 1 FROM erp.opening_stock_line_rate lr WHERE lr.line_id = l.id)) THEN
+        RAISE EXCEPTION 'Enter the rate of every item (or of each of its rows) before approving the value (N11)' USING ERRCODE = 'restrict_violation';
       END IF;
       RETURN NEW;
     END IF;
@@ -908,6 +920,18 @@ BEGIN
     RETURN NEW;
   END IF;
   SELECT status, value_status INTO st, vs FROM erp.opening_stock_batch WHERE id = (coalesce(NEW, OLD)).batch_id;
+  IF TG_TABLE_NAME = 'opening_stock_line_rate' THEN
+    -- A row Stores removes from a draft batch takes its own rate with it (the batch's version changes, so a value
+    -- approval given on the earlier version is refused).
+    IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT 1 FROM erp.opening_stock_line WHERE id = OLD.line_id) THEN RETURN OLD; END IF;
+    PERFORM erp.require_actor('opening_stock.value.approve', 'enter the value of opening stock');
+    IF st = 'cancelled' OR vs <> 'pending' THEN RAISE EXCEPTION 'Rates change only until the value is approved' USING ERRCODE = 'restrict_violation'; END IF;
+    IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    IF NOT EXISTS (SELECT 1 FROM erp.opening_stock_line WHERE id = NEW.line_id AND batch_id = NEW.batch_id) THEN
+      RAISE EXCEPTION 'This row is not in the batch' USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
   IF TG_TABLE_NAME = 'opening_stock_rate' THEN
     PERFORM erp.require_actor('opening_stock.value.approve', 'enter the value of opening stock');
     IF st = 'cancelled' OR vs <> 'pending' THEN RAISE EXCEPTION 'Rates change only until the value is approved' USING ERRCODE = 'restrict_violation'; END IF;
@@ -931,6 +955,7 @@ CREATE TRIGGER opening_stock_batch_guard BEFORE INSERT OR UPDATE ON opening_stoc
 CREATE TRIGGER opening_stock_batch_no_delete BEFORE DELETE ON opening_stock_batch FOR EACH ROW EXECUTE FUNCTION forbid_delete();
 CREATE TRIGGER opening_stock_line_guard BEFORE INSERT OR UPDATE OR DELETE ON opening_stock_line FOR EACH ROW EXECUTE FUNCTION opening_stock_guard();
 CREATE TRIGGER opening_stock_rate_guard BEFORE INSERT OR UPDATE OR DELETE ON opening_stock_rate FOR EACH ROW EXECUTE FUNCTION opening_stock_guard();
+CREATE TRIGGER opening_stock_line_rate_guard BEFORE INSERT OR UPDATE OR DELETE ON opening_stock_line_rate FOR EACH ROW EXECUTE FUNCTION opening_stock_guard();
 
 -- Bar numbers belong to the GRN (or the batch) they were given on (1b).
 ALTER TABLE bar_number ADD CONSTRAINT bar_number_grn_fk FOREIGN KEY (grn_id) REFERENCES grn,
@@ -1190,13 +1215,19 @@ BEGIN
   END LOOP;
 END $$;
 
--- The value part of opening stock (owner, 13 Nov 2026): each piece valued at its item's approved rate per kg.
+-- The value part of opening stock (owner, 13 Nov 2026): each piece valued at its approved rate per kg — the row's own
+-- rate when one was entered (owner, 18 Nov 2026), otherwise its item's.
+CREATE FUNCTION opening_line_rate(p_line bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT lr.rate FROM erp.opening_stock_line_rate lr WHERE lr.line_id = l.id),
+                  (SELECT r.rate FROM erp.opening_stock_rate r WHERE r.batch_id = l.batch_id AND r.product_id = l.product_id))
+    FROM erp.opening_stock_line l WHERE l.id = p_line
+$$;
 CREATE FUNCTION opening_write_value(p_batch bigint) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   IF NOT erp.po_marked('opening_value', p_batch) THEN RAISE EXCEPTION 'Opening stock is valued only while its value is approved' USING ERRCODE = 'restrict_violation'; END IF;
-  UPDATE erp.stock_piece sp SET rate = r.rate, rate_basis = 'per_kg', value = round(sp.weight_kg * r.rate, 2)
-    FROM erp.opening_stock_line l JOIN erp.opening_stock_rate r ON r.batch_id = l.batch_id AND r.product_id = l.product_id
-   WHERE sp.opening_line_id = l.id AND l.batch_id = p_batch AND sp.value IS NULL;
+  UPDATE erp.stock_piece sp SET rate = x.rate, rate_basis = 'per_kg', value = round(sp.weight_kg * x.rate, 2)
+    FROM (SELECT l.id, erp.opening_line_rate(l.id) AS rate FROM erp.opening_stock_line l WHERE l.batch_id = p_batch) x
+   WHERE sp.opening_line_id = x.id AND sp.value IS NULL AND x.rate IS NOT NULL;
 END $$;
 
 -- -----------------------------------------------------------------------------
@@ -1497,7 +1528,8 @@ BEGIN
       INTO v FROM erp.grn g WHERE g.id = p_id;
   WHEN 'opening_stock' THEN
     SELECT md5(b.row_version || ':' || coalesce((SELECT string_agg(l.id || '.' || l.row_version, ',' ORDER BY l.id) FROM erp.opening_stock_line l WHERE l.batch_id = b.id), '')
-               || ':' || coalesce((SELECT string_agg(r.product_id || '=' || r.rate, ',' ORDER BY r.product_id) FROM erp.opening_stock_rate r WHERE r.batch_id = b.id), ''))
+               || ':' || coalesce((SELECT string_agg(r.product_id || '=' || r.rate, ',' ORDER BY r.product_id) FROM erp.opening_stock_rate r WHERE r.batch_id = b.id), '')
+               || ':' || coalesce((SELECT string_agg(lr.line_id || '=' || lr.rate, ',' ORDER BY lr.line_id) FROM erp.opening_stock_line_rate lr WHERE lr.batch_id = b.id), ''))
       INTO v FROM erp.opening_stock_batch b WHERE b.id = p_id;
   WHEN 'import_batch' THEN
     SELECT md5(b.row_version || ':' || coalesce((
@@ -1614,15 +1646,17 @@ SELECT erp.enable_audit('grn_document', ARRAY['content']);   -- the photo itself
 SELECT erp.enable_audit('opening_stock_batch');
 SELECT erp.enable_audit('opening_stock_line');
 SELECT erp.enable_audit('opening_stock_rate');
+SELECT erp.enable_audit('opening_stock_line_rate');
 SELECT erp.enable_audit('stock_piece');
 SELECT erp.enable_audit('bar_number');
 
 CREATE TRIGGER zz_opening_stock_rate_row_version BEFORE UPDATE ON opening_stock_rate FOR EACH ROW EXECUTE FUNCTION bump_row_version();
+CREATE TRIGGER zz_opening_stock_line_rate_row_version BEFORE UPDATE ON opening_stock_line_rate FOR EACH ROW EXECUTE FUNCTION bump_row_version();
 
-GRANT SELECT, INSERT, UPDATE ON rack, grn, grn_line, grn_piece, opening_stock_batch, opening_stock_line, opening_stock_rate, stock_piece,
+GRANT SELECT, INSERT, UPDATE ON rack, grn, grn_line, grn_piece, opening_stock_batch, opening_stock_line, opening_stock_rate, opening_stock_line_rate, stock_piece,
   bar_number, bar_number_day TO erp_app;
 GRANT SELECT, INSERT ON grn_document, stock_movement TO erp_app;
-GRANT DELETE ON grn_line, grn_piece, opening_stock_line, opening_stock_rate TO erp_app;   -- rows of a draft only (guards); logged
+GRANT DELETE ON grn_line, grn_piece, opening_stock_line, opening_stock_rate, opening_stock_line_rate TO erp_app;   -- rows of a draft only (guards); logged
 GRANT SELECT ON stock_balance TO erp_app;
 GRANT USAGE, SELECT ON SEQUENCE rack_id_seq, grn_id_seq, grn_line_id_seq, grn_piece_id_seq, grn_document_id_seq, opening_stock_batch_id_seq,
   opening_stock_line_id_seq, stock_piece_id_seq, stock_movement_id_seq TO erp_app;
