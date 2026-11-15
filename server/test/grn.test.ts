@@ -5,6 +5,7 @@
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { gstin } from './partyFixtures.js';
+import { MONEY_KEYS, redactMoney } from '../src/money/redact.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 
 let t: TestApp;
@@ -879,27 +880,46 @@ describe('Codex review of 15 Nov 2026, third round', () => {
     expect(total.rows[0].v).toBe('10000.00');
   });
 
-  it('N01 / Q03 — The order line is changed to another product after the GRN was made: posting is refused until the line is received again', async () => {
-    const o = await order('DEMO Pune Forgings', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '97', rateBasis: 'per_kg' }], false);
-    const id = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '39.5', pieces: bars(['1000']) }]);
-    const d = await po(o.id);
-    const put = await send('purchase', 'PUT', `/purchase-orders/${o.id}`, { vendorId: v['DEMO Pune Forgings'], deliveryDate: d.order.deliveryDate, deliveryLateReason: 'DEMO', paymentDays: '', freightTerms: 'paid', mtcRequired: false, version: d.order.version, lines: [{ id: d.lines[0].id, productId: p['EN31 Round Ø50'], quantity: '100', unit: 'kg', rate: '97', rateBasis: 'per_kg' }] });
-    expect(put.statusCode, put.body).toBe(200);
-    const r = await post('stores', id);
-    expect(r.statusCode).toBe(400);
-    expect(r.json().fields.post).toMatch(/was changed to EN31 Round Ø50 in kg since this GRN was made/);
-    expect((await t.pool.query(`SELECT count(*)::int AS n FROM erp.stock_piece WHERE grn_line_id IN (SELECT id FROM erp.grn_line WHERE grn_id = $1)`, [id])).rows[0].n).toBe(0);
-  });
+  for (const change of [
+    { what: 'another product', line: { productId: 'EN31 Round Ø50', unit: 'kg', rateBasis: 'per_kg' } },
+    { what: 'another unit', line: { productId: 'EN31 Round Ø80', unit: 'bar', rateBasis: 'per_bar' } },
+  ]) {
+    it(`N01 / Q03 — The order line is changed to ${change.what} after the GRN was made: every posting path refuses it — “Order line changed after this GRN was made — refresh the GRN.”`, async () => {
+      const o = await order('DEMO Pune Forgings', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '97', rateBasis: 'per_kg' }], false);
+      const id = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '39.5', pieces: bars(['1000']) }]);
+      const d = await po(o.id);
+      const put = await send('purchase', 'PUT', `/purchase-orders/${o.id}`, { vendorId: v['DEMO Pune Forgings'], deliveryDate: d.order.deliveryDate, deliveryLateReason: 'DEMO', paymentDays: '', freightTerms: 'paid', mtcRequired: false, version: d.order.version, lines: [{ id: d.lines[0].id, productId: p[change.line.productId], quantity: '100', unit: change.line.unit, rate: '97', rateBasis: change.line.rateBasis }] });
+      expect(put.statusCode, put.body).toBe(200);
+      // Posting from the screen.
+      const r = await post('stores', id);
+      expect(r.statusCode).toBe(400);
+      expect(r.json().fields.post).toMatch(/Order line changed after this GRN was made — refresh the GRN\./);
+      expect((await grn(id)).grn.problems.join(' ')).toMatch(/Order line changed after this GRN was made — refresh the GRN\./);
+      // Posting straight in the database (the posting step itself) is refused too.
+      await expect(asUser(users.stores!.id, async (c) => {
+        await c.query(`SELECT erp.require_reviewed('grn', $1, erp.review_version('grn', $1))`, [id]);
+        await c.query(`SELECT set_config('erp.grn_post', $1::text, true)`, [id]);
+        await c.query(`UPDATE erp.grn SET status = 'posted', number = 'GRN/TEST/1', document_number_id = (SELECT min(id) FROM erp.document_number), posted_by = $2, posted_at = now() WHERE id = $1`, [id, users.stores!.id]);
+      })).rejects.toThrow(/Order line changed after this GRN was made/);
+      expect((await t.pool.query(`SELECT count(*)::int AS n FROM erp.stock_piece WHERE grn_line_id IN (SELECT id FROM erp.grn_line WHERE grn_id = $1)`, [id])).rows[0].n).toBe(0);
+    });
+  }
 
-  it('N03 / N09 — Stores saves the weights of a without-order GRN: the rate the Owner or Purchase entered (which Stores cannot see) is kept', async () => {
+  it('N03 / N09 — The Owner enters the rate on a without-order GRN; Stores (who cannot see rates) saves the weights: the rate, basis and reason are kept by the saved line, and the GRN posts', async () => {
     const body = { vendorId: v['DEMO Mumbai Alloys'], challanNo: challan(), challanDate: today(), withoutPo: true, noPoReason: 'DEMO urgent sample', lines: [{ productId: p['EN31 Round Ø80'], rate: '99', rateBasis: 'per_kg', actualWeightKg: '39.5' }] };
-    const r = await send('purchase', 'POST', '/grns', body);
+    const r = await send('owner', 'POST', '/grns', body);
+    expect(r.statusCode, r.body).toBe(201);
     const id = r.json().id as number;
     const d = await grn(id, 'stores');
     expect(d.lines[0].rate).toBeNull();
+    expect((await addBar('stores', id, d.lines[0].id, bars(['1000'])[0]!)).statusCode).toBe(201);
     const put = await send('stores', 'PUT', `/grns/${id}`, { ...body, challanNo: d.grn.challanNo, lines: [{ id: d.lines[0].id, productId: p['EN31 Round Ø80'], actualWeightKg: '39.6' }] });
     expect(put.statusCode, put.body).toBe(200);
-    expect((await grn(id, 'purchase')).lines[0]).toMatchObject({ rate: '99.00', rateBasis: 'per_kg', actualWeightKg: '39.600' });
+    expect((await grn(id, 'owner')).lines[0]).toMatchObject({ rate: '99.00', rateBasis: 'per_kg', actualWeightKg: '39.600' });
+    expect((await send('owner', 'POST', `/grns/${id}/approve-without-po`, { version: (await grn(id, 'owner')).grn.version })).statusCode).toBe(200);
+    const posted = await post('stores', id);
+    expect(posted.json(), posted.body).toMatchObject({ status: 'posted' });
+    expect((await grn(id, 'owner')).lines[0]).toMatchObject({ rate: '99.00', value: '3920.40' });
   });
 
   it('N11 — A row’s own opening-stock rate is shown only to those who may see rates: Stores reads none', async () => {
@@ -1132,5 +1152,43 @@ describe('Opening stock (N11)', () => {
     // Only Main stock is ever sellable: the QC-hold bundle is shown in its own location.
     const qc = (await send('owner', 'GET', '/stock?location=qc_hold')).json();
     expect(qc.pieces.map((x: { locationLabel: string; pieces: number }) => [x.locationLabel, x.pieces])).toEqual([['QC hold', 2]]);
+  });
+});
+
+describe('No purchase rate reaches someone who may not see it (Codex, 18 Nov 2026: one shared redaction on the server)', () => {
+  /** Every money field found anywhere in a reply, with its path. */
+  function moneyIn(x: unknown, path = ''): string[] {
+    if (Array.isArray(x)) return x.flatMap((v, i) => moneyIn(v, `${path}[${i}]`));
+    if (x === null || typeof x !== 'object') return [];
+    return Object.entries(x as Record<string, unknown>).flatMap(([k, v]) =>
+      MONEY_KEYS.has(k) && v !== null && v !== undefined ? [`${path}.${k}=${String(v)}`] : moneyIn(v, `${path}.${k}`));
+  }
+
+  it('RP — redactMoney takes every rate and value out, at any depth, and leaves everything else', () => {
+    const data = { rate: '95.00', lines: [{ value: '10.00', pieces: [{ pieceValue: '5.00', number: '261113001' }], rowRate: '1', rateReason: 'DEMO', kg: '1.000' }], may: { money: false } };
+    expect(redactMoney(data, true)).toBe(data);
+    expect(redactMoney(data, false)).toEqual({ rate: null, lines: [{ value: null, pieces: [{ pieceValue: null, number: '261113001' }], rowRate: null, rateReason: null, kg: '1.000' }], may: { money: false } });
+  });
+
+  it('RP — Stores receives no rate, value or amount from any GRN, stock, opening-stock or rate-pending route; an Owner does', async () => {
+    const posted = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.grn WHERE status = 'posted' AND EXISTS (SELECT 1 FROM erp.grn_line WHERE grn_id = grn.id AND value > 0) ORDER BY id DESC LIMIT 1`)).rows[0]!.id;
+    const piece = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.stock_piece WHERE value > 0 ORDER BY id LIMIT 1`)).rows[0]!.id;
+    const batch = (await t.pool.query<{ id: number }>(`SELECT batch_id::int AS id FROM erp.opening_stock_line_rate ORDER BY batch_id DESC LIMIT 1`)).rows[0]!.id;
+    const urls = ['/grns', `/grns/${posted}`, `/grns/open-lines?vendorId=${v['DEMO Mumbai Alloys']}`, '/stock?pageSize=200', `/stock/pieces/${piece}`, '/stock/rate-pending', '/opening-stock', `/opening-stock/${batch}`];
+    for (const url of urls) {
+      const r = await send('stores', 'GET', url);
+      expect(r.statusCode, `${url}: ${r.body}`).toBe(200);
+      expect(moneyIn(r.json()), url).toEqual([]);
+    }
+    // The Owner sees them: the same routes carry money, so nothing above was empty by accident.
+    for (const url of [`/grns/${posted}`, '/stock?pageSize=200', `/stock/pieces/${piece}`, `/opening-stock/${batch}`]) {
+      expect(moneyIn((await send('owner', 'GET', url)).json()).length, url).toBeGreaterThan(0);
+    }
+    // The Excel export of the stock register has no rate or value column, and no figure from one.
+    const x = await send('stores', 'GET', '/stock/export.xlsx');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(x.rawPayload as unknown as ArrayBuffer);
+    const header = (wb.worksheets[0]!.getRow(1).values as unknown[]).map(String);
+    expect(header.filter((h) => /Value|Rate/.test(h))).toEqual([]);
   });
 });

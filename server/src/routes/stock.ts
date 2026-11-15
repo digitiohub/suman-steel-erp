@@ -12,6 +12,7 @@ import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { exactChanges, readable } from '../humanize.js';
 import { companyId, FieldsError, likePattern, paging, rethrowDb } from '../parties/common.js';
+import { redactMoney } from '../money/redact.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { clean, type FieldErrors } from '../parties/rules.js';
 import { BASIS_WORDS, idOf, needReason, notFound, type RateBasis } from '../purchase/lines.js';
@@ -154,17 +155,17 @@ export function registerStockRoutes(app: FastifyInstance): void {
         lengthLabel: r.lengthStatus === 'nominal' ? 'Nominal' : r.lengthStatus === 'measured' ? 'Measured' : '',
         sourceLabel: r.source === 'opening' ? 'Opening stock' : (r.grnNumber ?? 'GRN'),
         basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null,
-        value: money ? r.value : null,
-        rate: money ? r.rate : null,
         mtcPendingText: r.mtcPending ? 'MTC pending' : '',
       }));
+      // One shared helper takes every rate and value out for someone without cost.view (Codex, 18 Nov 2026).
+      const shownSafe = redactMoney(shown, money);
       if (all) {
         return sendWorkbook(reply, 'stock.xlsx', 'Stock', [
           ['Piece', 'number'], ['Product', 'productCode'], ['Description', 'product'], ['Grade', 'grade'], ['Shape', 'shape'], ['Location', 'locationLabel'], ['Rack', 'rack'],
           ['Pieces', 'pieces'], ['Length mm', 'lengthMm'], ['Width mm', 'widthMm'], ['Length', 'lengthLabel'], ['kg', 'weightKg'],
           ...(money ? ([['Value ₹', 'value'], ['Rate ₹', 'rate'], ['Basis', 'basisWord']] as [string, string][]) : []),
           ['Heat no.', 'heatNo'], ['MTC pending', 'mtcPendingText'], ['Old marking', 'oldMarking'], ['Actual size', 'actualSize'], ['From', 'sourceLabel'], ['Received on', 'receivedOn'],
-        ], shown);
+        ], shownSafe);
       }
       const totals = await app.db.query<{ rows: number; pieces: string; kg: string; length: string; value: string | null; pending: number }>(
         `SELECT count(*)::int AS rows, coalesce(sum(b.pieces), 0)::text AS pieces, coalesce(sum(b.weight_kg), 0)::text AS kg,
@@ -174,19 +175,19 @@ export function registerStockRoutes(app: FastifyInstance): void {
         params,
       );
       const t = totals.rows[0]!;
-      return {
-        pieces: shown,
+      return redactMoney({
+        pieces: shownSafe,
         total: t.rows,
-        totals: { pieces: t.pieces, kg: t.kg, lengthMm: t.length, value: money ? t.value : null, ratePending: t.pending },
+        totals: { pieces: t.pieces, kg: t.kg, lengthMm: t.length, value: t.value, ratePending: t.pending },
         page,
         pageSize,
         may: { money },
-      };
+      }, money);
     });
   }
 
   // N04: stock received against a draft order whose rate is not entered yet.
-  app.get('/stock/rate-pending', { config: { permission: 'stock.view' } }, async () => {
+  app.get('/stock/rate-pending', { config: { permission: 'stock.view' } }, async (request) => {
     const { rows } = await app.db.query(
       `SELECT sp.id::int AS id, sp.number, erp.product_label(sp.product_id) AS product, b.pieces, b.weight_kg::text AS "weightKg", gr.number AS "grnNumber",
               gr.id::int AS "grnId", coalesce(o.draft_number, o.number, CASE WHEN sp.source = 'opening' THEN NULL ELSE 'draft order' END) AS "order", o.id::int AS "poId",
@@ -197,7 +198,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
          LEFT JOIN erp.opening_stock_line ol ON ol.id = sp.opening_line_id
         WHERE sp.value IS NULL ORDER BY sp.received_on, sp.number`,
     );
-    return { pieces: rows };
+    return redactMoney({ pieces: rows }, may(request, 'cost.view'));
   });
 
   app.get<{ Params: { id: number } }>('/stock/pieces/:id', { config: { permission: 'stock.view' }, schema: { params: idParams } }, async (request) => {
@@ -221,10 +222,10 @@ export function registerStockRoutes(app: FastifyInstance): void {
       [request.params.id],
     );
     const p = rows[0];
-    return {
-      piece: { ...p, rate: money ? p.rate : null, value: money ? p.value : null, basisWord: p.rateBasis ? BASIS_WORDS[p.rateBasis as RateBasis] : null },
+    return redactMoney({
+      piece: { ...p, basisWord: p.rateBasis ? BASIS_WORDS[p.rateBasis as RateBasis] : null },
       movements: moves.rows.map((m) => ({ ...m, locationLabel: LOCATION_WORDS[m.location as Location], kindLabel: m.kind === 'receipt' ? 'Received' : 'Opening stock' })),
-    };
+    }, money);
   });
 
   // ---------- opening stock (N11) ----------
@@ -304,7 +305,10 @@ export function registerStockRoutes(app: FastifyInstance): void {
     };
   }
 
-  app.get<{ Params: { id: number } }>('/opening-stock/:id', { config: { permission: READ_OPENING }, schema: { params: idParams } }, async (request) => openingBody(request.params.id, request));
+  // Rates (the item's and a row's own) and values only for those who may see them: cost.view or opening_stock.value.approve.
+  const mayOpeningMoney = (request: FastifyRequest) => may(request, 'cost.view') || may(request, 'opening_stock.value.approve');
+  app.get<{ Params: { id: number } }>('/opening-stock/:id', { config: { permission: READ_OPENING }, schema: { params: idParams } }, async (request) =>
+    redactMoney(await openingBody(request.params.id, request), mayOpeningMoney(request)));
 
   app.get<{ Params: { id: number } }>('/opening-stock/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: idParams } }, async (request) => ({
     entries: await history(

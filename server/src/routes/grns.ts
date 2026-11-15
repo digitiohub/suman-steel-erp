@@ -18,6 +18,7 @@ import { FlowError } from '../auth/flows.js';
 import { exactChanges, readable } from '../humanize.js';
 import { nextDocumentNumber } from '../numbering.js';
 import { companyId, FieldsError, likePattern, paging, rethrowDb } from '../parties/common.js';
+import { redactMoney } from '../money/redact.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { clean, type FieldErrors } from '../parties/rules.js';
 import { BASIS_WORDS, idOf, isoDate, needReason, notFound, RATE_BASES, refreshGst, UNIT_WORDS, type RateBasis, type Unit } from '../purchase/lines.js';
@@ -120,7 +121,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
             WHERE ${where} ORDER BY g.number IS NULL DESC, g.id DESC ${all ? '' : 'LIMIT $7 OFFSET $8'}`,
           all ? params : [...params, pageSize, (page - 1) * pageSize],
         );
-        const shown = rows.map((r) => ({ ...r, statusLabel: GRN_STATUS_WORDS[r.status as string], weightReviewLabel: r.weightReview ? WEIGHT_REVIEW_WORDS[r.weightReview as string] : '', value: money ? r.value : null }));
+        const shown = redactMoney(rows.map((r) => ({ ...r, statusLabel: GRN_STATUS_WORDS[r.status as string], weightReviewLabel: r.weightReview ? WEIGHT_REVIEW_WORDS[r.weightReview as string] : '' })), money);
         if (all) {
           return sendWorkbook(reply, 'grn-register.xlsx', 'GRNs', [
             ['GRN', 'number'], ['Status', 'statusLabel'], ['Date', 'grnDate'], ['Vendor', 'vendor'], ['Challan', 'challanNo'], ['Challan date', 'challanDate'],
@@ -165,7 +166,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
           ORDER BY o.id, l.line_no`,
         [request.query.vendorId],
       );
-      return { lines: rows.map((r) => ({ ...r, ordered: qty(r.ordered), received: qty(r.received), balance: qty(r.balance), unitWord: UNIT_WORDS[r.unit as Unit], basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null, rate: money ? r.rate : null, draft: r.poStatus === 'draft' })) };
+      return redactMoney({ lines: rows.map((r) => ({ ...r, ordered: qty(r.ordered), received: qty(r.received), balance: qty(r.balance), unitWord: UNIT_WORDS[r.unit as Unit], basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null, draft: r.poStatus === 'draft' })) }, money);
     },
   );
 
@@ -320,7 +321,9 @@ export function registerGrnRoutes(app: FastifyInstance): void {
     };
   }
 
-  app.get<{ Params: { id: number } }>('/grns/:id', { config: { permission: READ_GRNS }, schema: { params: idParams } }, async (request) => grnBody(request.params.id, request));
+  // Every rate and value in the reply is redacted on the server for someone without cost.view (one shared helper).
+  app.get<{ Params: { id: number } }>('/grns/:id', { config: { permission: READ_GRNS }, schema: { params: idParams } }, async (request) =>
+    redactMoney(await grnBody(request.params.id, request), may(request, 'cost.view')));
 
   app.get<{ Params: { id: number } }>('/grns/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: idParams } }, async (request) => {
     const { rows } = await app.db.query(

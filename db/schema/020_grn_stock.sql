@@ -463,8 +463,7 @@ BEGIN
       IF l.po_vendor <> g.vendor_id THEN out := out || format('Line %s (%s): order %s is another vendor''s (N01).', l.line_no, l.label, coalesce(l.po_number, 'draft')); END IF;
       -- Q03 / N01: the order line still asks for this product in this unit (it may have been changed since).
       IF l.po_product <> l.product_id OR l.po_unit <> l.unit THEN
-        out := out || format('Line %s (%s): order %s line %s was changed to %s in %s since this GRN was made: take the line out and receive the order line again (N01).',
-                             l.line_no, l.label, coalesce(l.po_number, 'draft'), l.po_line_no, erp.product_label(l.po_product), l.po_unit);
+        out := out || format('Line %s (%s): Order line changed after this GRN was made — refresh the GRN.', l.line_no, l.label);
       END IF;
       IF l.po_closed THEN
         out := out || format('Line %s (%s): the balance of order %s line %s was closed (O12): nothing more is received against it.', l.line_no, l.label, coalesce(l.po_number, 'draft'), l.po_line_no);
