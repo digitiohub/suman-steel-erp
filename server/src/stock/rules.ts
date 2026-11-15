@@ -167,6 +167,8 @@ export async function openingProblems(db: Db, rows: { productId: number; pieces:
 // ---------- opening stock (N11) ----------
 
 export interface OpeningRowInput {
+  /** The saved row this is (when a draft batch is changed): it keeps its identity and its own rate. */
+  id: number | null;
   productId: number;
   pieces: number;
   lengthMm: string | null;
@@ -230,20 +232,39 @@ export function checkOpeningRow(raw: Record<string, unknown>, at: string, produc
   const oldMarking = clean(raw.oldMarking) || null;
   if (oldMarking && oldMarking.length > 40) errors[`${at}.oldMarking`] = 'The old marking is longer than 40 characters.';
   if (Object.keys(errors).length > before) return null;
-  return { productId: product.id, pieces: c.value!, lengthMm, widthMm, weightKg: w.value!, location, rackId: rackId!, heatNo, mtcRef, mtcRequired, oldMarking };
+  const savedId = typeof raw.id === 'number' && Number.isSafeInteger(raw.id) && raw.id > 0 ? raw.id : /^\d{1,15}$/.test(clean(raw.id)) ? Number(clean(raw.id)) : null;
+  return { id: savedId, productId: product.id, pieces: c.value!, lengthMm, widthMm, weightKg: w.value!, location, rackId: rackId!, heatNo, mtcRef, mtcRequired, oldMarking };
 }
 
 /** What a row lacks that is optional (N11): listed as "missing", never refused. */
 export const openingMissing = (r: { heatNo: string | null; mtcRef: string | null }): string[] => [...(r.heatNo ? [] : ['Heat number missing']), ...(r.mtcRef ? [] : ['MTC missing'])];
 
-/** Replaces the rows of a draft opening-stock batch (the form saves the whole list; the import writes a new batch). */
+/**
+ * Saves the rows of a draft opening-stock batch (the form saves the whole list; the import writes a new batch).
+ * A row that was saved before keeps its identity — and with it the rate the Accounts head may have given that row —
+ * and is updated in place; only the rows taken out of the list are deleted (Codex, 15 Nov 2026).
+ */
 export async function saveOpeningRows(db: Db, batchId: number, rows: OpeningRowInput[]): Promise<void> {
-  await db.query('DELETE FROM erp.opening_stock_line WHERE batch_id = $1', [batchId]);
+  const existing = new Set((await db.query<{ id: number }>('SELECT id::int AS id FROM erp.opening_stock_line WHERE batch_id = $1', [batchId])).rows.map((r) => r.id));
+  const kept = new Set(rows.map((r) => r.id).filter((x): x is number => x !== null && existing.has(x)));
+  const removed = [...existing].filter((x) => !kept.has(x));
+  if (removed.length) await db.query('DELETE FROM erp.opening_stock_line WHERE batch_id = $1 AND id = ANY($2::bigint[])', [batchId, removed]);
+  // Kept rows move out of the way first, so their new row numbers never collide while they are renumbered.
+  if (kept.size) await db.query('UPDATE erp.opening_stock_line SET line_no = 100000 - line_no WHERE batch_id = $1 AND id = ANY($2::bigint[])', [batchId, [...kept]]);
   for (const [i, r] of rows.entries()) {
-    await db.query(
-      `INSERT INTO erp.opening_stock_line (batch_id, line_no, product_id, pieces, length_mm, width_mm, weight_kg, location, rack_id, heat_no, mtc_ref, old_marking, mtc_required)
-       VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10, $11, $12, $13)`,
-      [batchId, i + 1, r.productId, r.pieces, r.lengthMm, r.widthMm, r.weightKg, r.location, r.rackId, r.heatNo, r.mtcRef, r.oldMarking, r.mtcRequired],
-    );
+    const values = [batchId, i + 1, r.productId, r.pieces, r.lengthMm, r.widthMm, r.weightKg, r.location, r.rackId, r.heatNo, r.mtcRef, r.oldMarking, r.mtcRequired];
+    if (r.id !== null && kept.has(r.id)) {
+      await db.query(
+        `UPDATE erp.opening_stock_line SET line_no = $2, product_id = $3, pieces = $4, length_mm = $5::numeric, width_mm = $6::numeric, weight_kg = $7::numeric,
+                location = $8, rack_id = $9, heat_no = $10, mtc_ref = $11, old_marking = $12, mtc_required = $13 WHERE batch_id = $1 AND id = $14`,
+        [...values, r.id],
+      );
+    } else {
+      await db.query(
+        `INSERT INTO erp.opening_stock_line (batch_id, line_no, product_id, pieces, length_mm, width_mm, weight_kg, location, rack_id, heat_no, mtc_ref, old_marking, mtc_required)
+         VALUES ($1, $2, $3, $4, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10, $11, $12, $13)`,
+        values,
+      );
+    }
   }
 }

@@ -608,6 +608,8 @@ export function OpeningStockScreen({ canCreate, canImport }: { canCreate: boolea
 }
 
 interface OpeningRowForm {
+  /** The saved row (when the batch is changed): it keeps its identity and the rate the Accounts head may have given it. */
+  id: number | null;
   product: ProductChoice | null;
   pieces: string;
   lengthMm: string;
@@ -620,7 +622,7 @@ interface OpeningRowForm {
   mtcRequired: boolean;
   oldMarking: string;
 }
-const emptyOpeningRow = (): OpeningRowForm => ({ product: null, pieces: '1', lengthMm: '', widthMm: '', weightKg: '', location: 'main', rackId: '', heatNo: '', mtcRef: '', mtcRequired: false, oldMarking: '' });
+const emptyOpeningRow = (): OpeningRowForm => ({ id: null, product: null, pieces: '1', lengthMm: '', widthMm: '', weightKg: '', location: 'main', rackId: '', heatNo: '', mtcRef: '', mtcRequired: false, oldMarking: '' });
 
 export function OpeningStockFormScreen({ id }: { id?: number }) {
   const [rows, setRows] = useState<OpeningRowForm[]>([emptyOpeningRow()]);
@@ -640,12 +642,13 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
     // Only the latest load of this screen may fill it: a late copy never overwrites what was typed (step 2d).
     let live = true;
     if (!id) return;
-    api<{ batch: { note: string | null }; lines: { productId: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; location: string; rackId: number; heatNo: string | null; mtcRef: string | null; mtcRequired: boolean; oldMarking: string | null }[] }>('GET', `/opening-stock/${id}`)
+    api<{ batch: { note: string | null }; lines: { id: number; productId: number; productCode: string; product: string; pieces: number; lengthMm: string | null; widthMm: string | null; weightKg: string; location: string; rackId: number; heatNo: string | null; mtcRef: string | null; mtcRequired: boolean; oldMarking: string | null }[] }>('GET', `/opening-stock/${id}`)
       .then((r) => {
         if (!live) return;
         setNote(r.batch.note ?? '');
         setRows(
           r.lines.map((l) => ({
+            id: l.id,
             product: { id: l.productId, code: l.productCode, label: l.product, sizeKind: l.widthMm ? 'plate' : l.lengthMm ? 'length' : 'fixed', millLength: null },
             pieces: String(l.pieces),
             lengthMm: l.lengthMm ?? '',
@@ -676,7 +679,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
     try {
       const body = {
         note,
-        lines: rows.map((r) => ({ productId: r.product?.id ?? null, pieces: r.pieces, lengthMm: r.lengthMm, widthMm: r.widthMm, weightKg: r.weightKg, location: r.location, rackId: r.rackId, heatNo: r.heatNo, mtcRef: r.mtcRef, mtcRequired: r.mtcRequired, oldMarking: r.oldMarking })),
+        lines: rows.map((r) => ({ ...(r.id ? { id: r.id } : {}), productId: r.product?.id ?? null, pieces: r.pieces, lengthMm: r.lengthMm, widthMm: r.widthMm, weightKg: r.weightKg, location: r.location, rackId: r.rackId, heatNo: r.heatNo, mtcRef: r.mtcRef, mtcRequired: r.mtcRequired, oldMarking: r.oldMarking })),
       };
       const batchId = id ? (await api('PUT', `/opening-stock/${id}`, body), id) : (await api<{ id: number }>('POST', '/opening-stock', body)).id;
       navigate(`/opening-stock/${batchId}`);

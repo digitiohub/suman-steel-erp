@@ -1089,6 +1089,25 @@ describe('Opening stock (N11)', () => {
     await expect(t.pool.query(`UPDATE erp.opening_stock_line_rate SET rate = 99 WHERE line_id = $1`, [lines[0]!.id])).rejects.toThrow();
   });
 
+  it('N11 — Stores changes a draft batch after the Accounts head gave a row its own rate: the saved rows keep their identity and that rate; only a removed row goes', async () => {
+    const r = await send('stores', 'POST', '/opening-stock', { lines: [row('EN31 Round Ø80', { lengthMm: '1000', weightKg: '39.460' }), row('EN31 Round Ø80', { lengthMm: '1100', weightKg: '43.410' }), row('EN31 Round Ø80', { lengthMm: '1200', weightKg: '47.350' })] });
+    const id = r.json().id as number;
+    const before = (await send('head', 'GET', `/opening-stock/${id}`)).json().lines as { id: number }[];
+    expect((await send('head', 'PUT', `/opening-stock/${id}/rates`, { rowRates: [{ lineId: before[1]!.id, rate: '93.00' }] })).statusCode).toBe(200);
+    // Stores changes the note and the first row's weight, removes the third row and adds a new one — the screen sends the saved rows' ids.
+    const put = await send('stores', 'PUT', `/opening-stock/${id}`, { note: 'DEMO counted again', lines: [
+      row('EN31 Round Ø80', { id: before[0]!.id, lengthMm: '1000', weightKg: '39.500' }),
+      row('EN31 Round Ø80', { id: before[1]!.id, lengthMm: '1100', weightKg: '43.410' }),
+      row('EN31 Round Ø80', { lengthMm: '900', weightKg: '35.510' }),
+    ] });
+    expect(put.statusCode, put.body).toBe(200);
+    const after = (await send('head', 'GET', `/opening-stock/${id}`)).json().lines as { id: number; lineNo: number; weightKg: string; rowRate: string | null }[];
+    expect(after.map((l) => [l.lineNo, l.weightKg, l.rowRate])).toEqual([[1, '39.500', null], [2, '43.410', '93.00'], [3, '35.510', null]]);
+    expect(after[0]!.id).toBe(before[0]!.id);
+    expect(after[1]!.id).toBe(before[1]!.id);
+    expect(after.map((l) => l.id)).not.toContain(before[2]!.id);
+  });
+
   it('O08 / N11 — Opening stock needs no MTC unless “MTC required” is ticked: only that piece is marked MTC pending', async () => {
     const r = await send('stores', 'POST', '/opening-stock', { lines: [row('EN31 Round Ø80', { lengthMm: '1000', weightKg: '39.460', mtcRef: '', mtcRequired: true }), row('EN31 Round Ø80', { lengthMm: '1000', weightKg: '39.460' })] });
     expect(r.statusCode, r.body).toBe(201);
