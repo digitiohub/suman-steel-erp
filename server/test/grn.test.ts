@@ -1192,3 +1192,13 @@ describe('No purchase rate reaches someone who may not see it (Codex, 18 Nov 202
     expect(header.filter((h) => /Value|Rate/.test(h))).toEqual([]);
   });
 });
+
+describe('GRN history', () => {
+  it('Activity log — a GRN’s History opens with its lines and bars (the GRN id is compared as a number and as text correctly)', async () => {
+    const id = (await t.pool.query<{ id: number }>(`SELECT g.id::int AS id FROM erp.grn g WHERE EXISTS (SELECT 1 FROM erp.grn_line l JOIN erp.grn_piece p ON p.grn_line_id = l.id WHERE l.grn_id = g.id) ORDER BY g.id LIMIT 1`)).rows[0]!.id;
+    const r = await send('owner', 'GET', `/grns/${id}/history`);
+    expect(r.statusCode, r.body).toBe(200);
+    const tables = new Set((r.json().entries as { tableName: string }[]).map((e) => e.tableName));
+    expect([...tables]).toEqual(expect.arrayContaining(['grn', 'grn_line', 'grn_piece']));
+  });
+});

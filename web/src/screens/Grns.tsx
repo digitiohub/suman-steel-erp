@@ -670,11 +670,12 @@ function AddBar({ grnId, line, racks, onAdded }: { grnId: number; line: GrnLine;
         rackId: bar.rackId,
         heatNo: bar.heatNo,
       });
-      setLast(r);
-      if (r.message) setProblem(r.message);
       // The next bar usually goes to the same rack; its size is measured again.
       setBar({ ...bar, lengthMm: '', widthMm: '', weighedKg: '', pieces: '1' });
+      // The GRN is shown again first, so the next Post carries the version that includes this bar; then the number.
       await onAdded();
+      setLast(r);
+      if (r.message) setProblem(r.message);
     } catch (err) {
       if (err instanceof ApiError) setErrors(err.fields);
       setProblem(message(err));

@@ -331,8 +331,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
          FROM erp.activity_log l LEFT JOIN erp.app_user u ON u.id = l.user_id
         WHERE (l.table_name = 'grn' AND l.record_id = $1::text)
            OR (l.table_name IN ('grn_line', 'grn_document') AND coalesce(l.changes->'grn_id'->>'new', l.changes->'grn_id'->>'old') = $1::text)
-           OR (l.table_name = 'grn_line' AND l.record_id IN (SELECT id::text FROM erp.grn_line WHERE grn_id = $1))
-           OR (l.table_name = 'grn_piece' AND coalesce(l.changes->'grn_line_id'->>'new', l.changes->'grn_line_id'->>'old') IN (SELECT id::text FROM erp.grn_line WHERE grn_id = $1))
+           OR (l.table_name = 'grn_line' AND l.record_id IN (SELECT id::text FROM erp.grn_line WHERE grn_id = $1::bigint))
+           OR (l.table_name = 'grn_piece' AND coalesce(l.changes->'grn_line_id'->>'new', l.changes->'grn_line_id'->>'old') IN (SELECT id::text FROM erp.grn_line WHERE grn_id = $1::bigint))
         ORDER BY l.id DESC LIMIT 500`,
       [request.params.id],
     );
