@@ -157,7 +157,7 @@ async function main(): Promise<void> {
     await page.getByRole('heading', { name: 'Your recovery codes' }).waitFor();
     await shot(page, '05-recovery-codes', true);
     await page.getByRole('button', { name: 'I have saved my codes' }).click();
-    await page.getByRole('heading', { level: 1, name: 'Dashboard' }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'Home' }).waitFor();
     await page.getByRole('button', { name: 'Log out' }).click();
     await page.getByRole('heading', { name: 'Log in' }).waitFor();
 
@@ -175,7 +175,7 @@ async function main(): Promise<void> {
     await page.getByRole('button', { name: 'Continue' }).click();
 
     // 8. Home, 9. Users & roles, 10. Manage a user, 11. Change password
-    await page.getByRole('heading', { level: 1, name: 'Dashboard' }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'Home' }).waitFor();
     await page.getByText('Server and database are working').waitFor();
     await shot(page, '08-home');
     await page.getByRole('button', { name: 'Users & roles' }).click();

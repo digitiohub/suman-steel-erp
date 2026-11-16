@@ -24,7 +24,8 @@
     "screenshots": "node --env-file-if-exists=.env --import=tsx tools/screenshots/take.ts",
     "demo:load": "npm run demo:load --workspace db",
     "e2e": "playwright test -c tools/e2e/playwright.config.ts",
-    "e2e:record": "RECORD=1 playwright test -c tools/e2e/playwright.config.ts"
+    "e2e:record": "RECORD=1 playwright test -c tools/e2e/playwright.config.ts",
+    "icons": "tsx tools/icons/build.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

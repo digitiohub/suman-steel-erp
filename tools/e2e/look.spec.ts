@@ -21,8 +21,8 @@ test('2D-01 — The Owner sees the Dashboard, the honeycomb menu in the prototyp
   await expect(page.getByRole('img', { name: 'SUMAN STEELS logo' })).toBeVisible();
   await snap(page, '01-login');
 
-  await step(page, 'The Owner logs in and lands on the Dashboard: status lines, the navy summary banner and the count tiles');
-  await actAs(page, 'owner', '/');
+  await step(page, 'The Owner opens the Dashboard: status lines, the navy summary banner and the count tiles');
+  await actAs(page, 'owner', '/dashboard');
   await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
   const banner = page.getByRole('region', { name: 'Main counts' });
   await expect(banner).toContainText('Active customers');
@@ -67,16 +67,16 @@ test('2D-01 — The Owner sees the Dashboard, the honeycomb menu in the prototyp
 });
 
 test('2D-02 — The menu shows only what each person may open: Sales sees no Users & roles or Numbering, but keeps Change my password', async ({ page }) => {
-  await actAs(page, 'sales', '/');
+  await actAs(page, 'sales', '/dashboard');
   await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
   await expect(menu(page).getByRole('button', { name: 'Users & roles' })).toHaveCount(0);
   await expect(menu(page).getByRole('button', { name: 'Numbering' })).toHaveCount(0);
   await expect(menu(page).getByRole('button', { name: 'Change my password' })).toBeVisible();
-  // A page the role may not open shows the Dashboard instead, as before: the server refuses the data anyway.
+  // A page the role may not open shows Home instead (Step 2h; it was the Dashboard): the server refuses the data anyway.
   await page.goto('/users');
-  await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
   // The Dashboard counts only lists this role may read: order counts exactly when the menu offers Purchase orders.
-  await page.goto('/');
+  await page.goto('/dashboard');
   const counts = page.getByRole('region', { name: 'Main counts' });
   await expect(counts).not.toContainText('…');
   const mayReadOrders = (await menu(page).getByRole('button', { name: 'Purchase orders', exact: true }).count()) === 1;
@@ -116,9 +116,9 @@ test('2D-04 — Each Dashboard tile opens its list already filtered exactly as c
     ['Active vendors', 'Status', 'Active', 'Vendors'],
     ['Active products', 'Show', 'Active', 'Products'],
   ];
-  await actAs(page, 'owner', '/');
+  await actAs(page, 'owner', '/dashboard');
   for (const [tile, box, chosen, heading] of tiles) {
-    await page.goto('/');
+    await page.goto('/dashboard');
     const button = page.getByRole('button', { name: new RegExp(`^${tile}`) });
     await expect(button.locator('.kpi-value')).toHaveText(/^\d+$/);
     const counted = Number(await button.locator('.kpi-value').textContent());

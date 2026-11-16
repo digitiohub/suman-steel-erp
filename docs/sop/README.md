@@ -7,6 +7,7 @@ The same text opens inside the ERP with the **How to** button on each screen —
 
 | Screen | Page |
 |---|---|
+| Home (tiles and chips) | [home.md](home.md) |
 | Customers | [customers.md](customers.md) |
 | Vendors | [vendors.md](vendors.md) |
 | Products | [products.md](products.md) |
