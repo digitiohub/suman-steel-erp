@@ -1024,6 +1024,19 @@ async function lockGrn(db: pg.PoolClient, grnId: number): Promise<Locked> {
   );
   if (!rows[0]) throw notFound('GRN');
   await db.query('SELECT 1 FROM erp.grn_line WHERE grn_id = $1 ORDER BY id FOR UPDATE', [grnId]);
+  // Codex (16 Nov 2026): the orders this GRN receives against, and all their lines, are locked too — before the
+  // version the person saw is checked, and until posting and any automatic confirmation are done — so an order
+  // cannot change unseen in between.
+  await db.query(
+    `SELECT 1 FROM erp.purchase_order WHERE id IN (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id WHERE gl.grn_id = $1)
+      ORDER BY id FOR UPDATE`,
+    [grnId],
+  );
+  await db.query(
+    `SELECT 1 FROM erp.purchase_order_line WHERE po_id IN (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id WHERE gl.grn_id = $1)
+      ORDER BY id FOR UPDATE`,
+    [grnId],
+  );
   return rows[0];
 }
 

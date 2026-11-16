@@ -772,7 +772,9 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         await db.query(`SELECT set_config('erp.po_short_close', $1, true)`, [String(request.params.id)]);
         if (choice === 'return') {
           await db.query(
-            `UPDATE erp.purchase_order_line SET returned_qty = greatest(quantity - received_qty, 0) WHERE po_id = $1 AND requisition_line_id IS NOT NULL AND quantity > received_qty`,
+            // A line whose balance was already closed keeps the choice made for it (Codex, 16 Nov 2026).
+            `UPDATE erp.purchase_order_line SET returned_qty = greatest(quantity - received_qty, 0)
+              WHERE po_id = $1 AND requisition_line_id IS NOT NULL AND quantity > received_qty AND closed_at IS NULL`,
             [request.params.id],
           );
         }

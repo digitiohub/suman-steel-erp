@@ -935,6 +935,30 @@ describe('Codex review of 15 Nov 2026, third round', () => {
   });
 });
 
+describe('Codex review of 16 Nov 2026', () => {
+  it('N04 — Purchase changes the draft order while the Owner’s Post is on its way: the order is locked before the version he saw is checked, so the posting is refused, never confirming changes he did not see', async () => {
+    const o = await order('DEMO Pune Forgings', [{ productId: p['EN31 Round Ø80'], quantity: '100', unit: 'kg', rate: '97', rateBasis: 'per_kg' }], false);
+    const id = await makeGrn('stores', 'DEMO Pune Forgings', [{ poLineId: o.lines[0], actualWeightKg: '39.5', pieces: bars(['1000']) }]);
+    const seen = (await grn(id, 'owner')).grn.version;
+    // Purchase's change is in progress (the order row locked, not yet saved) when the Owner presses Post.
+    const c = await t.pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(`SELECT set_config('erp.user_id', $1, true)`, [String(users.purchase!.id)]);
+      await c.query(`UPDATE erp.purchase_order SET note = 'DEMO changed while the Owner was posting' WHERE id = $1`, [o.id]);
+      const posting = send('owner', 'POST', `/grns/${id}/post`, { version: seen });
+      await new Promise((r) => setTimeout(r, 400));
+      await c.query('COMMIT');
+      const r = await posting;
+      expect(r.statusCode, r.body).toBe(409);
+    } finally {
+      c.release();
+    }
+    expect((await po(o.id)).order.status).toBe('draft');
+    expect((await grn(id, 'owner')).grn.status).toBe('draft');
+  });
+});
+
 describe('MTC required on the order (O08, Codex P2, 15 Nov 2026)', () => {
   it('O08 — An order that requires an MTC: the GRN posts with the warning “MTC is pending”; its bars are marked MTC pending in the GRN, the stock enquiry (filter) and the piece', async () => {
     const o = await order('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '200', unit: 'kg', rate: '95', rateBasis: 'per_kg' }], true, true);
