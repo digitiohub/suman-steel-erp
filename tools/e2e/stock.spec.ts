@@ -535,3 +535,25 @@ test('Every other new button: racks, filters and export, remove a bar, take back
   await page.getByRole('button', { name: 'Save the purchase settings' }).click();
   await expect(page.getByText('Saved. The change is in the History.')).toBeVisible();
 });
+
+test('GRN-LIVE — Stores attaches the weighbridge photo and presses Post at once, even while the GRN is still being shown again: it is posted (found by CI on PR #26)', async ({ page }) => {
+  // Before the fix the screen said "Photo attached." before it had shown the GRN again, so a Post pressed at once
+  // carried the version from before the photo and was refused as "changed". The reload is held back here on purpose.
+  await vendor('DEMO Satara Bright Steels', 'AAKCS7712Q');
+  await order('DEMO Satara Bright Steels', 'EN31 Round Ø50', '600', '95.00', true);
+  await openGrn(page, 'DEMO Satara Bright Steels', 'DEMO-SBS/1', 'EN31 Round Ø50', { vendor: '247', actual: '254.3' });
+  for (let i = 0; i < 3; i++) await addBar(page, '5500', 'W-A/R01/C1');
+  await field(page, 'weightReason').fill('DEMO weighbridge slip shows 254.3 kg');
+  await page.getByLabel('Weighbridge photo').setInputFiles({ name: 'weighbridge.png', mimeType: 'image/png', buffer: PNG });
+  let holdNext = true;
+  await page.route(/\/grns\/\d+$/, async (route) => {
+    if (!holdNext || route.request().method() !== 'GET' || route.request().resourceType() === 'document') return route.continue();
+    holdNext = false;
+    const answer = await route.fetch();
+    setTimeout(() => void route.fulfill({ response: answer }).catch(() => undefined), 1500);
+  });
+  await page.getByRole('button', { name: 'Attach the photo' }).click();
+  await expect(page.locator('.notice').first()).toContainText('Photo attached.');
+  await page.getByRole('button', { name: 'Post', exact: true }).click();
+  await expect(page.locator('.view-head .tag').first()).toHaveText('Posted');
+});
