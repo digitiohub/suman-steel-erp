@@ -7,7 +7,7 @@ import type { Me } from '../api';
 import { HowToButton } from '../howto/HowTo';
 import { APP_ICONS } from '../icons/app';
 import { navigate } from '../router';
-import { COUNTS, mayCount, useCounts } from '../shell/counts';
+import { badgeFor, COUNTS, mayCount, useCounts } from '../shell/counts';
 import { menuItems, permissions } from '../shell/menu';
 import { AppTile, StatusChip } from '../ui';
 
@@ -22,8 +22,9 @@ export interface HomeTile {
   badge?: string;
 }
 
-/** The groups in the owner's order. Sales has no built module yet, so it is hidden for everyone today. */
-export const HOME_GROUPS = ['Sales', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts'] as const;
+/** The groups in the owner's order: Overview on top (the Dashboard; Reports joins it later, owner 16 Nov 2026). Sales
+ *  has no built module yet, so it is hidden for everyone today. */
+export const HOME_GROUPS = ['Overview', 'Sales', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts'] as const;
 
 /** The pages "Import from Excel" offers this person: every import page their role may open (from the menu). */
 export function importPages(me: Me) {
@@ -33,17 +34,17 @@ export function importPages(me: Me) {
 export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile[]> {
   const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening } = permissions(me);
   return {
+    Overview: [{ name: 'Dashboard', path: '/dashboard', icon: 'dashboard', show: true }],
     Sales: [],
     Purchase: [
-      { name: 'Requisitions', path: '/requisitions', icon: 'requisition', show: canReadRequisitions, badge: 'pr-to-order' },
-      { name: 'Purchase orders', path: '/purchase-orders', icon: 'po', show: canReadOrders, badge: 'po-draft' },
-      { name: 'GRN', path: '/grns', icon: 'grn', show: canReadGrns, badge: 'grn-waiting' },
+      { name: 'Requisitions', path: '/requisitions', icon: 'requisition', show: canReadRequisitions, badge: badgeFor(me, 'requisitions') },
+      { name: 'Purchase orders', path: '/purchase-orders', icon: 'po', show: canReadOrders, badge: badgeFor(me, 'purchase-orders') },
+      { name: 'GRN', path: '/grns', icon: 'grn', show: canReadGrns, badge: badgeFor(me, 'grn') },
     ],
     'Stock & Operations': [
       { name: 'Stock', path: '/stock', icon: 'stock', show: can('stock.view') },
       { name: 'Racks', path: '/racks', icon: 'racks', show: canReadRacks },
-      // The approved set has no picture of its own for Opening stock: it shows the Stock picture (question to the owner).
-      { name: 'Opening stock', path: '/opening-stock', icon: 'stock', show: canOpening },
+      { name: 'Opening stock', path: '/opening-stock', icon: 'opening-stock', show: canOpening },
     ],
     Masters: [
       { name: 'Customers', path: '/customers', icon: 'customers', show: can('customer.view') },
@@ -52,11 +53,10 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
       { name: 'Transporters', path: '/transporters', icon: 'transport', show: can('vendor.view') },
     ],
     'Control & Accounts': [
-      { name: 'Dashboard', path: '/dashboard', icon: 'dashboard', show: true },
       { name: 'Tax & HSN', path: '/hsn-codes', icon: 'tax', show: true },
       { name: 'Import from Excel', path: '/import', icon: 'imports', show: importPages(me).length > 0 },
-      { name: 'Approvals', path: '/approvals', icon: 'approvals', show: canApprove, badge: 'approvals' },
-      { name: 'Alerts', path: '/alerts', icon: 'alerts', show: can('alerts.view'), badge: 'alerts' },
+      { name: 'Approvals', path: '/approvals', icon: 'approvals', show: canApprove, badge: badgeFor(me, 'approvals') },
+      { name: 'Alerts', path: '/alerts', icon: 'alerts', show: can('alerts.view'), badge: badgeFor(me, 'alerts') },
       { name: 'Activity log', path: '/activity-log', icon: 'activity', show: can('activity.log.view') },
       { name: 'Users & roles', path: '/users', icon: 'users', show: can('user.view') },
       { name: 'Settings', path: '/company', icon: 'settings', show: true },

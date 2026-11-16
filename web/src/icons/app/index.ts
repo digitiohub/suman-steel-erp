@@ -15,6 +15,7 @@ import { PaymentsIcon } from './payments';
 import { QcIcon } from './qc';
 import { ComplaintsIcon } from './complaints';
 import { StockIcon } from './stock';
+import { OpeningStockIcon } from './opening-stock';
 import { RacksIcon } from './racks';
 import { CuttingIcon } from './cutting';
 import { NestingIcon } from './nesting';
@@ -50,6 +51,7 @@ export const APP_ICONS: Record<string, { name: string; Icon: ComponentType }> = 
   qc: { name: "Quality Check", Icon: QcIcon },
   complaints: { name: "Complaints", Icon: ComplaintsIcon },
   stock: { name: "Stock", Icon: StockIcon },
+  'opening-stock': { name: "Opening Stock", Icon: OpeningStockIcon },
   racks: { name: "Racks", Icon: RacksIcon },
   cutting: { name: "Cutting", Icon: CuttingIcon },
   nesting: { name: "Plate Nesting", Icon: NestingIcon },

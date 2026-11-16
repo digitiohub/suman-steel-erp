@@ -138,7 +138,7 @@ ${toJsx(defs[1]!.trim(), '        ')}
 `,
   );
 
-  for (const m of html.matchAll(/<figure id="(icon-[a-z]+)" data-module="([^"]+)"><svg viewBox="0 0 64 64"[^>]*>([\s\S]*?)<\/svg><figcaption>/g)) {
+  for (const m of html.matchAll(/<figure id="(icon-[a-z]+(?:-[a-z]+)*)" data-module="([^"]+)"><svg viewBox="0 0 64 64"[^>]*>([\s\S]*?)<\/svg><figcaption>/g)) {
     const [, id, name, inner] = m as unknown as [string, string, string, string];
     if (SKIPPED.includes(id)) continue;
     let drawing = inner;

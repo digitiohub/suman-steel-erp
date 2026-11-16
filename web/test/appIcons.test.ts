@@ -19,7 +19,7 @@ describe('App icons (Step 2h)', () => {
   });
 
   it('2H-ICON-2 — Every drawing of the sheet is converted with the same shapes (same elements, same coordinates), except the skipped one', () => {
-    const figures = [...SHEET.matchAll(/<figure id="(icon-[a-z]+)"[^>]*><svg[^>]*>([\s\S]*?)<\/svg>/g)];
+    const figures = [...SHEET.matchAll(/<figure id="(icon-[a-z]+(?:-[a-z]+)*)"[^>]*><svg[^>]*>([\s\S]*?)<\/svg>/g)];
     expect(modules.map((m) => m.id)).toEqual(figures.map((f) => f[1]).filter((id) => !SKIPPED.includes(id!)));
     for (const [, id, inner] of figures) {
       if (SKIPPED.includes(id!)) continue;

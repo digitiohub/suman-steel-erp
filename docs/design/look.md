@@ -137,7 +137,8 @@ opens for any page the person may not open. It shows:
   waiting for the Owner, draft purchase orders, GRNs waiting for approval, stock with rate pending, MTC pending,
   requisitions to order. Only chips whose list the person may read. The counts come from one place,
   `web/src/shell/counts.ts`, which the Dashboard uses too;
-- **app tiles** in groups, in this order: Sales, Purchase, Stock & Operations, Masters, Control & Accounts. A tile is
+- **app tiles** in groups, in this order: Overview (the Dashboard; Reports joins it later), Sales, Purchase,
+  Stock & Operations, Masters, Control & Accounts. A tile is
   an 84 px white rounded square with a thin gold edge and a soft shadow, the icon inside and the name under it. A red
   badge shows where something waits; the tile lifts on hover. Only modules that exist and that the role may open; a
   group with no tile is hidden (Sales today). The side menu is unchanged; the tiles are a quicker way in.
@@ -145,11 +146,15 @@ opens for any page the person may not open. It shows:
 On a phone the tiles sit in 4 columns (3 on a phone narrower than 380 px), the chips slide sideways, and the
 header keeps the logo (the Home button) while the company name leaves the header.
 
-| Tile | Group | Opens | Red badge (from `shell/counts.ts`) |
+**The red badge** counts what waits for **this person** to act on (owner, 16 Nov 2026; `badgeFor` in
+`web/src/shell/counts.ts`). Someone with nothing to act on sees no badge.
+
+| Tile | Group | Opens | Red badge: who sees what |
 |---|---|---|---|
-| Requisitions | Purchase | `/requisitions` | requisitions to order |
-| Purchase orders | Purchase | `/purchase-orders` | draft purchase orders |
-| GRN | Purchase | `/grns` | GRNs waiting for approval |
+| Dashboard | Overview | `/dashboard` | — |
+| Requisitions | Purchase | `/requisitions` | may order (Purchase, Owners): requisitions still to order; else may raise them (Stores, Accounts head): draft requisitions to submit |
+| Purchase orders | Purchase | `/purchase-orders` | may approve (Owners): orders waiting for the Owner's approval; else may make orders (Purchase): draft orders |
+| GRN | Purchase | `/grns` | may review weight differences (Owners): GRNs waiting for approval; else may receive (Stores, Purchase, Accounts head): draft GRNs to submit |
 | Stock | Stock & Operations | `/stock` | — (rate pending and MTC pending are chips) |
 | Racks | Stock & Operations | `/racks` | — |
 | Opening stock | Stock & Operations | `/opening-stock` | — |
@@ -157,10 +162,9 @@ header keeps the logo (the Home button) while the company name leaves the header
 | Vendors | Masters | `/vendors` | — |
 | Products & grades | Masters | `/products` | — |
 | Transporters | Masters | `/transporters` | — |
-| Dashboard | Control & Accounts | `/dashboard` | — |
 | Tax & HSN | Control & Accounts | `/hsn-codes` | — |
 | Import from Excel | Control & Accounts | `/import` (the import pages the role may open) | — |
-| Approvals | Control & Accounts | `/approvals` | approvals waiting |
+| Approvals | Control & Accounts | `/approvals` | what this person may decide, never their own requests |
 | Alerts | Control & Accounts | `/alerts` | alerts not yet seen |
 | Activity log | Control & Accounts | `/activity-log` | — |
 | Users & roles | Control & Accounts | `/users` | — |
@@ -188,13 +192,17 @@ each drawing into one file in **one folder, `web/src/icons/app/`**:
 | Cutting (bandsaw) | the cut line 2 → 3 wide, same centre |
 | Quotations (price tag) | a 1.5 gold-brown edge on the tag; the ₹ sign 11 → 13 |
 
+**Added:** `icon-opening-stock` (16 Nov 2026), drawn in the set's own style from its parts (bar ends, the navy
+clipboard with the gold clip, the green tick, the red strap, the gold base), added to the sheet with a note, for the
+owner to approve.
+
 **Not converted:** "WhatsApp (v2)", a chat bubble on the sheet. It is not a planned module and is named after a brand.
 
 **The full planned list** (one icon file each, already in `web/src/icons/app/`; a module gets its tile when it is built):
 
 | Icon file | Module | Group | Built? |
 |---|---|---|---|
-| `dashboard` | Dashboard | Control & Accounts | yes |
+| `dashboard` | Dashboard | Overview | yes |
 | `quotation` | Quotations | Sales | later |
 | `so` | Sales orders | Sales | later |
 | `challan` | Delivery challan | Sales | later |
@@ -206,7 +214,8 @@ each drawing into one file in **one folder, `web/src/icons/app/`**:
 | `payments` | Vendor payments | Purchase | later |
 | `qc` | Quality check | Stock & Operations | later |
 | `complaints` | Complaints | Stock & Operations | later |
-| `stock` | Stock (also Opening stock, for now) | Stock & Operations | yes |
+| `stock` | Stock | Stock & Operations | yes |
+| `opening-stock` | Opening stock (added in Step 2h in the set's style, for the owner to approve) | Stock & Operations | yes |
 | `racks` | Racks | Stock & Operations | yes |
 | `cutting` | Cutting | Stock & Operations | later |
 | `nesting` | Plate nesting | Stock & Operations | later |
@@ -219,7 +228,7 @@ each drawing into one file in **one folder, `web/src/icons/app/`**:
 | `tax` | Tax & HSN | Control & Accounts | yes |
 | `imports` | Import from Excel | Control & Accounts | yes |
 | `tally` | Tally link | Control & Accounts | later |
-| `reports` | Reports | Control & Accounts | later |
+| `reports` | Reports | Overview | later |
 | `approvals` | Approvals | Control & Accounts | yes |
 | `alerts` | Alerts | Control & Accounts | yes |
 | `activity` | Activity log | Control & Accounts | yes |
