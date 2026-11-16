@@ -21,7 +21,7 @@ export interface MenuItem {
 }
 
 /** The prototype's group order; groups with no built module are simply absent. */
-export const GROUP_ORDER = ['Purchase', 'Logistics', 'Masters', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
+export const GROUP_ORDER = ['Purchase', 'Inventory', 'Logistics', 'Masters', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
 
 export function permissions(me: Me) {
   const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
@@ -30,11 +30,16 @@ export function permissions(me: Me) {
   const canReadOrders = can('purchase.order.create') || can('purchase.order.approve') || can('report.view');
   const canApprove = can('customer.credit.override') || can('vendor.bank.approve') || can('master.approve') || can('grade.manage');
   const canPurchaseSettings = can('purchase.order.create') || can('purchase.order.approve') || can('company.settings');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings };
+  // Phase 3b1: the GRN register is a report too (report.view); racks are seen by whoever receives or sees stock.
+  const canReadGrns = can('purchase.receive') || can('report.view');
+  const canReadRacks = can('stock.view') || can('purchase.receive') || can('stock.rack.manage');
+  // Opening stock (owner, 13 Nov 2026): Stores keeps the physical part, the Accounts head (or an Owner) the value.
+  const canOpening = can('opening_stock.approve') || can('opening_stock.value.approve');
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
@@ -43,6 +48,13 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
     { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
     { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings, group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
+
+    { path: '/grns', label: 'Goods receipts', show: canReadGrns, group: 'Inventory', icon: 'receive', tone: 'green', about: 'Goods received against the vendor’s challan: each piece numbered, weighed and put on its rack.' },
+    { path: '/stock', label: 'Stock', show: can('stock.view'), group: 'Inventory', icon: 'boxes', tone: 'navy', about: 'What is in stock now, piece by piece: length, kg, location and rack.' },
+    { path: '/rate-pending', label: 'Rate pending', show: can('stock.view'), group: 'Inventory', icon: 'rupee', tone: 'orange', about: 'Stock received against a draft order whose rate is not entered yet.' },
+    { path: '/racks', label: 'Racks', show: canReadRacks, group: 'Inventory', icon: 'rack', tone: 'teal', about: 'The racks pieces are put on, by warehouse and area.' },
+    { path: '/opening-stock', label: 'Opening stock', show: canOpening, group: 'Inventory', icon: 'requisition', tone: 'gold', about: 'The stock already in the godown when the ERP starts: counted and approved by Stores, valued by the Accounts head.' },
+    { path: '/import/opening-stock', label: 'Import opening stock', show: can('opening_stock.approve'), group: 'Inventory', icon: 'import', tone: 'green', about: `Load opening stock from an Excel file. ${fromExcel}` },
 
     { path: '/transporters', label: 'Transporters', show: can('vendor.view'), group: 'Logistics', icon: 'truck', tone: 'orange', about: 'Transport companies with their vehicles and freight contracts.' },
 
@@ -98,7 +110,7 @@ export interface ModuleTab {
  * Tab names never repeat a menu name ("Customer list", not "Customers"), so each name points to one place.
  */
 export function moduleTabs(me: Me, path: string): ModuleTab[] {
-  const { can, canReadRequisitions, canReadOrders } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening } = permissions(me);
   const imp = can('master.import');
   const mod = (base: string, list: [string, boolean], create: [string, boolean, string?], importPath: [string, boolean] | null) => ({
     base,
@@ -116,6 +128,8 @@ export function moduleTabs(me: Me, path: string): ModuleTab[] {
     mod('/grades', ['Grade list', can('product.view')], ['New grade', can('grade.manage')], ['/import/grades', imp && can('grade.manage')]),
     mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),
     mod('/purchase-orders', ['Order list', canReadOrders], ['New order', can('purchase.order.create')], null),
+    mod('/grns', ['GRN list', canReadGrns], ['Receive goods', can('purchase.receive')], null),
+    mod('/opening-stock', ['Batch list', canOpening], ['Enter opening stock', can('opening_stock.approve')], ['/import/opening-stock', can('opening_stock.approve')]),
     mod('/hsn-codes', ['Code list', true], ['New code', can('tax.edit')], ['/import/hsn-codes', imp]),
     mod('/charges', ['Charge list', true], ['New charge', can('tax.edit')], ['/import/charges', imp]),
     mod('/tally-ledgers', ['Ledger list', true], ['', false], ['/import/tally-ledgers', imp]),

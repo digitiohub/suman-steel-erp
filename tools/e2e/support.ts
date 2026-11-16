@@ -29,6 +29,8 @@ export const OUT_2B2 = path.join(ROOT, 'docs/screens/phase2b2');
 export const OUT_2R1 = path.join(ROOT, 'docs/screens/step2r1');
 /** Phase 3a: purchase requisitions and purchase orders. */
 export const OUT_3A = path.join(ROOT, 'docs/screens/phase3a');
+/** Phase 3b1: goods receipt, racks, stock and opening stock. */
+export const OUT_3B1 = path.join(ROOT, 'docs/screens/phase3b1');
 /** Step 2d: the prototype's look on every screen. */
 export const OUT_2D = path.join(ROOT, 'docs/screens/step2d');
 

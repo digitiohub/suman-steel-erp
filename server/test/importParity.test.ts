@@ -11,6 +11,7 @@ import { CONSTRAINT_MESSAGES } from '../src/parties/common.js';
 import { IMPORT_CHECK_RULES, IMPORT_TABLES, IMPORT_TRIGGER_RULES, IMPORT_UNIQUE_RULES } from '../src/parties/importer.js';
 import { TAX_IMPORT_CHECK_RULES, TAX_IMPORT_TABLES, TAX_IMPORT_TRIGGER_RULES, TAX_IMPORT_UNIQUE_RULES } from '../src/tax/taxImport.js';
 import { PRODUCT_IMPORT_CHECK_RULES, PRODUCT_IMPORT_KEY_RULES, PRODUCT_IMPORT_TABLES, PRODUCT_IMPORT_TRIGGER_RULES, PRODUCT_IMPORT_UNIQUE_RULES } from '../src/products/productImport.js';
+import { OPENING_IMPORT_CHECK_RULES, OPENING_IMPORT_TABLES, OPENING_IMPORT_TRIGGER_RULES, OPENING_IMPORT_UNIQUE_RULES } from '../src/stock/openingImport.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 import { address, customerBody, gstin, plant as plantBody } from './partyFixtures.js';
 
@@ -423,5 +424,29 @@ describe('P02 / P03 / C16 — A green Check never fails at Import (grades and pr
       { Grade: 'DEMO PAR 1', Shape: 'Round bar', 'Diameter D (mm)': '60', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000; 6000' },
       { Grade: 'DEMO PAR 1', Shape: 'Round bar', 'Diameter D (mm)': '70', 'HSN code': '7228', 'Mill lengths mm (first = default)': '6000; 3000' },
     ]), 2, /given twice/, 'p-mill.xlsx');
+  });
+});
+
+describe('N11 — Opening stock from Excel: a green Check never fails at Import', () => {
+  const list = async (kind: 'u' | 'c' | 't') => {
+    const sql = {
+      u: `SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class c ON c.oid = x.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'erp' AND x.indisunique AND NOT x.indisprimary AND c.relname = ANY ($1) ORDER BY 1`,
+      c: `SELECT o.conname AS name FROM pg_constraint o JOIN pg_class c ON c.oid = o.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'erp' AND o.contype IN ('c', 'x') AND c.relname = ANY ($1) ORDER BY 1`,
+      t: `SELECT t.tgname AS name FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'erp' AND NOT t.tgisinternal AND c.relname = ANY ($1) AND t.tgname NOT LIKE '%\\_audit' ORDER BY 1`,
+    }[kind];
+    return (await t.pool.query<{ name: string }>(sql, [OPENING_IMPORT_TABLES])).rows.map((r) => r.name);
+  };
+
+  it('N11 — Every unique rule on the tables the opening-stock import writes is listed with how Check covers it (the list matches the database)', async () => {
+    expect(await list('u')).toEqual(Object.keys(OPENING_IMPORT_UNIQUE_RULES).sort());
+  });
+  it('N11 — Every CHECK constraint on those tables is covered by the shared row rule (the list matches the database)', async () => {
+    expect(await list('c')).toEqual(Object.keys(OPENING_IMPORT_CHECK_RULES).sort());
+  });
+  it('N11 — Every trigger that can refuse a row on those tables is covered by Check (the list matches the database)', async () => {
+    expect(await list('t')).toEqual(Object.keys(OPENING_IMPORT_TRIGGER_RULES).sort());
   });
 });

@@ -1,0 +1,144 @@
+// How-to guides (owner, 13 Nov 2026): one simple page per screen, written once in docs/sop/*.md and shown here
+// read-only — the same text, one source. Every new screen ships with its guide (docs/sop/README.md).
+// The pages are plain Markdown; this small reader shows headings, numbered and bulleted steps, bold words,
+// `code` and the pictures in docs/sop/img. Nothing from a page is ever run or inserted as HTML.
+
+import { Fragment, type ReactNode } from 'react';
+import { navigate } from '../router';
+import { Card } from '../ui';
+
+const PAGES = import.meta.glob('../../../docs/sop/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const PICTURES = import.meta.glob('../../../docs/sop/img/*.{png,jpg}', { query: '?url', import: 'default', eager: true }) as Record<string, string>;
+
+/** The screens with a guide: the button on each screen opens its page. */
+export const HOW_TO: Record<string, { title: string; file: string }> = {
+  customers: { title: 'Customers', file: 'customers.md' },
+  vendors: { title: 'Vendors', file: 'vendors.md' },
+  products: { title: 'Products', file: 'products.md' },
+  requisition: { title: 'Purchase requisition', file: 'requisition.md' },
+  'purchase-order': { title: 'Purchase order', file: 'purchase_order.md' },
+  grn: { title: 'Goods receipt (GRN)', file: 'grn.md' },
+  'stores-receiving': { title: 'Stores: receiving at the unloading bay', file: 'stores_receiving.md' },
+  stock: { title: 'Stock enquiry', file: 'stock_enquiry.md' },
+  'opening-stock': { title: 'Opening stock', file: 'opening_stock.md' },
+  approvals: { title: 'Approvals', file: 'approvals.md' },
+};
+
+export function howToText(slug: string): string | null {
+  const page = HOW_TO[slug];
+  if (!page) return null;
+  const key = Object.keys(PAGES).find((k) => k.endsWith(`/docs/sop/${page.file}`));
+  return key ? PAGES[key]! : null;
+}
+
+function picture(src: string): string | null {
+  const name = src.replace(/^\.?\/?img\//, '');
+  const key = Object.keys(PICTURES).find((k) => k.endsWith(`/docs/sop/img/${name}`));
+  return key ? PICTURES[key]! : null;
+}
+
+/** Bold (**…**), code (`…`) and links to another guide ([text](other.md)) inside a line. */
+function inline(text: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const re = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)/g;
+  let at = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    if (m.index > at) out.push(text.slice(at, m.index));
+    if (m[1] !== undefined) out.push(<strong key={m.index}>{m[1]}</strong>);
+    else if (m[2] !== undefined) out.push(<code key={m.index}>{m[2]}</code>);
+    else {
+      const target = Object.entries(HOW_TO).find(([, p]) => p.file === m![4]);
+      out.push(
+        target ? (
+          <a key={m.index} href={`/how-to/${target[0]}`} onClick={(e) => (e.preventDefault(), navigate(`/how-to/${target[0]}`))}>
+            {m[3]}
+          </a>
+        ) : (
+          <Fragment key={m.index}>{m[3]}</Fragment>
+        ),
+      );
+    }
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+
+/** The page, block by block. */
+export function GuideText({ text }: { text: string }) {
+  const blocks: ReactNode[] = [];
+  const lines = text.replace(/\r/g, '').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const img = /^!\[([^\]]*)\]\(([^)]+)\)\s*$/.exec(line);
+    if (!line.trim()) {
+      i++;
+    } else if (line.startsWith('# ')) {
+      blocks.push(<h2 key={i}>{inline(line.slice(2))}</h2>);
+      i++;
+    } else if (line.startsWith('## ')) {
+      blocks.push(<h3 key={i}>{inline(line.slice(3))}</h3>);
+      i++;
+    } else if (img) {
+      const src = picture(img[2]!);
+      blocks.push(src ? <img key={i} className="guide-picture" src={src} alt={img[1]} /> : <p key={i} className="muted small">[Picture: {img[1]}]</p>);
+      i++;
+    } else if (/^\d+\.\s/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s/.test(lines[i]!)) items.push(lines[i++]!.replace(/^\d+\.\s/, ''));
+      blocks.push(
+        <ol key={i}>
+          {items.map((t, k) => (
+            <li key={k}>{inline(t)}</li>
+          ))}
+        </ol>,
+      );
+    } else if (/^[-*]\s/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[-*]\s/.test(lines[i]!)) items.push(lines[i++]!.replace(/^[-*]\s/, ''));
+      blocks.push(
+        <ul key={i}>
+          {items.map((t, k) => (
+            <li key={k}>{inline(t)}</li>
+          ))}
+        </ul>,
+      );
+    } else {
+      const para: string[] = [];
+      while (i < lines.length && lines[i]!.trim() && !/^(#|!\[|\d+\.\s|[-*]\s)/.test(lines[i]!)) para.push(lines[i++]!);
+      blocks.push(<p key={i}>{inline(para.join(' '))}</p>);
+    }
+  }
+  return <div className="guide">{blocks}</div>;
+}
+
+export function HowToScreen({ slug }: { slug: string }) {
+  const text = howToText(slug);
+  return (
+    <Card title={HOW_TO[slug] ? `How to — ${HOW_TO[slug].title}` : 'How to'} wide>
+      {text ? <GuideText text={text} /> : <p className="muted">There is no guide for this screen yet.</p>}
+      <p className="small muted">
+        All guides:{' '}
+        {Object.entries(HOW_TO).map(([k, p], n) => (
+          <Fragment key={k}>
+            {n ? ' · ' : ''}
+            <a href={`/how-to/${k}`} onClick={(e) => (e.preventDefault(), navigate(`/how-to/${k}`))}>
+              {p.title}
+            </a>
+          </Fragment>
+        ))}
+      </p>
+    </Card>
+  );
+}
+
+/** The "How to" button on a screen: opens its guide. */
+export function HowToButton({ slug }: { slug: keyof typeof HOW_TO }) {
+  return (
+    <a className="secondary button-link" href={`/how-to/${slug}`} onClick={(e) => (e.preventDefault(), navigate(`/how-to/${slug}`))}>
+      How to
+    </a>
+  );
+}

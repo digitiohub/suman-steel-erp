@@ -13,6 +13,7 @@ import { CheckIn, SelectIn, TextIn } from '../masters/inputs';
 import { ActButton, Badge, changedSinceOpened, FormField, Fields, History, ListPage, ProblemNote, problemText, ReasonAction, Section, when , Fact, Facts } from '../masters/kit';
 import { rateLabel, useCodeChoices } from '../masters/tax';
 import { navigate } from '../router';
+import { HowToButton } from '../howto/HowTo';
 import { Card, Notice, Problem } from '../ui';
 
 // ---------- shared ----------
@@ -174,7 +175,7 @@ export function ProductsScreen({ canCreate, canImport }: { canCreate: boolean; c
   const { shapes } = useShapes();
   return (
     <>
-      <p className="muted">A product is a grade + shape + size, with its own code (P02). Its weight comes from the shape’s formula and the material’s density (P06, P07), to 3 decimals (P08).</p>
+      <p className="muted">A product is a grade + shape + size, with its own code (P02). Its weight comes from the shape’s formula and the material’s density (P06, P07), to 3 decimals (P08). <HowToButton slug="products" /></p>
       <ListPage<ProductRow>
         endpoint="/products"
         dataKey="products"

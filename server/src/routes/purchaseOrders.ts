@@ -109,7 +109,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
   app.get('/purchase-settings', { config: { permission: 'any:purchase.order.create|purchase.order.approve|company.settings' } }, async (request) => {
     const { rows } = await app.db.query(
       `SELECT s.po_approval_limit::text AS "approvalLimit", s.over_receipt_staff_pct::text AS "staffPct", s.over_receipt_owner_pct::text AS "ownerPct",
-              u.full_name AS "updatedBy", s.updated_at AS "updatedAt"
+              s.weight_tolerance_pct::text AS "tolerancePct", s.calc_tolerance_pct::text AS "calcTolerancePct", s.weight_limit_pct::text AS "weightLimitPct", u.full_name AS "updatedBy", s.updated_at AS "updatedAt"
          FROM erp.purchase_settings s LEFT JOIN erp.app_user u ON u.id = s.updated_by WHERE s.company_id = $1`,
       [await companyId(app.db)],
     );
@@ -127,7 +127,7 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
     return { entries: exact.map((r, i) => ({ ...r, changes: words[i]!.changes, recordLabel: words[i]!.recordLabel })) };
   });
 
-  app.put<{ Body: { approvalLimit?: unknown; staffPct?: unknown; ownerPct?: unknown } }>(
+  app.put<{ Body: { approvalLimit?: unknown; staffPct?: unknown; ownerPct?: unknown; tolerancePct?: unknown; calcTolerancePct?: unknown; weightLimitPct?: unknown } }>(
     '/purchase-settings',
     { config: { permission: 'company.settings' }, schema: { body: anyObject } },
     async (request) => {
@@ -148,14 +148,25 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
       };
       const staff = pct(request.body.staffPct, 'staffPct', 'the extra Purchase may accept', false);
       const owner = pct(request.body.ownerPct, 'ownerPct', 'the extra only an Owner may accept', true);
+      // Q05: the weight tolerance; a request without it (an older screen) keeps the current one.
+      const tolerance = request.body.tolerancePct === undefined ? null : pct(request.body.tolerancePct, 'tolerancePct', 'the tolerance against the vendor’s weight', false);
+      const calcTolerance = request.body.calcTolerancePct === undefined ? null : pct(request.body.calcTolerancePct, 'calcTolerancePct', 'the tolerance against the calculated weight', false);
+      const weightLimit = request.body.weightLimitPct === undefined ? null : pct(request.body.weightLimitPct, 'weightLimitPct', 'the upper limit', false);
+      // Q05 (owner, 13 Nov 2026): the upper limit is never below either tolerance.
+      if (weightLimit?.ok && ((tolerance?.ok && weightLimit.units < tolerance.units) || (calcTolerance?.ok && weightLimit.units < calcTolerance.units))) {
+        errors.weightLimitPct = 'The upper limit is never below a tolerance (Q05).';
+      }
       if (staff && owner && owner.units < staff.units) errors.ownerPct = 'The Owner’s limit is never below the limit for Purchase (O14).';
       if (Object.keys(errors).length) throw new FieldsError(errors);
       const company = await companyId(app.db);
       await withActor(app.db, actorOf(request), (db) =>
         db.query(
-          `UPDATE erp.purchase_settings SET po_approval_limit = $2::numeric, over_receipt_staff_pct = $3::numeric, over_receipt_owner_pct = $4::numeric, updated_by = $5, updated_at = now()
+          `UPDATE erp.purchase_settings SET po_approval_limit = $2::numeric, over_receipt_staff_pct = $3::numeric, over_receipt_owner_pct = $4::numeric,
+                  weight_tolerance_pct = coalesce($6::numeric, weight_tolerance_pct), calc_tolerance_pct = coalesce($7::numeric, calc_tolerance_pct),
+                  weight_limit_pct = coalesce($8::numeric, weight_limit_pct), updated_by = $5, updated_at = now()
             WHERE company_id = $1`,
-          [company, limit!.ok ? limit!.value : null, staff!.value, owner?.value ?? null, request.user!.id],
+          [company, limit!.ok ? limit!.value : null, staff!.value, owner?.value ?? null, request.user!.id, tolerance?.ok ? tolerance.value : null,
+           calcTolerance?.ok ? calcTolerance.value : null, weightLimit?.ok ? weightLimit.value : null],
         ),
       ).catch(rethrowDb);
       return { ok: true };
@@ -356,8 +367,12 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
                 trim_scale(c.length_mm)::text AS "lengthMm", c.weight_kg::text AS "weightKg", c.weight_typed AS "weightTyped", c.rate::text AS rate, c.rate_basis AS "rateBasis",
                 h.code AS hsn, c.gst_rate::text AS "gstRate", c.amount::text AS amount, c.cgst::text AS cgst, c.sgst::text AS sgst, c.igst::text AS igst,
                 c.received_qty::text AS received, c.returned_qty::text AS returned, c.note, c.requisition_line_id::int AS "requisitionLineId",
-                q.id::int AS "requisitionId", q.number AS "requisitionNumber", rl.line_no AS "requisitionLineNo", to_char(rl.required_by, 'YYYY-MM-DD') AS "requiredBy"
+                q.id::int AS "requisitionId", q.number AS "requisitionNumber", rl.line_no AS "requisitionLineNo", to_char(rl.required_by, 'YYYY-MM-DD') AS "requiredBy",
+                pl.closed_qty::text AS "closedQty", pl.close_choice AS "closeChoice", pl.close_reason AS "closeReason", cu.full_name AS "closedBy",
+                to_char(pl.closed_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "closedOn",
+                greatest(c.quantity - c.received_qty - pl.closed_qty, 0)::text AS balance
            FROM erp.purchase_order_line_calc c JOIN erp.hsn_code h ON h.id = c.hsn_id
+           JOIN erp.purchase_order_line pl ON pl.id = c.id LEFT JOIN erp.app_user cu ON cu.id = pl.closed_by
            LEFT JOIN erp.purchase_requisition_line rl ON rl.id = c.requisition_line_id LEFT JOIN erp.purchase_requisition q ON q.id = rl.requisition_id
           WHERE c.po_id = $1 ORDER BY c.line_no`,
         [orderId],
@@ -393,7 +408,12 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
       ownerConfirmApproves: may(request, 'purchase.order.approve'),
     };
     const shownLines = lines.rows.map((l) => {
-      const row = { ...l, quantityText: qty(l.quantity), unitWord: UNIT_WORDS[l.unit as Unit], basisWord: l.rateBasis ? BASIS_WORDS[l.rateBasis as RateBasis] : null, received: qty(l.received), returned: qty(l.returned) };
+      const row = {
+        ...l, quantityText: qty(l.quantity), unitWord: UNIT_WORDS[l.unit as Unit], basisWord: l.rateBasis ? BASIS_WORDS[l.rateBasis as RateBasis] : null, received: qty(l.received), returned: qty(l.returned),
+        closed: qty(l.closedQty), balance: qty(l.balance),
+        // Owner, 13 Nov 2026: less than ordered arrived — Purchase or an Owner closes the balance of this line, with a reason.
+        mayCloseBalance: status === 'partially_received' && canMake && l.closeChoice === null && l.balance !== '0.000' && l.received !== '0.000',
+      };
       return money ? row : hideMoney(row);
     });
     return {
@@ -760,6 +780,46 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
         await db.query(`SELECT set_config('erp.po_short_close', '', true)`);
       }).catch(rethrowDb);
       return { ok: true };
+    },
+  );
+
+  // ---------- Close the balance of one line (owner, 13 Nov 2026): less than ordered arrived ----------
+  // Purchase or an Owner closes what is still to come on one line of a partly received order, with a reason, choosing to
+  // send it back to its requisition ('return') or to close it ('close'), as O12 does for a whole order. Logged.
+  app.post<{ Params: { id: number; lineId: number }; Body: { reason?: string; choice?: string; version?: string } }>(
+    '/purchase-orders/:id/lines/:lineId/close-balance',
+    { config: { permission: 'purchase.order.create' }, schema: { params: { type: 'object', properties: { id: idParams.properties.id, lineId: idParams.properties.id } }, body: anyObject } },
+    async (request) => {
+      const reason = needReason(request.body.reason, 'closing the balance of the line');
+      const choice = clean(request.body.choice);
+      if (!['return', 'close'].includes(choice)) throw new FieldsError({ choice: 'Choose: send the balance back to the requisition, or close it (O12).' });
+      const result = await withActor(app.db, actorOf(request, reason), async (db) => {
+        const cur = await lockOrder(db, request.params.id);
+        await requireReviewed(db, 'purchase_order', request.params.id, typeof request.body.version === 'string' ? request.body.version : undefined);
+        if (cur.status !== 'partially_received') throw new FlowError(409, 'The balance of a line is closed on a partly received order.');
+        const line = (await db.query<{ balance: string; requisition: boolean; closed: boolean; received: string }>(
+          `SELECT greatest(quantity - received_qty, 0)::text AS balance, requisition_line_id IS NOT NULL AS requisition, closed_at IS NOT NULL AS closed, received_qty::text AS received
+             FROM erp.purchase_order_line WHERE id = $1 AND po_id = $2 FOR UPDATE`,
+          [request.params.lineId, request.params.id],
+        )).rows[0];
+        if (!line) throw notFound('order line');
+        if (line.closed) throw new FlowError(409, 'The balance of this line is already closed.');
+        if (line.balance === '0.000') throw new FlowError(409, 'Nothing is still to come on this line.');
+        if (line.received === '0.000') throw new FlowError(409, 'Nothing has arrived on this line yet: revise or short-close the order instead (O12, O13).');
+        if (choice === 'return' && !line.requisition) throw new FieldsError({ choice: 'This line did not come from a requisition: choose Close.' });
+        await db.query(`SELECT set_config('erp.po_line_close', $1, true)`, [String(request.params.id)]);
+        await db.query(
+          `UPDATE erp.purchase_order_line SET closed_qty = $2::numeric, close_choice = $3, close_reason = $4, closed_by = $5, closed_at = now(),
+                  returned_qty = CASE WHEN $3 = 'return' THEN returned_qty + $2::numeric ELSE returned_qty END
+            WHERE id = $1`,
+          [request.params.lineId, line.balance, choice, reason, request.user!.id],
+        );
+        const open = (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM erp.purchase_order_line WHERE po_id = $1 AND received_qty + closed_qty < quantity', [request.params.id])).rows[0]!.n;
+        if (open === 0) await db.query(`UPDATE erp.purchase_order SET status = 'received' WHERE id = $1`, [request.params.id]);
+        await db.query(`SELECT set_config('erp.po_line_close', '', true)`);
+        return { closed: qty(line.balance), orderStatus: open === 0 ? 'received' : 'partially_received' };
+      }).catch(rethrowDb);
+      return { ok: true, ...result };
     },
   );
 

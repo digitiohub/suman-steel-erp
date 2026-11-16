@@ -12,8 +12,8 @@ import path from 'node:path';
 import type pg from 'pg';
 import { migrate } from './migrate.js';
 
-/** Loaded in this order, in one transaction: the parties, then (Phase 2b1) HSN codes, charges, Tally ledgers and stock items, then (2b2) grades and products, then (3a) requisitions and purchase orders. */
-export const DEMO_FIXTURES = ['demo_parties.sql', 'demo_tax.sql', 'demo_products.sql', 'demo_purchase.sql'].map((f) => path.resolve(import.meta.dirname, '../tests/fixtures', f));
+/** Loaded in this order, in one transaction: the parties, then (Phase 2b1) HSN codes, charges, Tally ledgers and stock items, then (2b2) grades and products, then (3a) requisitions and purchase orders, then (3b1) racks, GRNs, stock and opening stock. */
+export const DEMO_FIXTURES = ['demo_parties.sql', 'demo_tax.sql', 'demo_products.sql', 'demo_purchase.sql', 'demo_stock.sql'].map((f) => path.resolve(import.meta.dirname, '../tests/fixtures', f));
 
 export class DemoRefused extends Error {}
 

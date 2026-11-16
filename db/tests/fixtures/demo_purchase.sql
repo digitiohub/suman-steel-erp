@@ -6,8 +6,8 @@
 --   Traders (supplier on purchase hold, V09). DEMO Gujarat Steel Mills (Gujarat) gives IGST.
 --   4 requisitions: PR/…/0001 partly ordered, PR/…/0002 submitted (nothing ordered yet), PR/…/0003 closed,
 --   and one draft (no number).
---   5 purchase orders: PO/…/0001 sent (Gujarat, IGST), PO/…/0002 partially received (a GRN of step 3b is
---   simulated), PO/…/0003 confirmed and waiting for the Owner's approval (above the ₹5 lakh limit),
+--   5 purchase orders: PO/…/0001 sent (Gujarat, IGST), PO/…/0002 sent (partly received by a GRN in
+--   demo_stock.sql), PO/…/0003 confirmed and waiting for the Owner's approval (above the ₹5 lakh limit),
 --   PO/…/0004 cancelled, and one draft (no number).
 -- Dates are worked out from the day the demo is loaded, so the orders always look current.
 
@@ -99,15 +99,11 @@ SELECT pg_temp.confirm('PO1');
 INSERT INTO purchase_order_send (po_id, revision, via, sent_at, note, recorded_by) VALUES (pg_temp.id('PO1'), 0, 'whatsapp', now(), 'DEMO sent to the mills sales desk', pg_temp.loader());
 UPDATE purchase_order SET status = 'sent', sent_at = now(), sent_by = pg_temp.loader(), sent_via = 'whatsapp' WHERE id = pg_temp.id('PO1');
 
--- PO 2: all 500 kg of PR1's P20 flat from Mumbai (CGST + SGST); 200 kg already received (step 3b's GRN, simulated).
+-- PO 2: all 500 kg of PR1's P20 flat from Mumbai (CGST + SGST), sent; 200 kg arrive on a real GRN (demo_stock.sql, Phase 3b1).
 SELECT pg_temp.po('PO2', 'DEMO Mumbai Alloys Pvt Ltd', 'paid', false, '[["P20 Flat 100 × 50", "PR1.2", "500", "kg", null, "182.00", "per_kg"]]');
 SELECT pg_temp.confirm('PO2');
 UPDATE purchase_order SET status = 'sent', sent_at = now(), sent_by = pg_temp.loader(), sent_via = 'email' WHERE id = pg_temp.id('PO2');
 INSERT INTO purchase_order_send (po_id, revision, via, sent_at, recorded_by) VALUES (pg_temp.id('PO2'), 0, 'email', now(), pg_temp.loader());
-SELECT set_config('erp.grn_posting', 'on', true);
-UPDATE purchase_order_line SET received_qty = 200 WHERE po_id = pg_temp.id('PO2');
-UPDATE purchase_order SET status = 'partially_received' WHERE id = pg_temp.id('PO2');
-SELECT set_config('erp.grn_posting', '', true);
 
 -- PO 3: a large order (10 bars of EN31 Ø50 and 3000 kg of D2 plate), above ₹5 lakh: waits for the Owner.
 SELECT pg_temp.po('PO3', 'DEMO Mumbai Alloys Pvt Ltd', 'paid', true,

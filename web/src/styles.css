@@ -1721,3 +1721,50 @@ ul.spellings {
     max-width: none;
   }
 }
+
+/* Phase 3b1 (owner, 13 Nov 2026): "Add bar" at the unloading bay — large touch targets, and the number given shown
+   large so that Stores copies it onto the bar end with the paint marker. */
+.add-bar {
+  border-top: 1px solid var(--line);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+}
+.add-bar input,
+.add-bar select,
+.add-bar button {
+  min-height: 2.75rem;
+}
+.bar-number {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  margin-top: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--gold-pale);
+  border: 2px solid var(--gold);
+  border-radius: var(--r-md);
+}
+.bar-number strong {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xl);
+  font-weight: var(--fw-black);
+  color: var(--navy);
+  letter-spacing: var(--track-wide);
+}
+
+/* How-to guides (docs/sop): read-only, short lines, pictures fit the card. */
+.guide {
+  max-width: 46rem;
+}
+.guide ol li,
+.guide ul li {
+  margin-bottom: var(--sp-1);
+}
+.guide-picture {
+  display: block;
+  max-width: 100%;
+  margin: var(--sp-3) 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}

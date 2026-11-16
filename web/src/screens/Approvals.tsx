@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, message } from '../api';
 import { ActButton, Badge, ReasonAction, when } from '../masters/kit';
 import { navigate } from '../router';
+import { HowToButton } from '../howto/HowTo';
 import { Card, Notice, Problem } from '../ui';
 import { creditText } from './Customers';
 import { CopyLinks, type BankDocument } from './Vendors';
@@ -95,6 +96,9 @@ export function ApprovalsScreen({ grades = false }: { grades?: boolean }) {
 
   return (
     <>
+      <p className="muted">
+        Everything waiting for your decision, with what changed. <HowToButton slug="approvals" />
+      </p>
       {notice ? <Notice>{notice}</Notice> : null}
       <Problem message={problem} />
       {data.customerRequests ? (

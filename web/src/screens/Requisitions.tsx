@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { ActButton, Badge, FormField, History, ListPage, ReasonAction, Section } from '../masters/kit';
 import { navigate } from '../router';
+import { HowToButton } from '../howto/HowTo';
 import { Card, Notice, Problem } from '../ui';
 
 export interface PurchaseProduct {
@@ -60,7 +61,7 @@ export { day as dayText };
 export function RequisitionsScreen({ canCreate }: { canCreate: boolean }) {
   return (
     <>
-      <p className="muted">A requisition asks Purchase to buy for stock. It is saved as a draft, then submitted — no approval while the Owners do the buying — and gets its number PR/26-27/0001 (R01, R07).</p>
+      <p className="muted">A requisition asks Purchase to buy for stock. It is saved as a draft, then submitted — no approval while the Owners do the buying — and gets its number PR/26-27/0001 (R01, R07). <HowToButton slug="requisition" /></p>
       <ListPage<RequisitionRow>
         endpoint="/requisitions"
         dataKey="requisitions"
