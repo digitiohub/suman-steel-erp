@@ -936,6 +936,97 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- O12 (Codex, 16 Nov 2026 — moved here from an edit of 020, which is merged and never edited): a line whose balance
+-- was closed keeps the choice made for it; short-closing the whole order later never changes its returned quantity.
+CREATE OR REPLACE FUNCTION purchase_order_line_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  o erp.purchase_order;
+  row_ erp.purchase_order_line := coalesce(NEW, OLD);
+  rl record;
+  others jsonb;
+BEGIN
+  SELECT * INTO o FROM erp.purchase_order WHERE id = row_.po_id;
+  IF TG_OP = 'UPDATE' AND NEW.po_id IS DISTINCT FROM OLD.po_id THEN
+    RAISE EXCEPTION 'A line stays on its order' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF TG_OP = 'UPDATE' THEN
+    others := to_jsonb(NEW) - 'received_qty' - 'returned_qty' - 'closed_qty' - 'close_choice' - 'close_reason' - 'closed_by' - 'closed_at' - 'row_version';
+    IF NEW.received_qty IS DISTINCT FROM OLD.received_qty AND NOT erp.grn_posting() THEN
+      RAISE EXCEPTION 'Received quantities are set only by a GRN (O09)' USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF NEW.returned_qty IS DISTINCT FROM OLD.returned_qty AND NOT (erp.po_marked('po_short_close', o.id) OR erp.po_marked('po_line_close', o.id)) THEN
+      RAISE EXCEPTION 'A balance goes back to the requisition only when the order is short-closed, or the balance of its line is closed (O12)' USING ERRCODE = 'restrict_violation';
+    END IF;
+    -- Codex (16 Nov 2026): a line whose balance was closed keeps the choice made for it (back to the requisition, or
+    -- closed); short-closing the whole order later never changes it.
+    IF OLD.closed_at IS NOT NULL AND NEW.returned_qty IS DISTINCT FROM OLD.returned_qty THEN
+      RAISE EXCEPTION 'The balance of this line was already closed (%): it stays as it was decided (O12)',
+        CASE OLD.close_choice WHEN 'return' THEN 'back to the requisition' ELSE 'closed' END USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF (NEW.closed_qty, NEW.close_choice, NEW.close_reason, NEW.closed_by, NEW.closed_at)
+       IS DISTINCT FROM (OLD.closed_qty, OLD.close_choice, OLD.close_reason, OLD.closed_by, OLD.closed_at) THEN
+      IF NOT erp.po_marked('po_line_close', o.id) OR OLD.closed_at IS NOT NULL THEN
+        RAISE EXCEPTION 'The balance of an order line is closed once, by closing it, with a reason' USING ERRCODE = 'restrict_violation';
+      END IF;
+      IF o.status NOT IN ('partially_received', 'received') OR NEW.closed_qty <> greatest(OLD.quantity - OLD.received_qty, 0) THEN
+        RAISE EXCEPTION 'Only the balance still to come on a partly received order is closed' USING ERRCODE = 'restrict_violation';
+      END IF;
+    END IF;
+    IF others = to_jsonb(OLD) - 'received_qty' - 'returned_qty' - 'closed_qty' - 'close_choice' - 'close_reason' - 'closed_by' - 'closed_at' - 'row_version' THEN
+      IF NEW.returned_qty IS DISTINCT FROM OLD.returned_qty OR NEW.closed_at IS DISTINCT FROM OLD.closed_at THEN
+        PERFORM erp.require_actor('purchase.order.create', 'short-close a purchase order');
+      END IF;
+      RETURN NEW;
+    END IF;
+  END IF;
+  IF NOT erp.po_marked('grn_confirm', o.id) THEN   -- 3b1 (N04): the GST refreshed when a GRN confirms the draft
+    PERFORM erp.require_actor('purchase.order.create', 'change a purchase order');
+  END IF;
+  IF NOT (o.status = 'draft' OR (erp.po_marked('po_revision', o.id) AND o.status IN ('confirmed', 'sent', 'partially_received'))) THEN
+    RAISE EXCEPTION 'A confirmed order changes only by a revision, with a reason (O13)' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.received_qty > 0 THEN
+      RAISE EXCEPTION 'Line % has goods received against it: it stays on the order (O13)', OLD.line_no USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.received_qty > 0 AND (NEW.product_id, NEW.unit, NEW.requisition_line_id) IS DISTINCT FROM (OLD.product_id, OLD.unit, OLD.requisition_line_id) THEN
+    RAISE EXCEPTION 'Line % has goods received against it: its product and unit stay (O13)', OLD.line_no USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF NEW.quantity < NEW.received_qty AND (TG_OP = 'INSERT' OR NEW.quantity IS DISTINCT FROM OLD.quantity) THEN
+    RAISE EXCEPTION 'Line %: the quantity cannot be less than what has already been received (%)', NEW.line_no, trim_scale(NEW.received_qty) USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.received_qty <> 0 OR NEW.returned_qty <> 0 THEN
+      RAISE EXCEPTION 'A new line has nothing received' USING ERRCODE = 'restrict_violation';
+    END IF;
+  END IF;
+  IF TG_OP = 'INSERT' OR NEW.product_id IS DISTINCT FROM OLD.product_id THEN
+    IF NOT EXISTS (SELECT 1 FROM erp.product WHERE id = NEW.product_id AND is_active) THEN
+      RAISE EXCEPTION 'Product % is deactivated: pick an active product (P12)', erp.product_label(NEW.product_id) USING ERRCODE = 'restrict_violation';
+    END IF;
+  END IF;
+  IF NEW.hsn_id IS DISTINCT FROM (SELECT hsn_id FROM erp.product WHERE id = NEW.product_id) AND (TG_OP = 'INSERT' OR NEW.hsn_id IS DISTINCT FROM OLD.hsn_id OR NEW.product_id IS DISTINCT FROM OLD.product_id) THEN
+    RAISE EXCEPTION 'A line''s HSN is its product''s HSN (G05)' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF NEW.hsn_rate_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM erp.hsn_rate WHERE id = NEW.hsn_rate_id AND hsn_id = NEW.hsn_id AND gst_rate = NEW.gst_rate) THEN
+    RAISE EXCEPTION 'A line''s GST rate is a rate line of its own HSN (G05)' USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF NEW.requisition_line_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.requisition_line_id IS DISTINCT FROM OLD.requisition_line_id
+                                              OR NEW.product_id IS DISTINCT FROM OLD.product_id OR NEW.unit IS DISTINCT FROM OLD.unit) THEN
+    SELECT l.product_id, l.unit, q.status, q.number INTO rl
+      FROM erp.purchase_requisition_line l JOIN erp.purchase_requisition q ON q.id = l.requisition_id WHERE l.id = NEW.requisition_line_id;
+    IF rl.status IS DISTINCT FROM 'submitted' THEN
+      RAISE EXCEPTION 'Only a submitted requisition''s lines are ordered (R05)' USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF rl.product_id <> NEW.product_id OR rl.unit <> NEW.unit THEN
+      RAISE EXCEPTION 'A line from requisition % keeps its product and unit (R05)', rl.number USING ERRCODE = 'restrict_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
 -- Two new kinds of reviewed version: a bar (QC) and a GRN reversal.
 CREATE OR REPLACE FUNCTION review_version(p_kind text, p_id bigint) RETURNS text LANGUAGE plpgsql STABLE AS $$
 DECLARE v text;

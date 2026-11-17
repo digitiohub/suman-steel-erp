@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
 import { migrate } from '../../db/src/migrate.js';
+import { previousMigrations } from '../../db/src/previousVersion.js';
 import { buildApp, type Clock } from '../src/app.js';
 import type { ErpEnv } from '../src/config.js';
 import { encrypt } from '../src/auth/crypto.js';
@@ -109,7 +110,8 @@ export async function makeTestApp(
   const migrator = new pg.Client({ connectionString: databaseUrl });
   await migrator.connect();
   if (options.upgrade) {
-    await migrate(migrator, undefined, { before: options.upgrade.before });
+    // The previous version as a real server has it: main's committed migration files and their checksums (git).
+    await migrate(migrator, undefined, { before: options.upgrade.before, files: previousMigrations(options.upgrade.before) });
     await options.upgrade.seed(migrator);
   }
   await migrate(migrator);

@@ -1420,12 +1420,6 @@ BEGIN
     IF NEW.returned_qty IS DISTINCT FROM OLD.returned_qty AND NOT (erp.po_marked('po_short_close', o.id) OR erp.po_marked('po_line_close', o.id)) THEN
       RAISE EXCEPTION 'A balance goes back to the requisition only when the order is short-closed, or the balance of its line is closed (O12)' USING ERRCODE = 'restrict_violation';
     END IF;
-    -- Codex (16 Nov 2026): a line whose balance was closed keeps the choice made for it (back to the requisition, or
-    -- closed); short-closing the whole order later never changes it.
-    IF OLD.closed_at IS NOT NULL AND NEW.returned_qty IS DISTINCT FROM OLD.returned_qty THEN
-      RAISE EXCEPTION 'The balance of this line was already closed (%): it stays as it was decided (O12)',
-        CASE OLD.close_choice WHEN 'return' THEN 'back to the requisition' ELSE 'closed' END USING ERRCODE = 'restrict_violation';
-    END IF;
     IF (NEW.closed_qty, NEW.close_choice, NEW.close_reason, NEW.closed_by, NEW.closed_at)
        IS DISTINCT FROM (OLD.closed_qty, OLD.close_choice, OLD.close_reason, OLD.closed_by, OLD.closed_at) THEN
       IF NOT erp.po_marked('po_line_close', o.id) OR OLD.closed_at IS NOT NULL THEN

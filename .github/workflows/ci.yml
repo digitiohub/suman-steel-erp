@@ -61,6 +61,10 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # main too: the previous version is main's committed migration files
+      - name: Merged migrations are never edited (same SHA-256 as on main)
+        run: tools/check-merged-migrations.sh origin/main
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc

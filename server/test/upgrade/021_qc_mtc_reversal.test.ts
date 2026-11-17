@@ -7,6 +7,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sha256 } from '../../../db/src/migrate.js';
+import { previousMigrations } from '../../../db/src/previousVersion.js';
 import { makeTestApp, type TestApp } from '../helpers.js';
 
 const BEFORE_021 = path.resolve(import.meta.dirname, '../../../db/tests/upgrade/021_before.sql');
@@ -30,6 +32,15 @@ const oldBars = async () => (await t.pool.query<{ id: number; number: string }>(
 const poLine = async () => (await t.pool.query<{ s: string }>(`SELECT o.status || ' ' || l.received_qty AS s FROM erp.purchase_order o JOIN erp.purchase_order_line l ON l.po_id = o.id WHERE o.note = 'DEMO U21 SENT'`)).rows[0]!.s;
 
 describe('Upgrade to 021 — bars received by the previous version are checked, linked to their MTC and reversed', () => {
+  it('Upgrade — the previous version is main’s committed migrations with their recorded checksums (020 unchanged); 021 is applied on top', async () => {
+    const main = previousMigrations('021');
+    expect(main.has('020_grn_stock.sql')).toBe(true);
+    const { rows } = await t.pool.query<{ file_name: string; sha256: string }>(`SELECT file_name, sha256 FROM erp.schema_migration ORDER BY file_name`);
+    const recorded = new Map(rows.map((r) => [r.file_name, r.sha256]));
+    for (const [file, text] of main) expect(recorded.get(file), file).toBe(sha256(text));
+    expect(recorded.has('021_qc_mtc_reversal.sql')).toBe(true);
+  });
+
   it('Q08 / N06 — Upgrade: an old bar is found by its number, put on hold and rejected; the old order shows arrived − rejected', async () => {
     const [a] = await oldBars();
     expect((await send('stores', 'GET', `/qc/find?number=${a!.number}`)).json().id).toBe(a!.id);
