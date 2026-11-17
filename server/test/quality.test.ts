@@ -233,7 +233,9 @@ describe('Rejected bars and the return challan (Q10)', () => {
       .toBe(`Bar ${a!.number} did not come from this vendor (Q10).`);
     expect((await send('stores', 'POST', '/vendor-returns', { vendorId: v['DEMO Pune Forgings'], vehicleNo: 'MH12AB1234', settlement: 'replacement', pieceIds: [b!.id] })).json().fields.bars)
       .toBe(`Bar ${b!.number} is Main stock: only rejected bars go back (Q10).`);
-    expect((await send('sales', 'POST', '/vendor-returns', { vendorId: v['DEMO Pune Forgings'], vehicleNo: 'MH12AB1234', settlement: 'debit_note', pieceIds: [a!.id] })).statusCode).toBe(201);
+    // Owner, 17 Nov 2026: Stores, Purchase or an Owner makes it (vendor_return.create) — not Sales or Accounts.
+    expect((await send('sales', 'POST', '/vendor-returns', { vendorId: v['DEMO Pune Forgings'], vehicleNo: 'MH12AB1234', settlement: 'debit_note', pieceIds: [a!.id] })).statusCode).toBe(403);
+    expect((await send('purchase', 'POST', '/vendor-returns', { vendorId: v['DEMO Pune Forgings'], vehicleNo: 'MH12AB1234', settlement: 'debit_note', pieceIds: [a!.id] })).statusCode).toBe(201);
     const list = (await send('viewer', 'GET', '/vendor-returns')).json();
     const rc = list.returns[0];
     expect(rc).toMatchObject({ number: 'RC/26-27/0001', vendor: 'DEMO Pune Forgings', vehicleNo: 'MH12AB1234', bars: 1, settlement: 'debit_note' });
@@ -242,7 +244,7 @@ describe('Rejected bars and the return challan (Q10)', () => {
     expect(JSON.stringify(detail)).not.toMatch(/customer/i);
     expect((await bar(a!.id)).bar).toMatchObject({ location: null, locationLabel: 'Out of stock', returnedOn: { number: 'RC/26-27/0001' } });
     // A bar goes back once; the challan is permanent.
-    expect((await send('sales', 'POST', '/vendor-returns', { vendorId: v['DEMO Pune Forgings'], vehicleNo: 'MH12AB1234', settlement: 'debit_note', pieceIds: [a!.id] })).json().fields.bars).toMatch(/no longer in stock/);
+    expect((await send('stores', 'POST', '/vendor-returns', { vendorId: v['DEMO Pune Forgings'], vehicleNo: 'MH12AB1234', settlement: 'debit_note', pieceIds: [a!.id] })).json().fields.bars).toMatch(/no longer in stock/);
     await expect(asUser(users.owner!.id, (c) => c.query(`UPDATE erp.vendor_return SET vehicle_no = 'X' WHERE id = $1`, [rc.id]))).rejects.toThrow(/permanent/);
   });
 
@@ -342,6 +344,98 @@ describe('GRN reversal (N08)', () => {
   });
 });
 
+describe('An order in metres: exactly what was posted comes back (Codex P1, 17 Nov 2026)', () => {
+  /** An order of Ø50 bought by the metre, and a GRN of two bars of `mm` each, posted. */
+  async function metres(mm: string) {
+    const o = await send('purchase', 'POST', '/purchase-orders', { vendorId: v['DEMO Mumbai Alloys'], deliveryDate: plusDays(today(), 3), deliveryLateReason: '', paymentDays: '', freightTerms: 'paid', mtcRequired: false, lines: [{ productId: p['EN31 Round Ø50'], quantity: '5', unit: 'm', rate: '1500', rateBasis: 'per_metre' }] });
+    expect(o.statusCode, o.body).toBe(201);
+    const poId = o.json().id as number;
+    expect((await send('purchase', 'POST', `/purchase-orders/${poId}/confirm`, { version: (await po(poId)).order.version })).statusCode).toBe(200);
+    const kg = (await t.pool.query<{ kg: string }>(`SELECT erp.piece_calc_weight_kg($1, 2, $2::numeric, NULL)::text AS kg`, [p['EN31 Round Ø50'], mm])).rows[0]!.kg;
+    const g = await send('stores', 'POST', '/grns', { vendorId: v['DEMO Mumbai Alloys'], challanNo: challan(), challanDate: today(), lines: [{ poLineId: (await po(poId)).lines[0].id, actualWeightKg: kg }] });
+    expect(g.statusCode, g.body).toBe(201);
+    const grnId = g.json().id as number;
+    const lineId = (await grn(grnId)).lines[0].id as number;
+    for (let i = 0; i < 2; i++) expect((await send('stores', 'POST', `/grns/${grnId}/lines/${lineId}/bars`, { lengthMm: mm, rackId })).statusCode).toBe(201);
+    expect((await send('stores', 'POST', `/grns/${grnId}/post`, { version: (await grn(grnId)).grn.version })).statusCode).toBe(200);
+    const bars = ((await grn(grnId)).lines[0].pieces as { pieceId: number }[]).map((x) => x.pieceId);
+    return { poId, grnId, bars };
+  }
+  const receivedM = async (poId: number) => (await po(poId)).lines[0].received as string;
+
+  it('N06 / N08 — Two bars of 1000.60 mm post 2.001 m; rejecting both takes back exactly 2.001 m (0 left), and so does a reversal', async () => {
+    const a = await metres('1000.6');
+    expect(await receivedM(a.poId)).toBe('2.001');
+    for (const b of a.bars) expect((await mark('stores', b, 'reject', 'DEMO bent')).statusCode).toBe(200);
+    expect(await receivedM(a.poId)).toBe('0');
+    const b = await metres('1000.6');
+    expect((await mark('stores', b.bars[0]!, 'reject', 'DEMO bent')).statusCode).toBe(200);
+    expect((await send('stores', 'POST', `/grns/${b.grnId}/reversal`, { reason: 'DEMO entered twice' })).statusCode).toBe(201);
+    const rev = (await grn(b.grnId, 'owner')).grn.reversals[0];
+    const done = await send('owner', 'POST', `/grn-reversals/${rev.id}/reverse`, { version: rev.version });
+    expect(done.statusCode, done.body).toBe(200);
+    expect(await receivedM(b.poId)).toBe('0');
+  });
+
+  it('N08 — Two bars of 1000.40 mm (posted 2.001 m): a reversal leaves no phantom 0.001 m', async () => {
+    const a = await metres('1000.4');
+    expect(await receivedM(a.poId)).toBe('2.001');
+    expect((await send('stores', 'POST', `/grns/${a.grnId}/reversal`, { reason: 'DEMO wrong order' })).statusCode).toBe(201);
+    const rev = (await grn(a.grnId, 'owner')).grn.reversals[0];
+    expect((await send('owner', 'POST', `/grn-reversals/${rev.id}/reverse`, { version: rev.version })).statusCode).toBe(200);
+    expect(await receivedM(a.poId)).toBe('0');
+    // Each bar's share: the running total rounded once — 1.000 m and 1.001 m, adding up to the 2.001 m posted.
+    const shares = (await t.pool.query<{ q: string }>(`SELECT erp.piece_order_qty(id)::text AS q FROM erp.stock_piece WHERE id = ANY($1::bigint[]) ORDER BY id`, [a.bars])).rows.map((r) => r.q);
+    expect(shares).toEqual(['1.000', '1.001']);
+  });
+});
+
+describe('Owner’s answers of 17 Nov 2026', () => {
+  it('3b2 permissions — return challan and MTC: Stores, Purchase, Owners; asking for a reversal: also the Accounts head; never Sales or Accounts', async () => {
+    const r = await receive('DEMO Mumbai Alloys', 1);
+    const pdf = Buffer.from('%PDF-1.4\n% DEMO MTC\n').toString('base64');
+    expect((await send('sales', 'POST', '/mtc', { heatNo: 'H 1', fileName: 'm.pdf', fileBase64: pdf, pieceIds: [r.bars[0]!.id] })).statusCode).toBe(403);
+    expect((await send('head', 'POST', '/mtc', { heatNo: 'H 1', fileName: 'm.pdf', fileBase64: pdf, pieceIds: [r.bars[0]!.id] })).statusCode).toBe(403);
+    expect((await send('purchase', 'POST', '/mtc', { heatNo: 'H 1', fileName: 'm.pdf', fileBase64: pdf, pieceIds: [r.bars[0]!.id] })).statusCode).toBe(201);
+    expect((await send('sales', 'POST', `/grns/${r.grnId}/reversal`, { reason: 'DEMO' })).statusCode).toBe(403);
+    expect((await send('head', 'POST', `/grns/${r.grnId}/reversal`, { reason: 'DEMO wrong vendor' })).statusCode).toBe(201);
+    expect((await send('head', 'GET', `/grns/${r.grnId}`)).json().may.askReversal).toBe(false);
+    const roles = await t.pool.query<{ k: string; roles: string }>(
+      `SELECT rp.permission_key AS k, string_agg(r.key, ',' ORDER BY r.key) AS roles FROM erp.role_permission rp JOIN erp.role r ON r.id = rp.role_id
+        WHERE rp.permission_key IN ('vendor_return.create', 'mtc.attach', 'grn.reversal.request') GROUP BY 1 ORDER BY 1`);
+    expect(Object.fromEntries(roles.rows.map((x) => [x.k, x.roles]))).toEqual({
+      'grn.reversal.request': 'accounts_head,owner,purchase,stores_dispatch',
+      'mtc.attach': 'owner,purchase,stores_dispatch',
+      'vendor_return.create': 'owner,purchase,stores_dispatch',
+    });
+  });
+
+  it('Q08 — A bar not checked yet stays usable, but every screen that shows or picks it says "QC not done yet"; once accepted, the warning goes', async () => {
+    const r = await receive('DEMO Mumbai Alloys', 1, { heats: ['H 8080'] });
+    const b = r.bars[0]!;
+    expect((await bar(b.id)).bar.qcWarning).toBe('QC not done yet');
+    const stockRow = (await send('stores', 'GET', `/stock?q=${b.number}`)).json().pieces[0];
+    expect(stockRow).toMatchObject({ number: b.number, location: 'main', qcWarning: 'QC not done yet' });
+    const candidate = (await send('stores', 'GET', '/mtc/candidates?heat=H8080')).json().bars.find((x: { number: string }) => x.number === b.number);
+    expect(candidate.qcWarning).toBe('QC not done yet');
+    expect((await send('stores', 'GET', '/qc/bars?status=waiting')).json().bars.find((x: { number: string }) => x.number === b.number).qcWarning).toBe('QC not done yet');
+    expect((await mark('stores', b.id, 'accept')).statusCode).toBe(200);
+    expect((await bar(b.id)).bar.qcWarning).toBeNull();
+    expect((await send('stores', 'GET', `/stock?q=${b.number}`)).json().pieces[0].qcWarning).toBeNull();
+  });
+
+  it('Q10 / Q09 — A rejected bar can be released before it is on a return challan, with a reason; the Owners are alerted when Stores does it', async () => {
+    const r = await receive('DEMO Mumbai Alloys', 1);
+    const b = r.bars[0]!;
+    expect((await mark('stores', b.id, 'reject', 'DEMO looked cracked')).statusCode).toBe(200);
+    expect(await received(r.poId)).toBe('confirmed 0');
+    expect((await mark('stores', b.id, 'release', '')).json().fields.reason).toBe('Give the reason for releasing the bar (Q09).');
+    expect((await mark('stores', b.id, 'release', 'DEMO only a paint mark, no crack')).statusCode).toBe(200);
+    expect(await received(r.poId)).toBe('received 1');
+    expect((await ownerAlerts('qc_release')).at(-1)).toBe(`Bar ${b.number} (EN31 Round Ø50) was released from Rejected — return to vendor to Main stock by DEMO stores. Reason: DEMO only a paint mark, no crack`);
+  });
+});
+
 describe('Proposed requisitions (P13)', () => {
   it('P13 — Proposals in the right unit: mm for bars, pieces for rings, kg for plates; Main stock only; one click makes a DRAFT requisition', async () => {
     const list = (await send('stores', 'GET', '/requisitions/proposals')).json();
@@ -363,6 +457,59 @@ describe('Proposed requisitions (P13)', () => {
     // The proposal now shows the draft requisition, so nobody asks twice without seeing it.
     const again = (await send('stores', 'GET', '/requisitions/proposals')).json().proposals.find((x: { product: string }) => x.product === 'D2 Plate 20 thick');
     expect(again.openRequisitions).toBe('draft requisition');
+  });
+});
+
+describe('Proposed requisitions count Main stock and QC hold (owner, 17 Nov 2026)', () => {
+  /** One order and one posted GRN of `bars` (each as the GRN screen adds it), for any product and unit. */
+  async function receiveAny(productId: number, line: Record<string, unknown>, grnLine: Record<string, unknown>, bars: Record<string, unknown>[]) {
+    const o = await send('purchase', 'POST', '/purchase-orders', { vendorId: v['DEMO Pune Forgings'], deliveryDate: plusDays(today(), 3), deliveryLateReason: '', paymentDays: '', freightTerms: 'paid', mtcRequired: false, lines: [{ productId, ...line }] });
+    expect(o.statusCode, o.body).toBe(201);
+    const poId = o.json().id as number;
+    expect((await send('purchase', 'POST', `/purchase-orders/${poId}/confirm`, { version: (await po(poId)).order.version })).statusCode).toBe(200);
+    const g = await send('stores', 'POST', '/grns', { vendorId: v['DEMO Pune Forgings'], challanNo: challan(), challanDate: today(), lines: [{ poLineId: (await po(poId)).lines[0].id, ...grnLine }] });
+    expect(g.statusCode, g.body).toBe(201);
+    const grnId = g.json().id as number;
+    const lineId = (await grn(grnId)).lines[0].id as number;
+    for (const b of bars) expect((await send('stores', 'POST', `/grns/${grnId}/lines/${lineId}/bars`, { rackId, ...b })).statusCode).toBe(201);
+    const posted = await send('stores', 'POST', `/grns/${grnId}/post`, { version: (await grn(grnId)).grn.version });
+    expect(posted.statusCode, posted.body).toBe(200);
+    return ((await grn(grnId)).lines[0].pieces as { pieceId: number }[]).map((x) => x.pieceId);
+  }
+  const proposal = async (product: string) => (await send('purchase', 'GET', '/requisitions/proposals')).json().proposals.find((x: { product: string }) => x.product === product);
+
+  it('P13 — Pieces (rings): 2 received, 1 on QC hold → stock 2 of the level 6 (4 pieces short), the held 1 shown in its own column; a sample never counts', async () => {
+    const ring = 'EN31 Ring OD 200 × ID 100 × H 50';
+    const before = await proposal(ring);
+    const pieces = await receiveAny(p[ring]!, { quantity: '3', unit: 'pcs', rate: '1500', rateBasis: 'per_piece' }, { actualWeightKg: '27.750', vendorWeightKg: '27.750' }, [{ pieces: '1' }, { pieces: '1' }, { pieces: '1' }]);
+    expect((await mark('stores', pieces[0]!, 'hold', 'DEMO check the bore')).statusCode).toBe(200);
+    expect((await mark('stores', pieces[1]!, 'sample', 'DEMO customer trial')).statusCode).toBe(200);
+    const after = await proposal(ring);
+    expect(before).toMatchObject({ shortfall: '6', held: '0' });
+    expect(after).toMatchObject({ shortfall: '4', shortfallUnit: 'pcs', held: '1' });
+  });
+
+  it('P13 — Kg (plates): two plates of 23.550 kg, one on QC hold → 47.1 kg counted of the level 500 kg, held 23.55 kg; a rejected plate never counts', async () => {
+    const plate = 'D2 Plate 20 thick';
+    const pieces = await receiveAny(p[plate]!, { quantity: '100', unit: 'kg', rate: '165', rateBasis: 'per_kg' }, { actualWeightKg: '70.650', vendorWeightKg: '70.650' },
+      [{ widthMm: '300', lengthMm: '500' }, { widthMm: '300', lengthMm: '500' }, { widthMm: '300', lengthMm: '500' }]);
+    expect((await mark('stores', pieces[0]!, 'hold', 'DEMO flatness')).statusCode).toBe(200);
+    expect((await mark('stores', pieces[1]!, 'reject', 'DEMO wrong grade')).statusCode).toBe(200);
+    expect(await proposal(plate)).toMatchObject({ shortfall: '452.9', shortfallUnit: 'kg', held: '23.55' });
+  });
+
+  it('P13 — mm (bars): the held bars of Ø50 are counted and shown apart; Rejected and Samples are not', async () => {
+    const id = p['EN31 Round Ø50']!;
+    const { rows } = await t.pool.query<{ main: string; held: string }>(
+      `SELECT trim_scale(erp.reorder_stock_in($1, ARRAY['main']))::text AS main, trim_scale(erp.reorder_stock_in($1, ARRAY['qc_hold']))::text AS held`, [id]);
+    expect(Number(rows[0]!.held)).toBeGreaterThan(0);
+    const total = Number(rows[0]!.main) + Number(rows[0]!.held);
+    const x = await proposal('EN31 Round Ø50');
+    if (total < 30000) expect(x).toMatchObject({ shortfall: String(30000 - total), shortfallUnit: 'mm', held: rows[0]!.held });
+    else expect(x).toBeUndefined();
+    const notCounted = await t.pool.query<{ n: string }>(`SELECT trim_scale(erp.reorder_stock_in($1, ARRAY['rejected', 'samples']))::text AS n`, [id]);
+    expect(Number((await t.pool.query<{ s: string }>(`SELECT erp.reorder_stock($1)::text AS s`, [id])).rows[0]!.s)).toBe(total);
+    expect(Number(notCounted.rows[0]!.n)).toBeGreaterThan(0);
   });
 });
 

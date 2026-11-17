@@ -22,7 +22,7 @@ Every bar is checked by **its own number**, the number painted on its end — ne
 
 ## What the colours and words mean
 
-- **QC waiting** (yellow) — received on a GRN, not checked yet. It is in Main stock.
+- **QC waiting** / **QC not done yet** (yellow) — received on a GRN, not checked yet. It is in Main stock and can be used, but every screen that shows or picks it (stock, MTC, Quality check) carries the warning **QC not done yet** until it is marked.
 - **Accepted** (green) — checked and fine, or released with a reason.
 - **On QC hold** (red) and **Sample** (blue) — not sellable: they cannot be sold, cut, transferred or put on a challan until released.
 - **Rejected — to return** (grey) — not sellable; it waits for the return challan.

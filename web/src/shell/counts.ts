@@ -141,7 +141,7 @@ export function waitsFor(me: Me, key: string): boolean {
     case 'qc-samples':
       return can('qc.release');
     case 'qc-rejected':
-      return can('qc.mark') || (can('purchase.receive') && can('purchase.order.create'));
+      return can('qc.mark') || can('vendor_return.create');
     case 'proposals':
       return can('purchase.requisition.create') && (can('qc.mark') || can('purchase.order.create'));
     case 'grn-reversal':

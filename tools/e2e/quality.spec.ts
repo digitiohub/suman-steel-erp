@@ -114,10 +114,12 @@ test('Q08 / Q09 — Stores puts a bar on QC hold by its number, then releases it
   const bar = r.bars[1]!;
   await startRecording(page);
 
-  await step(page, `Stores opens Quality check: three bars of the new GRN wait for QC. Stores types the number painted on the second bar, ${bar}, and opens it`);
+  await step(page, `Stores opens Quality check: three bars of the new GRN wait for QC. Stores types the number painted on the second bar, ${bar}, and opens it — “QC not done yet”`);
   await actAs(page, 'stores', '/qc');
   await openBar(page, bar);
   await expect(qcBadge(page)).toHaveText('QC waiting');
+  // Owner, 17 Nov 2026: a bar not checked yet can be used, but says so wherever it is shown or picked.
+  await expect(page.locator('.notice').filter({ hasText: 'QC not done yet' })).toBeVisible();
   await snap(page, '01-qc-find-bar');
   await beat(page, 1200);
 
@@ -276,11 +278,12 @@ test('N08 — A wrong GRN: Stores asks for a reversal, the Owner reverses it on 
 test('P13 — Proposed requisitions: Purchase ticks the products below their reorder level and makes a draft requisition in one click', async ({ page }, testInfo) => {
   await startRecording(page);
 
-  await step(page, 'Purchase opens Proposed requisitions: products whose Main stock is below the reorder level — bars in mm, rings in pieces, plates in kg');
+  await step(page, 'Purchase opens Proposed requisitions: products whose stock (Main stock and QC hold) is below the reorder level — bars in mm, rings in pieces, plates in kg; the held part has its own column');
   await actAs(page, 'purchase', '/requisitions/proposals');
   const table = page.getByRole('table', { name: 'Proposed requisitions' });
   await expect(table).toContainText('EN31 Hex AF 20');
   await expect(table).toContainText('D2 Ring OD 160 × ID 80 × H 40');
+  await expect(table.getByRole('columnheader', { name: 'Of the stock, on QC hold' })).toBeVisible();
   await snap(page, '16-proposals');
   await beat(page, 1200);
 

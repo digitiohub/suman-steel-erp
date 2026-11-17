@@ -1,6 +1,6 @@
 # MTC (mill test certificate)
 
-**Who:** Stores or Purchase (anyone who records GRNs). **When:** the vendor's test certificate arrives — with the lorry, or later by courier or email.
+**Who:** Stores or Purchase (or an Owner). **When:** the vendor's test certificate arrives — with the lorry, or later by courier or email.
 
 1. Open **MTC** and press **Attach an MTC**.
 2. Type the **heat number** printed on the certificate, for example **DEMO-H7301**. Spaces and capitals do not matter.

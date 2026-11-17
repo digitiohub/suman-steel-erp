@@ -39,6 +39,8 @@ interface BarRow {
   qcStatus: string;
   qcStatusLabel: string;
   lastReason: string | null;
+  /** Owner, 17 Nov 2026: "QC not done yet" on a bar received and not checked — usable, with this warning. */
+  qcWarning: string | null;
 }
 
 export const QC_STATUS_OPTIONS = [
@@ -104,7 +106,7 @@ export function QcScreen() {
         columns={[
           { key: 'number', label: 'Bar number', render: (r) => <code>{r.number}</code> },
           { key: 'product', label: 'Product', render: (r) => r.product },
-          { key: 'qc', label: 'QC', render: (r) => (r.qcStatusLabel ? <Badge kind={QC_KIND[r.qcStatus] ?? 'plain'}>{r.qcStatusLabel}</Badge> : '—') },
+          { key: 'qc', label: 'QC', render: (r) => (r.qcWarning ? <Badge kind="warn">{r.qcWarning}</Badge> : r.qcStatusLabel ? <Badge kind={QC_KIND[r.qcStatus] ?? 'plain'}>{r.qcStatusLabel}</Badge> : '—') },
           { key: 'reason', label: 'Reason', render: (r) => <span className="small">{r.lastReason ?? ''}</span> },
           { key: 'kg', label: 'kg', render: (r) => r.weightKg },
           { key: 'rack', label: 'Rack', render: (r) => (r.rack ? <code>{r.rack}</code> : '—') },
@@ -176,6 +178,7 @@ export function QcBarScreen({ id }: { id: number }) {
         </div>
       </div>
       {notice ? <Notice>{notice}</Notice> : null}
+      {b.qcWarning ? <Notice>{b.qcWarning}: the bar can be used, but nobody has checked it. Mark it Accepted (or Hold, Rejected, Sample) once it is checked.</Notice> : null}
       {b.location && b.location !== 'main' ? (
         <Notice>
           This bar is {AT[b.location] ?? b.locationLabel}: it cannot be sold, cut, transferred or put on a challan until it is released to Main stock{b.location === 'rejected' ? ', or sent back to the vendor on a return challan' : ''}.
@@ -695,7 +698,9 @@ function HeatBars({ heat, ticked, onTicked }: { heat: string; ticked: Set<number
             </td>
             <td>{b.product}</td>
             <td>{b.heatNo ?? <Badge kind="missing">No heat number — takes this heat</Badge>}</td>
-            <td>{b.mtcPending ? <Badge kind="warn">MTC pending</Badge> : ''}</td>
+            <td>
+              {b.mtcPending ? <Badge kind="warn">MTC pending</Badge> : ''} {b.qcWarning ? <Badge kind="warn">{b.qcWarning}</Badge> : null}
+            </td>
             <td className="small">{b.grnNumber ?? 'Opening stock'}</td>
           </tr>
         ))}
@@ -862,6 +867,8 @@ export function MtcViewScreen({ id }: { id: number }) {
 
 interface Proposal {
   productId: number;
+  /** On QC hold, in the level's unit: counted as stock and shown apart (owner, 17 Nov 2026). */
+  held: string;
   product: string;
   quantity: string;
   unit: string;
@@ -890,7 +897,7 @@ export function ProposalsScreen() {
   return (
     <>
       <p className="muted">
-        Products whose Main stock is below their reorder level (P13): bars, pipes and blocks counted in mm, rings and circles in pieces, plates in kg. Held bars, samples and rejected bars do not count. Tick what to ask for: one click makes a draft requisition, which you check and submit. <HowToButton slug="reorder" />
+        Products whose stock is below their reorder level (P13): bars, pipes and blocks counted in mm, rings and circles in pieces, plates in kg. Main stock and bars on QC hold count (the held part is shown apart); samples and rejected bars do not. Tick what to ask for: one click makes a draft requisition, which you check and submit. <HowToButton slug="reorder" />
       </p>
       <p className="small muted count">{`${data.proposals.length} ${data.proposals.length === 1 ? 'product' : 'products'}`}</p>
       <SummaryBanner label="Proposed requisitions" items={[{ label: 'Below the reorder level', value: data.proposals.length, tone: data.proposals.length ? 'orange' : 'green' }]} />
@@ -901,6 +908,7 @@ export function ProposalsScreen() {
               {data.may.create ? <th>Ask</th> : null}
               <th>Product</th>
               <th>Below the level by</th>
+              <th>Of the stock, on QC hold</th>
               <th>Proposed</th>
               <th>Already asked for</th>
             </tr>
@@ -927,6 +935,7 @@ export function ProposalsScreen() {
                 <td>
                   {x.shortfall} {LEVEL_UNIT[x.shortfallUnit] ?? x.shortfallUnit}
                 </td>
+                <td>{x.held === '0' ? '—' : `${x.held} ${LEVEL_UNIT[x.shortfallUnit] ?? x.shortfallUnit}`}</td>
                 <td>
                   <strong>
                     {x.quantity} {x.unit}
@@ -937,7 +946,7 @@ export function ProposalsScreen() {
             ))}
             {data.proposals.length === 0 ? (
               <tr>
-                <td colSpan={5} className="muted">
+                <td colSpan={6} className="muted">
                   Every product is at or above its reorder level.
                 </td>
               </tr>

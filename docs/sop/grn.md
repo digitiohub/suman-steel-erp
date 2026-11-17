@@ -42,7 +42,7 @@ An approval counts only for what was approved: if another receipt makes the extr
 
 A posted GRN never changes. If it is wrong (wrong vendor, wrong order, entered twice):
 
-1. Open the GRN and press **Ask to reverse**, with what is wrong. The Owners are told.
+1. Stores, Purchase or the Accounts head opens the GRN and presses **Ask to reverse**, with what is wrong. The Owners are told.
 2. An Owner opens it: the yellow panel says whether anything stops it — a bar already sent back, sold or cut, or an order line whose balance was closed.
 3. The Owner presses **Reverse the GRN** (or **Refuse the reversal**, with a reason). The reversal gets its own number, **GRR/26-27/0001**; the bars leave stock and the order shows the quantities as before.
 4. The GRN stays on record as **Reversed**. Enter the goods again on a new GRN — the same challan number is allowed again.

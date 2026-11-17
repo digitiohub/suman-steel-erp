@@ -244,11 +244,25 @@ SELECT pg_temp.ok('N08', 'The same challan can be entered again on a new GRN',
      VALUES (1, DATE '2026-11-17', pg_temp.v('DEMO QC Pune Steels'), 'DEMO QC CH 9', DATE '2026-11-17', true, 'DEMO urgent', 'DEMO Q3', pg_temp.uid('DEMO QC Stores'))$q$);
 
 -- ---------- P13: the reorder proposal reads Main stock only, in the level's unit ----------
-SELECT pg_temp.eq('P13', 'EN31 Ø50 (level 30000 mm): Main stock 001, 002, 004 = 3 × 5500 = 16500 mm (rejected and reversed bars do not count)',
+SELECT pg_temp.eq('P13', 'EN31 Ø50 (level 30000 mm): Main stock and QC hold — 001, 002, 004 = 3 × 5500 = 16500 mm (rejected and reversed bars do not count)',
   trim_scale(reorder_stock(pg_temp.p('EN31 Round Ø50')))::text, '16500');
 SELECT pg_temp.eq('P13', 'Below the level by 13500 mm: 208.081 kg proposed in its buying unit (P10), the shortfall said in mm',
   (SELECT quantity::text || ' ' || unit || ' / ' || trim_scale(shortfall) || ' ' || shortfall_unit FROM reorder_proposal(pg_temp.p('EN31 Round Ø50'), reorder_stock(pg_temp.p('EN31 Round Ø50')))),
   '208.081 kg / 13500 mm');
+
+-- Owner, 17 Nov 2026: held bars count for the reorder level; Rejected and Samples never do.
+SELECT pg_temp.ok('P13', 'Setup: bar 261117001 goes on QC hold, bar 261117004 is made a sample again',
+  $q$SELECT pg_temp.qc('261117001', 'hold', 'DEMO check', 'DEMO QC Stores'); SELECT pg_temp.qc('261117004', 'sample', 'DEMO trial', 'DEMO QC Stores')$q$);
+SELECT pg_temp.eq('P13', 'Main + QC hold = 11000 mm (the sample does not count); of which held 5500 mm',
+  trim_scale(reorder_stock(pg_temp.p('EN31 Round Ø50'))) || ' / held ' || trim_scale(reorder_held(pg_temp.p('EN31 Round Ø50'))), '11000 / held 5500');
+SELECT pg_temp.act('DEMO QC Sales');
+SELECT pg_temp.refused('Q10', 'Sales cannot make a return challan (vendor_return.create: Stores, Purchase, Owners — owner, 17 Nov 2026)',
+  $q$INSERT INTO vendor_return (company_id, number, document_number_id, return_date, vendor_id, vehicle_no, settlement, created_by) SELECT 1, 'X', id, DATE '2026-11-17', pg_temp.v('DEMO QC Mumbai Alloys'), 'MH01', 'replacement', pg_temp.uid('DEMO QC Sales') FROM document_number LIMIT 1$q$, 'send rejected bars back');
+SELECT pg_temp.refused('Q07', 'Sales cannot attach an MTC (mtc.attach)',
+  $q$INSERT INTO mtc_document (company_id, heat_no, file_name, content_type, content, uploaded_by) VALUES (1, 'H1', 'm.pdf', 'application/pdf', '\x255044462d'::bytea, pg_temp.uid('DEMO QC Sales'))$q$, 'attach an MTC');
+SELECT pg_temp.refused('N08', 'Sales cannot ask for a GRN reversal (grn.reversal.request)',
+  $q$INSERT INTO grn_reversal (company_id, grn_id, reason, requested_by) VALUES (1, pg_temp.g('DEMO Q1'), 'DEMO', pg_temp.uid('DEMO QC Sales'))$q$, 'ask for a GRN to be reversed');
+SELECT pg_temp.act('DEMO QC Stores');
 
 -- ---------- summary ----------
 SELECT rule, name, CASE WHEN ok THEN 'PASS' ELSE 'FAIL' END AS result, detail FROM t_result ORDER BY n;

@@ -36,6 +36,9 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `purchase.order.create` | Make and confirm a purchase order | ✓ |  |  |  | ✓ |  |  |  |
 | `purchase.order.approve` | Approve a purchase order above your value limit | ✓ |  |  |  |  |  |  |  |
 | `purchase.receive` | Record goods received (GRN) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
+| `vendor_return.create` | Make a return challan that sends rejected bars back to their vendor | ✓ |  |  |  | ✓ | ✓ |  |  |
+| `mtc.attach` | Attach a mill test certificate (MTC) to its heat number and the bars of that heat | ✓ |  |  |  | ✓ | ✓ |  |  |
+| `grn.reversal.request` | Ask for a posted GRN to be reversed, with the reason (an Owner reverses it) | ✓ | ✓ |  |  | ✓ | ✓ |  |  |
 | `purchase.grn.reverse` | Reverse a wrong GRN (only if no bar from it is sold or cut) | ✓ |  |  |  |  |  |  |  |
 | `grn.weight.post_with_difference` | Post a GRN whose weight is above the tolerance (up to the upper limit), with a reason and the weighbridge photo | ✓ | ✓ |  |  |  | ✓ |  |  |
 | `grn.weight.review` | Mark a weight difference Accepted or Claim from vendor; approve a GRN above the upper limit | ✓ |  |  |  |  |  |  |  |
@@ -172,5 +175,8 @@ Two permissions for the quality check, as the owner decided (17 Nov 2026):
 
 - `qc.mark` — **Stores & dispatch, Owners.** Q08: QC is done on one bar, picked by its own number (typed from the number painted on the bar end, or its old marking): Accepted, QC hold (→ location "QC hold"), Rejected (→ "Rejected — return to vendor") or Sample (→ "Samples", N07), with a reason (Accepted needs none). Never by a row's position in a list.
 - `qc.release` — **Stores & dispatch, Owners.** Q09, N07: a bar on QC hold, a sample, or a bar rejected by mistake goes back to Main stock only with a reason, on the version of the bar the person saw. When anyone who is not an Owner releases a bar, the Owners get an alert with the bar number, product, reason and who (the database writes it, so it cannot be skipped).
-- No new permission for the rest, which existing ones cover: the return challan for rejected bars (Q10), attaching an MTC (Q07) and asking for a GRN to be reversed are `purchase.receive` — the people who record GRNs (Owners, Accounts head, Accounts, Sales, Purchase, Stores) [PENDING Q-3b2-1]; reversing a GRN, or refusing the request, is `purchase.grn.reverse` (Owners, as before); turning proposed requisitions into a draft requisition is `purchase.requisition.create`.
-- Reads: the QC lists, a bar's QC page and the MTCs need `stock.view` (every role); opening an MTC file is in the activity log. Return challans, the "debit note pending" list and GRN reversals need `purchase.receive` or `report.view`, like the GRN register; rates and values in them only with `cost.view`. The proposed requisitions are read by whoever reads requisitions.
+- `vendor_return.create` — **Stores & dispatch, Purchase, Owners** (owner's answer, 17 Nov 2026). Q10: the return challan that sends rejected bars back to their vendor. Not Sales or Accounts.
+- `mtc.attach` — **Stores & dispatch, Purchase, Owners** (owner's answer, 17 Nov 2026). Q07, O08: attach the MTC to its heat and link it to the bars of that heat.
+- `grn.reversal.request` — **Stores & dispatch, Purchase, Accounts head, Owners** (owner's answer, 17 Nov 2026). N08: ask for a posted GRN to be reversed, with the reason. Reversing it, or refusing the request, stays `purchase.grn.reverse` (Owners).
+- Turning proposed requisitions into a draft requisition is `purchase.requisition.create` (no new permission).
+- Reads: the QC lists, a bar's QC page and the MTCs need `stock.view` (every role); opening an MTC file is in the activity log. Return challans, the "debit note pending" list and GRN reversals need `purchase.receive` or `report.view`, like the GRN register; rates and values in them only with `cost.view`. The pickers of a return challan and an MTC need `vendor_return.create` and `mtc.attach`. The proposed requisitions are read by whoever reads requisitions.

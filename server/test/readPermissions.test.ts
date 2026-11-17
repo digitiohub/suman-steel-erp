@@ -87,20 +87,20 @@ const READS: Record<string, string> = {
   '/stock/rate-pending': 'stock.view',
   '/stock/pieces/:id': 'stock.view',
   // Phase 3b2: quality check per bar and MTCs (stock.view: every role); the pickers of a return challan and an MTC
-  // (purchase.receive); return challans, debit-note list and reversals like the GRN register; proposals like requisitions.
+  // (vendor_return.create, mtc.attach — Stores, Purchase, Owners); return challans, debit-note list and reversals like the GRN register; proposals like requisitions.
   '/qc/bars': 'stock.view',
   '/qc/bars/export.xlsx': 'stock.view',
   '/vendor-returns/export.xlsx': 'any:purchase.receive|report.view',
   '/mtc/export.xlsx': 'stock.view',
   '/qc/find': 'stock.view',
   '/qc/bars/:id': 'stock.view',
-  '/vendor-returns/to-return': 'purchase.receive',
+  '/vendor-returns/to-return': 'vendor_return.create',
   '/vendor-returns': 'any:purchase.receive|report.view',
   '/vendor-returns/debit-note-pending': 'any:purchase.receive|report.view',
   '/vendor-returns/:id': 'any:purchase.receive|report.view',
   '/mtc': 'stock.view',
   '/mtc/:id': 'stock.view',
-  '/mtc/candidates': 'purchase.receive',
+  '/mtc/candidates': 'mtc.attach',
   // Opening an MTC is logged (as a weighbridge photo).
   '/mtc-files/:id/:name': 'stock.view',
   '/grn-reversals': 'any:purchase.receive|report.view',
@@ -269,6 +269,8 @@ describe('Permissions — every read and export is checked on the server (review
     // the pickers of a return challan and an MTC need purchase.receive (View only reads but makes nothing).
     await refused('cutting', ['/vendor-returns', '/vendor-returns/1', '/vendor-returns/debit-note-pending', '/grn-reversals', '/vendor-returns/to-return', '/mtc/candidates?heat=H1', '/requisitions/proposals']);
     await refused('viewer', ['/vendor-returns/to-return', '/mtc/candidates?heat=H1']);
+    // Owner, 17 Nov 2026: Sales receives goods but makes no return challan and attaches no MTC.
+    await refused('sales', ['/vendor-returns/to-return', '/mtc/candidates?heat=H1']);
     for (const url of ['/vendor-returns', '/grn-reversals', '/requisitions/proposals', '/qc/bars', '/mtc']) expect((await get('viewer', url)).statusCode, url).toBe(200);
     // View only reads the GRN register (report.view) but receives nothing.
     expect((await get('viewer', '/grns')).statusCode).toBe(200);

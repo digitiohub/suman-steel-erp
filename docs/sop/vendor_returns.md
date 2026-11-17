@@ -1,6 +1,6 @@
 # Return challan to the vendor
 
-**Who:** Stores, with Purchase (anyone who records GRNs). **When:** rejected bars are loaded back for the vendor.
+**Who:** Stores or Purchase (or an Owner). **When:** rejected bars are loaded back for the vendor.
 
 1. Mark the faulty bars **Rejected** first, bar by bar, on the [Quality check](quality_check.md) page.
 2. Open **Return challans** and press **New return challan**.

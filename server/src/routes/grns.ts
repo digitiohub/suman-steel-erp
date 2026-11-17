@@ -332,8 +332,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         openDocument: may(request, 'purchase.receive') || may(request, 'grn.weight.review'),
         openOrder: may(request, 'purchase.order.create') || may(request, 'purchase.order.approve') || may(request, 'report.view'),
         history: may(request, 'activity.log.view'),
-        // N08 (3b2): whoever records GRNs asks for a reversal; an Owner reverses or refuses it.
-        askReversal: status === 'posted' && !waitingReversal && may(request, 'purchase.receive'),
+        // N08 (3b2): Stores, Purchase, the Accounts head or an Owner asks for a reversal (owner, 17 Nov 2026); an Owner reverses or refuses it.
+        askReversal: status === 'posted' && !waitingReversal && may(request, 'grn.reversal.request'),
         reverse: status === 'posted' && !!waitingReversal && may(request, 'purchase.grn.reverse'),
       },
     };

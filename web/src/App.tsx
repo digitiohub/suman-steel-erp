@@ -170,11 +170,11 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     // Phase 3b2: quality check per bar, return challans, MTCs.
     if (path === '/qc' && can('stock.view')) return { page: <QcScreen /> };
     if ((m = match('/qc/bars/:id', path)) && can('stock.view')) return { page: <QcBarScreen key={m.id} id={Number(m.id)} />, title: 'Quality check — bar' };
-    if (path === '/vendor-returns' && canReadGrns) return { page: <VendorReturnsScreen key="vendor-returns" canCreate={can('purchase.receive')} /> };
-    if (path === '/vendor-returns/new' && can('purchase.receive')) return { page: <VendorReturnFormScreen key="return-new" />, title: 'New return challan' };
+    if (path === '/vendor-returns' && canReadGrns) return { page: <VendorReturnsScreen key="vendor-returns" canCreate={can('vendor_return.create')} /> };
+    if (path === '/vendor-returns/new' && can('vendor_return.create')) return { page: <VendorReturnFormScreen key="return-new" />, title: 'New return challan' };
     if ((m = match('/vendor-returns/:id', path)) && canReadGrns) return { page: <VendorReturnViewScreen key={m.id} id={Number(m.id)} />, title: 'Return challan' };
-    if (path === '/mtc' && can('stock.view')) return { page: <MtcScreen canAttach={can('purchase.receive')} /> };
-    if (path === '/mtc/new' && can('purchase.receive')) return { page: <MtcFormScreen key="mtc-new" />, title: 'Attach an MTC' };
+    if (path === '/mtc' && can('stock.view')) return { page: <MtcScreen canAttach={can('mtc.attach')} /> };
+    if (path === '/mtc/new' && can('mtc.attach')) return { page: <MtcFormScreen key="mtc-new" />, title: 'Attach an MTC' };
     if ((m = match('/mtc/:id', path)) && can('stock.view')) return { page: <MtcViewScreen key={m.id} id={Number(m.id)} />, title: 'MTC' };
     if (path === '/rate-pending' && can('stock.view')) return { page: <RatePendingScreen /> };
     if (path === '/racks' && canReadRacks) return { page: <RacksScreen /> };

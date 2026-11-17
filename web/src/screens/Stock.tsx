@@ -239,6 +239,8 @@ interface StockRow {
   oldMarking: string | null;
   actualSize: string | null;
   mtcPending: boolean;
+  /** Owner, 17 Nov 2026: received and not checked yet — usable, with this warning. */
+  qcWarning: string | null;
   sourceLabel: string;
   receivedOn: string;
 }
@@ -351,7 +353,7 @@ export function StockScreen() {
           { key: 'location', label: 'Location', render: (r) => r.locationLabel },
           { key: 'rack', label: 'Rack', render: (r) => (r.rack ? <code>{r.rack}</code> : '—') },
           { key: 'value', label: 'Value', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : rupees(r.value)) },
-          { key: 'mtc', label: 'MTC', render: (r) => (r.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null) },
+          { key: 'mtc', label: 'MTC / QC', render: (r) => (<>{r.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null} {r.qcWarning ? <Badge kind="warn">{r.qcWarning}</Badge> : null}</>) },
           { key: 'from', label: 'From', render: (r) => <span className="small">{r.sourceLabel}</span> },
         ]}
         open={(r) => `/stock/pieces/${r.id}`}

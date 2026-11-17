@@ -147,6 +147,8 @@ export function registerStockRoutes(app: FastifyInstance): void {
                 sp.length_status AS "lengthStatus", (CASE WHEN sp.length_mm IS NOT NULL AND s.per = 'length' THEN b.pieces * sp.length_mm END)::text AS "totalLengthMm",
                 ${VALUE}::text AS value, sp.value IS NULL AS "ratePending", sp.rate::text AS rate, sp.rate_basis AS "rateBasis", sp.heat_no AS "heatNo",
                 sp.source, gr.number AS "grnNumber", to_char(sp.received_on, 'YYYY-MM-DD') AS "receivedOn", sp.old_marking AS "oldMarking", sp.mtc_pending AS "mtcPending",
+                -- Owner, 17 Nov 2026: a bar received on a GRN and not checked yet is usable, with the warning "QC not done yet".
+                (b.location = 'main' AND sp.source = 'grn' AND NOT EXISTS (SELECT 1 FROM erp.qc_mark q WHERE q.piece_id = sp.id AND q.to_location = 'main')) AS "qcNotDone",
                 CASE WHEN sp.section IS NOT NULL THEN erp.size_label(p.shape_code, erp.product_dims(p) || sp.section) END AS "actualSize"
            ${STOCK_FROM} WHERE ${stockWhere} ORDER BY p.code, sp.number, b.location ${all ? '' : 'LIMIT $7 OFFSET $8'}`,
         all ? params : [...params, pageSize, (page - 1) * pageSize],
@@ -158,6 +160,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
         sourceLabel: r.source === 'opening' ? 'Opening stock' : (r.grnNumber ?? 'GRN'),
         basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null,
         mtcPendingText: r.mtcPending ? 'MTC pending' : '',
+        qcWarning: r.qcNotDone ? 'QC not done yet' : null,
       }));
       // One shared helper takes every rate and value out for someone without cost.view (Codex, 18 Nov 2026).
       const shownSafe = redactMoney(shown, money);
@@ -166,7 +169,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
           ['Piece', 'number'], ['Product', 'productCode'], ['Description', 'product'], ['Grade', 'grade'], ['Shape', 'shape'], ['Location', 'locationLabel'], ['Rack', 'rack'],
           ['Pieces', 'pieces'], ['Length mm', 'lengthMm'], ['Width mm', 'widthMm'], ['Length', 'lengthLabel'], ['kg', 'weightKg'],
           ...(money ? ([['Value ₹', 'value'], ['Rate ₹', 'rate'], ['Basis', 'basisWord']] as [string, string][]) : []),
-          ['Heat no.', 'heatNo'], ['MTC pending', 'mtcPendingText'], ['Old marking', 'oldMarking'], ['Actual size', 'actualSize'], ['From', 'sourceLabel'], ['Received on', 'receivedOn'],
+          ['Heat no.', 'heatNo'], ['MTC pending', 'mtcPendingText'], ['QC', 'qcWarning'], ['Old marking', 'oldMarking'], ['Actual size', 'actualSize'], ['From', 'sourceLabel'], ['Received on', 'receivedOn'],
         ], shownSafe);
       }
       const totals = await app.db.query<{ rows: number; pieces: string; kg: string; length: string; value: string | null; pending: number }>(

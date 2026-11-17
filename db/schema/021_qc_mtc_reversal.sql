@@ -22,8 +22,25 @@
 SET search_path = erp, public;
 
 -- -----------------------------------------------------------------------------
--- 0. Two new permissions (owner, 17 Nov 2026) and two number series
+-- 0. Five new permissions (owner, 17 Nov 2026) and two number series
 -- -----------------------------------------------------------------------------
+-- Owner's answer of 17 Nov 2026: the return challan and attaching an MTC → Stores, Purchase, Owners; asking for a GRN
+-- reversal → Stores, Purchase, Accounts head, Owners. Not Sales or Accounts. (Reversing stays purchase.grn.reverse.)
+UPDATE permission SET sort_order = sort_order + 3 WHERE sort_order > (SELECT sort_order FROM permission WHERE key = 'purchase.receive');
+INSERT INTO permission (key, description, "group", sort_order)
+SELECT x.k, x.d, 'Purchase', p.sort_order + x.n
+  FROM permission p, (VALUES
+    (1, 'vendor_return.create', 'Make a return challan that sends rejected bars back to their vendor'),
+    (2, 'mtc.attach', 'Attach a mill test certificate (MTC) to its heat number and the bars of that heat'),
+    (3, 'grn.reversal.request', 'Ask for a posted GRN to be reversed, with the reason (an Owner reverses it)')) AS x(n, k, d)
+ WHERE p.key = 'purchase.receive';
+INSERT INTO role_permission (role_id, permission_key)
+SELECT r.id, x.k FROM role r JOIN (VALUES ('owner', 'vendor_return.create'), ('stores_dispatch', 'vendor_return.create'), ('purchase', 'vendor_return.create'),
+                                          ('owner', 'mtc.attach'), ('stores_dispatch', 'mtc.attach'), ('purchase', 'mtc.attach'),
+                                          ('owner', 'grn.reversal.request'), ('stores_dispatch', 'grn.reversal.request'), ('purchase', 'grn.reversal.request'),
+                                          ('accounts_head', 'grn.reversal.request')) x(role, k)
+    ON x.role = r.key;
+
 UPDATE permission SET sort_order = sort_order + 2 WHERE sort_order > (SELECT sort_order FROM permission WHERE key = 'stock.rack.manage');
 INSERT INTO permission (key, description, "group", sort_order)
 SELECT x.k, x.d, 'Stock and cutting', p.sort_order + x.n
@@ -35,7 +52,7 @@ INSERT INTO role_permission (role_id, permission_key)
 SELECT r.id, x.k FROM role r JOIN (VALUES ('owner', 'qc.mark'), ('stores_dispatch', 'qc.mark'), ('owner', 'qc.release'), ('stores_dispatch', 'qc.release')) x(role, k)
     ON x.role = r.key;
 
--- Q10: the vendor return challan has its own gap-free series; N08: so has the GRN reversal. [PENDING Q-3b2-3: prefixes]
+-- Q10: the vendor return challan has its own gap-free series; N08: so has the GRN reversal (prefixes kept by the owner, 17 Nov 2026).
 INSERT INTO number_series (key, name, prefix_pattern, restarts_yearly, padding, max_length, document_types, sort_order) VALUES
   ('vendor_return', 'Return challan to vendor', 'RC/{fy}/',  true, 4, 16, ARRAY['vendor_return'], 24),   -- Q10
   ('grn_reversal',  'GRN reversal',             'GRR/{fy}/', true, 4, 16, ARRAY['grn_reversal'], 25);   -- N08
@@ -62,12 +79,20 @@ $$;
 
 -- N06: what one bar counted as received on its order line, in the order's unit (kg: its weight; pieces or bars:
 -- its count; m: its length). NULL when it did not come against an order.
+-- Codex P1 (17 Nov 2026): the shares of a line's bars add up EXACTLY to what posting counted for the line
+-- (grn_line_received rounds the line's total length once). For metres each bar takes the rounded running total up to
+-- and including it, minus the rounded running total before it (bars in the order they were made), so rejecting or
+-- reversing every bar takes back exactly the posted quantity — never 0.001 m more or less. Kg: the bars' weights
+-- add up to the weighed weight already (Q04); pieces are whole numbers.
 CREATE FUNCTION piece_order_qty(p_piece bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN gl.po_line_id IS NULL THEN NULL
               WHEN gl.unit = 'kg' THEN sp.weight_kg
               WHEN gl.unit IN ('pcs', 'bar') THEN sp.pieces::numeric
-              ELSE round(sp.pieces * coalesce(sp.length_mm, 0) / 1000, 3) END
-    FROM erp.stock_piece sp JOIN erp.grn_line gl ON gl.id = sp.grn_line_id WHERE sp.id = p_piece
+              ELSE round(r.upto / 1000, 3) - round((r.upto - sp.pieces * coalesce(sp.length_mm, 0)) / 1000, 3) END
+    FROM erp.stock_piece sp JOIN erp.grn_line gl ON gl.id = sp.grn_line_id
+    CROSS JOIN LATERAL (SELECT sum(x.pieces * coalesce(x.length_mm, 0)) AS upto FROM erp.stock_piece x
+                         WHERE x.grn_line_id = sp.grn_line_id AND x.id <= sp.id) r
+   WHERE sp.id = p_piece
 $$;
 
 -- O09 with N06 and N08: the receipt status an order's received quantities give. A line is still open while its balance
@@ -286,7 +311,7 @@ BEGIN
   IF TG_OP <> 'INSERT' THEN
     RAISE EXCEPTION 'A return challan is permanent: it is never changed or deleted' USING ERRCODE = 'restrict_violation';
   END IF;
-  PERFORM erp.require_actor('purchase.receive', 'send rejected bars back to the vendor');
+  PERFORM erp.require_actor('vendor_return.create', 'send rejected bars back to the vendor');
   IF TG_TABLE_NAME = 'vendor_return' THEN
     IF erp.actor_id() IS NOT NULL AND NEW.created_by IS DISTINCT FROM erp.actor_id() THEN
       RAISE EXCEPTION 'A return challan is made under the name of the person making it' USING ERRCODE = 'restrict_violation';
@@ -372,7 +397,7 @@ BEGIN
   IF TG_OP <> 'INSERT' THEN
     RAISE EXCEPTION 'An MTC and its links are kept: they are never changed or deleted' USING ERRCODE = 'restrict_violation';
   END IF;
-  PERFORM erp.require_actor('purchase.receive', 'attach an MTC');
+  PERFORM erp.require_actor('mtc.attach', 'attach an MTC');
   IF TG_TABLE_NAME = 'mtc_link' THEN
     IF NOT erp.po_marked('mtc_attach', NEW.mtc_id) THEN
       RAISE EXCEPTION 'Bars are linked to an MTC only by attaching it' USING ERRCODE = 'restrict_violation';
@@ -477,7 +502,7 @@ DECLARE a bigint := erp.actor_id();
 BEGIN
   IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'A GRN reversal is never deleted' USING ERRCODE = 'restrict_violation'; END IF;
   IF TG_OP = 'INSERT' THEN
-    PERFORM erp.require_actor('purchase.receive', 'ask for a GRN to be reversed');
+    PERFORM erp.require_actor('grn.reversal.request', 'ask for a GRN to be reversed');
     IF NEW.status <> 'requested' OR NEW.number IS NOT NULL OR NEW.decided_by IS NOT NULL THEN
       RAISE EXCEPTION 'A reversal starts as a request; an Owner reverses it (N08)' USING ERRCODE = 'restrict_violation';
     END IF;
@@ -535,19 +560,26 @@ BEGIN
 END $$;
 
 -- -----------------------------------------------------------------------------
--- 7. P13: the stock the reorder proposal reads — Main stock only, in the reorder level's own unit
+-- 7. P13: the stock the reorder proposal reads — Main stock and QC hold, in the reorder level's own unit
 -- -----------------------------------------------------------------------------
 -- mm for bars, pipes and blocks (pieces × length), pieces for rings and circles, kg for plates (owner, 28 Oct 2026).
--- Held bars, samples and rejected bars are not sellable, so they do not count. [PENDING Q-3b2-4]
-CREATE FUNCTION reorder_stock(p_product bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
+-- Owner, 17 Nov 2026: bars on QC hold count (most come back after the check); Rejected and Samples never count.
+-- The held part is also given on its own (reorder_held), so the list shows it as its own column.
+CREATE FUNCTION reorder_stock_in(p_product bigint, p_locations text[]) RETURNS numeric LANGUAGE sql STABLE AS $$
   SELECT CASE p.reorder_basis WHEN 'mm' THEN coalesce(sum(b.pieces * sp.length_mm), 0)
                               WHEN 'pcs' THEN coalesce(sum(b.pieces), 0)::numeric
                               ELSE coalesce(sum(b.weight_kg), 0) END
     FROM erp.product p
     LEFT JOIN erp.stock_piece sp ON sp.product_id = p.id
-    LEFT JOIN erp.stock_balance b ON b.piece_id = sp.id AND b.location = 'main'
+    LEFT JOIN erp.stock_balance b ON b.piece_id = sp.id AND b.location = ANY (p_locations)
    WHERE p.id = p_product
    GROUP BY p.reorder_basis
+$$;
+CREATE FUNCTION reorder_stock(p_product bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT erp.reorder_stock_in(p_product, ARRAY['main', 'qc_hold'])
+$$;
+CREATE FUNCTION reorder_held(p_product bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT erp.reorder_stock_in(p_product, ARRAY['qc_hold'])
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -772,7 +804,7 @@ BEGIN
      AND (to_jsonb(NEW) - 'mtc_pending' - 'mtc_ref' - 'heat_no' - 'row_version') = (to_jsonb(OLD) - 'mtc_pending' - 'mtc_ref' - 'heat_no' - 'row_version')
      AND NOT NEW.mtc_pending AND (OLD.heat_no IS NULL OR erp.heat_key(OLD.heat_no) = erp.heat_key(NEW.heat_no))
      AND EXISTS (SELECT 1 FROM erp.mtc_document d WHERE d.id = nullif(current_setting('erp.mtc_attach', true), '')::bigint AND d.heat_key = erp.heat_key(NEW.heat_no)) THEN
-    PERFORM erp.require_actor('purchase.receive', 'attach an MTC');
+    PERFORM erp.require_actor('mtc.attach', 'attach an MTC');
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'A stock piece''s record never changes: its movements say where it is and how much is left' USING ERRCODE = 'restrict_violation';

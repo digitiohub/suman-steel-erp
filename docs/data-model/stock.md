@@ -62,10 +62,15 @@ Migration `db/schema/021_qc_mtc_reversal.sql`. Rules: `docs/blueprint/Purchase.m
 
 A QC mark by someone without `qc.mark` (`qc.release` for a release), under another name, without having reviewed the bar, from a location the bar is not in, or without a reason; a QC mark written outside `qc_apply`; any change or deletion of a QC mark, return challan, MTC or link; a sale, cut, transfer or challan movement of a bar not in Main stock; a return of a bar that is not rejected or not from that vendor; an MTC that is not a real PDF/JPG/PNG or above 10 MB; a link of a bar of another heat; clearing "MTC pending" any other way; a reversal decided by anyone but an Owner, under another name, twice, or not on the version seen; a GRN set "Reversed" by hand.
 
-## Questions for the owner (step 3b2)
+## Owner's answers of 17 Nov 2026 (step 3b2)
 
-- **Q-3b2-1** — Return challans, attaching an MTC and asking for a reversal use the existing `purchase.receive` (Owners, Accounts head, Accounts, Sales, Purchase, Stores). Should any of these be narrower (for example return challans only Stores and Purchase)?
-- **Q-3b2-2** — Bars waiting for QC stay in Main stock (as the prototype did). Should a bar that has not been checked yet be blocked from sale until it is Accepted?
-- **Q-3b2-3** — Number prefixes: RC/26-27/0001 for the return challan and GRR/26-27/0001 for the GRN reversal. Keep, or other prefixes?
-- **Q-3b2-4** — Proposed requisitions count Main stock only (held, samples and rejected bars are not sellable). Should held bars count, since most come back after the check?
-- **Q-3b2-5** — A bar rejected by mistake can be released back to Main stock with a reason (`qc.release`), until it is on a return challan. Keep?
+- **Permissions:** `vendor_return.create` and `mtc.attach` → Stores, Purchase, Owners; `grn.reversal.request` → Stores, Purchase, Accounts head, Owners. Not Sales or Accounts.
+- **QC waiting** bars stay usable; every screen that shows or picks one says "QC not done yet", and so does the bar's page.
+- **Prefixes** RC/ and GRR/ are kept.
+- **Proposed requisitions** count Main stock and QC hold (`erp.reorder_stock`), never Rejected or Samples; the held quantity is its own column (`erp.reorder_held`).
+- **A rejected bar** can be released before it is on a return challan, with a reason; the Owners are alerted when Stores does it.
+
+## Codex fixes of 17 Nov 2026
+
+- Migration 020 is restored byte for byte to `main`; the O12 line-guard fix of 16 Nov lives in 021 (`CREATE OR REPLACE purchase_order_line_guard`). A merged migration is never edited (CI: `tools/check-merged-migrations.sh`); upgrade tests build the previous version from `main`'s committed files (git) with their recorded checksums.
+- `erp.piece_order_qty` for orders in metres: each bar takes the rounded running total up to it minus the rounded running total before it, so the bars of a line add up exactly to what posting counted; rejecting or reversing every bar takes back exactly that.

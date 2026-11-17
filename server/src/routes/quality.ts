@@ -5,7 +5,9 @@
 //                      (Stores, Owners — owner, 17 Nov 2026)
 //   qc.release         release a bar from QC hold, Rejected or Samples to Main stock, with a reason, on the version of
 //                      the bar seen (Stores, Owners); the Owners are alerted when Stores releases (owner, 17 Nov 2026)
-//   purchase.receive   make a return challan for rejected bars; attach an MTC; ask for a GRN to be reversed
+//   vendor_return.create  make a return challan for rejected bars (Stores, Purchase, Owners — owner, 17 Nov 2026)
+//   mtc.attach         attach an MTC to its heat and its bars (Stores, Purchase, Owners)
+//   grn.reversal.request  ask for a GRN to be reversed (Stores, Purchase, Accounts head, Owners)
 //   purchase.grn.reverse  reverse a GRN, or refuse the request (Owners)
 //   purchase.requisition.create  turn proposed requisitions into a draft requisition (no automatic submit)
 //   reading            bars and MTCs: stock.view; return challans and reversals: purchase.receive or report.view;
@@ -77,8 +79,16 @@ const BAR_COLUMNS = `sp.id::int AS id, sp.number, sp.old_marking AS "oldMarking"
   to_char(sp.received_on, 'YYYY-MM-DD') AS "receivedOn", sp.value::text AS value, ${QC_STATUS} AS "qcStatus",
   (SELECT q.reason FROM erp.qc_mark q WHERE q.piece_id = sp.id ORDER BY q.id DESC LIMIT 1) AS "lastReason"`;
 
+/** Owner, 17 Nov 2026: a bar not checked yet stays usable, but every screen that picks or shows it says so. */
+export const QC_NOT_DONE = 'QC not done yet';
+
 function barRow(r: Record<string, unknown>): Record<string, unknown> {
-  return { ...r, locationLabel: r.location ? LOCATION_WORDS[r.location as Location] : 'Out of stock', qcStatusLabel: QC_STATUS_WORDS[r.qcStatus as string] ?? '' };
+  return {
+    ...r,
+    locationLabel: r.location ? LOCATION_WORDS[r.location as Location] : 'Out of stock',
+    qcStatusLabel: QC_STATUS_WORDS[r.qcStatus as string] ?? '',
+    qcWarning: r.qcStatus === 'waiting' ? QC_NOT_DONE : null,
+  };
 }
 
 /** The bars a list of ids names, as numbers (a JSON number for an id is fine; money never travels here). */
@@ -231,7 +241,7 @@ export function registerQualityRoutes(app: FastifyInstance): void {
   // Rejected bars go back to the vendor (Q10)
   // =====================================================================================================
   // The rejected bars still in stock, with their vendor: what a return challan can take.
-  app.get('/vendor-returns/to-return', { config: { permission: 'purchase.receive' } }, async (request) => {
+  app.get('/vendor-returns/to-return', { config: { permission: 'vendor_return.create' } }, async (request) => {
     const { rows } = await app.db.query(
       `SELECT ${BAR_COLUMNS} ${BAR_FROM} WHERE b.location = 'rejected' AND sp.source = 'grn' ORDER BY v.legal_name, sp.number`,
     );
@@ -258,7 +268,7 @@ export function registerQualityRoutes(app: FastifyInstance): void {
         ], rows.map((r) => ({ ...r, settlementLabel: SETTLEMENT_WORDS[r.settlement as string] })));
       }
       const total = await app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM erp.vendor_return vr JOIN erp.vendor v ON v.id = vr.vendor_id WHERE ${where}`, [q, likePattern(q)]);
-      return { returns: rows.map((r) => ({ ...r, settlementLabel: SETTLEMENT_WORDS[r.settlement as string] })), total: total.rows[0]!.n, page, pageSize, may: { create: may(request, 'purchase.receive') } };
+      return { returns: rows.map((r) => ({ ...r, settlementLabel: SETTLEMENT_WORDS[r.settlement as string] })), total: total.rows[0]!.n, page, pageSize, may: { create: may(request, 'vendor_return.create') } };
     },
   );
 
@@ -293,7 +303,7 @@ export function registerQualityRoutes(app: FastifyInstance): void {
   });
 
   // Q10: a simple return challan — vehicle, LR, e-way bill number; no customer data. Takes the bars out of stock.
-  app.post<{ Body: Record<string, unknown> }>('/vendor-returns', { config: { permission: 'purchase.receive' }, schema: { body: { type: 'object' } } }, async (request, reply) => {
+  app.post<{ Body: Record<string, unknown> }>('/vendor-returns', { config: { permission: 'vendor_return.create' }, schema: { body: { type: 'object' } } }, async (request, reply) => {
     const b = request.body;
     const errors: FieldErrors = {};
     const vendorId = typeof b.vendorId === 'number' && Number.isSafeInteger(b.vendorId) && b.vendorId > 0 ? b.vendorId : null;
@@ -364,7 +374,7 @@ export function registerQualityRoutes(app: FastifyInstance): void {
         return sendWorkbook(reply, 'mtc.xlsx', 'MTC', [['Heat no.', 'heatNo'], ['File', 'fileName'], ['Bars', 'bars'], ['Products', 'products'], ['Attached by', 'uploadedBy'], ['Note', 'note']], rows);
       }
       const total = await app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM erp.mtc_document d WHERE ${where}`, [q, likePattern(q)]);
-      return { mtcs: rows, total: total.rows[0]!.n, page, pageSize, may: { attach: may(request, 'purchase.receive') } };
+      return { mtcs: rows, total: total.rows[0]!.n, page, pageSize, may: { attach: may(request, 'mtc.attach') } };
     },
   );
 
@@ -376,14 +386,14 @@ export function registerQualityRoutes(app: FastifyInstance): void {
     );
     if (!head.rows[0]) throw notFound('MTC');
     const bars = await app.db.query(`SELECT ${BAR_COLUMNS} ${BAR_FROM} JOIN erp.mtc_link k ON k.piece_id = sp.id WHERE k.mtc_id = $1 ORDER BY sp.number`, [request.params.id]);
-    return redactMoney({ mtc: head.rows[0], bars: bars.rows.map(barRow), may: { attach: may(request, 'purchase.receive') } }, may(request, 'cost.view'));
+    return redactMoney({ mtc: head.rows[0], bars: bars.rows.map(barRow), may: { attach: may(request, 'mtc.attach') } }, may(request, 'cost.view'));
   });
 
   // The bars an MTC of this heat can be linked to: bars of the same heat (spaces and capitals ignored) and bars with
   // no heat number yet, still in stock; those "MTC pending" first.
   app.get<{ Querystring: { heat?: string } }>(
     '/mtc/candidates',
-    { config: { permission: 'purchase.receive' }, schema: { querystring: { type: 'object', properties: { heat: { type: 'string', maxLength: 40 } } } } },
+    { config: { permission: 'mtc.attach' }, schema: { querystring: { type: 'object', properties: { heat: { type: 'string', maxLength: 40 } } } } },
     async (request) => {
       const heat = clean(request.query.heat);
       if (!heat) return { bars: [] };
@@ -419,7 +429,7 @@ export function registerQualityRoutes(app: FastifyInstance): void {
   // Q07, O08: the MTC file of one heat, linked to the bars of that heat; their "MTC pending" is cleared.
   app.post<{ Body: Record<string, unknown> }>(
     '/mtc',
-    { config: { permission: 'purchase.receive' }, bodyLimit: MTC_BODY_LIMIT, schema: { body: { type: 'object', properties: { fileBase64: { type: 'string', maxLength: MTC_BODY_LIMIT } } } } },
+    { config: { permission: 'mtc.attach' }, bodyLimit: MTC_BODY_LIMIT, schema: { body: { type: 'object', properties: { fileBase64: { type: 'string', maxLength: MTC_BODY_LIMIT } } } } },
     async (request, reply) => {
       const b = request.body;
       const heatNo = clean(b.heatNo);
@@ -458,7 +468,7 @@ export function registerQualityRoutes(app: FastifyInstance): void {
   // More bars of the same heat arrive later (another GRN): link them to the MTC already on file.
   app.post<{ Params: { id: number }; Body: { pieceIds?: unknown } }>(
     '/mtc/:id/link',
-    { config: { permission: 'purchase.receive' }, schema: { params: idParams, body: { type: 'object' } } },
+    { config: { permission: 'mtc.attach' }, schema: { params: idParams, body: { type: 'object' } } },
     async (request) => {
       const ids = pieceIds(request.body.pieceIds);
       const n = await withActor(app.db, actorOf(request), async (db) => {
@@ -518,7 +528,7 @@ export function registerQualityRoutes(app: FastifyInstance): void {
   // Anyone who records GRNs asks, with the reason; the Owners are alerted.
   app.post<{ Params: { id: number }; Body: { reason?: string } }>(
     '/grns/:id/reversal',
-    { config: { permission: 'purchase.receive' }, schema: { params: idParams, body: { type: 'object', properties: { reason: { type: 'string', maxLength: 300 } } } } },
+    { config: { permission: 'grn.reversal.request' }, schema: { params: idParams, body: { type: 'object', properties: { reason: { type: 'string', maxLength: 300 } } } } },
     async (request, reply) => {
       const reason = clean(request.body.reason);
       if (!reason) throw new FieldsError({ reason: 'Say what is wrong with the GRN (N08).' });
@@ -601,7 +611,11 @@ export function registerQualityRoutes(app: FastifyInstance): void {
       )
       : { rows: [] as { product: number; reqs: string | null; docs: string | null }[] };
     const byProduct = new Map(asked.rows.map((r) => [r.product, r]));
-    const proposals = lines.map((l) => ({ ...l, productId: Number(l.productId), openRequisitions: byProduct.get(Number(l.productId))?.reqs ?? null, openOrders: byProduct.get(Number(l.productId))?.docs ?? null }));
+    // Owner, 17 Nov 2026: bars on QC hold count as stock; their quantity is shown as its own column.
+    const held = lines.length
+      ? new Map((await app.db.query<{ id: number; held: string }>(`SELECT id::int AS id, trim_scale(erp.reorder_held(id))::text AS held FROM erp.product WHERE id = ANY($1::bigint[])`, [lines.map((l) => Number(l.productId))])).rows.map((r) => [r.id, r.held]))
+      : new Map<number, string>();
+    const proposals = lines.map((l) => ({ ...l, productId: Number(l.productId), held: held.get(Number(l.productId)) ?? '0', openRequisitions: byProduct.get(Number(l.productId))?.reqs ?? null, openOrders: byProduct.get(Number(l.productId))?.docs ?? null }));
     return { proposals, total: proposals.length, may: { create: may(request, 'purchase.requisition.create') } };
   });
 
