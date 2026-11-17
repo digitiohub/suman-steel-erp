@@ -1,12 +1,37 @@
-# Weekly pull requests for out-of-date libraries and GitHub Actions.
-# Each one goes through the same automatic checks as any other change.
+# Library and GitHub Actions updates (Step D1, owner 17 Nov 2026).
+#
+# - Minor and patch updates (bug fixes, small improvements) arrive together as ONE pull request
+#   per area, once a month, so there is one thing to review instead of a stream of small ones.
+# - Major versions (which can change how things work) still arrive one by one, also monthly,
+#   so each can be judged on its own. Do not merge one without checking with the builder first.
+# - Security fixes do not wait for the month: Dependabot raises them as soon as a weakness is
+#   published. This needs "Dependabot security updates" switched on in the repository's
+#   Settings → Code security (docs/ops/dependency_updates.md). They are also grouped, so several
+#   fixes found on the same day come as one pull request.
+#
+# Every pull request goes through the same automatic checks as any other change.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    open-pull-requests-limit: 10
+    groups:
+      npm-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      actions-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        patterns: ['*']
