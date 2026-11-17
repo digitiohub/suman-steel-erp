@@ -23,6 +23,8 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   { name: 'Purchase orders', path: '/purchase-orders', heading: 'Purchase orders', probe: '/purchase-orders' },
   { name: 'GRN', path: '/grns', heading: 'Goods receipts', probe: '/grns' },
   { name: 'Stock', path: '/stock', heading: 'Stock', probe: '/stock' },
+  // Phase 3b2: quality check per bar (every role sees stock, so every role sees the tile).
+  { name: 'Quality check', path: '/qc', heading: 'Quality check', probe: '/qc/bars' },
   { name: 'Racks', path: '/racks', heading: 'Racks', probe: '/racks' },
   { name: 'Opening stock', path: '/opening-stock', heading: 'Opening stock', probe: '/opening-stock' },
   { name: 'Customers', path: '/customers', heading: 'Customers', probe: '/customers' },
@@ -41,10 +43,10 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
 /** What each role sees today (owner's list, Step 2h). Written out so a change in a role is a visible change here. */
 const EXPECTED: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', string[]> = {
   owner: TILES.map((t) => t.name),
-  purchase: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
-  stores: ['Dashboard', 'Requisitions', 'GRN', 'Stock', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
-  head: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
-  viewer: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
+  purchase: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
+  stores: ['Dashboard', 'Requisitions', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
+  head: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
+  viewer: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
 };
 
 test.describe.configure({ mode: 'serial' });
@@ -56,7 +58,7 @@ test('2H-01 — The Owner logs in to Home: greeting, chips for what is waiting, 
   await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
   await expect(main(page).getByRole('heading', { level: 2, name: /^Good (morning|afternoon|evening), Owner$/ })).toBeVisible();
   await expect(main(page).locator('.tile-group-title')).toHaveText(['Overview', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts']);
-  await expect(page.getByRole('navigation', { name: 'What is waiting' }).locator('.chip')).toHaveCount(7);
+  await expect(page.getByRole('navigation', { name: 'What is waiting' }).locator('.chip')).toHaveCount(12);
   await expect(page.getByRole('navigation', { name: 'What is waiting' })).not.toContainText('…');
   await beat(page, 1500);
   await snap(page, '01-home-owner');
@@ -115,7 +117,8 @@ test('2H-04 — Every chip and every red badge is the number of items its list s
     const label = ((await c.textContent()) ?? '').replace(/^\d+/, '');
     wanted[label] = Number(await c.getAttribute('data-count'));
   }
-  expect(Object.keys(wanted)).toEqual(['Approvals waiting for you', 'Orders waiting for the Owner', 'Draft purchase orders', 'GRNs waiting for approval', 'Stock with rate pending', 'Pieces with MTC pending', 'Requisitions to order']);
+  // 3b2 adds the reversals, the quality-check chips and the proposed requisitions (all an Owner's to act on).
+  expect(Object.keys(wanted)).toEqual(['Approvals waiting for you', 'Orders waiting for the Owner', 'Draft purchase orders', 'GRNs waiting for approval', 'GRN reversals to decide', 'Bars waiting for QC', 'Bars on QC hold', 'Rejected bars to return', 'Stock with rate pending', 'Pieces with MTC pending', 'Proposed requisitions', 'Requisitions to order']);
   // Each chip opens its list, and the list shows that many rows.
   for (const label of Object.keys(wanted)) {
     await page.goto('/');
@@ -154,9 +157,9 @@ async function badge(page: Page, name: string): Promise<number> {
  * list and filter each badge counts; a tile not named has no badge for that role (Stock never has one).
  */
 const BADGES: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', Record<string, string>> = {
-  owner: { 'Purchase orders': '/purchase-orders?approval=pending', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=waiting', Approvals: 'approvals', Alerts: 'alerts' },
+  owner: { 'Purchase orders': '/purchase-orders?approval=pending', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=waiting', Approvals: 'approvals', Alerts: 'alerts', 'Quality check': '/qc/bars?status=waiting' },
   purchase: { 'Purchase orders': '/purchase-orders?status=draft', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=draft' },
-  stores: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft' },
+  stores: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft', 'Quality check': '/qc/bars?status=waiting' },
   head: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft', Approvals: 'approvals' },
   viewer: {},
 };

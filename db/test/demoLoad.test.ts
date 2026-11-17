@@ -112,7 +112,7 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT count(*)::int FROM erp.stock_piece sp JOIN erp.mtc_link k ON k.piece_id = sp.id WHERE sp.mtc_pending) AS still_pending,
         (SELECT string_agg(r.status || ':' || g.status, ',') FROM erp.grn_reversal r JOIN erp.grn g ON g.id = r.grn_id) AS reversal,
         (SELECT o.status || ':' || l.received_qty FROM erp.purchase_order o JOIN erp.purchase_order_line l ON l.po_id = o.id
-          WHERE o.id = (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id JOIN erp.grn g ON g.id = gl.grn_id WHERE g.challan_no = 'DEMO-MA/1199')) AS po7,
+          WHERE o.id = (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id JOIN erp.grn g ON g.id = gl.grn_id WHERE g.challan_no = 'DEMO-GSM/1199')) AS po7,
         (SELECT count(*)::int FROM erp.product p WHERE p.reorder_level IS NOT NULL AND erp.reorder_stock(p.id) < p.reorder_level) AS below`);
     expect(rows[0]).toEqual({
       held: 3, samples: 1, returns: expect.stringMatching(/^RC\/\d\d-\d\d\/0001:debit_note:1$/), mtc: 'DEMO-H6080:3', still_pending: 0,

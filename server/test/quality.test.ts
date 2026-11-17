@@ -127,7 +127,7 @@ describe('Quality check per bar (Q08, N06)', () => {
     expect((await send('stores', 'GET', '/qc/find?number=999999999')).json().error).toMatch(/No bar with the number 999999999/);
     const m = await mark('stores', third.id, 'hold', 'DEMO crack near the end');
     expect(m.statusCode, m.body).toBe(200);
-    expect(m.json().message).toBe(`Bar ${third.number}: put on qc hold — now in QC hold.`);
+    expect(m.json().message).toBe(`Bar ${third.number}: Put on QC hold. Now in: QC hold.`);
     const where = await Promise.all(r.bars.map(async (b) => (await bar(b.id)).bar.qcStatus));
     expect(where).toEqual(['waiting', 'waiting', 'hold']);
     expect((await bar(third.id)).marks.map((x: { actionLabel: string; reason: string; markedBy: string }) => `${x.actionLabel}: ${x.reason} (${x.markedBy})`)).toEqual(['Put on QC hold: DEMO crack near the end (DEMO stores)']);

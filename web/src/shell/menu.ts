@@ -99,7 +99,9 @@ export function menuItems(me: Me): MenuItem[] {
 /** The menu item a page belongs to: the item itself, or the item whose path the page's path starts with. */
 export function sectionOf(items: MenuItem[], path: string): MenuItem | undefined {
   // Home ("/") is not in the menu: the header logo opens it.
-  return items.filter((i) => i.show).find((i) => path === i.path || path.startsWith(`${i.path}/`));
+  // An item of its own wins over its parent ("/requisitions/proposals" before "/requisitions").
+  const shown = items.filter((i) => i.show);
+  return shown.find((i) => path === i.path) ?? shown.find((i) => path.startsWith(`${i.path}/`));
 }
 
 export interface ModuleTab {

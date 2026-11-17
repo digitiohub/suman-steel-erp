@@ -50,6 +50,9 @@ export const QC_STATUS_OPTIONS = [
   { value: 'accepted', label: 'Accepted' },
 ];
 
+/** How the bar's place reads in a sentence: "This bar is on QC hold". */
+const AT: Record<string, string> = { qc_hold: 'on QC hold', samples: 'a sample', rejected: 'rejected (to return to the vendor)' };
+
 export const QC_KIND: Record<string, 'plain' | 'ok' | 'warn' | 'off' | 'info' | 'missing'> = { waiting: 'warn', accepted: 'ok', hold: 'missing', sample: 'info', rejected: 'off', none: 'plain', gone: 'off' };
 
 /** Type the number painted on the bar end (or its old marking): the bar's own page opens. */
@@ -175,7 +178,7 @@ export function QcBarScreen({ id }: { id: number }) {
       {notice ? <Notice>{notice}</Notice> : null}
       {b.location && b.location !== 'main' ? (
         <Notice>
-          This bar is {b.locationLabel}: it cannot be sold, cut, transferred or put on a challan until it is released to Main stock{b.location === 'rejected' ? ', or sent back to the vendor on a return challan' : ''}.
+          This bar is {AT[b.location] ?? b.locationLabel}: it cannot be sold, cut, transferred or put on a challan until it is released to Main stock{b.location === 'rejected' ? ', or sent back to the vendor on a return challan' : ''}.
         </Notice>
       ) : null}
       {!anything && b.location ? <p className="small muted">Only Stores or an Owner marks the quality of a bar or releases it.</p> : null}
@@ -655,7 +658,6 @@ function HeatBars({ heat, ticked, onTicked }: { heat: string; ticked: Set<number
       clearTimeout(h);
     };
     // Only the heat typed decides which bars are offered.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [heat]);
   if (!heat.trim()) return <p className="muted">Type the heat number first: the bars of that heat are listed here.</p>;
   if (!bars) return <p className="muted">Looking for the bars of heat {heat}…</p>;
@@ -890,6 +892,7 @@ export function ProposalsScreen() {
       <p className="muted">
         Products whose Main stock is below their reorder level (P13): bars, pipes and blocks counted in mm, rings and circles in pieces, plates in kg. Held bars, samples and rejected bars do not count. Tick what to ask for: one click makes a draft requisition, which you check and submit. <HowToButton slug="reorder" />
       </p>
+      <p className="small muted count">{`${data.proposals.length} ${data.proposals.length === 1 ? 'product' : 'products'}`}</p>
       <SummaryBanner label="Proposed requisitions" items={[{ label: 'Below the reorder level', value: data.proposals.length, tone: data.proposals.length ? 'orange' : 'green' }]} />
       <Card title="Below the reorder level" wide>
         <table className="list" aria-label="Proposed requisitions">

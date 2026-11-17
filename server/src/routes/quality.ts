@@ -222,7 +222,7 @@ export function registerQualityRoutes(app: FastifyInstance): void {
       return {
         ok: true,
         location: result.location,
-        message: `Bar ${result.number}: ${QC_ACTION_WORDS[action].toLowerCase()} — now in ${where}.${action === 'release' && !request.user!.isOwner ? ' The Owners have been told.' : ''}`,
+        message: `Bar ${result.number}: ${QC_ACTION_WORDS[action]}. Now in: ${where}.${action === 'release' && !request.user!.isOwner ? ' The Owners have been told.' : ''}`,
       };
     },
   );
