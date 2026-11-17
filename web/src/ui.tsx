@@ -152,3 +152,37 @@ export function Notification({ children, onClose }: { children: ReactNode; onClo
     </div>
   );
 }
+
+// ---------- Home (Step 2h) ----------
+
+/**
+ * One module as an app tile: a white rounded square with its icon, the name under it, and a red badge when
+ * something waits there. It is a link (it opens a page); its name for screen readers says what waits.
+ */
+export function AppTile({ name, href, icon, badge, onOpen }: { name: string; href: string; icon: ReactNode; badge?: number | null; onOpen: () => void }) {
+  const waiting = typeof badge === 'number' && badge > 0;
+  return (
+    <a className="app-tile" href={href} aria-label={waiting ? `${name}, ${badge} waiting` : name} onClick={(e) => (e.preventDefault(), onOpen())}>
+      <span className="app-tile-square">
+        {icon}
+        {waiting ? (
+          <span className="tile-badge" data-count={badge}>
+            {badge > 99 ? '99+' : badge}
+          </span>
+        ) : null}
+      </span>
+      <span className="app-tile-name">{name}</span>
+    </a>
+  );
+}
+
+/** "3 Orders waiting for the Owner": opens the list with the same filter. Red count above 0, green at 0. */
+export function StatusChip({ label, count, href, onOpen }: { label: string; count: number | null | undefined; href: string; onOpen: () => void }) {
+  const shown = count === undefined ? '…' : count === null ? '—' : String(count);
+  return (
+    <a className={`chip${count ? ' chip-waiting' : ''}`} href={href} data-count={count ?? ''} onClick={(e) => (e.preventDefault(), onOpen())}>
+      <span className="chip-count">{shown}</span>
+      {label}
+    </a>
+  );
+}

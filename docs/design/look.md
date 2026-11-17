@@ -126,6 +126,117 @@ Corners: 6 px (small), 10 px (inputs, buttons, tiles), 14 px (cards), round (bad
 | **Notification** | Dark navy rounded box at the bottom right. Ready, not used yet: today every screen shows its result next to the button that caused it (and the tests read it there) | `ui.tsx` `Notification` |
 | **DEMO banner** | Full-width orange bar, always on top, cannot be closed; the header and menu stay below it | `DemoBanner.tsx` |
 
+## Home and the app icons (Step 2h)
+
+**Home** (`web/src/screens/Home.tsx`) opens after login and from the header logo, which is the Home button. It also
+opens for any page the person may not open. It shows:
+
+- a greeting by India time ("Good morning" before 12:00, "Good afternoon" before 17:00, then "Good evening"), the
+  first name, today's date and the **How to** button (guide: `docs/sop/home.md`);
+- **chips** for what is waiting, each opening its list with the same filter it counted: approvals waiting, orders
+  waiting for the Owner, draft purchase orders, GRNs waiting for approval, stock with rate pending, MTC pending,
+  requisitions to order. Only chips whose list the person may read. The counts come from one place,
+  `web/src/shell/counts.ts`, which the Dashboard uses too;
+- **app tiles** in groups, in this order: Overview (the Dashboard; Reports joins it later), Sales, Purchase,
+  Stock & Operations, Masters, Control & Accounts. A tile is
+  an 84 px white rounded square with a thin gold edge and a soft shadow, the icon inside and the name under it. A red
+  badge shows where something waits; the tile lifts on hover. Only modules that exist and that the role may open; a
+  group with no tile is hidden (Sales today). The side menu is unchanged; the tiles are a quicker way in.
+
+On a phone the tiles sit in 4 columns (3 on a phone narrower than 380 px), the chips slide sideways, and the
+header keeps the logo (the Home button) while the company name leaves the header.
+
+**The red badge** counts what waits for **this person** to act on (owner, 16 Nov 2026; `badgeFor` in
+`web/src/shell/counts.ts`). Someone with nothing to act on sees no badge.
+
+| Tile | Group | Opens | Red badge: who sees what |
+|---|---|---|---|
+| Dashboard | Overview | `/dashboard` | — |
+| Requisitions | Purchase | `/requisitions` | may order (Purchase, Owners): requisitions still to order; else may raise them (Stores, Accounts head): draft requisitions to submit |
+| Purchase orders | Purchase | `/purchase-orders` | may approve (Owners): orders waiting for the Owner's approval; else may make orders (Purchase): draft orders |
+| GRN | Purchase | `/grns` | may review weight differences (Owners): GRNs waiting for approval; else may receive (Stores, Purchase, Accounts head): draft GRNs to submit |
+| Stock | Stock & Operations | `/stock` | — (rate pending and MTC pending are chips) |
+| Racks | Stock & Operations | `/racks` | — |
+| Opening stock | Stock & Operations | `/opening-stock` | — |
+| Customers | Masters | `/customers` | — |
+| Vendors | Masters | `/vendors` | — |
+| Products & grades | Masters | `/products` | — |
+| Transporters | Masters | `/transporters` | — |
+| Tax & HSN | Control & Accounts | `/hsn-codes` | — |
+| Import from Excel | Control & Accounts | `/import` (the import pages the role may open) | — |
+| Approvals | Control & Accounts | `/approvals` | what this person may decide, never their own requests |
+| Alerts | Control & Accounts | `/alerts` | alerts not yet seen |
+| Activity log | Control & Accounts | `/activity-log` | — |
+| Users & roles | Control & Accounts | `/users` | — |
+| Settings | Control & Accounts | `/company` | — |
+
+### The app icons
+
+The icons are the owner's approved set, `docs/design/suman-steel-icons.html` (original drawings, 64 × 64; no Odoo,
+Microsoft, WhatsApp or other brand logos). `npm run icons` (`tools/icons/build.ts`, `tools/icons/sheet.ts`) turns
+each drawing into one file in **one folder, `web/src/icons/app/`**:
+
+- the same shapes and coordinates;
+- each colour becomes its theme name `--art-…` in `web/src/theme/tokens.css`. A colour that already is a theme
+  colour points to it (`--art-red-2` is `--red`, `--art-glow` is `--num-orange`, `--art-white` is `--paper`);
+- the shared gradients (steel, steel side, bar end, gold, red, navy, hot steel, glow) are defined once
+  (`gradients.tsx`), drawn once on every page.
+
+`web/test/appIcons.test.ts` checks that every file is exactly what the sheet gives: nobody draws over them.
+
+**Slightly bolder for small sizes** (the shapes stay; only line widths and one text size grow):
+
+| Icon | Change |
+|---|---|
+| GRN (crane) | jib lattice 1.2 → 2, hoist cable 1.5 → 2.5, hook 2 → 2.8, lifting slings 1.2 → 2 |
+| Cutting (bandsaw) | the cut line 2 → 3 wide, same centre |
+| Quotations (price tag) | a 1.5 gold-brown edge on the tag; the ₹ sign 11 → 13 |
+
+**Added:** `icon-opening-stock` (16 Nov 2026), drawn in the set's own style from its parts (bar ends, the navy
+clipboard with the gold clip, the green tick, the red strap, the gold base), added to the sheet with a note, for the
+owner to approve.
+
+**Not converted:** "WhatsApp (v2)", a chat bubble on the sheet. It is not a planned module and is named after a brand.
+
+**The full planned list** (one icon file each, already in `web/src/icons/app/`; a module gets its tile when it is built):
+
+| Icon file | Module | Group | Built? |
+|---|---|---|---|
+| `dashboard` | Dashboard | Overview | yes |
+| `quotation` | Quotations | Sales | later |
+| `so` | Sales orders | Sales | later |
+| `challan` | Delivery challan | Sales | later |
+| `invoice` | Sales invoice | Sales | later |
+| `receivables` | Receivables | Sales | later |
+| `requisition` | Requisitions | Purchase | yes |
+| `po` | Purchase orders | Purchase | yes |
+| `grn` | GRN | Purchase | yes |
+| `payments` | Vendor payments | Purchase | later |
+| `qc` | Quality check | Stock & Operations | later |
+| `complaints` | Complaints | Stock & Operations | later |
+| `stock` | Stock | Stock & Operations | yes |
+| `opening-stock` | Opening stock (added in Step 2h in the set's style, for the owner to approve) | Stock & Operations | yes |
+| `racks` | Racks | Stock & Operations | yes |
+| `cutting` | Cutting | Stock & Operations | later |
+| `nesting` | Plate nesting | Stock & Operations | later |
+| `jobwork` | Job work | Stock & Operations | later |
+| `transfer` | Branch transfer | Stock & Operations | later |
+| `customers` | Customers | Masters | yes |
+| `vendors` | Vendors | Masters | yes |
+| `products` | Products & grades | Masters | yes |
+| `transport` | Transporters | Masters | yes |
+| `tax` | Tax & HSN | Control & Accounts | yes |
+| `imports` | Import from Excel | Control & Accounts | yes |
+| `tally` | Tally link | Control & Accounts | later |
+| `reports` | Reports | Overview | later |
+| `approvals` | Approvals | Control & Accounts | yes |
+| `alerts` | Alerts | Control & Accounts | yes |
+| `activity` | Activity log | Control & Accounts | yes |
+| `users` | Users & roles | Control & Accounts | yes |
+| `settings` | Settings | Control & Accounts | yes |
+
+The side menu keeps its own small line icons (`web/src/shell/icons.tsx`); the app icons are for the Home tiles.
+
 ## Laptop and phone
 
 - **Laptop (1440 px):** menu on the left, header with the brand in the centre.

@@ -793,14 +793,15 @@ export function GrnViewScreen({ id }: { id: number }) {
   }, [addBar]);
   if (!data) return <Problem message={problem ?? 'Loading…'} />;
   const g = data.grn;
+  // The GRN is shown again before the result is said, so the next button always carries the current version.
   const after = async (r: PostResult) => {
+    await load();
     if (r.status === 'posted') setNotice(`Posted as ${r.number}. The bars are in stock and the order is updated.${r.poNotes?.length ? ` ${r.poNotes.join(' ')}` : ''}${r.warning ? ` ${r.warning}` : ''}`);
     else
       setNotice(
         r.message ??
           `Waiting: ${[r.needsWeight ? 'the weight difference is above the upper limit — an Owner approves it, with the weighbridge photo (Q05)' : '', r.needsOver ? `more than ordered — ${r.needsOver === 'owner' ? 'only an Owner' : 'Purchase or an Owner'} accepts it (O14)` : ''].filter(Boolean).join('; ')}.`,
       );
-    await load();
   };
   const difference = g.status === 'draft' && g.needsWeight !== null;
   return (
@@ -830,14 +831,14 @@ export function GrnViewScreen({ id }: { id: number }) {
             </button>
           ) : null}
           {data.may.approveNoPo ? (
-            <ActButton label="Approve receiving without an order" kind="primary" run={() => api('POST', `/grns/${id}/approve-without-po`, { version: g.version }).then(async () => (setNotice('Approved: it can be posted now (N03).'), await load()))} />
+            <ActButton label="Approve receiving without an order" kind="primary" run={() => api('POST', `/grns/${id}/approve-without-po`, { version: g.version }).then(async () => (await load(), setNotice('Approved: it can be posted now (N03).')))} />
           ) : null}
           {data.may.post && !(g.needsWeight === 'difference' && !data.may.postWithDifference) ? (
             <ActButton label="Post" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/post`, { version: g.version, weightReason }).then(after)} />
           ) : null}
           {data.may.approveOver ? <ActButton label="Accept the extra quantity" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/approve-over`, { version: g.version }).then(after)} /> : null}
-          {data.may.reopen ? <ReasonAction label="Take back to draft" placeholder="Why? e.g. weight re-checked" onConfirm={(reason) => api('POST', `/grns/${id}/reopen`, { reason, version: g.version }).then(async () => (setNotice('Back to draft: it can be changed and posted again.'), await load()))} /> : null}
-          {data.may.cancel ? <ReasonAction label="Cancel the GRN" kind="danger" placeholder="Why? e.g. goods sent back" onConfirm={(reason) => api('POST', `/grns/${id}/cancel`, { reason }).then(async () => (setNotice('Cancelled. It stays on record; its bar numbers are kept as void.'), await load()))} /> : null}
+          {data.may.reopen ? <ReasonAction label="Take back to draft" placeholder="Why? e.g. weight re-checked" onConfirm={(reason) => api('POST', `/grns/${id}/reopen`, { reason, version: g.version }).then(async () => (await load(), setNotice('Back to draft: it can be changed and posted again.')))} /> : null}
+          {data.may.cancel ? <ReasonAction label="Cancel the GRN" kind="danger" placeholder="Why? e.g. goods sent back" onConfirm={(reason) => api('POST', `/grns/${id}/cancel`, { reason }).then(async () => (await load(), setNotice('Cancelled. It stays on record; its bar numbers are kept as void.')))} /> : null}
         </div>
       </div>
       {notice ? <Notice>{notice}</Notice> : null}
@@ -936,8 +937,10 @@ export function GrnViewScreen({ id }: { id: number }) {
                   if (photo.size > MAX_PHOTO_BYTES) throw new Error('The file is larger than 5 MB.');
                   await api('POST', `/grns/${id}/documents`, { fileName: photo.name, fileBase64: await readFileBase64(photo) });
                   setPhoto(null);
-                  setNotice('Photo attached.');
+                  // The GRN is shown again first, so a Post right after carries the version with this photo (step 2h,
+                  // found by CI: "Photo attached." came before the reload, and an immediate Post was refused as changed).
                   await load();
+                  setNotice('Photo attached.');
                 }}
               />
             </div>
@@ -1048,7 +1051,7 @@ export function GrnViewScreen({ id }: { id: number }) {
                         label="Remove"
                         kind="secondary"
                         placeholder="Why? The number stays on record as void"
-                        onConfirm={(reason) => api<{ message?: string }>('POST', `/grns/${id}/bars/${p.id}/remove`, { reason }).then(async (r) => (setNotice(`Bar ${p.barNumber} removed: its number is kept as void and never given again.${r.message ? ` ${r.message}` : ''}`), await load()))}
+                        onConfirm={(reason) => api<{ message?: string }>('POST', `/grns/${id}/bars/${p.id}/remove`, { reason }).then(async (r) => (await load(), setNotice(`Bar ${p.barNumber} removed: its number is kept as void and never given again.${r.message ? ` ${r.message}` : ''}`)))}
                       />
                     </td>
                   ) : null}

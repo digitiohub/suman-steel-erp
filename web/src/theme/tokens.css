@@ -91,6 +91,46 @@
   --focus: #1d4fa8;
   --highlight: rgba(200, 153, 26, 0.35);
 
+  /* ---------- the app icons (Step 2h) ----------
+     Colours of the owner's approved icon set (docs/design/suman-steel-icons.html), used by web/src/icons/app/.
+     Where a colour is already a theme colour, the icon uses that one. */
+  --art-steel-1: #f7f9fb; /* polished steel, light */
+  --art-steel-2: #c3ccd7;
+  --art-steel-3: #6b7889; /* steel, shadow side; outlines */
+  --art-steel-edge-1: #7d8a9b; /* round bar seen from the side */
+  --art-steel-shine: #eef2f6;
+  --art-steel-edge-2: #8996a7;
+  --art-steel-end: #c4cdd8; /* cut end of a bar */
+  --art-steel-end-dark: #7a889a;
+  --art-steel-grey: #9aa5b3;
+  --art-steel-grey-2: #9aa7b7;
+  --art-steel-pale: #dfe5ec;
+  --art-white: var(--paper);
+  --art-cream: #fbf4e4;
+  --art-gold-1: #fbe29a; /* gold, light */
+  --art-gold-2: #e2a21a;
+  --art-gold-3: #a8730f; /* gold, dark; crane lattice */
+  --art-sand: #c9b27a;
+  --art-red-1: #ee5a5f; /* red, light */
+  --art-red-2: var(--red);
+  --art-red-3: #8f0f14; /* red, dark */
+  --art-navy-1: #46679a;
+  --art-navy-2: #1b3358; /* the icons' navy */
+  --art-navy-3: #162a49;
+  --art-hot-1: #fff3a0; /* hot steel: yellow */
+  --art-hot-2: #ff9a1f; /* orange */
+  --art-hot-3: #e0421a; /* red-orange */
+  --art-glow: var(--num-orange);
+  --art-spark: #e8732a; /* the saw's cut */
+  --art-green: #2e9e6a;
+  --art-teal: #1c8c9c;
+  --art-glass: #cfe0f5; /* lorry window */
+  --art-skin: #f0c9a0;
+  --art-iron-1: #333333; /* tyres, crane cable */
+  --art-iron-2: #444444;
+  --art-iron-3: #555555;
+  --art-hub: #bbbbbb;
+
   /* Step 2r1: saved values and their labels on every view page, list and summary. Red is kept for errors,
      Blocked and warnings: a red value would be read as a problem. */
   --value: var(--navy);
@@ -133,4 +173,12 @@
   --logo-size-big: 72px;
   --icon-size: 18px;
   --mark-size: 1.6rem; /* numbered square on form sections */
+  /* Home page app tiles (Step 2h) */
+  --tile-size: 84px; /* the white rounded square */
+  --tile-size-phone: 72px;
+  --tile-icon: 54px; /* the drawing inside it */
+  --tile-icon-phone: 46px;
+  --r-tile: 20px;
+  --shadow-tile: 0 3px 10px rgba(11, 31, 58, 0.1);
+  --shadow-tile-hover: 0 10px 22px rgba(11, 31, 58, 0.18);
 }

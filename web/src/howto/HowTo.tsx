@@ -12,6 +12,7 @@ const PICTURES = import.meta.glob('../../../docs/sop/img/*.{png,jpg}', { query: 
 
 /** The screens with a guide: the button on each screen opens its page. */
 export const HOW_TO: Record<string, { title: string; file: string }> = {
+  home: { title: 'Home', file: 'home.md' },
   customers: { title: 'Customers', file: 'customers.md' },
   vendors: { title: 'Vendors', file: 'vendors.md' },
   products: { title: 'Products', file: 'products.md' },

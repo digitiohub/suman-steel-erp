@@ -29,6 +29,7 @@ import { Centred, Problem } from './ui';
 import { Layout } from './shell/Layout';
 import { menuItems, permissions, sectionOf } from './shell/menu';
 import { DashboardScreen } from './screens/Dashboard';
+import { HomeScreen, ImportChooserScreen, importPages } from './screens/Home';
 
 type Who = { state: 'loading' } | { state: 'out' } | { state: 'in'; me: Me };
 
@@ -196,13 +197,17 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/numbering' && me.user.isOwner) return { page: <NumberingScreen /> };
     if (path === '/session-limits' && me.user.isOwner) return { page: <SessionLimitsScreen /> };
     if (path === '/password') return { page: <ChangePasswordScreen /> };
-    return { page: <DashboardScreen me={me} />, title: 'Dashboard' };
+    if (path === '/dashboard') return { page: <DashboardScreen me={me} />, title: 'Dashboard' };
+    // Step 2h: "Import from Excel" on Home — the import pages this person may open.
+    if (path === '/import' && importPages(me).length) return { page: <ImportChooserScreen key="import-chooser" me={me} />, title: 'Import from Excel' };
+    // Home: after login, from the header logo, and for any page this person may not open.
+    return { page: <HomeScreen me={me} />, title: 'Home' };
   }
   const routed = route();
   const section = sectionOf(items, path);
-  const title = routed.title ?? items.find((i) => i.path === path && i.show)?.label ?? 'Dashboard';
+  const title = routed.title ?? items.find((i) => i.path === path && i.show)?.label ?? 'Home';
   return (
-    <Layout me={me} path={path} items={items} section={routed.title === 'Dashboard' ? items[0] : section} title={title} onLogout={onLogout}>
+    <Layout me={me} path={path} items={items} section={routed.title === 'Home' ? undefined : section} title={title} onLogout={onLogout}>
       {routed.page}
     </Layout>
   );

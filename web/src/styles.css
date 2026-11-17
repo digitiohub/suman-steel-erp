@@ -1624,12 +1624,164 @@ ul.spellings {
   min-width: 20rem;
 }
 
+/* ---------- Home: greeting, chips, app tiles (Step 2h) ---------- */
+/* The icons' shared gradients: drawn once, takes no room. */
+.app-icon-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.app-icon {
+  width: var(--tile-icon);
+  height: var(--tile-icon);
+  flex: none;
+}
+/* The header logo is the Home button. */
+.brand-home {
+  display: inline-flex;
+  text-decoration: none;
+  border-radius: var(--r-md);
+  padding: var(--sp-1) var(--sp-2);
+}
+.brand-home:hover {
+  background: var(--gold-pale);
+}
+.home-greeting {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+  max-width: 1320px;
+}
+.home-greeting h2 {
+  margin: 0;
+  color: var(--navy);
+  font-weight: var(--fw-black);
+  font-size: var(--fs-xl);
+}
+.home-greeting p {
+  margin: 0;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-5);
+  max-width: 1320px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--paper);
+  color: var(--navy);
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: var(--shadow-card);
+}
+.chip:hover {
+  border-color: var(--gold);
+}
+.chip-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.9rem;
+  padding: 0 var(--sp-2);
+  height: 1.9rem;
+  border-radius: var(--r-pill);
+  background: var(--ok-bg);
+  color: var(--ok);
+  font-weight: var(--fw-black);
+}
+.chip-waiting {
+  border-color: var(--danger-line);
+}
+.chip-waiting .chip-count {
+  background: var(--red);
+  color: var(--on-dark);
+}
+.tile-group {
+  margin-bottom: var(--sp-5);
+  max-width: 1320px;
+}
+.tile-group-title {
+  margin: 0 0 var(--sp-3);
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-black);
+  text-transform: uppercase;
+  letter-spacing: var(--track-wide);
+  color: var(--navy);
+}
+.tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--tile-size) + var(--sp-6)), 1fr));
+  gap: var(--sp-4) var(--sp-2);
+}
+.app-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  text-decoration: none;
+  color: var(--navy);
+  font-weight: var(--fw-bold);
+  text-align: center;
+  line-height: 1.2;
+}
+.app-tile-square {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--tile-size);
+  height: var(--tile-size);
+  border-radius: var(--r-tile);
+  background: var(--paper);
+  border: 1px solid var(--gold-soft);
+  box-shadow: var(--shadow-tile);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.app-tile:hover .app-tile-square,
+.app-tile:focus-visible .app-tile-square {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-tile-hover);
+  border-color: var(--gold);
+}
+.app-tile-name {
+  font-size: var(--fs-sm);
+  max-width: calc(var(--tile-size) + var(--sp-6));
+}
+.tile-badge {
+  position: absolute;
+  top: calc(-1 * var(--sp-2));
+  right: calc(-1 * var(--sp-2));
+  min-width: 1.5rem;
+  height: 1.5rem;
+  padding: 0 var(--sp-1);
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-pill);
+  background: var(--red);
+  color: var(--on-dark);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-black);
+  border: 2px solid var(--paper);
+}
+
 /* ---------- laptop and phone ---------- */
 @media (max-width: 1100px) {
   .top {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: 1fr auto auto;
   }
-  .top .brand-block {
+  /* The logo stays: it is the Home button (Step 2h); the words leave the header. */
+  .top .brand-words {
     display: none;
   }
 }
@@ -1720,6 +1872,28 @@ ul.spellings {
     right: var(--sp-3);
     max-width: none;
   }
+  /* Home on a phone: chips slide sideways, tiles in 4 columns (3 on a narrow phone). */
+  .chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: var(--sp-1);
+    margin-right: calc(-1 * var(--sp-3));
+  }
+  .tile-grid {
+    grid-template-columns: repeat(4, 1fr);
+    gap: var(--sp-3) var(--sp-1);
+  }
+  .app-tile-square {
+    width: var(--tile-size-phone);
+    height: var(--tile-size-phone);
+  }
+  .app-tile .app-icon {
+    width: var(--tile-icon-phone);
+    height: var(--tile-icon-phone);
+  }
+  .app-tile-name {
+    font-size: var(--fs-xs);
+  }
 }
 
 /* Phase 3b1 (owner, 13 Nov 2026): "Add bar" at the unloading bay — large touch targets, and the number given shown
@@ -1767,4 +1941,9 @@ ul.spellings {
   margin: var(--sp-3) 0;
   border: 1px solid var(--line);
   border-radius: var(--r-md);
+}
+@media (max-width: 380px) {
+  .tile-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
 }

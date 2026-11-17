@@ -8,6 +8,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { Me } from '../api';
 import { navigate } from '../router';
 import { BrandBlock, Logo } from '../ui';
+import { AppIconGradients } from '../icons/app';
 import { Icon } from './icons';
 import { GROUP_ORDER, moduleTabs, type MenuItem } from './menu';
 
@@ -50,6 +51,8 @@ export function Layout({
 
   return (
     <div className={menuOpen ? 'shell menu-open' : 'shell'}>
+      {/* The app icons' shared gradients (Step 2h), drawn once for every page. */}
+      <AppIconGradients />
       <aside className="side" id="side-menu">
         <div className="side-brand">
           <Logo big />
@@ -96,7 +99,10 @@ export function Layout({
               <div className="top-date">{TODAY.format(new Date())}</div>
             </div>
           </div>
-          <BrandBlock />
+          {/* The header logo is the Home button (Step 2h). */}
+          <a className="brand-home" href="/" aria-label="Home" onClick={(e) => (e.preventDefault(), navigate('/'))}>
+            <BrandBlock />
+          </a>
           <div className="top-actions">
             <button type="button" className="outline" onClick={onLogout}>
               <Icon name="logout" />

@@ -43,7 +43,7 @@ export function menuItems(me: Me): MenuItem[] {
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
-    { path: '/', label: 'Dashboard', show: true, icon: 'dashboard', tone: 'red', about: 'Your day at a glance: what is waiting and the main counts.' },
+    { path: '/dashboard', label: 'Dashboard', show: true, icon: 'dashboard', tone: 'red', about: 'Your day at a glance: what is waiting and the main counts.' },
 
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
     { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
@@ -94,8 +94,8 @@ export function menuItems(me: Me): MenuItem[] {
 
 /** The menu item a page belongs to: the item itself, or the item whose path the page's path starts with. */
 export function sectionOf(items: MenuItem[], path: string): MenuItem | undefined {
-  if (path === '/') return items[0];
-  return items.filter((i) => i.show && i.path !== '/').find((i) => path === i.path || path.startsWith(`${i.path}/`));
+  // Home ("/") is not in the menu: the header logo opens it.
+  return items.filter((i) => i.show).find((i) => path === i.path || path.startsWith(`${i.path}/`));
 }
 
 export interface ModuleTab {

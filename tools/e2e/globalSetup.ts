@@ -25,6 +25,8 @@ export const DEMO_USERS = {
   sales: { fullName: 'DEMO Sales', email: 'sales@example.test', roles: ['sales'] },
   purchase: { fullName: 'DEMO Purchase', email: 'purchase@example.test', roles: ['purchase'] },
   stores: { fullName: 'DEMO Stores', email: 'stores@example.test', roles: ['stores_dispatch'] },
+  // Step 2h: the View only role, for the Home tiles each role sees.
+  viewer: { fullName: 'DEMO View Only', email: 'viewer@example.test', roles: ['view_only'] },
 } as const;
 export type Who = keyof typeof DEMO_USERS;
 

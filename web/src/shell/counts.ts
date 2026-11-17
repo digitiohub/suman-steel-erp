@@ -1,0 +1,134 @@
+// What is waiting, counted ONE way for the Dashboard, the Home page's chips and its tile badges (Step 2h).
+// Each count is the total of a list the person can open, with the same filter that list offers: the number on a
+// chip, tile or Dashboard card is always the number of rows that list shows when opened from it. The server checks
+// the permission on every count; a person is only asked for counts of lists they may read.
+
+import { useEffect, useState } from 'react';
+import { api, type Me } from '../api';
+import { permissions } from './menu';
+
+export interface ListCount {
+  key: string;
+  /** "Orders waiting for the Owner" */
+  label: string;
+  /** The page it opens: "/purchase-orders?approval=pending". The count comes from the same list and filter. */
+  open: string;
+  /** Where the number comes from. */
+  source: { kind: 'list'; list: string; filter: string } | { kind: 'approvals' } | { kind: 'alerts' };
+  note: string;
+}
+
+const list = (key: string, label: string, path: string, filter: string, note: string): ListCount => ({
+  key,
+  label,
+  open: `${path}?${filter}`,
+  source: { kind: 'list', list: path, filter },
+  note,
+});
+
+/** Every count the ERP shows today, by key. */
+export const COUNTS: Record<string, ListCount> = {
+  approvals: { key: 'approvals', label: 'Approvals waiting for you', open: '/approvals', source: { kind: 'approvals' }, note: 'Approvals · waiting for your decision (not your own requests)' },
+  alerts: { key: 'alerts', label: 'Alerts not yet seen', open: '/alerts', source: { kind: 'alerts' }, note: 'Alerts · not yet marked seen' },
+  'po-pending': list('po-pending', 'Orders waiting for the Owner', '/purchase-orders', 'approval=pending', 'Purchase orders · Approval: waiting for the Owner'),
+  'po-draft': list('po-draft', 'Draft purchase orders', '/purchase-orders', 'status=draft', 'Purchase orders · Status: draft'),
+  'grn-waiting': list('grn-waiting', 'GRNs waiting for approval', '/grns', 'status=waiting', 'Goods receipts · Status: waiting for approval'),
+  'grn-draft': list('grn-draft', 'Draft GRNs', '/grns', 'status=draft', 'Goods receipts · Status: draft (to finish and submit)'),
+  'rate-pending': list('rate-pending', 'Stock with rate pending', '/stock', 'status=rate_pending', 'Stock · Status: rate pending'),
+  'mtc-pending': list('mtc-pending', 'Pieces with MTC pending', '/stock', 'status=mtc_pending', 'Stock · Status: MTC pending'),
+  'pr-to-order': list('pr-to-order', 'Requisitions to order', '/requisitions', 'status=to_order', 'Requisitions · Status: still to order (submitted or partly ordered)'),
+  'pr-draft': list('pr-draft', 'Draft requisitions', '/requisitions', 'status=draft', 'Requisitions · Status: draft (to submit)'),
+  customers: list('customers', 'Active customers', '/customers', 'status=active', 'Customers · Status: active'),
+  vendors: list('vendors', 'Active vendors', '/vendors', 'status=active', 'Vendors (with transporters) · Status: active'),
+  products: list('products', 'Active products', '/products', 'status=active', 'Products · Status: active'),
+};
+
+/** The counts this person may read: only lists their role opens (the server refuses the rest anyway). */
+export function mayCount(me: Me, key: string): boolean {
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns } = permissions(me);
+  switch (key) {
+    case 'approvals':
+      return canApprove;
+    case 'alerts':
+      return can('alerts.view');
+    case 'po-pending':
+    case 'po-draft':
+      return canReadOrders;
+    case 'grn-waiting':
+    case 'grn-draft':
+      return canReadGrns;
+    case 'rate-pending':
+    case 'mtc-pending':
+      return can('stock.view');
+    case 'pr-to-order':
+    case 'pr-draft':
+      return canReadRequisitions;
+    case 'customers':
+      return can('customer.view');
+    case 'vendors':
+      return can('vendor.view');
+    case 'products':
+      return can('product.view');
+    default:
+      return false;
+  }
+}
+
+/**
+ * Reads one count. Approvals: what the Approvals page offers this person to decide — its four sections, without the
+ * person's own requests (the page says "someone else approves it" for those, Step 2h badge rule).
+ */
+export async function readCount(me: Me, c: ListCount): Promise<number> {
+  if (c.source.kind === 'list') return (await api<{ total: number }>('GET', `${c.source.list}?${c.source.filter}&pageSize=5`)).total;
+  if (c.source.kind === 'alerts') return (await api<{ alerts: unknown[] }>('GET', '/alerts')).alerts.length;
+  type Item = { requestedById?: number };
+  const a = await api<{ me: number; customerRequests?: Item[]; vendorRequests?: Item[]; bankAccounts?: Item[] }>('GET', '/approvals');
+  const others = (rows: Item[] = []) => rows.filter((r) => r.requestedById !== a.me).length;
+  let n = others(a.customerRequests) + others(a.vendorRequests) + others(a.bankAccounts);
+  if (permissions(me).can('grade.manage')) n += (await api<{ equivalents: unknown[] }>('GET', '/grade-equivalents/waiting')).equivalents.length;
+  return n;
+}
+
+/** The numbers for these keys (only those this person may read). undefined = still loading, null = could not be read. */
+export function useCounts(me: Me, keys: string[]): Record<string, number | null | undefined> {
+  const [totals, setTotals] = useState<Record<string, number | null | undefined>>({});
+  const wanted = keys.filter((k) => COUNTS[k] && mayCount(me, k)).join(',');
+  useEffect(() => {
+    let live = true;
+    setTotals({});
+    for (const k of wanted ? wanted.split(',') : []) {
+      readCount(me, COUNTS[k]!)
+        .then((n) => live && setTotals((t) => ({ ...t, [k]: n })))
+        .catch(() => live && setTotals((t) => ({ ...t, [k]: null })));
+    }
+    return () => {
+      live = false;
+    };
+    // The counts depend only on who is logged in and which counts are shown.
+  }, [me.user.id, wanted]);
+  return totals;
+}
+
+/**
+ * The red number on a Home tile (owner, 16 Nov 2026): what is waiting for THIS person to act on, or none.
+ *   Purchase orders — may approve (Owners): orders waiting for the Owner's approval; else may make orders: draft orders.
+ *   Requisitions    — may order (Purchase, Owners): requisitions still to order; else may raise them: draft requisitions.
+ *   GRN             — may review weight differences (Owners): GRNs waiting for approval; else may receive: draft GRNs.
+ *   Approvals       — what this person may decide, not their own requests.  Alerts — not yet seen.
+ *   Stock and the other tiles: no badge (rate pending and MTC pending are chips).
+ */
+export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts'): string | undefined {
+  const { can, canApprove } = permissions(me);
+  switch (tile) {
+    case 'purchase-orders':
+      return can('purchase.order.approve') ? 'po-pending' : can('purchase.order.create') ? 'po-draft' : undefined;
+    case 'requisitions':
+      return can('purchase.order.create') ? 'pr-to-order' : can('purchase.requisition.create') ? 'pr-draft' : undefined;
+    case 'grn':
+      return can('grn.weight.review') ? 'grn-waiting' : can('purchase.receive') ? 'grn-draft' : undefined;
+    case 'approvals':
+      return canApprove ? 'approvals' : undefined;
+    case 'alerts':
+      return can('alerts.view') ? 'alerts' : undefined;
+  }
+}

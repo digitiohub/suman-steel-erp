@@ -33,6 +33,8 @@ export const OUT_3A = path.join(ROOT, 'docs/screens/phase3a');
 export const OUT_3B1 = path.join(ROOT, 'docs/screens/phase3b1');
 /** Step 2d: the prototype's look on every screen. */
 export const OUT_2D = path.join(ROOT, 'docs/screens/step2d');
+/** Step 2h: Home with app tiles. */
+export const OUT_2H = path.join(ROOT, 'docs/screens/step2h');
 
 export async function actAs(page: Page, who: Who, start = '/'): Promise<void> {
   const state = JSON.parse(readFileSync(path.join(STATE_DIR, `${who}.json`), 'utf8'));

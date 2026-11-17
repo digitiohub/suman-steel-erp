@@ -157,7 +157,7 @@ async function main(): Promise<void> {
     await page.getByRole('heading', { name: 'Your recovery codes' }).waitFor();
     await shot(page, '05-recovery-codes', true);
     await page.getByRole('button', { name: 'I have saved my codes' }).click();
-    await page.getByRole('heading', { level: 1, name: 'Dashboard' }).waitFor();
+    await page.getByRole('heading', { level: 1, name: 'Home' }).waitFor();
     await page.getByRole('button', { name: 'Log out' }).click();
     await page.getByRole('heading', { name: 'Log in' }).waitFor();
 
@@ -174,10 +174,16 @@ async function main(): Promise<void> {
     await page.getByLabel('6-digit code').fill(totpCode(owner.secret, timeStepOf(Date.now())));
     await page.getByRole('button', { name: 'Continue' }).click();
 
-    // 8. Home, 9. Users & roles, 10. Manage a user, 11. Change password
+    // 8. Home (Step 2h: tiles and chips), 8b. the Dashboard (opened at /dashboard), 9. Users & roles, 10. Manage a
+    // user, 11. Change password. Home is ready when its tiles are drawn and every chip has its number.
+    await page.getByRole('heading', { level: 1, name: 'Home' }).waitFor();
+    await page.locator('main a.app-tile').first().waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('.chip-count')].every((c) => c.textContent !== '…'));
+    await shot(page, '08-home');
+    await page.goto(`${APP_URL}/dashboard`);
     await page.getByRole('heading', { level: 1, name: 'Dashboard' }).waitFor();
     await page.getByText('Server and database are working').waitFor();
-    await shot(page, '08-home');
+    await shot(page, '08b-dashboard');
     await page.getByRole('button', { name: 'Users & roles' }).click();
     await page.getByRole('heading', { name: 'Office-only login' }).waitFor();
     await shot(page, '09-users-and-roles', true);
