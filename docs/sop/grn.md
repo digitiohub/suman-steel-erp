@@ -37,3 +37,14 @@
 ![Posted with a difference: the Owner decides Accepted or Claim from vendor](img/grn-3-claim.png)
 
 An approval counts only for what was approved: if another receipt makes the extra larger, the GRN waits again for the right person.
+
+## A wrong GRN (reversal)
+
+A posted GRN never changes. If it is wrong (wrong vendor, wrong order, entered twice):
+
+1. Open the GRN and press **Ask to reverse**, with what is wrong. The Owners are told.
+2. An Owner opens it: the yellow panel says whether anything stops it — a bar already sent back, sold or cut, or an order line whose balance was closed.
+3. The Owner presses **Reverse the GRN** (or **Refuse the reversal**, with a reason). The reversal gets its own number, **GRR/26-27/0001**; the bars leave stock and the order shows the quantities as before.
+4. The GRN stays on record as **Reversed**. Enter the goods again on a new GRN — the same challan number is allowed again.
+
+After posting, each bar is checked on the [Quality check](quality_check.md) page; the **Now** column of the bars shows where each one is.

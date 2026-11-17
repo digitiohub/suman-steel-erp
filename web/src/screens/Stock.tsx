@@ -308,6 +308,9 @@ export function StockScreen() {
         summary={(reply) => {
           const t = reply.totals as { pieces: string; kg: string; lengthMm: string; value: string | null; ratePending: number };
           const money = (reply.may as { money: boolean }).money;
+          // Q09, N07, Q10 (3b2): held stock, samples and rejected bars shown apart from Main stock.
+          const apart = ((reply.byLocation as { location: string; label: string; rows: number; kg: string }[] | undefined) ?? []).filter((l) => l.location !== 'main' && l.rows > 0);
+          const main = ((reply.byLocation as { location: string; kg: string }[] | undefined) ?? []).find((l) => l.location === 'main');
           return (
             <SummaryBanner
               label="Stock totals"
@@ -317,6 +320,8 @@ export function StockScreen() {
                 { label: 'Weight', value: `${t.kg} kg`, tone: 'green' },
                 ...(money ? [{ label: 'Value', value: rupees(t.value), tone: 'lavender' as const }] : []),
                 ...(t.ratePending ? [{ label: 'Rate pending', value: t.ratePending, tone: 'orange' as const }] : []),
+                ...(main && apart.length ? [{ label: 'Main stock (sellable)', value: `${main.kg} kg`, tone: 'green' as const }] : []),
+                ...apart.map((l) => ({ label: `${l.label} (not sellable)`, value: `${l.rows} · ${l.kg} kg`, tone: (l.location === 'samples' ? 'lavender' : 'red') as 'lavender' | 'red' })),
               ]}
             />
           );

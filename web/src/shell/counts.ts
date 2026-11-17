@@ -18,11 +18,11 @@ export interface ListCount {
   note: string;
 }
 
-const list = (key: string, label: string, path: string, filter: string, note: string): ListCount => ({
+const list = (key: string, label: string, path: string, filter: string, note: string, apiPath = path): ListCount => ({
   key,
   label,
-  open: `${path}?${filter}`,
-  source: { kind: 'list', list: path, filter },
+  open: filter ? `${path}?${filter}` : path,
+  source: { kind: 'list', list: apiPath, filter },
   note,
 });
 
@@ -41,6 +41,13 @@ export const COUNTS: Record<string, ListCount> = {
   customers: list('customers', 'Active customers', '/customers', 'status=active', 'Customers · Status: active'),
   vendors: list('vendors', 'Active vendors', '/vendors', 'status=active', 'Vendors (with transporters) · Status: active'),
   products: list('products', 'Active products', '/products', 'status=active', 'Products · Status: active'),
+  // Phase 3b2: the quality check, held stock, rejected bars, proposals and reversals — each the total of its list.
+  'qc-waiting': list('qc-waiting', 'Bars waiting for QC', '/qc', 'status=waiting', 'Quality check · QC waiting', '/qc/bars'),
+  'qc-hold': list('qc-hold', 'Bars on QC hold', '/qc', 'status=hold', 'Quality check · On QC hold (not sellable)', '/qc/bars'),
+  'qc-rejected': list('qc-rejected', 'Rejected bars to return', '/qc', 'status=rejected', 'Quality check · Rejected — to return to the vendor', '/qc/bars'),
+  'qc-samples': list('qc-samples', 'Samples', '/qc', 'status=sample', 'Quality check · Samples (not sellable)', '/qc/bars'),
+  proposals: list('proposals', 'Proposed requisitions', '/requisitions/proposals', '', 'Products below their reorder level (P13)'),
+  'grn-reversal': list('grn-reversal', 'GRN reversals to decide', '/grns', 'reversal=requested', 'Goods receipts · Reversal asked — waiting for an Owner'),
 };
 
 /** The counts this person may read: only lists their role opens (the server refuses the rest anyway). */
@@ -69,6 +76,15 @@ export function mayCount(me: Me, key: string): boolean {
       return can('vendor.view');
     case 'products':
       return can('product.view');
+    case 'qc-waiting':
+    case 'qc-hold':
+    case 'qc-rejected':
+    case 'qc-samples':
+      return can('stock.view');
+    case 'proposals':
+      return canReadRequisitions;
+    case 'grn-reversal':
+      return canReadGrns;
     default:
       return false;
   }
@@ -79,7 +95,7 @@ export function mayCount(me: Me, key: string): boolean {
  * person's own requests (the page says "someone else approves it" for those, Step 2h badge rule).
  */
 export async function readCount(me: Me, c: ListCount): Promise<number> {
-  if (c.source.kind === 'list') return (await api<{ total: number }>('GET', `${c.source.list}?${c.source.filter}&pageSize=5`)).total;
+  if (c.source.kind === 'list') return (await api<{ total: number }>('GET', `${c.source.list}?${c.source.filter ? `${c.source.filter}&` : ''}pageSize=5`)).total;
   if (c.source.kind === 'alerts') return (await api<{ alerts: unknown[] }>('GET', '/alerts')).alerts.length;
   type Item = { requestedById?: number };
   const a = await api<{ me: number; customerRequests?: Item[]; vendorRequests?: Item[]; bankAccounts?: Item[] }>('GET', '/approvals');
@@ -110,14 +126,41 @@ export function useCounts(me: Me, keys: string[]): Record<string, number | null 
 }
 
 /**
+ * Phase 3b2 — "waiting for you" (owner, 16 Nov 2026, applied to the new chips): a chip shows only to someone whose
+ * job it is to act on that list. Bars waiting for QC: who marks QC (Stores, Owners). Bars on hold and samples: who
+ * releases them (Stores, Owners). Rejected bars to return: who marks QC or orders from the vendor (Stores, Purchase,
+ * Owners). Proposed requisitions: Stores and Purchase (and Owners), who turn them into a requisition. GRN reversals:
+ * the Owners, who decide them. The older chips keep their rule: whoever may read the list.
+ */
+export function waitsFor(me: Me, key: string): boolean {
+  const { can } = permissions(me);
+  switch (key) {
+    case 'qc-waiting':
+      return can('qc.mark');
+    case 'qc-hold':
+    case 'qc-samples':
+      return can('qc.release');
+    case 'qc-rejected':
+      return can('qc.mark') || (can('purchase.receive') && can('purchase.order.create'));
+    case 'proposals':
+      return can('purchase.requisition.create') && (can('qc.mark') || can('purchase.order.create'));
+    case 'grn-reversal':
+      return can('purchase.grn.reverse');
+    default:
+      return true;
+  }
+}
+
+/**
  * The red number on a Home tile (owner, 16 Nov 2026): what is waiting for THIS person to act on, or none.
  *   Purchase orders — may approve (Owners): orders waiting for the Owner's approval; else may make orders: draft orders.
  *   Requisitions    — may order (Purchase, Owners): requisitions still to order; else may raise them: draft requisitions.
  *   GRN             — may review weight differences (Owners): GRNs waiting for approval; else may receive: draft GRNs.
  *   Approvals       — what this person may decide, not their own requests.  Alerts — not yet seen.
+ *   Quality check   — may mark QC (Stores, Owners): bars waiting for QC; else may release: bars on hold. (3b2)
  *   Stock and the other tiles: no badge (rate pending and MTC pending are chips).
  */
-export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts'): string | undefined {
+export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc'): string | undefined {
   const { can, canApprove } = permissions(me);
   switch (tile) {
     case 'purchase-orders':
@@ -130,5 +173,7 @@ export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn
       return canApprove ? 'approvals' : undefined;
     case 'alerts':
       return can('alerts.view') ? 'alerts' : undefined;
+    case 'qc':
+      return can('qc.mark') ? 'qc-waiting' : can('qc.release') ? 'qc-hold' : undefined;
   }
 }

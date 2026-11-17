@@ -41,7 +41,7 @@ const MAX_PIECES = 500;
 export const WEIGHT_REVIEW_WORDS: Record<string, string> = { not_needed: '', pending: 'Weight difference — waiting for the Owner', accepted: 'Weight difference accepted', claim: 'Claim from vendor' };
 const LEVEL_WORDS: Record<string, string> = { ok: 'Within tolerance', difference: 'Above tolerance', limit: 'Above the upper limit' };
 
-export const GRN_STATUS_WORDS: Record<string, string> = { draft: 'Draft', waiting: 'Waiting for approval', posted: 'Posted', cancelled: 'Cancelled' };
+export const GRN_STATUS_WORDS: Record<string, string> = { draft: 'Draft', waiting: 'Waiting for approval', posted: 'Posted', cancelled: 'Cancelled', reversed: 'Reversed' };
 export const GRN_APPROVAL_WORDS: Record<string, string> = { not_needed: '', pending: 'Waiting', approved: 'Approved' };
 
 interface LineInput {
@@ -89,9 +89,11 @@ export function registerGrnRoutes(app: FastifyInstance): void {
     type: 'object',
     properties: {
       q: { type: 'string', maxLength: 100 },
-      status: { type: 'string', enum: ['', 'draft', 'waiting', 'posted', 'cancelled'] },
+      status: { type: 'string', enum: ['', 'draft', 'waiting', 'posted', 'cancelled', 'reversed'] },
       // Q05: weight differences waiting for the Owner's review, and the claims from vendors (for the purchase bill, 3c).
       weight: { type: 'string', enum: ['', 'pending', 'claim'] },
+      // N08 (3b2): GRNs whose reversal waits for an Owner.
+      reversal: { type: 'string', enum: ['', 'requested'] },
       from: { type: 'string', maxLength: 10 },
       to: { type: 'string', maxLength: 10 },
       page: { type: 'integer', minimum: 1, maximum: 100000 },
@@ -102,7 +104,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
     },
   };
   for (const all of [false, true]) {
-    app.get<{ Querystring: { q?: string; status?: string; weight?: string; from?: string; to?: string; page?: number; pageSize?: number } }>(
+    app.get<{ Querystring: { q?: string; status?: string; weight?: string; reversal?: string; from?: string; to?: string; page?: number; pageSize?: number } }>(
       all ? '/grns/export.xlsx' : '/grns',
       { config: { permission: READ_GRNS }, schema: { querystring: listQuery } },
       async (request, reply) => {
@@ -113,12 +115,13 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         const where = `($1 = '' OR g.number ILIKE $2 OR g.challan_no ILIKE $2 OR v.legal_name ILIKE $2 OR v.code ILIKE $2
                         OR EXISTS (SELECT 1 FROM erp.grn_line l WHERE l.grn_id = g.id AND erp.product_label(l.product_id) ILIKE $2))
                        AND ($3 = '' OR g.status = $3) AND ($4::date IS NULL OR g.grn_date >= $4::date) AND ($5::date IS NULL OR g.grn_date <= $5::date)
-                       AND ($6 = '' OR EXISTS (SELECT 1 FROM erp.grn_line l WHERE l.grn_id = g.id AND l.weight_review = $6))`;
-        const params = [q, likePattern(q), clean(request.query.status), from, to, clean(request.query.weight)];
+                       AND ($6 = '' OR EXISTS (SELECT 1 FROM erp.grn_line l WHERE l.grn_id = g.id AND l.weight_review = $6))
+                       AND ($7 = '' OR EXISTS (SELECT 1 FROM erp.grn_reversal r WHERE r.grn_id = g.id AND r.status = $7))`;
+        const params = [q, likePattern(q), clean(request.query.status), from, to, clean(request.query.weight), clean(request.query.reversal)];
         const money = may(request, 'cost.view');
         const { rows } = await app.db.query(
           `SELECT ${LIST_COLUMNS} FROM erp.grn g JOIN erp.vendor v ON v.id = g.vendor_id JOIN erp.app_user u ON u.id = g.created_by
-            WHERE ${where} ORDER BY g.number IS NULL DESC, g.id DESC ${all ? '' : 'LIMIT $7 OFFSET $8'}`,
+            WHERE ${where} ORDER BY g.number IS NULL DESC, g.id DESC ${all ? '' : 'LIMIT $8 OFFSET $9'}`,
           all ? params : [...params, pageSize, (page - 1) * pageSize],
         );
         const shown = redactMoney(rows.map((r) => ({ ...r, statusLabel: GRN_STATUS_WORDS[r.status as string], weightReviewLabel: r.weightReview ? WEIGHT_REVIEW_WORDS[r.weightReview as string] : '' })), money);
@@ -232,7 +235,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         `SELECT p.id::int AS id, p.grn_line_id::int AS "lineId", p.seq, p.pieces, trim_scale(p.length_mm)::text AS "lengthMm", trim_scale(p.width_mm)::text AS "widthMm",
                 p.bar_number AS "barNumber", p.section, CASE WHEN p.section IS NOT NULL THEN erp.size_label(pr.shape_code, erp.product_dims(pr) || p.section) END AS "actualSize",
                 p.weighed_kg::text AS "weighedKg", p.rack_id::int AS "rackId", r.code AS rack, p.heat_no AS "heatNo",
-                w.calc_kg::text AS "calcKg", w.weight_kg::text AS "weightKg", sp.number AS "pieceNumber", sp.value::text AS "pieceValue", sp.mtc_pending AS "mtcPending"
+                w.calc_kg::text AS "calcKg", w.weight_kg::text AS "weightKg", sp.number AS "pieceNumber", sp.value::text AS "pieceValue", sp.mtc_pending AS "mtcPending",
+                sp.id::int AS "pieceId", erp.piece_location(sp.id) AS "nowLocation"
            FROM erp.grn_piece p JOIN erp.grn_line l ON l.id = p.grn_line_id JOIN erp.product pr ON pr.id = l.product_id LEFT JOIN erp.rack r ON r.id = p.rack_id
            LEFT JOIN LATERAL (SELECT * FROM erp.grn_piece_weights(l.id) x WHERE x.piece_id = p.id) w ON true
            LEFT JOIN erp.stock_piece sp ON sp.grn_piece_id = p.id
@@ -258,13 +262,22 @@ export function registerGrnRoutes(app: FastifyInstance): void {
       // N02: the same challan in an earlier year only warns.
       app.db.query<{ number: string | null; fy: string }>(
         `SELECT x.number, x.challan_fy AS fy FROM erp.grn x WHERE x.vendor_id = $1 AND x.challan_key = upper(regexp_replace($2, '\\s', '', 'g')) AND x.challan_fy <> $3
-            AND x.status <> 'cancelled' AND x.id <> $4 ORDER BY x.id`,
+            AND x.status NOT IN ('cancelled', 'reversed') AND x.id <> $4 ORDER BY x.id`,
         [g.vendorId, g.challanNo, g.challanFy, grnId],
       ),
     ]);
     const money = may(request, 'cost.view');
     const status = g.status as string;
     const open = status === 'draft' || status === 'waiting';
+    // N08 (3b2): a reversal asked for, done or refused — and what would stop it.
+    const reversals = await app.db.query(
+      `SELECT r.id::int AS id, r.status, r.number, r.reason, u.full_name AS "requestedBy", r.requested_at AS "requestedAt", d.full_name AS "decidedBy",
+              r.decided_at AS "decidedAt", r.decision_note AS "decisionNote", erp.review_version('grn_reversal', r.id) AS version
+         FROM erp.grn_reversal r JOIN erp.app_user u ON u.id = r.requested_by LEFT JOIN erp.app_user d ON d.id = r.decided_by WHERE r.grn_id = $1 ORDER BY r.id`,
+      [grnId],
+    );
+    const reversalProblems = status === 'posted' ? (await app.db.query<{ p: string[] }>('SELECT erp.grn_reversal_problems($1) AS p', [grnId])).rows[0]!.p : [];
+    const waitingReversal = reversals.rows.find((r) => r.status === 'requested');
     const n = needs?.rows[0] ?? { weight: null, over: null };
     const piecesByLine = new Map<number, Record<string, unknown>[]>();
     for (const p of pieces.rows) piecesByLine.set(p.lineId, [...(piecesByLine.get(p.lineId) ?? []), money ? p : { ...p, pieceValue: null }]);
@@ -282,6 +295,8 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         challanWarnings: earlier.rows.map((e) => `The same challan number of this vendor is on ${e.number ?? 'a GRN'} of ${e.fy}: an earlier year, so it is allowed — check it is not the same challan (N02).`),
         ratePending: lines.rows.some((l) => l.rate === null && status === 'posted'),
         // O08 (Codex P2, 15 Nov 2026): the order requires an MTC — posting is allowed, the bars are marked "MTC pending".
+        reversals: reversals.rows.map((r) => ({ ...r, statusLabel: ({ requested: 'Waiting for an Owner', posted: 'Reversed', refused: 'Refused' } as Record<string, string>)[r.status as string] })),
+        reversalProblems,
         mtcWarnings: lines.rows.filter((l) => l.mtcRequired).map((l) => `Line ${l.lineNo} (${l.product}): MTC is pending — the order requires an MTC; ${status === 'posted' ? 'its bars are' : 'its bars will be'} marked “MTC pending” until it is received (O08).`),
       },
       lines: lines.rows.map((l) => ({
@@ -297,7 +312,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         weightReviewLabel: WEIGHT_REVIEW_WORDS[l.weightReview as string] ?? '',
         sectionFields: (l.sectionDims as string[]).map((k) => ({ key: k, label: SECTION_WORDS[k] ?? k, ordered: (l.orderedSize as Record<string, unknown>)[k] === undefined ? null : String((l.orderedSize as Record<string, unknown>)[k]) })),
         mayReview: status === 'posted' && l.weightReview === 'pending' && may(request, 'grn.weight.review'),
-        pieces: piecesByLine.get(l.id) ?? [],
+        pieces: (piecesByLine.get(l.id) ?? []).map((p) => ({ ...p, nowLocationLabel: p.nowLocation ? LOCATION_WORDS[p.nowLocation as Location] : p.pieceNumber ? 'Out of stock' : null })),
       })),
       documents: docs.rows,
       may: {
@@ -317,6 +332,9 @@ export function registerGrnRoutes(app: FastifyInstance): void {
         openDocument: may(request, 'purchase.receive') || may(request, 'grn.weight.review'),
         openOrder: may(request, 'purchase.order.create') || may(request, 'purchase.order.approve') || may(request, 'report.view'),
         history: may(request, 'activity.log.view'),
+        // N08 (3b2): whoever records GRNs asks for a reversal; an Owner reverses or refuses it.
+        askReversal: status === 'posted' && !waitingReversal && may(request, 'purchase.receive'),
+        reverse: status === 'posted' && !!waitingReversal && may(request, 'purchase.grn.reverse'),
       },
     };
   }
@@ -360,7 +378,7 @@ export function registerGrnRoutes(app: FastifyInstance): void {
     if (vendorId && challanNo && challanDate && !errors.challanDate) {
       const dup = await app.db.query<{ number: string | null }>(
         `SELECT g.number FROM erp.grn g WHERE g.vendor_id = $1 AND g.challan_key = upper(regexp_replace($2, '\\s', '', 'g'))
-            AND g.challan_fy = erp.financial_year_label($3::date) AND g.status <> 'cancelled' AND ($4::bigint IS NULL OR g.id <> $4) LIMIT 1`,
+            AND g.challan_fy = erp.financial_year_label($3::date) AND g.status NOT IN ('cancelled', 'reversed') AND ($4::bigint IS NULL OR g.id <> $4) LIMIT 1`,
         [vendorId, challanNo, challanDate, grnId],
       );
       if (dup.rows[0]) errors.challanNo = `This vendor’s challan ${challanNo} is already on ${dup.rows[0].number ?? 'a draft GRN'} of the same financial year (N02).`;

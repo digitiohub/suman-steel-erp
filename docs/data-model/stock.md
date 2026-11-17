@@ -18,7 +18,7 @@ Migration `db/schema/020_grn_stock.sql`. Rules: `docs/blueprint/Purchase.md` N01
 - **Opening stock (N11).** Two parts. The physical part — entered on a screen or imported from Excel with the same checks (Check = Import; `OPENING_IMPORT_*` lists in `server/src/stock/openingImport.ts`); heat number, MTC and an optional old marking (searchable) — is approved by Stores or an Owner (*opening_stock.approve*) on the version reviewed; then each row becomes a stock piece with its bar number (the day the batch was entered), "Rate pending". The value part — a rate per kg for each item (`opening_stock_rate`), and an optional rate on a row that overrides it (`opening_stock_line_rate`, owner 18 Nov 2026; `erp.opening_line_rate()` picks the row's, else the item's) — is entered and approved by the Accounts head or an Owner (*opening_stock.value.approve*) on the version seen (`review_version('opening_stock')` includes both kinds of rate); then the pieces are valued. The import stays physical only (Stores), so it writes no rates and the import parity lists are unchanged. The same file is not imported twice while its batch is waiting or approved.
 
 - **Approvals cover what was reviewed (Codex P1, 15 Nov 2026).** `erp.grn_content_version(grn)` fingerprints what an approval covers (vendor, challan, without-order reason, lines with their rates and weights, bars). The no-order approval, the weight approval and the over-receipt acceptance each store it (`no_po_approved_version`, `weight_approved_version`, `over_approved_version`); the database refuses an approval given on another version and a posting whose approval no longer matches. A change to a draft GRN clears a stale no-order approval (it waits for the Owner again, with an alert). The Owner's weight review, the opening count and the opening value are given on the version reviewed (`review_guard`).
-- **MTC pending (O08).** `grn_line.mtc_required` is copied from the order by the database; `stock_piece.mtc_pending` marks pieces received without the MTC their order requires (or opening rows ticked "MTC required"). Uploading the MTC and clearing the mark: step 3b2.
+- **MTC pending (O08).** `grn_line.mtc_required` is copied from the order by the database; `stock_piece.mtc_pending` marks pieces received without the MTC their order requires (or opening rows ticked "MTC required"). Uploading the MTC and clearing the mark: step 3b2 (below).
 
 ## Tables
 
@@ -35,3 +35,37 @@ Owner 13 Nov 2026: `grn.weight.post_with_difference` (Stores & dispatch, Owners,
 ## Questions for the owner
 
 None open for step 3b1. Answered on 18 Nov 2026: weight settings default 2% / 2% / 5%; opening-stock rate per item with an optional row rate; "Close the balance" only after something has arrived on the line; the weighbridge is not digital — weights stay typed.
+
+---
+
+# Phase 3b2 — quality check, MTC, samples, return challans, GRN reversal, proposals
+
+Migration `db/schema/021_qc_mtc_reversal.sql`. Rules: `docs/blueprint/Purchase.md` Q07–Q10, N06–N08, O08; Masters P13. Owner's answers of 17 Nov 2026: QC by Stores or an Owner (`qc.mark`); release by Stores or an Owner (`qc.release`), always with a reason, the Owners alerted when Stores releases.
+
+## In plain words
+
+- **QC per bar (Q08).** One row in `qc_mark` per decision on one bar: Accepted, Hold, Rejected, Sample or Release, with the location it came from and goes to, the reason (all but Accepted), who and when, and the version of the bar seen (`review_version('stock_piece')`: the piece, its movements, marks and MTC links). `erp.qc_apply()` records it and moves the bar (two `stock_movement` rows of kind `qc`: out of one location, into the other, same rack). The bar is always the one whose number was typed — never a row position.
+- **Where a bar stands.** Its location comes from the movements (`erp.piece_location`). In Main stock it is "Accepted" once marked or released, else "QC waiting" when it came on a GRN; opening stock needs no QC. "QC hold", "Samples" and "Rejected — return to vendor" are not sellable.
+- **Only Main stock goes out (Q09, N07).** `stock_movement` already knows the kinds `sale`, `cut`, `transfer` and `challan` of later phases; the guard refuses any of them from a location other than Main stock with a plain message ("Bar 261117004 is on QC hold: it cannot be sold until it is released to Main stock"), so no later step can forget it.
+- **Arrived − rejected (N06).** `erp.piece_order_qty` is what one bar counted on its order line (kg: its weight; pieces/bars: its count; m: its length). A rejection takes it off `purchase_order_line.received_qty`, a release adds it back (`erp.po_line_receive`), and the order takes the status the quantities give (`erp.po_receipt_status`: a received order goes back to Partially received; nothing received → Sent or Confirmed). The order guard allows exactly that (020's guard, one branch added).
+- **Release (Q09).** Only `qc.release`, with a reason, on the version seen; a release by anyone who is not an Owner writes an `owner_alert` (kind `qc_release`) in the same transaction.
+- **Return challan (Q10).** `vendor_return` (RC/26-27/0001, its own gap-free series; vendor, vehicle, LR, e-way bill number of 12 digits, what the vendor does: `replacement` or `debit_note`; no customer data) and `vendor_return_line` (one per bar, a bar returned once). `erp.vendor_return_write` takes only rejected bars of that vendor out of stock (movement kind `return`). Permanent. The "Debit note pending" list is the bars of `debit_note` challans, for step 3c.
+- **MTC (Q07, O08).** `mtc_document` (heat number, compared without spaces or capitals — `erp.heat_key`; PDF/JPG/PNG ≤ 10 MB, type read from its first bytes; opening logged) and `mtc_link` (bar ↔ MTC). `erp.mtc_attach` links bars of the same heat only; a bar without a heat number takes the MTC's heat; each linked bar's `mtc_pending` is cleared (the only change a stock piece allows besides its value — 020's guard, one branch added).
+- **GRN reversal (N08).** `grn_reversal`: requested (with the reason, by whoever records GRNs) → posted by an Owner on the version seen (`review_version('grn_reversal')`: the request, the GRN with its order lines, and every movement of its bars) or refused with a note. `erp.grn_reversal_problems` refuses it while any bar has gone out of stock (returned; later sold, cut, transferred, on a challan) or an order line's balance was closed since. `erp.grn_reverse_write` takes every bar out of stock from where it is (movement kind `reversal`), gives back the order quantities the bars still counted, and sets the GRN "Reversed" (GRR/26-27/0001). A reversed GRN frees its challan (`grn_challan_fy_uq`).
+- **Proposals (P13).** `erp.reorder_stock(product)` is the Main stock in the reorder level's unit (mm: pieces × length; pieces; kg). The server's `MAIN_STOCK` source feeds 3a's `reorder_proposal`; one click makes one draft requisition of the ticked lines.
+
+## Tables and functions
+
+`qc_mark`, `vendor_return`, `vendor_return_line`, `mtc_document`, `mtc_link`, `grn_reversal`; `stock_movement.qc_mark_id`, `vendor_return_id`, `grn_reversal_id`; `grn.status` may be `reversed`; number series `vendor_return` (RC/{fy}/) and `grn_reversal` (GRR/{fy}/). Functions `heat_key`, `piece_location`, `stock_location_phrase`, `piece_order_qty`, `po_receipt_status`, `po_line_receive`, `qc_apply`, `vendor_return_write`, `mtc_attach`, `grn_reversal_problems`, `grn_reverse_write`, `reorder_stock`.
+
+## What the database itself refuses (second line of defence)
+
+A QC mark by someone without `qc.mark` (`qc.release` for a release), under another name, without having reviewed the bar, from a location the bar is not in, or without a reason; a QC mark written outside `qc_apply`; any change or deletion of a QC mark, return challan, MTC or link; a sale, cut, transfer or challan movement of a bar not in Main stock; a return of a bar that is not rejected or not from that vendor; an MTC that is not a real PDF/JPG/PNG or above 10 MB; a link of a bar of another heat; clearing "MTC pending" any other way; a reversal decided by anyone but an Owner, under another name, twice, or not on the version seen; a GRN set "Reversed" by hand.
+
+## Questions for the owner (step 3b2)
+
+- **Q-3b2-1** — Return challans, attaching an MTC and asking for a reversal use the existing `purchase.receive` (Owners, Accounts head, Accounts, Sales, Purchase, Stores). Should any of these be narrower (for example return challans only Stores and Purchase)?
+- **Q-3b2-2** — Bars waiting for QC stay in Main stock (as the prototype did). Should a bar that has not been checked yet be blocked from sale until it is Accepted?
+- **Q-3b2-3** — Number prefixes: RC/26-27/0001 for the return challan and GRR/26-27/0001 for the GRN reversal. Keep, or other prefixes?
+- **Q-3b2-4** — Proposed requisitions count Main stock only (held, samples and rejected bars are not sellable). Should held bars count, since most come back after the check?
+- **Q-3b2-5** — A bar rejected by mistake can be released back to Main stock with a reason (`qc.release`), until it is on a return challan. Keep?

@@ -27,6 +27,8 @@ const versionBody = { type: 'object', properties: { version: { type: 'string', m
 const MAX_OPENING_ROWS = 5000;
 export const READ_RACKS = 'any:stock.view|purchase.receive|stock.rack.manage';
 export const READ_OPENING = 'any:opening_stock.approve|opening_stock.value.approve';
+/** How each stock movement reads on a piece's page (3b2 adds the quality check, the return to the vendor and the reversal). */
+const MOVEMENT_WORDS: Record<string, string> = { receipt: 'Received', opening: 'Opening stock', qc: 'Quality check', return: 'Returned to the vendor', reversal: 'GRN reversed' };
 
 export function registerStockRoutes(app: FastifyInstance): void {
   // ---------- racks (Q11) ----------
@@ -175,7 +177,15 @@ export function registerStockRoutes(app: FastifyInstance): void {
         params,
       );
       const t = totals.rows[0]!;
+      // Q09, N07, Q10 (3b2): held stock, samples and rejected bars shown apart from Main stock (with the same search).
+      const byLocation = await app.db.query<{ location: Location; rows: number; pieces: string; kg: string }>(
+        `SELECT b.location, count(*)::int AS rows, coalesce(sum(b.pieces), 0)::text AS pieces, coalesce(sum(b.weight_kg), 0)::text AS kg
+           ${STOCK_FROM} WHERE ${stockWhere.replace("AND ($4 = '' OR b.location = $4)", "AND ($4::text IS NOT NULL OR true)")} GROUP BY b.location`,
+        params,
+      );
+      const locs = new Map(byLocation.rows.map((r) => [r.location, r]));
       return redactMoney({
+        byLocation: LOCATIONS.map((l) => ({ location: l, label: LOCATION_WORDS[l], rows: locs.get(l)?.rows ?? 0, pieces: locs.get(l)?.pieces ?? '0', kg: locs.get(l)?.kg ?? '0.000' })),
         pieces: shownSafe,
         total: t.rows,
         totals: { pieces: t.pieces, kg: t.kg, lengthMm: t.length, value: t.value, ratePending: t.pending },
@@ -224,7 +234,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
     const p = rows[0];
     return redactMoney({
       piece: { ...p, basisWord: p.rateBasis ? BASIS_WORDS[p.rateBasis as RateBasis] : null },
-      movements: moves.rows.map((m) => ({ ...m, locationLabel: LOCATION_WORDS[m.location as Location], kindLabel: m.kind === 'receipt' ? 'Received' : 'Opening stock' })),
+      movements: moves.rows.map((m) => ({ ...m, locationLabel: LOCATION_WORDS[m.location as Location], kindLabel: MOVEMENT_WORDS[m.kind as string] ?? m.kind })),
     }, money);
   });
 

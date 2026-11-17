@@ -50,7 +50,7 @@ describe('Demo data — loaded only where it belongs', () => {
 
   it('Demo data — demo:load fills a _demo database with the small, tidy demo set', async () => {
     const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
-    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 8, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 8, products: 8, requisitions: 4, purchaseOrders: 6 });
+    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 8, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 8, products: 8, requisitions: 4, purchaseOrders: 7 });
     const c = clients.demo!;
     const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
     expect(twoPlants.rows[0].n).toBe(2);
@@ -76,7 +76,8 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT count(*)::int FROM erp.vendor WHERE purchase_hold) AS held`);
     expect(rows[0]).toEqual({
       requisitions: 'partly_ordered,submitted,closed,draft',
-      orders: 'sent:not_needed,partially_received:not_needed,confirmed:pending,cancelled:not_needed,draft:not_needed,draft:not_needed',
+      // …and (3b2) PO7, 4 bars received with one rejected: partially received.
+      orders: 'sent:not_needed,partially_received:not_needed,confirmed:pending,cancelled:not_needed,draft:not_needed,draft:not_needed,partially_received:not_needed',
       held: 1,
     });
   });
@@ -92,11 +93,30 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT (SELECT sum(weight_kg) FROM erp.stock_movement) = (SELECT sum(weight_kg) FROM erp.stock_balance)) AS balanced`);
     expect(rows[0]).toEqual({
       racks: 6,
-      grns: expect.stringMatching(/^GRN\/\d\d-\d\d\/0001:posted:not_needed,GRN\/\d\d-\d\d\/0002:posted:not_needed,—:waiting:pending$/),
+      // …and (3b2) GRN4 posted with its bars checked, GRN5 reversed.
+      grns: expect.stringMatching(/^GRN\/\d\d-\d\d\/0001:posted:not_needed,GRN\/\d\d-\d\d\/0002:posted:not_needed,—:waiting:pending,GRN\/\d\d-\d\d\/0003:posted:not_needed,GRN\/\d\d-\d\d\/0004:reversed:not_needed$/),
       rate_pending: 2,
       opening_shapes: 'BLOCK,HEX,PLATE,RING,ROUND,SEAMLESS_TUBE',
       locked_racks: 6,
       balanced: true,
+    });
+  });
+
+  it('Demo data — 3b2: bars on QC hold, a sample, one bar rejected and returned, an MTC clearing "MTC pending", a reversed GRN, products below their reorder level', async () => {
+    const c = clients.demo!;
+    const { rows } = await c.query(`SELECT
+        (SELECT count(*)::int FROM erp.stock_balance WHERE location = 'qc_hold') AS held,
+        (SELECT count(*)::int FROM erp.stock_balance WHERE location = 'samples') AS samples,
+        (SELECT string_agg(vr.number || ':' || vr.settlement || ':' || (SELECT count(*) FROM erp.vendor_return_line l WHERE l.return_id = vr.id), ',') FROM erp.vendor_return vr) AS returns,
+        (SELECT string_agg(d.heat_no || ':' || (SELECT count(*) FROM erp.mtc_link k WHERE k.mtc_id = d.id), ',') FROM erp.mtc_document d) AS mtc,
+        (SELECT count(*)::int FROM erp.stock_piece sp JOIN erp.mtc_link k ON k.piece_id = sp.id WHERE sp.mtc_pending) AS still_pending,
+        (SELECT string_agg(r.status || ':' || g.status, ',') FROM erp.grn_reversal r JOIN erp.grn g ON g.id = r.grn_id) AS reversal,
+        (SELECT o.status || ':' || l.received_qty FROM erp.purchase_order o JOIN erp.purchase_order_line l ON l.po_id = o.id
+          WHERE o.id = (SELECT pol.po_id FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id JOIN erp.grn g ON g.id = gl.grn_id WHERE g.challan_no = 'DEMO-MA/1199')) AS po7,
+        (SELECT count(*)::int FROM erp.product p WHERE p.reorder_level IS NOT NULL AND erp.reorder_stock(p.id) < p.reorder_level) AS below`);
+    expect(rows[0]).toEqual({
+      held: 3, samples: 1, returns: expect.stringMatching(/^RC\/\d\d-\d\d\/0001:debit_note:1$/), mtc: 'DEMO-H6080:3', still_pending: 0,
+      reversal: 'posted:reversed', po7: 'partially_received:3.000', below: 6,
     });
   });
 

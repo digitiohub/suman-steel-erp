@@ -31,6 +31,8 @@ export const OUT_2R1 = path.join(ROOT, 'docs/screens/step2r1');
 export const OUT_3A = path.join(ROOT, 'docs/screens/phase3a');
 /** Phase 3b1: goods receipt, racks, stock and opening stock. */
 export const OUT_3B1 = path.join(ROOT, 'docs/screens/phase3b1');
+/** Phase 3b2: quality check per bar, return challans, MTC, samples, GRN reversal, proposed requisitions. */
+export const OUT_3B2 = path.join(ROOT, 'docs/screens/phase3b2');
 /** Step 2d: the prototype's look on every screen. */
 export const OUT_2D = path.join(ROOT, 'docs/screens/step2d');
 /** Step 2h: Home with app tiles. */

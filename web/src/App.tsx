@@ -23,6 +23,7 @@ import { PurchaseOrderFormScreen, PurchaseOrdersScreen, PurchaseOrderViewScreen,
 import { RequisitionFormScreen, RequisitionsScreen, RequisitionViewScreen } from './screens/Requisitions';
 import { GrnFormScreen, GrnsScreen, GrnViewScreen } from './screens/Grns';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
+import { MtcFormScreen, MtcScreen, MtcViewScreen, ProposalsScreen, QcBarScreen, QcScreen, VendorReturnFormScreen, VendorReturnsScreen, VendorReturnViewScreen } from './screens/Quality';
 import { DemoBanner } from './DemoBanner';
 import { DemoDiagnosticsScreen } from './screens/DemoDiagnostics';
 import { Centred, Problem } from './ui';
@@ -149,6 +150,8 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/import/grades' && can('master.import') && can('grade.manage')) return { page: <ImportScreen key="grades" kind="grades" /> };
     if (path === '/import/products' && can('master.import') && can('product.create')) return { page: <ImportScreen key="products" kind="products" /> };
     if (path === '/requisitions' && canReadRequisitions) return { page: <RequisitionsScreen canCreate={can('purchase.requisition.create')} /> };
+    // Phase 3b2 (P13): the proposals from the reorder levels, before /requisitions/:id.
+    if (path === '/requisitions/proposals' && canReadRequisitions) return { page: <ProposalsScreen />, title: 'Proposed requisitions' };
     if (path === '/requisitions/new' && can('purchase.requisition.create')) return { page: <RequisitionFormScreen key="requisition-new" />, title: 'Raise a requisition' };
     if ((m = match('/requisitions/:id/edit', path)) && can('purchase.requisition.create')) return { page: <RequisitionFormScreen key={`re${m.id}`} id={Number(m.id)} />, title: 'Change the draft requisition' };
     if ((m = match('/requisitions/:id', path)) && canReadRequisitions) return { page: <RequisitionViewScreen key={m.id} id={Number(m.id)} />, title: 'Requisition' };
@@ -164,6 +167,15 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if ((m = match('/grns/:id', path)) && canReadGrns) return { page: <GrnViewScreen key={m.id} id={Number(m.id)} />, title: 'Goods receipt' };
     if (path === '/stock' && can('stock.view')) return { page: <StockScreen /> };
     if ((m = match('/stock/pieces/:id', path)) && can('stock.view')) return { page: <PieceViewScreen key={m.id} id={Number(m.id)} />, title: 'Stock piece' };
+    // Phase 3b2: quality check per bar, return challans, MTCs.
+    if (path === '/qc' && can('stock.view')) return { page: <QcScreen /> };
+    if ((m = match('/qc/bars/:id', path)) && can('stock.view')) return { page: <QcBarScreen key={m.id} id={Number(m.id)} />, title: 'Quality check — bar' };
+    if (path === '/vendor-returns' && canReadGrns) return { page: <VendorReturnsScreen key="vendor-returns" canCreate={can('purchase.receive')} /> };
+    if (path === '/vendor-returns/new' && can('purchase.receive')) return { page: <VendorReturnFormScreen key="return-new" />, title: 'New return challan' };
+    if ((m = match('/vendor-returns/:id', path)) && canReadGrns) return { page: <VendorReturnViewScreen key={m.id} id={Number(m.id)} />, title: 'Return challan' };
+    if (path === '/mtc' && can('stock.view')) return { page: <MtcScreen canAttach={can('purchase.receive')} /> };
+    if (path === '/mtc/new' && can('purchase.receive')) return { page: <MtcFormScreen key="mtc-new" />, title: 'Attach an MTC' };
+    if ((m = match('/mtc/:id', path)) && can('stock.view')) return { page: <MtcViewScreen key={m.id} id={Number(m.id)} />, title: 'MTC' };
     if (path === '/rate-pending' && can('stock.view')) return { page: <RatePendingScreen /> };
     if (path === '/racks' && canReadRacks) return { page: <RacksScreen /> };
     if (path === '/opening-stock' && canOpening) return { page: <OpeningStockScreen canCreate={can('opening_stock.approve')} canImport={can('opening_stock.approve')} /> };

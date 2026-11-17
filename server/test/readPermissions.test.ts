@@ -86,6 +86,25 @@ const READS: Record<string, string> = {
   '/stock/export.xlsx': 'stock.view',
   '/stock/rate-pending': 'stock.view',
   '/stock/pieces/:id': 'stock.view',
+  // Phase 3b2: quality check per bar and MTCs (stock.view: every role); the pickers of a return challan and an MTC
+  // (purchase.receive); return challans, debit-note list and reversals like the GRN register; proposals like requisitions.
+  '/qc/bars': 'stock.view',
+  '/qc/bars/export.xlsx': 'stock.view',
+  '/vendor-returns/export.xlsx': 'any:purchase.receive|report.view',
+  '/mtc/export.xlsx': 'stock.view',
+  '/qc/find': 'stock.view',
+  '/qc/bars/:id': 'stock.view',
+  '/vendor-returns/to-return': 'purchase.receive',
+  '/vendor-returns': 'any:purchase.receive|report.view',
+  '/vendor-returns/debit-note-pending': 'any:purchase.receive|report.view',
+  '/vendor-returns/:id': 'any:purchase.receive|report.view',
+  '/mtc': 'stock.view',
+  '/mtc/:id': 'stock.view',
+  '/mtc/candidates': 'purchase.receive',
+  // Opening an MTC is logged (as a weighbridge photo).
+  '/mtc-files/:id/:name': 'stock.view',
+  '/grn-reversals': 'any:purchase.receive|report.view',
+  '/requisitions/proposals': 'any:purchase.requisition.create|purchase.order.create|purchase.order.approve|report.view',
   // Opening stock (N11): who enters it and the Owner who approves it
   '/opening-stock': 'any:opening_stock.approve|opening_stock.value.approve',
   '/opening-stock/:id': 'any:opening_stock.approve|opening_stock.value.approve',
@@ -246,6 +265,11 @@ describe('Permissions — every read and export is checked on the server (review
 
   it('Goods receipt and opening stock — without purchase.receive or report.view (Cutting operator) no GRNs; without opening_stock.approve or opening_stock.value.approve (Sales) no opening stock → 403', async () => {
     await refused('cutting', ['/grns', '/grns/1', '/grns/export.xlsx', '/grns/vendor-choices', '/grns/open-lines?vendorId=1', '/grns/defaults', '/grn-documents/1/weighbridge.pdf']);
+    // Phase 3b2: return challans, the debit-note list, reversals and proposals follow the GRN register and requisitions;
+    // the pickers of a return challan and an MTC need purchase.receive (View only reads but makes nothing).
+    await refused('cutting', ['/vendor-returns', '/vendor-returns/1', '/vendor-returns/debit-note-pending', '/grn-reversals', '/vendor-returns/to-return', '/mtc/candidates?heat=H1', '/requisitions/proposals']);
+    await refused('viewer', ['/vendor-returns/to-return', '/mtc/candidates?heat=H1']);
+    for (const url of ['/vendor-returns', '/grn-reversals', '/requisitions/proposals', '/qc/bars', '/mtc']) expect((await get('viewer', url)).statusCode, url).toBe(200);
     // View only reads the GRN register (report.view) but receives nothing.
     expect((await get('viewer', '/grns')).statusCode).toBe(200);
     await refused('viewer', ['/grns/vendor-choices', '/grns/open-lines?vendorId=1', '/grns/defaults', '/grn-documents/1/weighbridge.pdf']);

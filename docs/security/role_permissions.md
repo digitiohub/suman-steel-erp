@@ -1,4 +1,4 @@
-# What each role may do — owner-approved (12 Oct 2026, changed 24, 25 and 28 Oct 2026)
+# What each role may do — owner-approved (12 Oct 2026, changed 24, 25 and 28 Oct, 13 and 17 Nov 2026)
 
 Agreed by the owner on the *Role Permissions Review* page. Owners (three) always have every permission; one Owner may approve their own action. Everything not ticked is denied. Approvals are always by a different person from the maker, except Owners.
 
@@ -60,6 +60,8 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `opening_stock.approve` | Enter, import and approve the physical opening stock: pieces, sizes, weights, racks, old marking | ✓ |  |  |  |  | ✓ |  |  |
 | `opening_stock.value.approve` | Enter and approve the value of opening stock (rate per kg of each item) | ✓ | ✓ |  |  |  |  |  |  |
 | `stock.rack.manage` | Add racks to the rack list, rename or deactivate them | ✓ | ✓ |  |  |  | ✓ |  |  |
+| `qc.mark` | Quality check: pick a bar by its number and mark it Accepted, QC hold, Rejected or Sample, with a reason | ✓ |  |  |  |  | ✓ |  |  |
+| `qc.release` | Release a bar from QC hold, Rejected or Samples to Main stock, with a reason (the Owners are alerted) | ✓ |  |  |  |  | ✓ |  |  |
 | **Costs, reports and Tally** | | |  |  |  |  |  |  |  |
 | `cost.view` | See purchase rates, landed cost and stock value (no margins) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
 | `margin.view` | See margins on quotations, orders and invoices | ✓ |  |  |  |  |  |  |  |
@@ -163,3 +165,12 @@ Five permissions for goods receipt, weights, racks and opening stock, as the own
 - The owner's own names are kept; permission names may now have an underscore in any part (`opening_stock.approve`).
 - The earlier proposals `purchase.weight.approve` (a different person approves the weight) and `stock.opening.approve` are replaced by these.
 - No new permission for the rest, which existing ones already cover: recording and posting a GRN, and adding its bars, is `purchase.receive`; accepting goods above the order up to the first limit is `purchase.order.create` (Purchase, Owners), above it an Owner (O14); closing the balance of one order line when less arrived is `purchase.order.create` (Purchase, Owners); receiving without a purchase order is approved by an Owner, `purchase.order.approve` (N03); stock enquiry is `stock.view`, its value only with `cost.view`; GRN lists and pages need `purchase.receive` or `report.view`.
+
+## Changes of 17 Nov 2026 — step 3b2, with the owner's answers of 17 Nov 2026
+
+Two permissions for the quality check, as the owner decided (17 Nov 2026):
+
+- `qc.mark` — **Stores & dispatch, Owners.** Q08: QC is done on one bar, picked by its own number (typed from the number painted on the bar end, or its old marking): Accepted, QC hold (→ location "QC hold"), Rejected (→ "Rejected — return to vendor") or Sample (→ "Samples", N07), with a reason (Accepted needs none). Never by a row's position in a list.
+- `qc.release` — **Stores & dispatch, Owners.** Q09, N07: a bar on QC hold, a sample, or a bar rejected by mistake goes back to Main stock only with a reason, on the version of the bar the person saw. When anyone who is not an Owner releases a bar, the Owners get an alert with the bar number, product, reason and who (the database writes it, so it cannot be skipped).
+- No new permission for the rest, which existing ones cover: the return challan for rejected bars (Q10), attaching an MTC (Q07) and asking for a GRN to be reversed are `purchase.receive` — the people who record GRNs (Owners, Accounts head, Accounts, Sales, Purchase, Stores) [PENDING Q-3b2-1]; reversing a GRN, or refusing the request, is `purchase.grn.reverse` (Owners, as before); turning proposed requisitions into a draft requisition is `purchase.requisition.create`.
+- Reads: the QC lists, a bar's QC page and the MTCs need `stock.view` (every role); opening an MTC file is in the activity log. Return challans, the "debit note pending" list and GRN reversals need `purchase.receive` or `report.view`, like the GRN register; rates and values in them only with `cost.view`. The proposed requisitions are read by whoever reads requisitions.

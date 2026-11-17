@@ -23,6 +23,10 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   stock: { title: 'Stock enquiry', file: 'stock_enquiry.md' },
   'opening-stock': { title: 'Opening stock', file: 'opening_stock.md' },
   approvals: { title: 'Approvals', file: 'approvals.md' },
+  qc: { title: 'Quality check', file: 'quality_check.md' },
+  'vendor-returns': { title: 'Return challan to the vendor', file: 'vendor_returns.md' },
+  mtc: { title: 'MTC (mill test certificate)', file: 'mtc.md' },
+  reorder: { title: 'Proposed requisitions', file: 'reorder_proposals.md' },
 };
 
 export function howToText(slug: string): string | null {

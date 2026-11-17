@@ -7,7 +7,7 @@ import type { Me } from '../api';
 import { HowToButton } from '../howto/HowTo';
 import { APP_ICONS } from '../icons/app';
 import { navigate } from '../router';
-import { badgeFor, COUNTS, mayCount, useCounts } from '../shell/counts';
+import { badgeFor, COUNTS, mayCount, useCounts, waitsFor } from '../shell/counts';
 import { menuItems, permissions } from '../shell/menu';
 import { AppTile, StatusChip } from '../ui';
 
@@ -43,6 +43,8 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
     ],
     'Stock & Operations': [
       { name: 'Stock', path: '/stock', icon: 'stock', show: can('stock.view') },
+      // Phase 3b2: quality check per bar (with the return challans and MTCs in its module).
+      { name: 'Quality check', path: '/qc', icon: 'qc', show: can('stock.view'), badge: badgeFor(me, 'qc') },
       { name: 'Racks', path: '/racks', icon: 'racks', show: canReadRacks },
       { name: 'Opening stock', path: '/opening-stock', icon: 'opening-stock', show: canOpening },
     ],
@@ -65,7 +67,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
 }
 
 /** The chips at the top, in this order: what is waiting. Only those whose list this person may read. */
-export const HOME_CHIPS = ['approvals', 'po-pending', 'po-draft', 'grn-waiting', 'rate-pending', 'mtc-pending', 'pr-to-order'];
+export const HOME_CHIPS = ['approvals', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
 
 const IST = { timeZone: 'Asia/Kolkata' } as const;
 const TODAY = new Intl.DateTimeFormat('en-IN', { ...IST, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -83,7 +85,8 @@ export function firstName(fullName: string): string {
 
 export function HomeScreen({ me }: { me: Me }) {
   const groups = homeTiles(me);
-  const chips = HOME_CHIPS.filter((k) => mayCount(me, k));
+  // A chip shows when the person may read its list and it is theirs to act on (waitsFor, 3b2).
+  const chips = HOME_CHIPS.filter((k) => mayCount(me, k) && waitsFor(me, k));
   const badges = HOME_GROUPS.flatMap((g) => groups[g].filter((t) => t.show && t.badge).map((t) => t.badge!));
   const totals = useCounts(me, [...new Set([...chips, ...badges])]);
   const now = new Date();

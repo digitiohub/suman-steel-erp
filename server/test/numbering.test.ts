@@ -104,7 +104,7 @@ describe('Numbering', () => {
   it('Numbering — the Numbering screen is Owner only and lists every series with its next number', async () => {
     expect((await t.request({ method: 'GET', url: '/numbering', cookie: await t.login(sales) })).statusCode).toBe(403);
     const res = await t.request({ method: 'GET', url: '/numbering', cookie: ownerCookie });
-    expect(res.json().series).toHaveLength(16);
+    expect(res.json().series).toHaveLength(18);
     expect(res.json().series.map((s: { key: string }) => s.key)).toEqual(expect.arrayContaining(['job_work_order', 'purchase_bill']));
     expect(res.json().series.map((s: { key: string }) => s.key)).toContain('grn');
     expect(res.json().series.map((s: { key: string }) => s.key)).toContain('purchase_order_draft'); // DPO/26-27/0001, step 2r1 (017)

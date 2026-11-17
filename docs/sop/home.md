@@ -25,8 +25,10 @@ Home opens after you log in. You get back to it from anywhere by pressing the **
 - **Red number on a chip:** items waiting in that list (for you or for others).
 - **Green 0 on a chip:** nothing is waiting there.
 - **— instead of a number:** the ERP could not read that count just now. Open the list to check.
+- **Quality chips (3b2)** show only to the people whose job they are: **Bars waiting for QC** for Stores and the Owners; **Bars on QC hold** for those who release bars; **Rejected bars to return** for Stores and Purchase; **Proposed requisitions** for Stores and Purchase; **GRN reversals to decide** for the Owners. The **Quality check** tile's red number is the bars waiting for QC.
 
 ## Related
 
 - The **Dashboard** tile shows the same counts as cards, with the server's status.
 - Approving what waits: [Approvals](approvals.md).
+- Checking bars: [Quality check](quality_check.md). Ordering what runs low: [Proposed requisitions](reorder_proposals.md).
