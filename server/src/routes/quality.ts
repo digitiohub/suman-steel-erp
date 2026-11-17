@@ -154,11 +154,18 @@ export function registerQualityRoutes(app: FastifyInstance): void {
     async (request) => {
       const n = clean(request.query.number).replace(/\s/g, '');
       if (!n) throw new FieldsError({ number: 'Type the bar number painted on the bar end.' });
-      const { rows } = await app.db.query<{ id: number }>(
-        `SELECT id::int AS id FROM erp.stock_piece WHERE number = $1 OR upper(replace(old_marking, ' ', '')) = upper($1) ORDER BY number = $1 DESC, id LIMIT 2`,
+      // The ERP's own bar number is unique: it always wins.
+      const exact = await app.db.query<{ id: number }>('SELECT id::int AS id FROM erp.stock_piece WHERE number = $1', [n]);
+      if (exact.rows[0]) return { id: exact.rows[0].id };
+      // An old marking is not unique (Codex P1, 17 Nov 2026): one match opens it; several are never guessed.
+      const { rows } = await app.db.query<{ id: number; number: string }>(
+        `SELECT id::int AS id, number FROM erp.stock_piece WHERE upper(replace(old_marking, ' ', '')) = upper($1) ORDER BY number`,
         [n],
       );
       if (!rows[0]) throw new FlowError(404, `No bar with the number ${n}. Check the number painted on the bar end.`);
+      if (rows.length > 1) {
+        throw new FlowError(409, `The old marking ${n} is on ${rows.length} bars (${rows.map((r) => r.number).join(', ')}). Type the ERP bar number painted on the bar instead (Q08).`);
+      }
       return { id: rows[0].id };
     },
   );

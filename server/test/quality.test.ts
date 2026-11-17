@@ -436,6 +436,66 @@ describe('Owner’s answers of 17 Nov 2026', () => {
   });
 });
 
+describe('Codex review of 17 Nov 2026 (second round)', () => {
+  it('O14 / Q09 — A rejected bar released after its replacement came: the extra over the order needs an Owner; Stores is refused with a plain message', async () => {
+    const r = await receive('DEMO Mumbai Alloys', 10);
+    expect((await mark('stores', r.bars[0]!.id, 'reject', 'DEMO crack')).statusCode).toBe(200);
+    await receive('DEMO Mumbai Alloys', 1, { poId: r.poId, poLineId: (await po(r.poId)).lines[0].id });
+    expect(await received(r.poId)).toBe('received 10');
+    const refused = await mark('stores', r.bars[0]!.id, 'release', 'DEMO crack was only paint');
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toBe(`Releasing bar ${r.bars[0]!.number} would make order ${(await po(r.poId)).order.number} line 1 10% more than ordered (its replacement has come): only an Owner may release it now, or send it back on a return challan (O14)`);
+    expect(await received(r.poId)).toBe('received 10');
+    expect((await bar(r.bars[0]!.id)).bar.location).toBe('rejected');
+    expect((await mark('owner', r.bars[0]!.id, 'release', 'DEMO keep it, the extra is accepted')).statusCode).toBe(200);
+    expect(await received(r.poId)).toBe('received 11');
+  });
+
+  it('O14 — Above the Owner limit nobody releases a rejected bar into the order: it goes back on a return challan', async () => {
+    const r = await receive('DEMO Mumbai Alloys', 2);
+    expect((await mark('stores', r.bars[0]!.id, 'reject', 'DEMO crack')).statusCode).toBe(200);
+    await receive('DEMO Mumbai Alloys', 1, { poId: r.poId, poLineId: (await po(r.poId)).lines[0].id });
+    const refused = await mark('owner', r.bars[0]!.id, 'release', 'DEMO keep it');
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toMatch(/50% more than ordered — above the limit of 10%, so it cannot be accepted/);
+  });
+
+  it('Q08 — An old marking on two bars is never guessed: the screen asks for the ERP bar number; the bar number itself always opens its own bar', async () => {
+    const c = await t.pool.connect();
+    try {
+      await c.query('BEGIN');
+      const rackRow = (await c.query<{ id: number }>(`SELECT id::int AS id FROM erp.rack LIMIT 1`)).rows[0]!.id;
+      const b = (await c.query<{ id: number }>(`INSERT INTO erp.opening_stock_batch (company_id, created_by, note) VALUES ((SELECT min(id) FROM erp.company), $1, 'DEMO two bars, one marking') RETURNING id::int AS id`, [users.stores!.id])).rows[0]!.id;
+      for (const n of [1, 2]) {
+        await c.query(`INSERT INTO erp.opening_stock_line (batch_id, line_no, product_id, pieces, length_mm, weight_kg, rack_id, old_marking) VALUES ($1, $2, $3, 1, 1000, 15.413, $4, 'A-900')`, [b, n, p['EN31 Round Ø80'], rackRow]);
+      }
+      await c.query(`SELECT erp.require_reviewed('opening_stock', $1, erp.review_version('opening_stock', $1))`, [b]);
+      await c.query(`SELECT set_config('erp.opening_approve', $1, true)`, [String(b)]);
+      await c.query(`UPDATE erp.opening_stock_batch SET status = 'approved', approved_by = $2, approved_at = now() WHERE id = $1`, [b, users.stores!.id]);
+      await c.query(`SELECT erp.opening_write_stock($1, $2, current_date)`, [b, users.stores!.id]);
+      await c.query('COMMIT');
+    } finally {
+      c.release();
+    }
+    const both = (await t.pool.query<{ number: string; id: number }>(`SELECT number, id::int AS id FROM erp.stock_piece WHERE old_marking = 'A-900' ORDER BY number`)).rows;
+    const r = await send('stores', 'GET', '/qc/find?number=A-900');
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toBe(`The old marking A-900 is on 2 bars (${both.map((x) => x.number).join(', ')}). Type the ERP bar number painted on the bar instead (Q08).`);
+    expect((await send('stores', 'GET', `/qc/find?number=${both[1]!.number}`)).json().id).toBe(both[1]!.id);
+  });
+
+  it('O13 — Every bar of a line rejected (net received 0): the line still keeps its product and unit, so a release can never land on a changed line', async () => {
+    const r = await receive('DEMO Mumbai Alloys', 1);
+    expect((await mark('stores', r.bars[0]!.id, 'reject', 'DEMO crack')).statusCode).toBe(200);
+    expect(await received(r.poId)).toBe('confirmed 0');
+    const lineId = (await po(r.poId)).lines[0].id as number;
+    await expect(asUser(users.purchase!.id, async (c) => {
+      await c.query(`SELECT set_config('erp.po_revision', $1, true)`, [String(r.poId)]);
+      await c.query(`UPDATE erp.purchase_order_line SET product_id = $2 WHERE id = $1`, [lineId, p['EN31 Round Ø80']]);
+    })).rejects.toThrow('Line 1 has goods received against it: its product and unit stay (O13)');
+  });
+});
+
 describe('Proposed requisitions (P13)', () => {
   it('P13 — Proposals in the right unit: mm for bars, pieces for rings, kg for plates; Main stock only; one click makes a DRAFT requisition', async () => {
     const list = (await send('stores', 'GET', '/requisitions/proposals')).json();

@@ -220,7 +220,7 @@ CREATE TRIGGER qc_mark_guard BEFORE INSERT OR UPDATE OR DELETE ON qc_mark FOR EA
 -- Owner releases a bar or takes a sample into Main stock (Q09, N07). Called inside the server's transaction, as the
 -- person deciding (the guard checks their permission and that they reviewed the bar).
 CREATE FUNCTION qc_apply(p_piece bigint, p_action text, p_reason text, p_user bigint, p_on date) RETURNS bigint LANGUAGE plpgsql AS $$
-DECLARE sp erp.stock_piece; b record; loc text; to_loc text; qid bigint; q numeric; pol bigint;
+DECLARE sp erp.stock_piece; b record; loc text; to_loc text; qid bigint; q numeric; pol bigint; ol record; extra numeric;
 BEGIN
   SELECT * INTO sp FROM erp.stock_piece WHERE id = p_piece FOR UPDATE;
   IF sp.id IS NULL THEN RAISE EXCEPTION 'No such bar' USING ERRCODE = 'no_data_found'; END IF;
@@ -258,6 +258,26 @@ BEGIN
   IF (to_loc = 'rejected') <> (loc = 'rejected') THEN
     q := erp.piece_order_qty(p_piece);
     SELECT gl.po_line_id INTO pol FROM erp.grn_line gl WHERE gl.id = sp.grn_line_id;
+    -- O14, N05 (Codex P1, 17 Nov 2026): a rejected bar released after its replacement came would take the order above
+    -- what was ordered. That extra needs the same acceptance as at a GRN: up to the first limit Purchase or an Owner,
+    -- above it only an Owner, above the second limit nobody. Checked on the locked order line, before anything changes.
+    IF loc = 'rejected' AND pol IS NOT NULL THEN
+      SELECT l.*, s.over_receipt_staff_pct AS staff, s.over_receipt_owner_pct AS owner_pct,
+             coalesce(o.number, o.draft_number, 'draft order') AS po_label
+        INTO ol FROM erp.purchase_order_line l JOIN erp.purchase_order o ON o.id = l.po_id
+        JOIN erp.purchase_settings s ON s.company_id = o.company_id WHERE l.id = pol FOR UPDATE OF l;
+      IF ol.received_qty + q > ol.quantity THEN
+        extra := erp.percent_of(ol.received_qty + q - ol.quantity, ol.quantity, 4);
+        IF ol.owner_pct IS NOT NULL AND extra > ol.owner_pct THEN
+          RAISE EXCEPTION 'Releasing bar % would make order % line % % more than ordered — above the limit of %, so it cannot be accepted. Send it back on a return challan (O14)',
+            sp.number, ol.po_label, ol.line_no, trim_scale(round(extra, 2)) || '%', trim_scale(ol.owner_pct) || '%' USING ERRCODE = 'restrict_violation';
+        END IF;
+        IF NOT erp.may_accept_over(p_user, CASE WHEN extra > ol.staff THEN 'owner' ELSE 'staff' END) THEN
+          RAISE EXCEPTION 'Releasing bar % would make order % line % % more than ordered (its replacement has come): only an Owner may release it now, or send it back on a return challan (O14)',
+            sp.number, ol.po_label, ol.line_no, trim_scale(round(extra, 2)) || '%' USING ERRCODE = 'restrict_violation';
+        END IF;
+      END IF;
+    END IF;
     PERFORM erp.po_line_receive(pol, CASE WHEN to_loc = 'rejected' THEN -q ELSE q END);
   END IF;
   -- Q09, N07 (owner, 17 Nov 2026): the Owners are alerted when Stores (anyone but an Owner) releases a bar.
@@ -968,6 +988,13 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- O13 (Codex P1, 17 Nov 2026): a line with a posted (not reversed) GRN keeps its product, unit and requisition — even
+-- when every bar of it was rejected and its net received quantity is 0 — so a later release never adds a quantity of
+-- the old product or unit to a changed line.
+CREATE FUNCTION po_line_has_receipts(p_line bigint) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM erp.grn_line gl JOIN erp.grn g ON g.id = gl.grn_id WHERE gl.po_line_id = p_line AND g.status = 'posted')
+$$;
+
 -- O12 (Codex, 16 Nov 2026 — moved here from an edit of 020, which is merged and never edited): a line whose balance
 -- was closed keeps the choice made for it; short-closing the whole order later never changes its returned quantity.
 CREATE OR REPLACE FUNCTION purchase_order_line_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1018,12 +1045,12 @@ BEGIN
     RAISE EXCEPTION 'A confirmed order changes only by a revision, with a reason (O13)' USING ERRCODE = 'restrict_violation';
   END IF;
   IF TG_OP = 'DELETE' THEN
-    IF OLD.received_qty > 0 THEN
+    IF erp.po_line_has_receipts(OLD.id) THEN
       RAISE EXCEPTION 'Line % has goods received against it: it stays on the order (O13)', OLD.line_no USING ERRCODE = 'restrict_violation';
     END IF;
     RETURN OLD;
   END IF;
-  IF TG_OP = 'UPDATE' AND OLD.received_qty > 0 AND (NEW.product_id, NEW.unit, NEW.requisition_line_id) IS DISTINCT FROM (OLD.product_id, OLD.unit, OLD.requisition_line_id) THEN
+  IF TG_OP = 'UPDATE' AND erp.po_line_has_receipts(OLD.id) AND (NEW.product_id, NEW.unit, NEW.requisition_line_id) IS DISTINCT FROM (OLD.product_id, OLD.unit, OLD.requisition_line_id) THEN
     RAISE EXCEPTION 'Line % has goods received against it: its product and unit stay (O13)', OLD.line_no USING ERRCODE = 'restrict_violation';
   END IF;
   IF NEW.quantity < NEW.received_qty AND (TG_OP = 'INSERT' OR NEW.quantity IS DISTINCT FROM OLD.quantity) THEN
