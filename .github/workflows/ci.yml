@@ -99,8 +99,12 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
-      - name: Known weaknesses in third-party libraries
-        run: npm audit --audit-level=high
+      # Fails on every high or critical advisory, like `npm audit --audit-level=high`, except the dated exceptions in
+      # tools/audit/auditGate.ts: today only [EXCEPTION D-PICOMATCH] (GHSA-fc5q-39xc-vjpf, picomatch), until 2026-12-18
+      # and only while picomatch is reached by development tools alone. After that date this step fails again.
+      # docs/ops/dependency_updates.md
+      - name: Known weaknesses in third-party libraries (dated exceptions only)
+        run: npx tsx tools/audit/auditGate.ts
 
   browser:
     name: Browser flows (Playwright, demo data)
