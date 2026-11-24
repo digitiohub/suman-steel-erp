@@ -496,6 +496,77 @@ describe('Codex review of 17 Nov 2026 (second round)', () => {
   });
 });
 
+describe('Codex review of 24 Nov 2026 — cancelling an order with a posted GRN (O11)', () => {
+  const O11 = 'A GRN has been posted against this order: it cannot be cancelled. If the vendor will not send the rest, close the order instead (O11)';
+  const cancel = (who: string, poId: number) => send(who, 'POST', `/purchase-orders/${poId}/cancel`, { reason: 'DEMO vendor cannot supply' });
+
+  it('O11 — Every bar rejected (net received 0): cancelling is refused, by the cancel route and by the database itself', async () => {
+    const r = await receive('DEMO Pune Forgings', 2);
+    for (const b of r.bars) expect((await mark('stores', b.id, 'reject', 'DEMO cracked')).statusCode).toBe(200);
+    expect(await received(r.poId)).toBe('confirmed 0');
+    const refused = await cancel('purchase', r.poId);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toBe(`${O11}.`);
+    await expect(asUser(users.owner!.id, (c) => c.query(`UPDATE erp.purchase_order SET status = 'cancelled', status_reason = 'DEMO' WHERE id = $1`, [r.poId]))).rejects.toThrow(O11);
+    expect((await po(r.poId)).order.status).toBe('confirmed');
+  });
+
+  it('O11 / N08 — Once the GRN is fully reversed, the order can be cancelled again (a reversed GRN does not block it)', async () => {
+    const r = await receive('DEMO Pune Forgings', 1);
+    expect((await mark('stores', r.bars[0]!.id, 'reject', 'DEMO wrong grade')).statusCode).toBe(200);
+    expect((await cancel('purchase', r.poId)).statusCode).toBe(409);
+    expect((await send('stores', 'POST', `/grns/${r.grnId}/reversal`, { reason: 'DEMO wrong vendor' })).statusCode).toBe(201);
+    const rev = (await grn(r.grnId, 'owner')).grn.reversals[0];
+    expect((await send('owner', 'POST', `/grn-reversals/${rev.id}/reverse`, { version: rev.version })).statusCode).toBe(200);
+    const ok = await cancel('purchase', r.poId);
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect((await po(r.poId)).order.status).toBe('cancelled');
+  });
+
+  it('O11 / O12 / Q10 — Rejected bars sent back on a return challan, the rest kept: Purchase closes the order instead of cancelling it', async () => {
+    const r = await receive('DEMO Pune Forgings', 3);
+    expect((await mark('stores', r.bars[0]!.id, 'reject', 'DEMO cracked')).statusCode).toBe(200);
+    expect((await send('stores', 'POST', '/vendor-returns', { vendorId: v['DEMO Pune Forgings'], vehicleNo: 'MH12DEMO11', settlement: 'debit_note', pieceIds: [r.bars[0]!.id] })).statusCode).toBe(201);
+    expect(await received(r.poId)).toBe('partially_received 2');
+    expect((await cancel('purchase', r.poId)).json().error).toBe(`${O11}.`);
+    const closed = await send('purchase', 'POST', `/purchase-orders/${r.poId}/short-close`, { reason: 'DEMO vendor will not replace the cracked bar', choice: 'close' });
+    expect(closed.statusCode, closed.body).toBe(200);
+    expect((await po(r.poId)).order.status).toBe('short_closed');
+  });
+
+  it('O11 / O12 — A rejected bar is never released into a cancelled order; into a short-closed order only by an Owner', async () => {
+    // Short-closed: Stores is refused, an Owner may (the order stays within what was ordered).
+    const a = await receive('DEMO Pune Forgings', 3);
+    expect((await mark('stores', a.bars[0]!.id, 'reject', 'DEMO cracked')).statusCode).toBe(200);
+    expect((await send('purchase', 'POST', `/purchase-orders/${a.poId}/short-close`, { reason: 'DEMO no replacement', choice: 'close' })).statusCode).toBe(200);
+    const storesTry = await mark('stores', a.bars[0]!.id, 'release', 'DEMO only paint');
+    expect(storesTry.statusCode).toBe(409);
+    expect(storesTry.json().error).toBe(`Order ${(await po(a.poId)).order.number} is closed: only an Owner may release bar ${a.bars[0]!.number} into it, or send it back on a return challan (O12)`);
+    expect((await mark('owner', a.bars[0]!.id, 'release', 'DEMO only paint, keep it')).statusCode).toBe(200);
+    expect(await received(a.poId)).toBe('short_closed 3');
+    // Cancelled: an order cancelled before this rule existed (or by a step that bypassed it) never takes a bar back.
+    const b = await receive('DEMO Pune Forgings', 1);
+    expect((await mark('stores', b.bars[0]!.id, 'reject', 'DEMO cracked')).statusCode).toBe(200);
+    const c = await t.pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(`SET LOCAL session_replication_role = replica`);
+      await c.query(`UPDATE erp.purchase_order SET status = 'cancelled', status_reason = 'DEMO cancelled by an older version' WHERE id = $1`, [b.poId]);
+      await c.query('COMMIT');
+    } finally {
+      c.release();
+    }
+    for (const who of ['stores', 'owner']) {
+      const refused = await mark(who, b.bars[0]!.id, 'release', 'DEMO keep it');
+      expect(refused.statusCode, who).toBe(409);
+      expect(refused.json().error).toBe(`Order ${(await po(b.poId)).order.number} is cancelled: bar ${b.bars[0]!.number} cannot be released into it. Send it back on a return challan (O11)`);
+    }
+    // And the database never adds received quantity to a cancelled order, whatever step asks.
+    await expect(asUser(users.owner!.id, (cl) => cl.query(`SELECT erp.po_line_receive((SELECT id FROM erp.purchase_order_line WHERE po_id = $1), 1)`, [b.poId])))
+      .rejects.toThrow('The order is cancelled: nothing more is counted as received against it (O11)');
+  });
+});
+
 describe('Proposed requisitions (P13)', () => {
   it('P13 — Proposals in the right unit: mm for bars, pieces for rings, kg for plates; Main stock only; one click makes a DRAFT requisition', async () => {
     const list = (await send('stores', 'GET', '/requisitions/proposals')).json();

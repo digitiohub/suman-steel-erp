@@ -747,8 +747,10 @@ export function registerPurchaseOrderRoutes(app: FastifyInstance): void {
       const reason = needReason(request.body.reason, 'cancelling the order');
       await withActor(app.db, actorOf(request, reason), async (db) => {
         const cur = await lockOrder(db, request.params.id);
-        const got = await db.query('SELECT 1 FROM erp.purchase_order_line WHERE po_id = $1 AND received_qty > 0', [request.params.id]);
-        if (got.rowCount) throw new FlowError(409, 'Something has already been received against this order: it cannot be cancelled (O11).');
+        // O11 (Codex P1, 24 Nov 2026): a posted, non-reversed GRN blocks cancelling, even when QC rejected every bar and the
+        // net received quantity is 0 — the database refuses it too.
+        const got = await db.query('SELECT 1 FROM erp.purchase_order_line l WHERE l.po_id = $1 AND (l.received_qty > 0 OR erp.po_line_has_receipts(l.id))', [request.params.id]);
+        if (got.rowCount) throw new FlowError(409, 'A GRN has been posted against this order: it cannot be cancelled. If the vendor will not send the rest, close the order instead (O11).');
         if (!['draft', 'confirmed', 'sent'].includes(cur.status)) throw new FlowError(409, `A ${STATUS_WORDS[cur.status]!.toLowerCase()} order cannot be cancelled (O11).`);
         await db.query(`UPDATE erp.purchase_order SET status = 'cancelled', status_reason = $2 WHERE id = $1`, [request.params.id, reason]);
         if (cur.documentNumberId) await cancelDocumentNumber(db, cur.documentNumberId);

@@ -472,7 +472,7 @@ describe('Purchase order (O01–O16)', () => {
     const id2 = await draft('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '10', unit: 'kg', rate: '90', rateBasis: 'per_kg' }]);
     await confirm(id2);
     await grn(id2, { 1: '4' });
-    expect((await send('purchase', 'POST', `/purchase-orders/${id2}/cancel`, { reason: 'DEMO' })).json().error).toMatch(/already been received/);
+    expect((await send('purchase', 'POST', `/purchase-orders/${id2}/cancel`, { reason: 'DEMO' })).json().error).toMatch(/A GRN has been posted against this order: it cannot be cancelled/);
   });
 
   it('O12 / R06 — Short-close only from Partially received; "back to the requisition" returns the unreceived balance, "close" does not', async () => {

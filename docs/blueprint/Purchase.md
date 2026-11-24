@@ -116,6 +116,8 @@ Prototype today: Emailing an order marks it Sent; sending it on WhatsApp does no
 Status: Agreed · Flag: keep  
 **Rule:** Keep as it is.  
 Prototype today: Cancelling needs a reason and is refused once anything has been received.  
+Built (24 Nov 2026, step 3b2, Codex): "received" means a posted GRN that is not reversed — even when QC later rejected every bar and the net received quantity is 0. Such an order cannot be cancelled ("A GRN has been posted against this order: it cannot be cancelled. If the vendor will not send the rest, close the order instead"); the server and the database both refuse it. After the GRN is reversed (N08) the order can be cancelled again. A rejected bar is never released into a cancelled order, and into a closed order only by an Owner.  
+**Open (24 Nov 2026):** when every bar of the order was rejected (and sent back), the order shows nothing received, so "Close the order" (O12, only for a partly received order) and "Close the balance" of a line are not offered either; the order waits for the replacement. Reported on PR #29 for the owner's decision; nothing new built.  
 
 ### O12 — Short-closing an order  
 Status: Updated from owner's note (13 Nov 2026) · Flag: keep  

@@ -112,6 +112,10 @@ CREATE FUNCTION po_line_receive(p_pol bigint, p_qty numeric) RETURNS void LANGUA
 DECLARE po bigint;
 BEGIN
   IF p_pol IS NULL OR p_qty IS NULL OR p_qty = 0 THEN RETURN; END IF;
+  -- O11 (Codex P1, 24 Nov 2026): nothing is ever added to a cancelled order.
+  IF p_qty > 0 AND EXISTS (SELECT 1 FROM erp.purchase_order_line l JOIN erp.purchase_order o ON o.id = l.po_id WHERE l.id = p_pol AND o.status = 'cancelled') THEN
+    RAISE EXCEPTION 'The order is cancelled: nothing more is counted as received against it (O11)' USING ERRCODE = 'restrict_violation';
+  END IF;
   PERFORM set_config('erp.grn_posting', 'on', true);
   UPDATE erp.purchase_order_line SET received_qty = received_qty + p_qty WHERE id = p_pol RETURNING po_id INTO po;
   UPDATE erp.purchase_order o SET status = erp.po_receipt_status(o.id)
@@ -262,10 +266,18 @@ BEGIN
     -- what was ordered. That extra needs the same acceptance as at a GRN: up to the first limit Purchase or an Owner,
     -- above it only an Owner, above the second limit nobody. Checked on the locked order line, before anything changes.
     IF loc = 'rejected' AND pol IS NOT NULL THEN
-      SELECT l.*, s.over_receipt_staff_pct AS staff, s.over_receipt_owner_pct AS owner_pct,
+      SELECT l.*, s.over_receipt_staff_pct AS staff, s.over_receipt_owner_pct AS owner_pct, o.status AS po_status,
              coalesce(o.number, o.draft_number, 'draft order') AS po_label
         INTO ol FROM erp.purchase_order_line l JOIN erp.purchase_order o ON o.id = l.po_id
         JOIN erp.purchase_settings s ON s.company_id = o.company_id WHERE l.id = pol FOR UPDATE OF l;
+      -- O11, O12 (Codex P1, 24 Nov 2026): a rejected bar is never released into a cancelled order; into a closed or
+      -- short-closed order only by an Owner (and then within the over-receipt limits below).
+      IF ol.po_status = 'cancelled' THEN
+        RAISE EXCEPTION 'Order % is cancelled: bar % cannot be released into it. Send it back on a return challan (O11)', ol.po_label, sp.number USING ERRCODE = 'restrict_violation';
+      END IF;
+      IF ol.po_status IN ('closed', 'short_closed') AND NOT erp.user_is_owner(p_user) THEN
+        RAISE EXCEPTION 'Order % is closed: only an Owner may release bar % into it, or send it back on a return challan (O12)', ol.po_label, sp.number USING ERRCODE = 'restrict_violation';
+      END IF;
       IF ol.received_qty + q > ol.quantity THEN
         extra := erp.percent_of(ol.received_qty + q - ol.quantity, ol.quantity, 4);
         IF ol.owner_pct IS NOT NULL AND extra > ol.owner_pct THEN
@@ -886,8 +898,10 @@ BEGIN
     IF OLD.status IN ('cancelled', 'short_closed', 'closed') AND (to_jsonb(NEW) - 'row_version') IS DISTINCT FROM (to_jsonb(OLD) - 'row_version') THEN
       RAISE EXCEPTION 'A % order never changes', replace(OLD.status, '_', '-') USING ERRCODE = 'restrict_violation';
     END IF;
-    IF NEW.status = 'cancelled' AND OLD.status <> 'cancelled' AND EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = OLD.id AND received_qty > 0) THEN
-      RAISE EXCEPTION 'Something has already been received against this order: it cannot be cancelled (O11)' USING ERRCODE = 'restrict_violation';
+    -- O11 (Codex P1, 24 Nov 2026): a posted, non-reversed GRN blocks cancelling, even when QC rejected every bar and the
+    -- net received quantity is back to 0 — replacements are still owed against this order.
+    IF NEW.status = 'cancelled' AND OLD.status <> 'cancelled' AND EXISTS (SELECT 1 FROM erp.purchase_order_line l WHERE l.po_id = OLD.id AND (l.received_qty > 0 OR erp.po_line_has_receipts(l.id))) THEN
+      RAISE EXCEPTION 'A GRN has been posted against this order: it cannot be cancelled. If the vendor will not send the rest, close the order instead (O11)' USING ERRCODE = 'restrict_violation';
     END IF;
     IF (NEW.company_id, NEW.created_by, NEW.created_at, NEW.repeat_of) IS DISTINCT FROM (OLD.company_id, OLD.created_by, OLD.created_at, OLD.repeat_of)
        OR (OLD.number IS NOT NULL AND (NEW.number, NEW.document_number_id, NEW.po_date, NEW.confirmed_by, NEW.confirmed_at)
@@ -941,8 +955,8 @@ BEGIN
       IF NEW.status = 'sent' AND NEW.approval = 'pending' THEN
         RAISE EXCEPTION 'This order waits for an Owner''s approval before it can be sent (O04)' USING ERRCODE = 'restrict_violation';
       END IF;
-      IF NEW.status = 'cancelled' AND EXISTS (SELECT 1 FROM erp.purchase_order_line WHERE po_id = OLD.id AND received_qty > 0) THEN
-        RAISE EXCEPTION 'Something has already been received against this order: it cannot be cancelled (O11)' USING ERRCODE = 'restrict_violation';
+      IF NEW.status = 'cancelled' AND EXISTS (SELECT 1 FROM erp.purchase_order_line l WHERE l.po_id = OLD.id AND (l.received_qty > 0 OR erp.po_line_has_receipts(l.id))) THEN
+        RAISE EXCEPTION 'A GRN has been posted against this order: it cannot be cancelled. If the vendor will not send the rest, close the order instead (O11)' USING ERRCODE = 'restrict_violation';
       END IF;
       IF NEW.status = 'confirmed' AND OLD.status = 'draft' THEN
         IF NEW.number IS NULL THEN

@@ -41,7 +41,27 @@ SELECT 1, 'H7720', 'DEMO-mtc-H7720.pdf', 'application/pdf', '\x255044462d312e340
 SELECT mtc_attach((SELECT id FROM mtc_document), ARRAY(SELECT id FROM stock_piece WHERE source = 'grn' AND erp.piece_location(id) = 'main'), (SELECT id FROM app_user WHERE full_name = 'DEMO Upgrade21 Stores'));
 SELECT pg_temp.eq('O08 — The MTC of heat H 7720 clears "MTC pending" on the old bar in stock only',
   (SELECT string_agg(source || ':' || mtc_pending, ',' ORDER BY number) FROM stock_piece), 'grn:true,grn:false,opening:false');
-SELECT pg_temp.eq('P13 — The reorder stock of EN31 Ø50 is Main stock only: the old bar 5500 + the opening bar 3000 = 8500 mm',
+SELECT pg_temp.eq('P13 — The reorder stock of EN31 Ø50 is Main stock and QC hold (none held): the old bar 5500 + the opening bar 3000 = 8500 mm',
   trim_scale(reorder_stock((SELECT id FROM product)))::text, '8500');
+-- O11 (Codex P1, 24 Nov 2026): the second old bar is rejected too (net received 0, the order back to Sent); the
+-- database itself refuses to cancel the order, because its GRN is posted and not reversed.
+DO $$
+DECLARE pid bigint := (SELECT sp.id FROM erp.stock_piece sp WHERE sp.source = 'grn' AND erp.piece_location(sp.id) = 'main' ORDER BY number LIMIT 1);
+        uid bigint := (SELECT id FROM erp.app_user WHERE full_name = 'DEMO Upgrade21 Stores');
+BEGIN
+  PERFORM erp.require_reviewed('stock_piece', pid, erp.review_version('stock_piece', pid));
+  PERFORM erp.qc_apply(pid, 'reject', 'DEMO second crack', uid, DATE '2026-11-17');
+END $$;
+SELECT pg_temp.eq('O11 — Every old bar rejected: the order shows 0 received and is Sent again',
+  (SELECT o.status || ' ' || l.received_qty FROM purchase_order o JOIN purchase_order_line l ON l.po_id = o.id WHERE o.note = 'DEMO U21 SENT'), 'sent 0.000');
+SELECT set_config('erp.user_id', (SELECT id::text FROM app_user WHERE full_name = 'DEMO Upgrade21 Owner'), false);
+DO $$
+BEGIN
+  UPDATE erp.purchase_order SET status = 'cancelled', status_reason = 'DEMO try' WHERE note = 'DEMO U21 SENT';
+  INSERT INTO r VALUES ('O11 — The database refuses to cancel an order with a posted GRN, even at 0 received', false, 'was accepted');
+EXCEPTION WHEN OTHERS THEN
+  INSERT INTO r VALUES ('O11 — The database refuses to cancel an order with a posted GRN, even at 0 received',
+    SQLERRM = 'A GRN has been posted against this order: it cannot be cancelled. If the vendor will not send the rest, close the order instead (O11)', SQLERRM);
+END $$;
 SELECT name, CASE WHEN ok THEN 'PASS' ELSE 'FAIL' END AS result, detail FROM r;
 DO $$ BEGIN IF EXISTS (SELECT 1 FROM r WHERE NOT ok) THEN RAISE EXCEPTION 'upgrade test 021 failed'; END IF; END $$;
