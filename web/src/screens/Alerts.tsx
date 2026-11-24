@@ -80,6 +80,14 @@ export function AlertsScreen() {
                       </a>
                     </>
                   ) : null}
+                  {a.ref_table === 'stock_piece' && a.ref_id ? (
+                    <>
+                      {' '}
+                      <a href={`/qc/bars/${a.ref_id}`} onClick={(e) => (e.preventDefault(), navigate(`/qc/bars/${a.ref_id}`))}>
+                        Open the bar
+                      </a>
+                    </>
+                  ) : null}
                   {a.seen_at ? <span className="muted small"> — seen {when(a.seen_at)}</span> : null}
                 </td>
                 <td>

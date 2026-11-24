@@ -47,10 +47,14 @@ export function menuItems(me: Me): MenuItem[] {
 
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
     { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
+    { path: '/requisitions/proposals', label: 'Proposed requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'orange', about: 'Products below their reorder level: tick them and make a draft requisition in one click.' },
     { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings, group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
 
     { path: '/grns', label: 'Goods receipts', show: canReadGrns, group: 'Inventory', icon: 'receive', tone: 'green', about: 'Goods received against the vendor’s challan: each piece numbered, weighed and put on its rack.' },
     { path: '/stock', label: 'Stock', show: can('stock.view'), group: 'Inventory', icon: 'boxes', tone: 'navy', about: 'What is in stock now, piece by piece: length, kg, location and rack.' },
+    { path: '/qc', label: 'Quality check', show: can('stock.view'), group: 'Inventory', icon: 'approvals', tone: 'green', about: 'Check each bar by its number: Accepted, QC hold, Rejected or Sample; release a held bar with a reason.' },
+    { path: '/vendor-returns', label: 'Return challans', show: canReadGrns, group: 'Inventory', icon: 'truck', tone: 'red', about: 'Rejected bars sent back to their vendor, and the bars waiting for a debit note.' },
+    { path: '/mtc', label: 'MTC (test certificates)', show: can('stock.view'), group: 'Inventory', icon: 'list', tone: 'violet', about: 'The mill test certificate of each heat, linked to the bars of that heat.' },
     { path: '/rate-pending', label: 'Rate pending', show: can('stock.view'), group: 'Inventory', icon: 'rupee', tone: 'orange', about: 'Stock received against a draft order whose rate is not entered yet.' },
     { path: '/racks', label: 'Racks', show: canReadRacks, group: 'Inventory', icon: 'rack', tone: 'teal', about: 'The racks pieces are put on, by warehouse and area.' },
     { path: '/opening-stock', label: 'Opening stock', show: canOpening, group: 'Inventory', icon: 'requisition', tone: 'gold', about: 'The stock already in the godown when the ERP starts: counted and approved by Stores, valued by the Accounts head.' },
@@ -95,7 +99,9 @@ export function menuItems(me: Me): MenuItem[] {
 /** The menu item a page belongs to: the item itself, or the item whose path the page's path starts with. */
 export function sectionOf(items: MenuItem[], path: string): MenuItem | undefined {
   // Home ("/") is not in the menu: the header logo opens it.
-  return items.filter((i) => i.show).find((i) => path === i.path || path.startsWith(`${i.path}/`));
+  // An item of its own wins over its parent ("/requisitions/proposals" before "/requisitions").
+  const shown = items.filter((i) => i.show);
+  return shown.find((i) => path === i.path) ?? shown.find((i) => path.startsWith(`${i.path}/`));
 }
 
 export interface ModuleTab {
@@ -129,6 +135,8 @@ export function moduleTabs(me: Me, path: string): ModuleTab[] {
     mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),
     mod('/purchase-orders', ['Order list', canReadOrders], ['New order', can('purchase.order.create')], null),
     mod('/grns', ['GRN list', canReadGrns], ['Receive goods', can('purchase.receive')], null),
+    mod('/vendor-returns', ['Return challan list', canReadGrns], ['New return challan', can('vendor_return.create')], null),
+    mod('/mtc', ['MTC list', can('stock.view')], ['Attach an MTC', can('mtc.attach')], null),
     mod('/opening-stock', ['Batch list', canOpening], ['Enter opening stock', can('opening_stock.approve')], ['/import/opening-stock', can('opening_stock.approve')]),
     mod('/hsn-codes', ['Code list', true], ['New code', can('tax.edit')], ['/import/hsn-codes', imp]),
     mod('/charges', ['Charge list', true], ['New charge', can('tax.edit')], ['/import/charges', imp]),

@@ -1,8 +1,8 @@
 // P13 — auto requisition: when a product falls below its reorder level, a draft requisition line is proposed.
 // The reorder level's unit is fixed by the product's shape (mm for bars, pipes and blocks; pieces for rings and
-// circles; kg for plates; owner, 28 Oct 2026). Stock arrives with the GRN in step 3b, so step 3a builds the
-// proposal and its test with a stock stub; step 3b passes the real stock and switches it on (a route and a button
-// then). Nothing here is reachable from the screens yet: no placeholder button.
+// circles; kg for plates; owner, 28 Oct 2026). Step 3a built the proposal with a stock stub; step 3b2 switches it
+// on with the real stock (MAIN_STOCK: Main stock only, erp.reorder_stock) — the "Proposed requisitions" list, and a
+// button that makes one DRAFT requisition of the ticked lines (never submitted automatically).
 
 import type pg from 'pg';
 import type { Db } from '../db.js';
@@ -12,10 +12,22 @@ export interface StockSource {
   stockOf(db: Db, productIds: number[]): Promise<Map<number, string>>;
 }
 
-/** Step 3a: no stock is kept yet, so nothing is ever proposed. Step 3b replaces it with the bars in stock. */
+/** Step 3a: no stock is kept yet, so nothing is ever proposed (kept for its test). */
 export const NO_STOCK_YET: StockSource = {
   async stockOf() {
     return new Map();
+  },
+};
+
+/**
+ * Step 3b2: the stock on hand in Main stock (held bars, samples and rejected bars cannot be sold, so they do not
+ * count), in each product's reorder unit — erp.reorder_stock.
+ */
+export const MAIN_STOCK: StockSource = {
+  async stockOf(db, productIds) {
+    if (productIds.length === 0) return new Map();
+    const { rows } = await db.query<{ id: number; stock: string }>('SELECT id::int AS id, erp.reorder_stock(id)::text AS stock FROM erp.product WHERE id = ANY($1::bigint[])', [productIds]);
+    return new Map(rows.map((r) => [r.id, r.stock]));
   },
 };
 
@@ -51,8 +63,8 @@ export async function proposeReorderLines(db: Db, stock: StockSource): Promise<R
  * id, or null when nothing is below its level. Called inside the caller's transaction (withActor), as the person
  * who asked for it — the database checks purchase.requisition.create.
  */
-export async function draftReorderRequisition(db: pg.PoolClient, stock: StockSource, input: { companyId: number; userId: number; today: string; leadDays: number }): Promise<number | null> {
-  const lines = await proposeReorderLines(db, stock);
+export async function draftReorderRequisition(db: pg.PoolClient, stock: StockSource, input: { companyId: number; userId: number; today: string; leadDays: number; only?: number[] }): Promise<number | null> {
+  const lines = (await proposeReorderLines(db, stock)).filter((l) => !input.only || input.only.includes(Number(l.productId)));
   if (lines.length === 0) return null;
   const { rows } = await db.query<{ id: number }>(
     `INSERT INTO erp.purchase_requisition (company_id, created_by, source, note) VALUES ($1, $2, 'reorder', 'Proposed from the reorder levels (P13)') RETURNING id::int AS id`,

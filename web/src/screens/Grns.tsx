@@ -16,7 +16,7 @@ import { HowToButton } from '../howto/HowTo';
 import { ActualWeightInput, LOCATION_OPTIONS, ProductSearch, RackSelect, type ProductChoice, type Rack } from './Stock';
 import { readFileBase64 } from './Vendors';
 
-const STATUS_KIND: Record<string, 'plain' | 'ok' | 'warn' | 'off' | 'info'> = { draft: 'plain', waiting: 'warn', posted: 'ok', cancelled: 'off' };
+const STATUS_KIND: Record<string, 'plain' | 'ok' | 'warn' | 'off' | 'info'> = { draft: 'plain', waiting: 'warn', posted: 'ok', cancelled: 'off', reversed: 'off' };
 
 interface GrnRow {
   id: number;
@@ -56,8 +56,10 @@ export function GrnsScreen({ canCreate }: { canCreate: boolean }) {
               { value: 'waiting', label: 'Waiting for approval' },
               { value: 'posted', label: 'Posted' },
               { value: 'cancelled', label: 'Cancelled' },
+              { value: 'reversed', label: 'Reversed' },
             ],
           },
+          { key: 'reversal', label: 'Reversal', options: [{ value: '', label: 'All' }, { value: 'requested', label: 'Asked — waiting for an Owner' }] },
           {
             key: 'weight',
             label: 'Weight difference',
@@ -534,6 +536,10 @@ interface Bar {
   weightKg: string | null;
   pieceValue: string | null;
   mtcPending: boolean | null;
+  /** 3b2: the stock piece made from the bar at posting, and where it is now (QC hold, Samples, Rejected …). */
+  pieceId: number | null;
+  nowLocation: string | null;
+  nowLocationLabel: string | null;
 }
 
 interface WeightCheck {
@@ -571,12 +577,14 @@ interface GrnDetail {
     weightChecks: WeightCheck[];
     overReceipt: { label: string; ordered: string; before: string; now: string; overPct: string; staffPct: string; ownerPct: string | null }[];
     challanWarnings: string[]; ratePending: boolean; mtcWarnings: string[];
+    reversals: { id: number; status: string; statusLabel: string; number: string | null; reason: string; requestedBy: string; requestedAt: string; decidedBy: string | null; decidedAt: string | null; decisionNote: string | null; version: string }[];
+    reversalProblems: string[];
   };
   lines: GrnLine[];
   documents: { id: number; fileName: string; size: number; uploadedBy: string; uploadedAt: string }[];
   may: {
     money: boolean; edit: boolean; post: boolean; attach: boolean; postWithDifference: boolean; approveWeight: boolean; addBar: boolean; approveOver: boolean; approveNoPo: boolean;
-    reopen: boolean; cancel: boolean; openDocument: boolean; openOrder: boolean; history: boolean;
+    reopen: boolean; cancel: boolean; openDocument: boolean; openOrder: boolean; history: boolean; askReversal: boolean; reverse: boolean;
   };
 }
 
@@ -804,6 +812,8 @@ export function GrnViewScreen({ id }: { id: number }) {
       );
   };
   const difference = g.status === 'draft' && g.needsWeight !== null;
+  // N08 (3b2): the reversal waiting for an Owner, if any.
+  const waitingReversal = g.reversals.find((r) => r.status === 'requested') ?? null;
   return (
     <div className="view">
       <div className="view-head card card-wide">
@@ -838,6 +848,15 @@ export function GrnViewScreen({ id }: { id: number }) {
           ) : null}
           {data.may.approveOver ? <ActButton label="Accept the extra quantity" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/approve-over`, { version: g.version }).then(after)} /> : null}
           {data.may.reopen ? <ReasonAction label="Take back to draft" placeholder="Why? e.g. weight re-checked" onConfirm={(reason) => api('POST', `/grns/${id}/reopen`, { reason, version: g.version }).then(async () => (await load(), setNotice('Back to draft: it can be changed and posted again.')))} /> : null}
+          {data.may.askReversal ? (
+            <ReasonAction label="Ask to reverse" placeholder="What is wrong? e.g. entered against the wrong vendor" onConfirm={(reason) => api('POST', `/grns/${id}/reversal`, { reason }).then(async () => (await load(), setNotice('Asked: an Owner reverses it or refuses (N08). The Owners have been told.')))} />
+          ) : null}
+          {data.may.reverse && waitingReversal ? (
+            <>
+              <ActButton label="Reverse the GRN" kind="danger" run={() => api<{ message: string }>('POST', `/grn-reversals/${waitingReversal.id}/reverse`, { version: waitingReversal.version }).then(async (r) => (await load(), setNotice(r.message)))} />
+              <ReasonAction label="Refuse the reversal" placeholder="Why not? e.g. a bar is already sold" onConfirm={(note) => api('POST', `/grn-reversals/${waitingReversal.id}/refuse`, { version: waitingReversal.version, note }).then(async () => (await load(), setNotice('Refused: the GRN stays as it is.')))} />
+            </>
+          ) : null}
           {data.may.cancel ? <ReasonAction label="Cancel the GRN" kind="danger" placeholder="Why? e.g. goods sent back" onConfirm={(reason) => api('POST', `/grns/${id}/cancel`, { reason }).then(async () => (await load(), setNotice('Cancelled. It stays on record; its bar numbers are kept as void.')))} /> : null}
         </div>
       </div>
@@ -845,6 +864,31 @@ export function GrnViewScreen({ id }: { id: number }) {
       {g.challanWarnings.map((w) => (
         <Notice key={w}>{w}</Notice>
       ))}
+      {waitingReversal ? (
+        <WarnPanel title="Reversal asked for (N08)">
+          <p className="small">
+            {waitingReversal.requestedBy} asked {when(waitingReversal.requestedAt)}: {waitingReversal.reason}. An Owner reverses it — the bars leave stock and the order quantities go back — or refuses it.
+          </p>
+          {g.reversalProblems.length ? (
+            <ul>
+              {g.reversalProblems.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="small">Nothing stops it: no bar of this GRN has gone out of stock.</p>
+          )}
+        </WarnPanel>
+      ) : null}
+      {g.reversals
+        .filter((r) => r.status !== 'requested')
+        .map((r) => (
+          <Notice key={r.id}>
+            {r.status === 'posted'
+              ? `Reversed by ${r.number} — ${r.decidedBy}, ${when(r.decidedAt!)}. Reason: ${r.reason}. The bars left stock and the order quantities went back; enter the goods again on a new GRN.`
+              : `Reversal refused by ${r.decidedBy}, ${when(r.decidedAt!)}: ${r.decisionNote}. (Asked by ${r.requestedBy}: ${r.reason}.)`}
+          </Notice>
+        ))}
       {g.mtcWarnings.length ? (
         <WarnPanel title="MTC is pending (O08)">
           <ul>
@@ -852,7 +896,7 @@ export function GrnViewScreen({ id }: { id: number }) {
               <li key={w}>{w}</li>
             ))}
           </ul>
-          {g.status === 'draft' ? <p className="small">Posting is allowed. The MTC is uploaded and the mark cleared in the next step (3b2).</p> : null}
+          {g.status === 'draft' ? <p className="small">Posting is allowed. When the MTC comes, attach it on the MTC page: the mark is cleared on the bars of its heat.</p> : null}
         </WarnPanel>
       ) : null}
       {g.status === 'draft' && g.problems.length ? (
@@ -1015,6 +1059,7 @@ export function GrnViewScreen({ id }: { id: number }) {
                 <th className="num">Calculated kg</th>
                 <th className="num">kg</th>
                 <th>Rack</th>
+                {g.status !== 'draft' && g.status !== 'waiting' && g.status !== 'cancelled' ? <th>Now</th> : null}
                 {data.may.money ? <th className="num">Value</th> : null}
                 {data.may.addBar ? <th /> : null}
               </tr>
@@ -1044,6 +1089,17 @@ export function GrnViewScreen({ id }: { id: number }) {
                   <td className="num">{p.calcKg ?? '—'}</td>
                   <td className="num">{p.weightKg ?? '—'}</td>
                   <td>{p.rack ? <code>{p.rack}</code> : '—'}</td>
+                  {g.status !== 'draft' && g.status !== 'waiting' && g.status !== 'cancelled' ? (
+                    <td>
+                      {p.pieceId ? (
+                        <a href={`/qc/bars/${p.pieceId}`} onClick={(e) => (e.preventDefault(), navigate(`/qc/bars/${p.pieceId}`))}>
+                          {p.nowLocationLabel}
+                        </a>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                  ) : null}
                   {data.may.money ? <td className="num">{g.status === 'posted' ? (p.pieceValue ? rupees(p.pieceValue) : <Badge kind="warn">Rate pending</Badge>) : '—'}</td> : null}
                   {data.may.addBar ? (
                     <td>

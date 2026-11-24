@@ -472,7 +472,7 @@ describe('Purchase order (O01–O16)', () => {
     const id2 = await draft('DEMO Mumbai Alloys', [{ productId: p['EN31 Round Ø50'], quantity: '10', unit: 'kg', rate: '90', rateBasis: 'per_kg' }]);
     await confirm(id2);
     await grn(id2, { 1: '4' });
-    expect((await send('purchase', 'POST', `/purchase-orders/${id2}/cancel`, { reason: 'DEMO' })).json().error).toMatch(/already been received/);
+    expect((await send('purchase', 'POST', `/purchase-orders/${id2}/cancel`, { reason: 'DEMO' })).json().error).toMatch(/A GRN has been posted against this order: it cannot be cancelled/);
   });
 
   it('O12 / R06 — Short-close only from Partially received; "back to the requisition" returns the unreceived balance, "close" does not', async () => {
@@ -537,6 +537,27 @@ describe('Purchase order (O01–O16)', () => {
     expect(log.rows.map((x: { reason: string }) => x.reason)).toEqual(expect.arrayContaining(['DEMO mill has no more Ø50', 'DEMO 100 kg is enough']));
     // The database refuses a close outside this route (second line of defence).
     await expect(t.pool.query(`UPDATE erp.purchase_order_line SET closed_qty = 1 WHERE id = $1`, [d.lines[0].id])).rejects.toThrow();
+  });
+
+  it('O12 — A line whose balance was closed keeps its choice when the whole order is later short-closed “back to the requisition”', async () => {
+    const r = await requisition('stores', [{ product: 'EN31 Round Ø50', quantity: '500' }, { product: 'D2 Plate 20 thick', quantity: '200' }]);
+    const lines = await reqLines(r);
+    const id = await draft('DEMO Mumbai Alloys', [
+      { requisitionLineId: lines[0]!.id, quantity: '500', rate: '95', rateBasis: 'per_kg' },
+      { requisitionLineId: lines[1]!.id, quantity: '200', rate: '140', rateBasis: 'per_kg' },
+    ]);
+    await confirm(id);
+    await grn(id, { 1: '300', 2: '50' });
+    const d = await detail(id);
+    // Line 1: the balance of 200 kg is closed — not to be ordered again.
+    expect((await send('purchase', 'POST', `/purchase-orders/${id}/lines/${d.lines[0].id}/close-balance`, { reason: 'DEMO enough Ø50', choice: 'close', version: d.order.version })).statusCode).toBe(200);
+    // The whole order is then short-closed with “back to the requisition”: only line 2's balance goes back.
+    expect((await send('purchase', 'POST', `/purchase-orders/${id}/short-close`, { reason: 'DEMO mill stopped', choice: 'return' })).statusCode).toBe(200);
+    const after = await detail(id);
+    expect(after.lines.map((l: { returned: string; closeChoice: string | null }) => [l.returned, l.closeChoice])).toEqual([['0', 'close'], ['150', null]]);
+    expect((await reqLines(r)).map((l) => [l.balance, l.free])).toEqual([['0', '0'], ['150', '150']]);
+    // The database keeps the closed line's choice too.
+    await expect(t.pool.query(`UPDATE erp.purchase_order_line SET returned_qty = 200 WHERE id = $1`, [d.lines[0].id])).rejects.toThrow();
   });
 
   it('O01 — Repeat order copies the vendor, products, quantities and rates into a new draft', async () => {

@@ -239,6 +239,8 @@ interface StockRow {
   oldMarking: string | null;
   actualSize: string | null;
   mtcPending: boolean;
+  /** Owner, 17 Nov 2026: received and not checked yet — usable, with this warning. */
+  qcWarning: string | null;
   sourceLabel: string;
   receivedOn: string;
 }
@@ -308,6 +310,9 @@ export function StockScreen() {
         summary={(reply) => {
           const t = reply.totals as { pieces: string; kg: string; lengthMm: string; value: string | null; ratePending: number };
           const money = (reply.may as { money: boolean }).money;
+          // Q09, N07, Q10 (3b2): held stock, samples and rejected bars shown apart from Main stock.
+          const apart = ((reply.byLocation as { location: string; label: string; rows: number; kg: string }[] | undefined) ?? []).filter((l) => l.location !== 'main' && l.rows > 0);
+          const main = ((reply.byLocation as { location: string; kg: string }[] | undefined) ?? []).find((l) => l.location === 'main');
           return (
             <SummaryBanner
               label="Stock totals"
@@ -317,6 +322,8 @@ export function StockScreen() {
                 { label: 'Weight', value: `${t.kg} kg`, tone: 'green' },
                 ...(money ? [{ label: 'Value', value: rupees(t.value), tone: 'lavender' as const }] : []),
                 ...(t.ratePending ? [{ label: 'Rate pending', value: t.ratePending, tone: 'orange' as const }] : []),
+                ...(main && apart.length ? [{ label: 'Main stock (sellable)', value: `${main.kg} kg`, tone: 'green' as const }] : []),
+                ...apart.map((l) => ({ label: `${l.label} (not sellable)`, value: `${l.rows} · ${l.kg} kg`, tone: (l.location === 'samples' ? 'lavender' : 'red') as 'lavender' | 'red' })),
               ]}
             />
           );
@@ -346,7 +353,7 @@ export function StockScreen() {
           { key: 'location', label: 'Location', render: (r) => r.locationLabel },
           { key: 'rack', label: 'Rack', render: (r) => (r.rack ? <code>{r.rack}</code> : '—') },
           { key: 'value', label: 'Value', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : rupees(r.value)) },
-          { key: 'mtc', label: 'MTC', render: (r) => (r.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null) },
+          { key: 'mtc', label: 'MTC / QC', render: (r) => (<>{r.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null} {r.qcWarning ? <Badge kind="warn">{r.qcWarning}</Badge> : null}</>) },
           { key: 'from', label: 'From', render: (r) => <span className="small">{r.sourceLabel}</span> },
         ]}
         open={(r) => `/stock/pieces/${r.id}`}

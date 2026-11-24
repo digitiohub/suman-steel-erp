@@ -7,14 +7,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 UP="erp_upgrade_$$"
+REF="${ERP_PREVIOUS_REF:-origin/main}"
+git rev-parse --verify --quiet "$REF^{commit}" >/dev/null || { echo "The previous version ($REF) is not in this checkout. Run: git fetch origin main" >&2; exit 1; }
+tools/check-merged-migrations.sh "$REF"
 trap 'dropdb --if-exists "$UP" 2>/dev/null' EXIT
 for b in db/tests/upgrade/*_before.sql; do
   [ -e "$b" ] || continue
   n="$(basename "$b" _before.sql)"
   echo "== upgrade to $n: $b"
   dropdb --if-exists "$UP" 2>/dev/null; createdb "$UP"
-  for f in db/schema/*.sql; do
-    if [[ "$(basename "$f")" < "$n" ]]; then psql -X -q -v ON_ERROR_STOP=1 -d "$UP" -f "$f" >/dev/null; fi
+  # The previous version: main's committed migration files (git), never the working tree (Codex P1, 17 Nov 2026).
+  for f in $(git ls-tree --name-only "$REF" -- db/schema/ | grep '\.sql$' | sort); do
+    if [[ "$(basename "$f")" < "$n" ]]; then git show "$REF:$f" | psql -X -q -v ON_ERROR_STOP=1 -d "$UP" >/dev/null; fi
   done
   psql -X -q -v ON_ERROR_STOP=1 -d "$UP" -f "$b"
   for f in db/schema/*.sql; do

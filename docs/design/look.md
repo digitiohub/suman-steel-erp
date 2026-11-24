@@ -134,8 +134,11 @@ opens for any page the person may not open. It shows:
 - a greeting by India time ("Good morning" before 12:00, "Good afternoon" before 17:00, then "Good evening"), the
   first name, today's date and the **How to** button (guide: `docs/sop/home.md`);
 - **chips** for what is waiting, each opening its list with the same filter it counted: approvals waiting, orders
-  waiting for the Owner, draft purchase orders, GRNs waiting for approval, stock with rate pending, MTC pending,
-  requisitions to order. Only chips whose list the person may read. The counts come from one place,
+  waiting for the Owner, draft purchase orders, GRNs waiting for approval, GRN reversals to decide, bars waiting for
+  QC, bars on QC hold, rejected bars to return, stock with rate pending, MTC pending, proposed requisitions,
+  requisitions to order. Only chips whose list the person may read; the 3b2 chips follow the "waiting for you" rule
+  (`waitsFor` in `web/src/shell/counts.ts`): QC waiting for Stores and Owners, held bars for those who release,
+  rejected bars for Stores and Purchase, proposals for Stores and Purchase, reversals for the Owners. The counts come from one place,
   `web/src/shell/counts.ts`, which the Dashboard uses too;
 - **app tiles** in groups, in this order: Overview (the Dashboard; Reports joins it later), Sales, Purchase,
   Stock & Operations, Masters, Control & Accounts. A tile is
@@ -156,6 +159,7 @@ header keeps the logo (the Home button) while the company name leaves the header
 | Purchase orders | Purchase | `/purchase-orders` | may approve (Owners): orders waiting for the Owner's approval; else may make orders (Purchase): draft orders |
 | GRN | Purchase | `/grns` | may review weight differences (Owners): GRNs waiting for approval; else may receive (Stores, Purchase, Accounts head): draft GRNs to submit |
 | Stock | Stock & Operations | `/stock` | — (rate pending and MTC pending are chips) |
+| Quality check | Stock & Operations | `/qc` (with Return challans and MTC in its menu) | may mark QC (Stores, Owners): bars waiting for QC; else may release: bars on QC hold (3b2) |
 | Racks | Stock & Operations | `/racks` | — |
 | Opening stock | Stock & Operations | `/opening-stock` | — |
 | Customers | Masters | `/customers` | — |
@@ -212,7 +216,7 @@ owner to approve.
 | `po` | Purchase orders | Purchase | yes |
 | `grn` | GRN | Purchase | yes |
 | `payments` | Vendor payments | Purchase | later |
-| `qc` | Quality check | Stock & Operations | later |
+| `qc` | Quality check | Stock & Operations | yes (3b2) |
 | `complaints` | Complaints | Stock & Operations | later |
 | `stock` | Stock | Stock & Operations | yes |
 | `opening-stock` | Opening stock (added in Step 2h in the set's style, for the owner to approve) | Stock & Operations | yes |

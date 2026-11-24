@@ -36,9 +36,9 @@ export function hasTransactionControl(sql: string): boolean {
 
 /**
  * `before` stops at that file (e.g. '014' applies 001 … 013 only): upgrade tests build a database at the
- * previous version, put realistic demo data in it, then run the rest.
+ * previous version (with `files`: the texts committed on main), put realistic demo data in it, then run the rest.
  */
-export async function migrate(client: pg.Client, dir: string = SCHEMA_DIR, options: { before?: string } = {}): Promise<MigrationResult> {
+export async function migrate(client: pg.Client, dir: string = SCHEMA_DIR, options: { before?: string; files?: Map<string, string> } = {}): Promise<MigrationResult> {
   await client.query('CREATE SCHEMA IF NOT EXISTS erp');
   await client.query(`
     CREATE TABLE IF NOT EXISTS erp.schema_migration (
@@ -53,11 +53,12 @@ export async function migrate(client: pg.Client, dir: string = SCHEMA_DIR, optio
   );
   for (const row of rows) recorded.set(row.file_name, row.sha256);
 
-  const files = (await readdir(dir)).filter((f) => f.endsWith('.sql') && (options.before === undefined || f < options.before)).sort();
+  // `files`: the exact texts to apply (an upgrade test's previous version, read from git — previousVersion.ts).
+  const files = (options.files ? [...options.files.keys()] : await readdir(dir)).filter((f) => f.endsWith('.sql') && (options.before === undefined || f < options.before)).sort();
   const result: MigrationResult = { applied: [], skipped: [] };
 
   for (const file of files) {
-    const sql = await readFile(path.join(dir, file), 'utf8');
+    const sql = options.files?.get(file) ?? (await readFile(path.join(dir, file), 'utf8'));
     const hash = sha256(sql);
     const known = recorded.get(file);
 

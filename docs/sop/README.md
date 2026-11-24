@@ -18,6 +18,10 @@ The same text opens inside the ERP with the **How to** button on each screen —
 | Stock enquiry | [stock_enquiry.md](stock_enquiry.md) |
 | Opening stock | [opening_stock.md](opening_stock.md) |
 | Approvals | [approvals.md](approvals.md) |
+| Quality check | [quality_check.md](quality_check.md) |
+| Return challan to the vendor | [vendor_returns.md](vendor_returns.md) |
+| MTC (mill test certificate) | [mtc.md](mtc.md) |
+| Proposed requisitions | [reorder_proposals.md](reorder_proposals.md) |
 
 Writing a page: plain English, short sentences, 5–10 numbered steps, 2–4 pictures in `img/` (900 px wide at most).
 The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bold**, `code`, pictures

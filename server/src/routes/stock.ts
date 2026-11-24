@@ -27,6 +27,8 @@ const versionBody = { type: 'object', properties: { version: { type: 'string', m
 const MAX_OPENING_ROWS = 5000;
 export const READ_RACKS = 'any:stock.view|purchase.receive|stock.rack.manage';
 export const READ_OPENING = 'any:opening_stock.approve|opening_stock.value.approve';
+/** How each stock movement reads on a piece's page (3b2 adds the quality check, the return to the vendor and the reversal). */
+const MOVEMENT_WORDS: Record<string, string> = { receipt: 'Received', opening: 'Opening stock', qc: 'Quality check', return: 'Returned to the vendor', reversal: 'GRN reversed' };
 
 export function registerStockRoutes(app: FastifyInstance): void {
   // ---------- racks (Q11) ----------
@@ -145,6 +147,8 @@ export function registerStockRoutes(app: FastifyInstance): void {
                 sp.length_status AS "lengthStatus", (CASE WHEN sp.length_mm IS NOT NULL AND s.per = 'length' THEN b.pieces * sp.length_mm END)::text AS "totalLengthMm",
                 ${VALUE}::text AS value, sp.value IS NULL AS "ratePending", sp.rate::text AS rate, sp.rate_basis AS "rateBasis", sp.heat_no AS "heatNo",
                 sp.source, gr.number AS "grnNumber", to_char(sp.received_on, 'YYYY-MM-DD') AS "receivedOn", sp.old_marking AS "oldMarking", sp.mtc_pending AS "mtcPending",
+                -- Owner, 17 Nov 2026: a bar received on a GRN and not checked yet is usable, with the warning "QC not done yet".
+                (b.location = 'main' AND sp.source = 'grn' AND NOT EXISTS (SELECT 1 FROM erp.qc_mark q WHERE q.piece_id = sp.id AND q.to_location = 'main')) AS "qcNotDone",
                 CASE WHEN sp.section IS NOT NULL THEN erp.size_label(p.shape_code, erp.product_dims(p) || sp.section) END AS "actualSize"
            ${STOCK_FROM} WHERE ${stockWhere} ORDER BY p.code, sp.number, b.location ${all ? '' : 'LIMIT $7 OFFSET $8'}`,
         all ? params : [...params, pageSize, (page - 1) * pageSize],
@@ -156,6 +160,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
         sourceLabel: r.source === 'opening' ? 'Opening stock' : (r.grnNumber ?? 'GRN'),
         basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null,
         mtcPendingText: r.mtcPending ? 'MTC pending' : '',
+        qcWarning: r.qcNotDone ? 'QC not done yet' : null,
       }));
       // One shared helper takes every rate and value out for someone without cost.view (Codex, 18 Nov 2026).
       const shownSafe = redactMoney(shown, money);
@@ -164,7 +169,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
           ['Piece', 'number'], ['Product', 'productCode'], ['Description', 'product'], ['Grade', 'grade'], ['Shape', 'shape'], ['Location', 'locationLabel'], ['Rack', 'rack'],
           ['Pieces', 'pieces'], ['Length mm', 'lengthMm'], ['Width mm', 'widthMm'], ['Length', 'lengthLabel'], ['kg', 'weightKg'],
           ...(money ? ([['Value ₹', 'value'], ['Rate ₹', 'rate'], ['Basis', 'basisWord']] as [string, string][]) : []),
-          ['Heat no.', 'heatNo'], ['MTC pending', 'mtcPendingText'], ['Old marking', 'oldMarking'], ['Actual size', 'actualSize'], ['From', 'sourceLabel'], ['Received on', 'receivedOn'],
+          ['Heat no.', 'heatNo'], ['MTC pending', 'mtcPendingText'], ['QC', 'qcWarning'], ['Old marking', 'oldMarking'], ['Actual size', 'actualSize'], ['From', 'sourceLabel'], ['Received on', 'receivedOn'],
         ], shownSafe);
       }
       const totals = await app.db.query<{ rows: number; pieces: string; kg: string; length: string; value: string | null; pending: number }>(
@@ -175,7 +180,15 @@ export function registerStockRoutes(app: FastifyInstance): void {
         params,
       );
       const t = totals.rows[0]!;
+      // Q09, N07, Q10 (3b2): held stock, samples and rejected bars shown apart from Main stock (with the same search).
+      const byLocation = await app.db.query<{ location: Location; rows: number; pieces: string; kg: string }>(
+        `SELECT b.location, count(*)::int AS rows, coalesce(sum(b.pieces), 0)::text AS pieces, coalesce(sum(b.weight_kg), 0)::text AS kg
+           ${STOCK_FROM} WHERE ${stockWhere.replace("AND ($4 = '' OR b.location = $4)", "AND ($4::text IS NOT NULL OR true)")} GROUP BY b.location`,
+        params,
+      );
+      const locs = new Map(byLocation.rows.map((r) => [r.location, r]));
       return redactMoney({
+        byLocation: LOCATIONS.map((l) => ({ location: l, label: LOCATION_WORDS[l], rows: locs.get(l)?.rows ?? 0, pieces: locs.get(l)?.pieces ?? '0', kg: locs.get(l)?.kg ?? '0.000' })),
         pieces: shownSafe,
         total: t.rows,
         totals: { pieces: t.pieces, kg: t.kg, lengthMm: t.length, value: t.value, ratePending: t.pending },
@@ -224,7 +237,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
     const p = rows[0];
     return redactMoney({
       piece: { ...p, basisWord: p.rateBasis ? BASIS_WORDS[p.rateBasis as RateBasis] : null },
-      movements: moves.rows.map((m) => ({ ...m, locationLabel: LOCATION_WORDS[m.location as Location], kindLabel: m.kind === 'receipt' ? 'Received' : 'Opening stock' })),
+      movements: moves.rows.map((m) => ({ ...m, locationLabel: LOCATION_WORDS[m.location as Location], kindLabel: MOVEMENT_WORDS[m.kind as string] ?? m.kind })),
     }, money);
   });
 

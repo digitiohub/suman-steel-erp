@@ -96,6 +96,7 @@ Prototype today: Payment terms and freight terms are printed on the order but do
 ### O08 — Mill test certificate  
 Status: Updated from owner's note · Flag: problem  
 **Rule:** If the order says MTC required, the GRN can still be posted, with a warning “MTC pending”. The bars stay marked “MTC pending” until the certificate is uploaded.  
+Built (17 Nov 2026, step 3b2): the MTC file (PDF/JPG/PNG ≤ 10 MB, kept in the database, type read from its content, every opening logged) is attached to its heat number (by Stores, Purchase or an Owner — `mtc.attach`) and linked to the bars of that heat; it clears "MTC pending" on those bars only. A bar without a heat number may take the heat of the MTC linked to it.  
 Built (15 Nov 2026, step 3b1): the order line's "MTC required" is copied by the database onto the GRN line and onto every stock piece made from it ("MTC pending" badge on the GRN, the stock enquiry with its "MTC pending" filter, the piece, and a count on the dashboard). Opening stock has no MTC requirement unless "MTC required" is ticked on its row. Uploading the MTC and clearing the mark come in step 3b2.  
 Prototype today: Ticking “MTC required” is not enforced, yet the printed terms tell the vendor that material without an MTC will not be accepted.  
 Owner's earlier note: “GRN can be posted with a Warning "MTC is pending "”  
@@ -115,6 +116,8 @@ Prototype today: Emailing an order marks it Sent; sending it on WhatsApp does no
 Status: Agreed · Flag: keep  
 **Rule:** Keep as it is.  
 Prototype today: Cancelling needs a reason and is refused once anything has been received.  
+Built (24 Nov 2026, step 3b2, Codex): "received" means a posted GRN that is not reversed — even when QC later rejected every bar and the net received quantity is 0. Such an order cannot be cancelled ("A GRN has been posted against this order: it cannot be cancelled. If the vendor will not send the rest, close the order instead"); the server and the database both refuse it. After the GRN is reversed (N08) the order can be cancelled again. A rejected bar is never released into a cancelled order, and into a closed order only by an Owner.  
+**Open (24 Nov 2026):** when every bar of the order was rejected (and sent back), the order shows nothing received, so "Close the order" (O12, only for a partly received order) and "Close the balance" of a line are not offered either; the order waits for the replacement. Reported on PR #29 for the owner's decision; nothing new built.  
 
 ### O12 — Short-closing an order  
 Status: Updated from owner's note (13 Nov 2026) · Flag: keep  
@@ -183,17 +186,20 @@ Earlier wording: ~~The same 5% rule as pieces (O14).~~
 ### N06 — What counts as received  
 Status: Agreed · Flag: keep  
 **Rule:** Example: you ordered 10 bars and 10 arrive. QC rejects 1 and puts 1 on hold. The order then shows 9 received (10 arrived − 1 rejected). The held bar counts as received but cannot be sold until QC releases it. The rejected bar is replaced or debited (Q10).  
+Built (17 Nov 2026, step 3b2): every rejection takes the bar off the order's received quantity, and a release of a rejected bar adds it back; the order takes the receipt status that follows (a received order goes back to Partially received, so the replacement comes on a fresh GRN). A held bar counts as received.  
 Prototype today: Received on the order = received − rejected. Bars on Hold, Rework or Pending count as received.  
 Earlier wording: ~~Keep. Held bars count as received but are not available to sell (see Q09).~~
 
 ### N07 — Sample receipts  
 Status: Agreed · Flag: problem  
 **Rule:** Samples go to a separate “Samples” location and cannot be sold unless someone moves them, with a reason.  
+Built (17 Nov 2026, step 3b2): a GRN line can go to "Samples" when the GRN is entered, and any bar can be marked Sample on the Quality check page, with what it is for (`qc.mark`). Moving it to Main stock needs a reason (`qc.release`: Stores or an Owner); the Owners are alerted when Stores does it.  
 Prototype today: Samples received become normal sellable stock.  
 
 ### N08 — Correcting a posted GRN  
 Status: Agreed · Flag: decide  
 **Rule:** Stays locked. A wrong GRN is corrected by a reversal, approved by the Owner, and only if no bar from it has been sold or cut. Then it is entered again correctly.  
+Built (17 Nov 2026, step 3b2): whoever records GRNs asks for the reversal, with the reason (the Owners are alerted); an Owner reverses it on the version seen, or refuses it with a note. The reversal is its own permanent document, GRR/26-27/0001 (prefix kept by the owner, 17 Nov 2026); Stores, Purchase, the Accounts head or an Owner asks (`grn.reversal.request`); it is refused while any bar of the GRN has gone out (returned to the vendor, and later sold, cut, transferred or on a challan) or an order line's balance has been closed since. The bars leave stock, the order's received quantities go back, the GRN shows "Reversed" and its challan can be entered again. Nothing is deleted.  
 Prototype today: A posted GRN cannot be edited or cancelled. Only heat number, make and MTC can be added later.  
 
 ### N09 — Stock value at receipt  
@@ -258,6 +264,7 @@ Earlier wording: ~~Length defaults to the order’s mill length (Masters P09) an
 ### Q07 — Heat number and MTC  
 Status: Updated from owner's note · Flag: decide  
 **Rule:** Heat number and MTC are optional for every product. When they are available, the heat number is entered and the MTC file uploaded, linked to its heat, and it can be printed with the sales invoice.  
+Built (17 Nov 2026, step 3b2): see O08. The MTC stays linked to its bars, ready to be printed with the sales invoice (Phase 4).  
 Prototype today: Heat number is optional and not checked. Only the MTC’s file name is kept, not the file.  
 Owner's earlier note: “Heat number is optional for every product. Dont keep compulsory, If heat no and MTC is available, we will input the file, heat no. etc”  
 Earlier wording: ~~Heat number required for tool, alloy and die steel (your choice for other material). The MTC file itself is stored, linked to its heat, and can be printed with the sales invoice.~~
@@ -265,17 +272,20 @@ Earlier wording: ~~Heat number required for tool, alloy and die steel (your choi
 ### Q08 — Marking QC per bar  
 Status: Agreed · Flag: problem  
 **Rule:** Example: a GRN brings 5 bars, and bar P-00123/0003 has a crack. Today the prototype records QC by position in the list (“3rd row”), which can hit the wrong bar if the list order changes. In the new system you scan or pick bar P-00123/0003 itself and mark it Rejected, so the result is always on the right bar.  
+Built (17 Nov 2026, step 3b2, owner's answer of 17 Nov 2026): QC is done by Stores or an Owner (`qc.mark`). The bar is opened by typing the number painted on its end (or its old marking) and marked Accepted, QC hold, Rejected or Sample, with a reason (Accepted needs none), on the version of the bar seen. Hold → location "QC hold"; Rejected → "Rejected — return to vendor". A bar not checked yet stays usable, but every screen that shows or picks it says "QC not done yet" (owner, 17 Nov 2026). A rejected bar may be released, with a reason, until it is on a return challan (owner, 17 Nov 2026). Every decision is a permanent row (who, when, why).  
 Prototype today: QC results are given by position in the list, not by choosing the bar.  
 Earlier wording: ~~Each QC result is recorded against the bar’s own number — scanned or picked.~~
 
 ### Q09 — Hold and release  
 Status: Agreed · Flag: problem  
 **Rule:** Keep the exclusion. Release needs QC or the Owner and a reason. The dashboard shows held stock separately.  
+Built (17 Nov 2026, step 3b2, owner's answer of 17 Nov 2026): release by Stores or an Owner (`qc.release`), always with a reason, on the version seen, in the activity log; when Stores releases, the Owners get an alert (bar number, product, reason, who). The database refuses a sale, cut, transfer or challan movement of a bar that is not in Main stock, so no later step can forget the rule. Held stock is shown apart on the Dashboard, the Home chips and the stock enquiry.  
 Prototype today: Held bars are kept out of sales orders, cutting, transfers and challans. Releasing is one click with no reason. Dashboard totals include held bars.  
 
 ### Q10 — Rejected bars  
 Status: Updated from owner's note · Flag: problem  
 **Rule:** Rejected bars go to a “Rejected — return to vendor” location and always go back to the vendor on a delivery challan. If the purchase bill is already made, a debit note is raised as well. If the vendor replaces them, the replacement comes on a fresh GRN against the same order.  
+Built (17 Nov 2026, step 3b2): rejected bars are listed under "To return to vendor"; a return challan RC/26-27/0001 (own gap-free series, prefix kept by the owner; made by Stores, Purchase or an Owner — `vendor_return.create`; vehicle, LR, e-way bill number; no customer data) takes only rejected bars of its own vendor out of stock and says what the vendor does: replace them (fresh GRN against the same order) or a debit note. The bars sent for a debit note are kept in a "Debit note pending" list for step 3c.  
 Example: 5 P20 bars arrive; QC rejects 1 for a crack. If the bill is already made: a debit note to Demo Mills for that bar’s weight × rate + GST. If Demo Mills replaces it instead: the new bar comes on a fresh GRN against the same PO, the cracked bar goes back on a challan, and no debit note is needed.  
 Prototype today: Rejected bars never enter stock, and no debit note is made.  
 Owner's earlier note: “If invoice is made it will go on delivery challan with debit note, both scenarios to be considered.”  

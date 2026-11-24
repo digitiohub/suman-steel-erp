@@ -17,6 +17,13 @@ const CARDS: { key: string; tone: NumberTone; kpi: 'red' | 'navy' | 'green' | 'g
   { key: 'vendors', tone: 'white', kpi: 'navy' },
   // O08: pieces received without the MTC their order (or opening row) requires.
   { key: 'mtc-pending', tone: 'orange', kpi: 'gold' },
+  // Q09, N07, Q10 (3b2): held stock, samples and rejected bars shown apart from Main stock; bars still to check.
+  { key: 'qc-waiting', tone: 'orange', kpi: 'gold' },
+  { key: 'qc-hold', tone: 'red', kpi: 'red' },
+  { key: 'qc-samples', tone: 'lavender', kpi: 'navy' },
+  { key: 'qc-rejected', tone: 'red', kpi: 'red' },
+  // P13: products below their reorder level.
+  { key: 'proposals', tone: 'lavender', kpi: 'navy' },
   { key: 'products', tone: 'green', kpi: 'green' },
 ];
 
