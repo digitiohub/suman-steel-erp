@@ -1100,6 +1100,64 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- N09 with N06 and Q10 (Codex P1, 24 Nov 2026): what one bar no longer counts for — it is rejected now, or went back to
+-- the vendor on a return challan. Its share of a per-lot price is freed for the replacement.
+CREATE FUNCTION piece_rejected_or_returned(p_piece bigint) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT erp.piece_location(p_piece) = 'rejected'
+      OR EXISTS (SELECT 1 FROM erp.stock_movement m WHERE m.piece_id = p_piece AND m.kind = 'return')
+$$;
+
+-- N09 (020's text, with the change marked 3b2): the share of a per-lot order line's amount that one GRN line takes.
+-- 3b2 (Codex P1, 24 Nov 2026): the other receipts of the line count only the bars they still hold — a rejected or
+-- returned bar's value and quantity are left out — so a replacement for it is valued at the share it frees, and the
+-- usable bars of the lot always add up to the lot's price.
+CREATE OR REPLACE FUNCTION grn_lot_value(p_line bigint, p_rate numeric) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN gl.po_line_id IS NULL THEN p_rate
+    ELSE greatest(0, CASE WHEN earlier.qty + coalesce(gl.received_qty, 0) >= pol.quantity THEN p_rate - earlier.v
+                          ELSE least(round(p_rate * coalesce(gl.received_qty, 0) / pol.quantity, 2), p_rate - earlier.v) END) END
+    FROM erp.grn_line gl
+    LEFT JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id
+    CROSS JOIN LATERAL (SELECT coalesce(sum(x.value), 0) - coalesce(sum(gone.v), 0) AS v,
+                               coalesce(sum(x.received_qty), 0) - coalesce(sum(gone.q), 0) AS qty
+                          FROM erp.grn_line x JOIN erp.grn g ON g.id = x.grn_id
+                          LEFT JOIN LATERAL (SELECT sum(coalesce(sp.value, 0)) AS v, sum(coalesce(erp.piece_order_qty(sp.id), 0)) AS q
+                                               FROM erp.stock_piece sp WHERE sp.grn_line_id = x.id AND erp.piece_rejected_or_returned(sp.id)) gone ON true
+                         WHERE x.po_line_id = gl.po_line_id AND x.id <> gl.id AND g.status = 'posted' AND x.value IS NOT NULL) earlier
+   WHERE gl.id = p_line
+$$;
+
+-- N04 (020's text, with the change marked 3b2): when a draft order with goods received is confirmed, its pending stock
+-- values fill in. 3b2 (Codex P1, 24 Nov 2026): "goods received" means a posted, non-reversed GRN — even when QC
+-- rejected every bar and the net received quantity is 0 — so a bar released later is never left "Rate pending". The
+-- order then takes the receipt status its quantities give (po_receipt_status).
+CREATE OR REPLACE FUNCTION po_confirmed_after_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE l record; pc record; acc numeric; n integer; i integer; share numeric; total numeric; lot numeric;
+BEGIN
+  IF NOT (OLD.status = 'draft' AND NEW.status = 'confirmed') THEN RETURN NULL; END IF;
+  IF NOT EXISTS (SELECT 1 FROM erp.purchase_order_line pl WHERE pl.po_id = NEW.id AND (pl.received_qty > 0 OR erp.po_line_has_receipts(pl.id))) THEN RETURN NULL; END IF;
+  FOR l IN SELECT gl.id, gl.grn_id, gl.actual_weight_kg, pol.rate, pol.rate_basis
+             FROM erp.grn_line gl JOIN erp.purchase_order_line pol ON pol.id = gl.po_line_id JOIN erp.grn g ON g.id = gl.grn_id
+            WHERE pol.po_id = NEW.id AND g.status = 'posted' AND gl.rate IS NULL AND pol.rate IS NOT NULL ORDER BY gl.id LOOP
+    PERFORM set_config('erp.rate_fill', l.grn_id::text, true);
+    lot := CASE WHEN l.rate_basis = 'per_lot' THEN erp.grn_lot_value(l.id, l.rate) END;
+    n := (SELECT count(*) FROM erp.stock_piece WHERE grn_line_id = l.id); i := 0; acc := 0; total := 0;
+    FOR pc IN SELECT * FROM erp.stock_piece WHERE grn_line_id = l.id ORDER BY id LOOP
+      i := i + 1;
+      share := CASE WHEN l.rate_basis = 'per_lot' THEN CASE WHEN i < n THEN round(lot * pc.weight_kg / l.actual_weight_kg, 2) ELSE lot - acc END
+                    ELSE erp.stock_value(l.rate_basis, l.rate, pc.pieces, pc.length_mm, pc.weight_kg) END;
+      acc := acc + coalesce(share, 0);
+      UPDATE erp.stock_piece SET rate = l.rate, rate_basis = l.rate_basis, value = share WHERE id = pc.id;
+      total := total + coalesce(share, 0);
+    END LOOP;
+    UPDATE erp.grn_line SET rate = l.rate, rate_basis = l.rate_basis, value = total WHERE id = l.id;
+    PERFORM set_config('erp.rate_fill', '', true);
+  END LOOP;
+  PERFORM set_config('erp.grn_posting', 'on', true);
+  UPDATE erp.purchase_order po SET status = erp.po_receipt_status(po.id) WHERE po.id = NEW.id AND po.status <> erp.po_receipt_status(po.id);
+  PERFORM set_config('erp.grn_posting', '', true);
+  RETURN NULL;
+END $$;
+
 -- Two new kinds of reviewed version: a bar (QC) and a GRN reversal.
 CREATE OR REPLACE FUNCTION review_version(p_kind text, p_id bigint) RETURNS text LANGUAGE plpgsql STABLE AS $$
 DECLARE v text;

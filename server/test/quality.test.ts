@@ -567,6 +567,53 @@ describe('Codex review of 24 Nov 2026 — cancelling an order with a posted GRN 
   });
 });
 
+describe('Codex review of 24 Nov 2026 (round 4) — values of rejected and replaced bars (N04, N09)', () => {
+  const values = async (grnId: number) => (await t.pool.query<{ v: string | null }>(
+    `SELECT sp.value::text AS v FROM erp.stock_piece sp JOIN erp.grn_line gl ON gl.id = sp.grn_line_id WHERE gl.grn_id = $1 ORDER BY sp.id`, [grnId])).rows.map((r) => r.v);
+
+  it('N04 — A draft order without a rate, every received bar rejected: once Purchase enters the rate and confirms, the bars are valued, and a bar released later is never “Rate pending”', async () => {
+    const o = await send('purchase', 'POST', '/purchase-orders', { vendorId: v['DEMO Pune Forgings'], deliveryDate: plusDays(today(), 3), deliveryLateReason: '', paymentDays: '', freightTerms: 'paid', mtcRequired: false, lines: [{ productId: p['EN31 Round Ø50'], quantity: '2', unit: 'bar' }] });
+    expect(o.statusCode, o.body).toBe(201);
+    const poId = o.json().id as number;
+    const r = await receive('DEMO Pune Forgings', 2, { poId, poLineId: (await po(poId)).lines[0].id });
+    expect(await values(r.grnId)).toEqual([null, null]);
+    for (const b of r.bars) expect((await mark('stores', b.id, 'reject', 'DEMO cracked')).statusCode).toBe(200);
+    expect(await received(poId)).toBe('draft 0');
+    const d = await po(poId);
+    const put = await send('purchase', 'PUT', `/purchase-orders/${poId}`, { vendorId: v['DEMO Pune Forgings'], deliveryDate: d.order.deliveryDate, deliveryLateReason: '', paymentDays: '', freightTerms: 'paid', mtcRequired: false, version: d.order.version, lines: [{ id: d.lines[0].id, productId: p['EN31 Round Ø50'], quantity: '2', unit: 'bar', rate: '8100', rateBasis: 'per_bar' }] });
+    expect(put.statusCode, put.body).toBe(200);
+    const c = await send('purchase', 'POST', `/purchase-orders/${poId}/confirm`, { version: (await po(poId)).order.version });
+    expect(c.statusCode, c.body).toBe(200);
+    expect(await received(poId)).toBe('confirmed 0');
+    expect(await values(r.grnId)).toEqual(['8100.00', '8100.00']);
+    expect((await grn(r.grnId, 'owner')).lines[0].value).toBe('16200.00');
+    expect((await mark('stores', r.bars[0]!.id, 'release', 'DEMO only surface marks')).statusCode).toBe(200);
+    expect(await received(poId)).toBe('partially_received 1');
+    expect((await send('stores', 'GET', '/stock/rate-pending')).json().pieces.filter((x: { pieceId?: number; id?: number }) => (x.pieceId ?? x.id) === r.bars[0]!.id)).toHaveLength(0);
+  });
+
+  it('N09 / Q10 — A per-lot order of 10 bars for ₹1000: one bar rejected and returned, its replacement is valued at the share it frees (₹100), and the usable bars add up to ₹1000', async () => {
+    const o = await send('purchase', 'POST', '/purchase-orders', { vendorId: v['DEMO Mumbai Alloys'], deliveryDate: plusDays(today(), 3), deliveryLateReason: '', paymentDays: '', freightTerms: 'paid', mtcRequired: false, lines: [{ productId: p['EN31 Round Ø50'], quantity: '10', unit: 'bar', rate: '1000', rateBasis: 'per_lot' }] });
+    expect(o.statusCode, o.body).toBe(201);
+    const poId = o.json().id as number;
+    expect((await send('purchase', 'POST', `/purchase-orders/${poId}/confirm`, { version: (await po(poId)).order.version })).statusCode).toBe(200);
+    const poLineId = (await po(poId)).lines[0].id as number;
+    const first = await receive('DEMO Mumbai Alloys', 10, { poId, poLineId });
+    expect((await grn(first.grnId, 'owner')).lines[0].value).toBe('1000.00');
+    expect((await mark('stores', first.bars[0]!.id, 'reject', 'DEMO cracked')).statusCode).toBe(200);
+    expect((await send('stores', 'POST', '/vendor-returns', { vendorId: v['DEMO Mumbai Alloys'], vehicleNo: 'MH01DEMO04', settlement: 'replacement', pieceIds: [first.bars[0]!.id] })).statusCode).toBe(201);
+    expect(await received(poId)).toBe('partially_received 9');
+    const again = await receive('DEMO Mumbai Alloys', 1, { poId, poLineId });
+    expect((await grn(again.grnId, 'owner')).lines[0].value).toBe('100.00');
+    expect(await values(again.grnId)).toEqual(['100.00']);
+    expect(await received(poId)).toBe('received 10');
+    const usable = await t.pool.query<{ s: string }>(
+      `SELECT sum(sp.value)::text AS s FROM erp.stock_piece sp JOIN erp.grn_line gl ON gl.id = sp.grn_line_id
+        WHERE gl.po_line_id = $1 AND NOT erp.piece_rejected_or_returned(sp.id)`, [poLineId]);
+    expect(usable.rows[0]!.s).toBe('1000.00');
+  });
+});
+
 describe('Proposed requisitions (P13)', () => {
   it('P13 — Proposals in the right unit: mm for bars, pieces for rings, kg for plates; Main stock only; one click makes a DRAFT requisition', async () => {
     const list = (await send('stores', 'GET', '/requisitions/proposals')).json();
