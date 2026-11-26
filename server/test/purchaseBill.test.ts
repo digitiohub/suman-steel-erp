@@ -240,8 +240,8 @@ describe('Purchase bill — Phase 3c', () => {
     expect((await send('maker', 'POST', `/purchase-bills/${id}/submit`)).statusCode).toBe(200);
   });
 
-  it('Permissions — A view-only user may read bills but cannot enter or post them', async () => {
-    expect((await send('viewer', 'GET', '/purchase-bills')).statusCode).toBe(200);
+  it('RP10 / Permissions — A view-only user sees no bill amounts: bills, debit notes, transporter bills and payables are read only by those who enter or approve them', async () => {
+    for (const url of ['/purchase-bills', '/debit-notes', '/transporter-bills', '/payables/bills']) expect((await send('viewer', 'GET', url)).statusCode, url).toBe(403);
     expect((await send('viewer', 'POST', '/purchase-bills', materialBill('G2', 'INV-X'))).statusCode).toBe(403);
     expect((await send('approver', 'GET', '/purchase-bills')).statusCode).toBe(200);
     expect((await send('maker', 'POST', '/debit-notes/1/post')).statusCode).toBe(403);

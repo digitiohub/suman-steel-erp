@@ -19,7 +19,8 @@ import { documentHistory } from './requisitions.js';
 import { may } from './customers.js';
 import { todayIn } from './vendors.js';
 
-export const READ_BILLS = 'any:purchase.bill.create|purchase.bill.approve|report.view';
+// Bills are money documents (RP10): read only by those who enter or approve them, never by report readers alone.
+export const READ_BILLS = 'any:purchase.bill.create|purchase.bill.approve';
 
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
 const idParams = { type: 'object', properties: { id } };

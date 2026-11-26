@@ -142,7 +142,7 @@ A bill starting as anything but a draft or numbered before posting; editing a su
 
 ## Permissions
 
-No new permission: `purchase.bill.create` (enter, change a draft, submit, cancel a draft, ask for a correction, raise a debit note, enter a transporter bill) and `purchase.bill.approve` (return, approve and post, decide a correction, post a debit note, cancel a transporter bill) exist since 003; the Owner alone approves a transporter bill above the limit and releases another person's draft GRNs. Reading: those two, or `report.view`.
+No new permission: `purchase.bill.create` (enter, change a draft, submit, cancel a draft, ask for a correction, raise a debit note, enter a transporter bill) and `purchase.bill.approve` (return, approve and post, decide a correction, post a debit note, cancel a transporter bill) exist since 003; the Owner alone approves a transporter bill above the limit and releases another person's draft GRNs. Reading: those two only — bills show money, so report readers alone (the View-only role) do not see them (RP10).
 
 ## A green import Check never fails at Import
 

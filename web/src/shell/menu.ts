@@ -35,8 +35,8 @@ export function permissions(me: Me) {
   const canReadRacks = can('stock.view') || can('purchase.receive') || can('stock.rack.manage');
   // Opening stock (owner, 13 Nov 2026): Stores keeps the physical part, the Accounts head (or an Owner) the value.
   const canOpening = can('opening_stock.approve') || can('opening_stock.value.approve');
-  // Phase 3c: bills, transporter bills and debit notes are read by whoever enters or approves them, and by the report readers.
-  const canReadBills = can('purchase.bill.create') || can('purchase.bill.approve') || can('report.view');
+  // Phase 3c: bills, transporter bills and debit notes show money: read by whoever enters or approves them (RP10).
+  const canReadBills = can('purchase.bill.create') || can('purchase.bill.approve');
   return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills };
 }
 
