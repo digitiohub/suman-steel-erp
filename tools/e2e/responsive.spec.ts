@@ -11,7 +11,7 @@ const OUT = path.join(ROOT, 'docs/screens/responsive');
 const SCREENS = ['/', '/dashboard', '/customers', '/vendors', '/products', '/requisitions', '/requisitions/new', '/purchase-orders', '/purchase-orders/new', '/grns', '/grns/new',
   '/stock', '/qc', '/vendor-returns', '/purchase-bills', '/purchase-bills/new', '/transporter-bills', '/debit-notes', '/debit-notes/new', '/approvals', '/activity-log', '/users'];
 
-for (const [label, size] of [['phone', { width: 390, height: 844 }], ['tablet', { width: 768, height: 1024 }]] as const) {
+for (const [label, size] of [['phone', { width: 390, height: 844 }], ['tablet', { width: 768, height: 1024 }], ['desktop', { width: 1440, height: 900 }]] as const) {
   test(`Responsive — ${label}: no screen scrolls sideways and phone controls are touch-sized`, async ({ page }) => {
     await page.setViewportSize(size);
     await actAs(page, 'owner', '/');
