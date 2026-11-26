@@ -24,6 +24,7 @@ import { RequisitionFormScreen, RequisitionsScreen, RequisitionViewScreen } from
 import { GrnFormScreen, GrnsScreen, GrnViewScreen } from './screens/Grns';
 import { BillFormScreen, BillsScreen, BillViewScreen } from './screens/PurchaseBills';
 import { TransporterBillsScreen } from './screens/TransporterBills';
+import { TallyConnectionScreen, TallyReconciliationScreen, TallyVouchersScreen } from './screens/TallyLink';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
 import { MtcFormScreen, MtcScreen, MtcViewScreen, ProposalsScreen, QcBarScreen, QcScreen, VendorReturnFormScreen, VendorReturnsScreen, VendorReturnViewScreen } from './screens/Quality';
@@ -119,7 +120,7 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
@@ -168,6 +169,10 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/grns/new' && can('purchase.receive')) return { page: <GrnFormScreen key="grn-new" canSeeRates={can('cost.view')} />, title: 'Receive goods' };
     if ((m = match('/grns/:id/edit', path)) && can('purchase.receive')) return { page: <GrnFormScreen key={`ge${m.id}`} id={Number(m.id)} canSeeRates={can('cost.view')} />, title: 'Change the draft GRN' };
     if ((m = match('/grns/:id', path)) && canReadGrns) return { page: <GrnViewScreen key={m.id} id={Number(m.id)} />, title: 'Goods receipt' };
+    // Phase 6, first slice: the Tally link.
+    if (path === '/tally' && canTally) return { page: <TallyConnectionScreen isOwner={me.user.isOwner} />, title: 'Tally connection' };
+    if (path === '/tally/vouchers' && canTally) return { page: <TallyVouchersScreen canAct={can('tally.export')} />, title: 'Tally voucher queue' };
+    if (path === '/tally/reconciliation' && canTally) return { page: <TallyReconciliationScreen />, title: 'ERP against Tally' };
     // Phase 3c: the purchase bill, the transporter's bill and debit notes.
     if (path === '/purchase-bills' && canReadBills) return { page: <BillsScreen canCreate={can('purchase.bill.create')} /> };
     if (path === '/purchase-bills/new' && can('purchase.bill.create')) return { page: <BillFormScreen key="bill-new" />, title: 'Enter a purchase bill' };

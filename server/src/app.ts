@@ -25,6 +25,7 @@ import { registerPurchaseOrderRoutes } from './routes/purchaseOrders.js';
 import { registerRequisitionRoutes } from './routes/requisitions.js';
 import { registerStockRoutes } from './routes/stock.js';
 import { registerQualityRoutes } from './routes/quality.js';
+import { registerTallyRoutes } from './routes/tally.js';
 import { registerPurchaseBillRoutes } from './routes/purchaseBills.js';
 import { registerTransporterBillRoutes } from './routes/transporterBills.js';
 import { registerDebitNoteRoutes } from './routes/debitNotes.js';
@@ -89,6 +90,8 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   const demo = options.erpEnv === 'demo';
   app.addHook('onRequest', async (request, reply) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return;
+    // The Tally connector is not a web page: it sends a key, never a cookie, so there is nothing for a forged page to ride on.
+    if (request.routeOptions.config.permission === 'connector') return;
     // The DEMO diagnostics only report what the check sees; they change nothing.
     if (demo && request.routeOptions.url === DIAGNOSTICS) return;
     const verdict = originVerdict(request.headers, options.auth.origins, demo);
@@ -180,6 +183,7 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerPurchaseBillRoutes(app);
   registerTransporterBillRoutes(app);
   registerDebitNoteRoutes(app);
+  registerTallyRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

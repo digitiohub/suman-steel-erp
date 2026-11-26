@@ -296,3 +296,7 @@ The owner asked for modern open-source building blocks. What was added, and why 
 **Rules:** Tailwind has **no reset** (no preflight), its palette is cleared and every colour, radius and shadow name points at a name in `tokens.css`; our own stylesheet is unlayered and wins where they meet. So nothing already built changes, the theme test still guards colours and sizes, and a new component takes its colours from the theme like everything else.
 
 **Already moved over:** the reason box of every "Cancel / Reject / Close with a reason" button is now a Radix Popover; posting a bill or a debit note asks first in a Dialog; success messages on the bill, transporter-bill and debit-note screens are toasts. More screens move to these components in later steps.
+
+## Finance menu (Tally link)
+
+A new **Finance** group holds the Tally screens: *Tally connection*, *Tally voucher queue*, *ERP against Tally*. Same components and colours as every other screen; see `docs/data-model/tax_tally.md` for what they do.

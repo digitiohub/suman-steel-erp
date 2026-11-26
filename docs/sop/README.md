@@ -25,6 +25,9 @@ The same text opens inside the ERP with the **How to** button on each screen —
 | Purchase bill | [purchase_bill.md](purchase_bill.md) |
 | Transporter bill | [transporter_bill.md](transporter_bill.md) |
 | Debit note | [debit_note.md](debit_note.md) |
+| Tally connection | [tally_connection.md](tally_connection.md) |
+| Tally voucher queue | [tally_vouchers.md](tally_vouchers.md) |
+| ERP against Tally | [tally_reconciliation.md](tally_reconciliation.md) |
 
 Writing a page: plain English, short sentences, 5–10 numbered steps, 2–4 pictures in `img/` (900 px wide at most).
 The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bold**, `code`, pictures

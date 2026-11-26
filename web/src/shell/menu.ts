@@ -21,7 +21,7 @@ export interface MenuItem {
 }
 
 /** The prototype's group order; groups with no built module are simply absent. */
-export const GROUP_ORDER = ['Purchase', 'Inventory', 'Logistics', 'Masters', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
+export const GROUP_ORDER = ['Purchase', 'Inventory', 'Logistics', 'Masters', 'Finance', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
 
 export function permissions(me: Me) {
   const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
@@ -37,11 +37,13 @@ export function permissions(me: Me) {
   const canOpening = can('opening_stock.approve') || can('opening_stock.value.approve');
   // Phase 3c: bills, transporter bills and debit notes show money: read by whoever enters or approves them (RP10).
   const canReadBills = can('purchase.bill.create') || can('purchase.bill.approve');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills };
+  // The Tally link: whoever may see what was sent to Tally, and the Owners (company settings).
+  const canTally = can('tally.export') || can('company.settings');
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
@@ -79,6 +81,9 @@ export function menuItems(me: Me): MenuItem[] {
 
     { path: '/approvals', label: 'Approvals', show: canApprove, group: 'Control centre', icon: 'approvals', tone: 'green', about: 'Changes waiting for a second person: credit, bank accounts, masters, grade names.' },
     { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Control centre', icon: 'alerts', tone: 'red', about: 'Locked accounts and logins tried from outside the office.' },
+    { path: '/tally', label: 'Tally connection', show: canTally, group: 'Finance', icon: 'ledger', tone: 'navy', about: 'Connect the ERP to TallyPrime: the connector’s key, which Tally company and ledgers, and TEST before Live.' },
+    { path: '/tally/vouchers', label: 'Tally voucher queue', show: canTally, group: 'Finance', icon: 'rupee', tone: 'orange', about: 'Every posted purchase bill and debit note as a voucher: waiting, with the connector, in Tally or refused.' },
+    { path: '/tally/reconciliation', label: 'ERP against Tally', show: canTally, group: 'Finance', icon: 'approvals', tone: 'green', about: 'What the ERP says you owe each vendor beside what Tally says on its ledger.' },
     { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Control centre', icon: 'activity', tone: 'navy', about: 'Every change to a record: who, when and what changed. Nobody can edit it.' },
 
     { path: '/hsn-codes', label: 'HSN / SAC codes', show: true, group: 'Accounts / Tax & compliance', icon: 'tax', tone: 'red', about: 'HSN and SAC codes with their GST rate from each date.' },
