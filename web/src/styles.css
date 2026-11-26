@@ -1947,3 +1947,127 @@ ul.spellings {
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+
+/* ---------- phones and tablets (Phase 3c, responsive) ----------
+   The same colours and look. Tables scroll inside their own box instead of widening the page; on a phone every
+   list row becomes a card (each cell says what it is); buttons and fields are finger-sized; forms stack. */
+@media (max-width: 860px) {
+  .main,
+  .main-col,
+  .card,
+  .card-wide {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .main table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .main button,
+  .main select,
+  .main input:not([type='checkbox']):not([type='radio']),
+  .main .button-link {
+    min-height: var(--touch);
+  }
+  .main input[type='checkbox'],
+  .main input[type='radio'] {
+    width: var(--touch);
+    height: 1.5rem;
+  }
+  .row {
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .fields {
+    grid-template-columns: 1fr;
+  }
+  .view-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-3);
+  }
+  .view-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .view-actions > * {
+    flex: 1 1 auto;
+  }
+  .list-tools {
+    flex-wrap: wrap;
+  }
+  .list-tools input,
+  .list-tools select {
+    flex: 1 1 100%;
+  }
+  .module-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+  }
+  .module-tabs a,
+  .module-tabs span {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 640px) {
+  .list-page,
+  .scroll-x {
+    overflow-x: visible;
+  }
+  .list-page table.list:not(.lines-table),
+  .main table.list:not(.lines-table) {
+    min-width: 0;
+    width: 100%;
+    overflow: visible;
+  }
+  .main table.list:not(.lines-table) td code,
+  .main table.list:not(.lines-table) td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .main table.list:not(.lines-table) tbody tr:hover td {
+    background: transparent;
+  }
+  .main table.list:not(.lines-table) thead {
+    display: none;
+  }
+  .main table.list:not(.lines-table) tbody,
+  .main table.list:not(.lines-table) tr,
+  .main table.list:not(.lines-table) td {
+    display: block;
+  }
+  .main table.list:not(.lines-table) tbody tr {
+    margin-bottom: var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-card);
+  }
+  .main table.list:not(.lines-table) td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--sp-3);
+    padding: var(--sp-1) 0;
+    border: 0;
+    text-align: right;
+  }
+  .main table.list:not(.lines-table) td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--grey);
+    font-weight: 700;
+    text-align: left;
+  }
+  .main table.list:not(.lines-table) td:not([data-label]) {
+    justify-content: flex-start;
+    text-align: left;
+  }
+}

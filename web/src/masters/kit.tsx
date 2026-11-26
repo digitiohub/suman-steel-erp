@@ -240,7 +240,7 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
           {data?.rows.map((row) => (
             <tr key={row.id} className={props.greyed(row) ? 'greyed' : ''} onClick={() => navigate(props.open(row))}>
               {props.columns.map((c) => (
-                <td key={c.key}>{c.render(row)}</td>
+                <td key={c.key} data-label={c.label}>{c.render(row)}</td>
               ))}
             </tr>
           ))}

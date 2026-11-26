@@ -167,6 +167,7 @@
   --sp-5: 1.5rem;
   --sp-6: 2rem;
   --side-width: 250px;
+  --touch: 2.75rem; /* the least height of a button or field on a phone or tablet: a finger, not a mouse */
   --header-height: 64px;
   --demo-height: 2.5rem; /* the DEMO banner; the header and menu stay below it */
   --logo-size: 44px;

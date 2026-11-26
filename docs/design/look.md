@@ -260,3 +260,11 @@ The side menu keeps its own small line icons (`web/src/shell/icons.tsx`); the ap
 | Module dashboards (Customer Master → Dashboard tab with counts by city, recently added …) | New screens: later steps, screen by screen |
 | The prototype's logo drawing and challan letterhead image | The prototype's logo is a hand-drawn copy; the company's official logo file is used instead |
 | 12 px text, light grey notes | Readability (table above) |
+
+## Phones and tablets (Phase 3c)
+
+Same colours and look; only the layout adapts. The rules live at the end of `web/src/styles.css`:
+
+- **Up to 860 px (tablet, large phone):** the side menu is a drawer behind the ☰ button; tables scroll inside their own box and never widen the page; buttons and fields are at least `--touch` (2.75 rem) tall; forms stack; module tabs scroll sideways; the buttons of a record wrap.
+- **Up to 640 px (phone):** every list row becomes a card; each value shows what it is (`data-label`, set once in `ListPage`).
+- **The check:** `tools/e2e/responsive.spec.ts` opens 22 screens at 390 px and 768 px and fails if a page scrolls sideways or a phone control is under 40 px tall. `npm run e2e:record` also writes a picture of each to `docs/screens/responsive/`.
