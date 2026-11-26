@@ -22,6 +22,9 @@ import { GradeNewScreen, GradesScreen, GradeViewScreen, ProductFormScreen, Produ
 import { PurchaseOrderFormScreen, PurchaseOrdersScreen, PurchaseOrderViewScreen, PurchaseSettingsScreen } from './screens/PurchaseOrders';
 import { RequisitionFormScreen, RequisitionsScreen, RequisitionViewScreen } from './screens/Requisitions';
 import { GrnFormScreen, GrnsScreen, GrnViewScreen } from './screens/Grns';
+import { BillFormScreen, BillsScreen, BillViewScreen } from './screens/PurchaseBills';
+import { TransporterBillsScreen } from './screens/TransporterBills';
+import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
 import { MtcFormScreen, MtcScreen, MtcViewScreen, ProposalsScreen, QcBarScreen, QcScreen, VendorReturnFormScreen, VendorReturnsScreen, VendorReturnViewScreen } from './screens/Quality';
 import { DemoBanner } from './DemoBanner';
@@ -116,7 +119,7 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
@@ -165,6 +168,16 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/grns/new' && can('purchase.receive')) return { page: <GrnFormScreen key="grn-new" canSeeRates={can('cost.view')} />, title: 'Receive goods' };
     if ((m = match('/grns/:id/edit', path)) && can('purchase.receive')) return { page: <GrnFormScreen key={`ge${m.id}`} id={Number(m.id)} canSeeRates={can('cost.view')} />, title: 'Change the draft GRN' };
     if ((m = match('/grns/:id', path)) && canReadGrns) return { page: <GrnViewScreen key={m.id} id={Number(m.id)} />, title: 'Goods receipt' };
+    // Phase 3c: the purchase bill, the transporter's bill and debit notes.
+    if (path === '/purchase-bills' && canReadBills) return { page: <BillsScreen canCreate={can('purchase.bill.create')} /> };
+    if (path === '/purchase-bills/new' && can('purchase.bill.create')) return { page: <BillFormScreen key="bill-new" />, title: 'Enter a purchase bill' };
+    if ((m = match('/purchase-bills/:id/edit', path)) && can('purchase.bill.create')) return { page: <BillFormScreen key={`be${m.id}`} id={Number(m.id)} />, title: 'Change the draft bill' };
+    if ((m = match('/purchase-bills/:id', path)) && canReadBills) return { page: <BillViewScreen key={m.id} id={Number(m.id)} />, title: 'Purchase bill' };
+    if (path === '/transporter-bills' && canReadBills) return { page: <TransporterBillsScreen canCreate={can('purchase.bill.create')} isOwner={me.user.isOwner} canCancel={can('purchase.bill.approve')} />, title: 'Transporter bills' };
+    if (path === '/debit-notes' && canReadBills) return { page: <DebitNotesScreen canCreate={can('purchase.bill.create')} />, title: 'Debit notes' };
+    if (path === '/debit-notes/new' && can('purchase.bill.create')) return { page: <DebitNoteFormScreen key={`dn-new${window.location.search}`} />, title: 'Raise a debit note' };
+    if ((m = match('/debit-notes/:id/edit', path)) && can('purchase.bill.create')) return { page: <DebitNoteFormScreen key={`dne${m.id}`} id={Number(m.id)} />, title: 'Change the draft debit note' };
+    if ((m = match('/debit-notes/:id', path)) && canReadBills) return { page: <DebitNoteViewScreen key={m.id} id={Number(m.id)} />, title: 'Debit note' };
     if (path === '/stock' && can('stock.view')) return { page: <StockScreen /> };
     if ((m = match('/stock/pieces/:id', path)) && can('stock.view')) return { page: <PieceViewScreen key={m.id} id={Number(m.id)} />, title: 'Stock piece' };
     // Phase 3b2: quality check per bar, return challans, MTCs.

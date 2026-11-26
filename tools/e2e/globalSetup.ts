@@ -17,7 +17,7 @@ import { createPool } from '../../server/src/db.js';
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 export const STATE_DIR = path.join(os.tmpdir(), 'suman-erp-e2e');
 const WEB = 'http://localhost:5180';
-const API_PORT = 3100;
+const API_PORT = Number(process.env.E2E_API_PORT ?? 3100);
 
 export const DEMO_USERS = {
   owner: { fullName: 'DEMO Owner', email: 'owner@example.test', roles: ['owner'] },

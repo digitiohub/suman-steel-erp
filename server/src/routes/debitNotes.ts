@@ -145,7 +145,7 @@ export function registerDebitNoteRoutes(app: FastifyInstance): void {
         if (!h.rows[0]) throw new FlowError(400, `Line ${n}: a charge uses a SAC.`);
         await db.query(
           `INSERT INTO erp.purchase_debit_note_line (note_id, line_no, line_kind, description, hsn_id, unit, quantity, rate_basis, rate, gst_rate)
-           VALUES ($1, $2, 'charge', $3, $4, 'nos', 1, 'per_service', $5::numeric, coalesce($6::numeric, erp.gst_rate_on($4, current_date)))`,
+           VALUES ($1, $2, 'charge', $3, $4, 'nos', 1, 'per_service', $5::numeric, coalesce($6::numeric, erp.gst_rate_on($4, erp.today_ist())))`,
           [noteId, n, l.description, l.hsnId, l.rate, l.gstRate],
         );
         continue;
@@ -157,7 +157,7 @@ export function registerDebitNoteRoutes(app: FastifyInstance): void {
       if (l.billLineId && !src) throw new FlowError(400, `Line ${n}: that line is not on the bill (D01).`);
       await db.query(
         `INSERT INTO erp.purchase_debit_note_line (note_id, line_no, line_kind, bill_line_id, description, hsn_id, unit, quantity, length_mm, weight_kg, rate_basis, rate, gst_rate)
-         VALUES ($1, $2, 'material', $3, $4, $5, $6, $7::numeric, $8::numeric, $9::numeric, $10, $11::numeric, coalesce($12::numeric, $13::numeric, erp.gst_rate_on($5, current_date)))`,
+         VALUES ($1, $2, 'material', $3, $4, $5, $6, $7::numeric, $8::numeric, $9::numeric, $10, $11::numeric, coalesce($12::numeric, $13::numeric, erp.gst_rate_on($5, erp.today_ist())))`,
         [noteId, n, l.billLineId, src?.description ?? l.description, src?.hsn_id ?? l.hsnId, src?.unit ?? 'kg', l.quantity, src?.length_mm ?? null, l.weightKg, src?.rate_basis ?? 'per_kg', l.rate, l.gstRate, src?.gst_rate ?? null],
       );
     }
@@ -168,7 +168,7 @@ export function registerDebitNoteRoutes(app: FastifyInstance): void {
     const newId = await withActor(app.db, actorOf(request), async (db) => {
       const r = await db.query<{ id: number }>(
         `INSERT INTO erp.purchase_debit_note (company_id, dn_date, vendor_id, kind, bill_id, vendor_return_id, reason, created_by, inter_state)
-         VALUES ($1, current_date, $2, $3, $4, $5, $6, $7, false) RETURNING id::int AS id`,
+         VALUES ($1, erp.today_ist(), $2, $3, $4, $5, $6, $7, false) RETURNING id::int AS id`,
         [await companyId(db), input.vendorId, input.kind, input.billId, input.returnId, input.reason, request.user!.id],
       );
       await saveLines(db, r.rows[0]!.id, input.lines, input.billId);

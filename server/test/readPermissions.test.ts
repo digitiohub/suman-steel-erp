@@ -57,6 +57,7 @@ const READS: Record<string, string> = {
   '/purchase-bills': 'any:purchase.bill.create|purchase.bill.approve|report.view',
   '/purchase-bills/:id': 'any:purchase.bill.create|purchase.bill.approve|report.view',
   '/purchase-bills/available-grns': 'purchase.bill.create',
+  '/purchase-bills/choices': 'any:purchase.bill.create|purchase.bill.approve',
   '/purchase-bills/:id/history': 'activity.log.view',
   '/payables/bills': 'any:purchase.bill.create|purchase.bill.approve|report.view',
   '/transporter-bills': 'any:purchase.bill.create|purchase.bill.approve|report.view',

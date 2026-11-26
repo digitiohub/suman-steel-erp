@@ -35,11 +35,13 @@ export function permissions(me: Me) {
   const canReadRacks = can('stock.view') || can('purchase.receive') || can('stock.rack.manage');
   // Opening stock (owner, 13 Nov 2026): Stores keeps the physical part, the Accounts head (or an Owner) the value.
   const canOpening = can('opening_stock.approve') || can('opening_stock.value.approve');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening };
+  // Phase 3c: bills, transporter bills and debit notes are read by whoever enters or approves them, and by the report readers.
+  const canReadBills = can('purchase.bill.create') || can('purchase.bill.approve') || can('report.view');
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
@@ -48,6 +50,9 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
     { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
     { path: '/requisitions/proposals', label: 'Proposed requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'orange', about: 'Products below their reorder level: tick them and make a draft requisition in one click.' },
+    { path: '/purchase-bills', label: 'Purchase bills', show: canReadBills, group: 'Purchase', icon: 'order', tone: 'green', about: 'The vendor’s invoice against its GRNs: entered by one person, approved by another, then payable.' },
+    { path: '/transporter-bills', label: 'Transporter bills', show: canReadBills, group: 'Purchase', icon: 'truck', tone: 'orange', about: 'The transporter’s own bill: its freight joins the cost of the bars it carried and is payable to the transporter.' },
+    { path: '/debit-notes', label: 'Debit notes', show: canReadBills, group: 'Purchase', icon: 'rupee', tone: 'red', about: 'Money recovered from a vendor for bars sent back, a rate difference or a short weight.' },
     { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings, group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
 
     { path: '/grns', label: 'Goods receipts', show: canReadGrns, group: 'Inventory', icon: 'receive', tone: 'green', about: 'Goods received against the vendor’s challan: each piece numbered, weighed and put on its rack.' },

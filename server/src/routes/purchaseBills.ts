@@ -157,7 +157,7 @@ export function checkBillInput(raw: Record<string, unknown>, today: string): Bil
 }
 
 export function registerPurchaseBillRoutes(app: FastifyInstance): void {
-  const LIST_COLUMNS = `b.id::int AS id, b.number, b.status, b.kind, v.legal_name AS vendor, b.vendor_invoice_no AS "invoiceNo",
+  const LIST_COLUMNS = `b.id::int AS id, b.number, b.status, b.kind, b.vendor_id::int AS "vendorId", v.legal_name AS vendor, b.vendor_invoice_no AS "invoiceNo",
          to_char(b.invoice_date, 'YYYY-MM-DD') AS "invoiceDate", to_char(b.due_date, 'YYYY-MM-DD') AS "dueDate", t.grand_total::text AS "grandTotal",
          u.full_name AS "enteredBy", CASE WHEN b.status = 'posted' THEN erp.bill_balance(b.id)::text END AS balance`;
   const LIST_FROM = `FROM erp.purchase_bill b JOIN erp.vendor v ON v.id = b.vendor_id JOIN erp.app_user u ON u.id = b.created_by CROSS JOIN LATERAL erp.bill_totals(b.id) t`;
@@ -177,6 +177,17 @@ export function registerPurchaseBillRoutes(app: FastifyInstance): void {
       return { bills: list.rows.map((r) => ({ ...r, statusLabel: BILL_WORDS[r.status as string] })), total: total.rows[0]!.n, page, pageSize, may: { create: may(request, 'purchase.bill.create') } };
     },
   );
+
+  // What the bill form offers: vendors that can be billed (any active vendor), transporters, the confirmed purchase charges and the SACs of services.
+  app.get('/purchase-bills/choices', { config: { permission: 'any:purchase.bill.create|purchase.bill.approve' } }, async () => {
+    const [vendors, transporters, charges, sacs] = await Promise.all([
+      app.db.query(`SELECT v.id::int AS id, v.code, v.legal_name AS name, v.state_code AS "stateCode", v.credit_days AS "creditDays" FROM erp.vendor v WHERE v.status = 'active' AND v.replaced_by_id IS NULL ORDER BY v.legal_name`),
+      app.db.query(`SELECT v.id::int AS id, v.legal_name AS name FROM erp.vendor v WHERE v.status = 'active' AND EXISTS (SELECT 1 FROM erp.list_entry e WHERE e.id = ANY (v.type_ids) AND e.name = 'Transporter') ORDER BY v.legal_name`),
+      app.db.query(`SELECT c.id::int AS id, c.name, c.add_to_landed_cost AS "addToLanded", c.itc_blocked AS "itcBlocked" FROM erp.charge c WHERE c.is_active AND c.confirmed_at IS NOT NULL AND c.applies_to IN ('purchase', 'both') ORDER BY c.name`),
+      app.db.query(`SELECT h.id::int AS id, h.code, h.description FROM erp.hsn_code h WHERE h.kind = 'SAC' AND h.status = 'verified' ORDER BY h.code`),
+    ]);
+    return { vendors: vendors.rows, transporters: transporters.rows, charges: charges.rows, sacs: sacs.rows };
+  });
 
   // The GRNs of a vendor that can still be billed (B02): posted, and not held by a live bill.
   app.get<{ Querystring: { vendorId?: number } }>(

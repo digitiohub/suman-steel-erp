@@ -21,6 +21,9 @@ ALTER TABLE purchase_settings ADD COLUMN transporter_bill_limit_pct numeric(5,2)
 -- -----------------------------------------------------------------------------
 -- 1. Small helpers
 -- -----------------------------------------------------------------------------
+-- Today in India: the database may run in UTC, where "today" is still yesterday until 5:30 in the morning.
+CREATE FUNCTION today_ist() RETURNS date LANGUAGE sql STABLE AS $$ SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date $$;
+
 -- A bar counts for the cost of a bill unless it was rejected and returned (F03).
 CREATE FUNCTION piece_billable(p_piece bigint) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT NOT EXISTS (SELECT 1 FROM erp.stock_movement WHERE piece_id = p_piece AND kind IN ('return', 'reversal'))
@@ -195,7 +198,7 @@ BEGIN
     prob := prob || format('Vendor %s %s cannot be billed: it is %s (V06).', v.code, v.legal_name, CASE WHEN v.replaced_by_id IS NOT NULL THEN 'replaced' ELSE v.status END);
   END IF;
   IF p_invoice_date > p_bill_date THEN prob := prob || 'The invoice date is after the voucher date (B09).'; END IF;
-  IF p_invoice_date > current_date THEN prob := prob || 'The invoice date is in the future (B09).'; END IF;
+  IF p_invoice_date > erp.today_ist() THEN prob := prob || 'The invoice date is in the future (B09).'; END IF;
   -- B06: the supplier's state code against the first two digits of its GSTIN
   IF v.gstin IS NOT NULL AND left(v.gstin, 2) <> p_supply_state AND NOT p_override THEN
     prob := prob || format('The supplier state %s does not match the vendor''s GSTIN (%s): only an Owner can override it, with a reason (B06).', p_supply_state, left(v.gstin, 2));
@@ -272,7 +275,7 @@ BEGIN
           IS DISTINCT FROM (to_jsonb(OLD) - 'vendor_invoice_no' - 'invoice_key' - 'invoice_date' - 'invoice_fy' - 'transporter_id' - 'lr_no' - 'vehicle_no' - 'remarks' - 'row_version') THEN
       RAISE EXCEPTION 'A posted bill changes only in its transporter, LR, vehicle, invoice number, invoice date and remarks, by an approved amendment (A04)' USING ERRCODE = 'restrict_violation';
     END IF;
-    IF NEW.invoice_date > OLD.bill_date OR NEW.invoice_date > current_date THEN
+    IF NEW.invoice_date > OLD.bill_date OR NEW.invoice_date > erp.today_ist() THEN
       RAISE EXCEPTION 'The invoice date cannot be after the voucher date or in the future (B09)' USING ERRCODE = 'restrict_violation';
     END IF;
     RETURN NEW;
@@ -468,8 +471,8 @@ BEGIN
     UPDATE erp.purchase_bill_line SET rate_approved_by = a WHERE bill_id = p_bill AND order_rate IS NOT NULL AND rate > order_rate AND rate_approved_by IS NULL;
     PERFORM set_config('erp.bill_clearing', '', true);
   END IF;
-  dn := erp.next_document_number('purchase_bill', 'purchase_bill', current_date, a);
-  UPDATE erp.purchase_bill SET status = 'posted', number = dn.formatted, document_number_id = dn.id, bill_date = current_date,
+  dn := erp.next_document_number('purchase_bill', 'purchase_bill', erp.today_ist(), a);
+  UPDATE erp.purchase_bill SET status = 'posted', number = dn.formatted, document_number_id = dn.id, bill_date = erp.today_ist(),
          posted_by = a, posted_at = now() WHERE id = p_bill RETURNING * INTO b;
   RETURN b;
 END $$;
@@ -821,8 +824,8 @@ DECLARE n erp.purchase_debit_note; dn erp.document_number;
 BEGIN
   SELECT * INTO n FROM erp.purchase_debit_note WHERE id = p_note FOR UPDATE;
   IF n.status <> 'draft' THEN RAISE EXCEPTION 'Only a draft debit note is posted' USING ERRCODE = 'restrict_violation'; END IF;
-  dn := erp.next_document_number('purchase_debit_note', 'purchase_debit_note', current_date, erp.actor_id());
-  UPDATE erp.purchase_debit_note SET status = 'posted', number = dn.formatted, document_number_id = dn.id, dn_date = current_date,
+  dn := erp.next_document_number('purchase_debit_note', 'purchase_debit_note', erp.today_ist(), erp.actor_id());
+  UPDATE erp.purchase_debit_note SET status = 'posted', number = dn.formatted, document_number_id = dn.id, dn_date = erp.today_ist(),
          posted_by = erp.actor_id(), posted_at = now() WHERE id = p_note RETURNING * INTO n;
   RETURN n;
 END $$;

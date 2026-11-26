@@ -111,3 +111,52 @@ Migration 015 adds tables and replaces two functions (`review_version`, `review_
 - **Q-3a-5 — Email.** "Mark as sent — by email" is built; sending the email from the ERP itself needs an e-mail server (SMTP) account, which you create with the hosting. Until then the PDF is downloaded and sent from your own email.
 - **Q-3a-6 — Holidays.** *(Answered 12 Nov 2026: yes — the Owners keep a holiday list; built.)* "Next working day" skips Sundays only. Should public holidays be skipped too (a holiday list)?
 - **O13 and O14 in the blueprint** are marked "Missing something" by you: please write what is missing.
+
+---
+
+# Phase 3c — purchase bill, freight and landed cost, corrections, debit notes
+
+Migration `db/schema/022_purchase_bill.sql`. Rules: `docs/blueprint/Purchase.md` B01–B14, F01–F05, A01–A04, D01–D04 (Masters G11, G13, T04, T05). Built on 3a, 3b1 and 3b2: nothing already merged is changed except one new column on `purchase_settings`.
+
+## In plain words
+
+- **The bill (B01–B14).** One vendor invoice entered against whole GRNs of that vendor (`purchase_bill`, `purchase_bill_grn`, `purchase_bill_line`, `purchase_bill_charge`). A *material* bill needs a GRN for every line; a service, repair or rent bill is an *expense* bill with no GRN. Draft → Submitted → Posted; cancelled only as a draft, with a reason (B12). It is numbered **PV/26-27/0001** at posting (series `purchase_bill`, from 004). Only posted bills are payable (B13, view `payable_bill`).
+- **Whole GRNs, one bill at a time (B02, B11).** A GRN is on at most one live bill (`purchase_bill_grn_held_uq`); the message names the holder. Changing the vendor of a draft clears its GRNs and lines; an Owner can release another person's draft's GRNs. One bill may cover several GRNs; a GRN is never split.
+- **Vendor's billed kg (B04).** A kg-priced line cannot be submitted until the vendor's kg is entered, or our kg is used with a reason (`weight_source = 'ours'`). The draft saves without it.
+- **Rate against the order (B05).** The order's rate and basis come from the GRN line (the guard sets them). A bill rate above it needs the approver's acceptance, recorded on the line by `bill_post` only — nobody can type it.
+- **GST (B06, B07).** CGST+SGST inside our state, IGST across (`inter_state` from our state and the supplier's); the supplier state is checked against the first two digits of the vendor's GSTIN. An Owner may override, with a reason of 8 characters or more (header), and may set a line's GST rate. Round-off to the nearest rupee, always within ₹1.
+- **Dates (B08–B10).** Same vendor + invoice number (spaces and capitals ignored) once per financial year, drafts included, cancelled bills excluded (`purchase_bill_invoice_uq`); the invoice date is not in the future and not after the voucher date; the due date is compulsory and not before the invoice date.
+- **Two people (A01–A03).** The person who entered or submitted a bill cannot approve it (the guard and a CHECK). A submitted bill is not edited: it is returned for correction with a note, and so approved again (A02). `erp.bill_post` takes the number and posts in one step; a refused step leaves no gap.
+- **Charges and landed cost (F01–F03).** Each charge is added to stock cost or booked as an expense, exactly as ticked. A charge whose GST cannot be claimed back is never added to material cost and makes the whole bill an expense bill (F02). View `bill_line_landed`: landed ₹/kg = (material + charges ticked + transporter freight) ÷ kg accepted into stock, rejected and returned bars left out (`piece_billable`). Stock values on the GRN are not touched: the landed cost is read live from the bill, so late freight changes it.
+- **Transporter bill (F04, F05, B03).** `transporter_bill` with `transporter_bill_grn`: amount before GST, the estimate from the finalized rate contract (`freight_estimate`), approval by an Owner when above the estimate by more than `purchase_settings.transporter_bill_limit_pct` (10 by default, the Owner's own example). Until approved it is in no cost and not payable (`grn_freight`, `payable_transporter_bill`). Per GRN the choice for rejected bars: *keep* their share in the cost, or *recover* it in the debit note (B03).
+- **Corrections after posting (A04).** `purchase_bill_amendment`: only the transporter, LR, vehicle, invoice number and date and remarks; asked by one person, decided by another; the invoice number repeats the duplicate check through the same unique index.
+- **Debit notes (D01–D04).** `purchase_debit_note` and lines: from a posted bill, or from the rejected bars on a return challan whose settlement is *debit note* (view `debit_note_pending`). Kinds: material returned, rate difference, short weight; freight and other charges as `charge` lines. GST is split as on the bill. Posted by a second person as **DN/26-27/0001**; it lowers the bill's balance (`bill_balance`) and may not exceed it; kg debited under a return challan may not exceed what it carried.
+
+## Tables, functions, views
+
+Tables `purchase_bill`, `purchase_bill_grn`, `purchase_bill_line`, `purchase_bill_charge`, `transporter_bill`, `transporter_bill_grn`, `purchase_bill_amendment`, `purchase_debit_note`, `purchase_debit_note_line`; column `purchase_settings.transporter_bill_limit_pct`. Functions `piece_billable`, `grn_line_kg`, `grn_kg`, `bill_totals`, `bill_problems`, `bill_post`, `freight_estimate`, `grn_freight`, `debit_note_totals`, `bill_balance`, `debit_note_post`. Views `purchase_bill_line_calc`, `purchase_bill_charge_calc`, `bill_line_landed`, `purchase_debit_note_line_calc`, `debit_note_pending`, `payable_bill`, `payable_transporter_bill`.
+
+## What the database itself refuses (second line of defence)
+
+A bill starting as anything but a draft or numbered before posting; editing a submitted bill or its lines; approving one's own bill; posting with a missing weight, GST rate, due date or a GRN of another vendor; a GRN on two live bills; a charge with blocked GST on stock cost; a higher rate that the approver did not accept; the same invoice number twice in a year; changing a posted bill outside an approved amendment; deleting any of these records; a transporter bill edited (it is cancelled and entered again); an approval by anyone but an Owner; a debit note posted by its maker, above the bill's balance or above the returned kg.
+
+## Permissions
+
+No new permission: `purchase.bill.create` (enter, change a draft, submit, cancel a draft, ask for a correction, raise a debit note, enter a transporter bill) and `purchase.bill.approve` (return, approve and post, decide a correction, post a debit note, cancel a transporter bill) exist since 003; the Owner alone approves a transporter bill above the limit and releases another person's draft GRNs. Reading: those two, or `report.view`.
+
+## A green import Check never fails at Import
+
+No import writes these tables, so `IMPORT_*_RULES` are unchanged.
+
+## Upgrade (CLAUDE.md)
+
+022 adds tables, views and functions and one column with a default; it changes no existing column, constraint or function. `db/tests/upgrade/022_before.sql` / `022_after_test.sql`: the Owner's earlier purchase settings are kept, the new limit starts at 10, an earlier vendor can be billed.
+
+## Questions for the owner
+
+- **Q-3c-1 — Approval of a bill covers what was reviewed.** A submitted bill cannot be edited, so an approval can never be stale; the "reviewed version" check of the other documents is therefore not used here. Is that acceptable?
+- **Q-3c-2 — Who may enter bills.** `purchase.bill.create` also belongs to Sales and Accounts (role_permissions.md, 003). Keep, or limit to Purchase and Accounts?
+- **Q-3c-3 — Transporter-bill limit.** Starts at 10% (your example, F05); set the real figure. **[PENDING F05-limit]**
+- **Q-3c-4 — Stock value.** The stock value on a GRN stays at the order's rate (N09); the landed cost per kg is shown on the bill and in reports, not written back to the bar. Should the bar's value be replaced by its landed cost once the bill is posted?
+- **Q-3c-5 — Period lock (A05).** Settled in the Money group: until the month-close button exists, a closed financial year already refuses a new number, and nothing else locks.
+- **Q-3c-6 — TDS and MSME on a bill (X01–X03)** are Phase 4 (payments).
