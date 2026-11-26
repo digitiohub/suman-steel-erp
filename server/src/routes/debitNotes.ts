@@ -56,7 +56,12 @@ export function registerDebitNoteRoutes(app: FastifyInstance): void {
           WHERE ($1 = '' OR n.number ILIKE $2 OR v.legal_name ILIKE $2 OR n.reason ILIKE $2) AND ($3::text IS NULL OR n.status = $3) ORDER BY n.id DESC LIMIT $4 OFFSET $5`,
         [q, likePattern(q), status, pageSize, (page - 1) * pageSize],
       );
-      return { notes: rows.map((r) => ({ ...r, statusLabel: NOTE_WORDS[r.status as string], kindLabel: KIND_WORDS[r.kind as string] })), may: { create: may(request, 'purchase.bill.create') } };
+      const total = await app.db.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM erp.purchase_debit_note n JOIN erp.vendor v ON v.id = n.vendor_id
+          WHERE ($1 = '' OR n.number ILIKE $2 OR v.legal_name ILIKE $2 OR n.reason ILIKE $2) AND ($3::text IS NULL OR n.status = $3)`,
+        [q, likePattern(q), status],
+      );
+      return { notes: rows.map((r) => ({ ...r, statusLabel: NOTE_WORDS[r.status as string], kindLabel: KIND_WORDS[r.kind as string] })), total: total.rows[0]!.n, page, pageSize, may: { create: may(request, 'purchase.bill.create') } };
     },
   );
 

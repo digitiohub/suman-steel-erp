@@ -31,7 +31,11 @@ export function registerTransporterBillRoutes(app: FastifyInstance): void {
           WHERE ($1 = '' OR t.bill_no ILIKE $2 OR t.lr_no ILIKE $2 OR v.legal_name ILIKE $2) ORDER BY t.id DESC LIMIT $3 OFFSET $4`,
         [q, likePattern(q), pageSize, (page - 1) * pageSize],
       );
-      return { bills: rows, may: { create: may(request, 'purchase.bill.create'), approve: request.user!.isOwner, cancel: may(request, 'purchase.bill.approve') } };
+      const total = await app.db.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM erp.transporter_bill t JOIN erp.vendor v ON v.id = t.transporter_id WHERE ($1 = '' OR t.bill_no ILIKE $2 OR t.lr_no ILIKE $2 OR v.legal_name ILIKE $2)`,
+        [q, likePattern(q)],
+      );
+      return { bills: rows, total: total.rows[0]!.n, page, pageSize, may: { create: may(request, 'purchase.bill.create'), approve: request.user!.isOwner, cancel: may(request, 'purchase.bill.approve') } };
     },
   );
 

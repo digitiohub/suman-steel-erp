@@ -279,3 +279,20 @@ The owner found the first look "ancient and cheap". Same colours; the way they a
 - **Accessibility:** `prefers-reduced-motion` removes the movement, `prefers-reduced-transparency` makes the header solid, `prefers-contrast: more` adds outlines.
 - **Where:** new names in `theme/tokens.css` (`--glass*`, `--hairline*`, `--focus-ring`, `--shadow-lift`, `--r-xl`); the rules are one block, "the refined look", in `styles.css`, written after the base rules so no screen was touched.
 - **Not changed:** the colours, the logo, the layout of each screen, the DEMO banner.
+
+## Components: shadcn/ui on the ERP's theme (Phase 3c)
+
+The owner asked for modern open-source building blocks. What was added, and why it cannot change the look by surprise:
+
+| Library | Used for | Where |
+|---|---|---|
+| **Radix UI** (Popover, Dialog, Tooltip, Slot) | accessible pop-ups: focus kept inside, Escape closes, screen-reader names | `web/src/components/ui/` |
+| **shadcn/ui** pattern (`cva`, `clsx`, `tailwind-merge`) | the Button, Popover, Dialog, Tooltip and Toaster components | `web/src/components/ui/`, `web/src/lib/utils.ts` |
+| **Tailwind CSS v4**, utilities only | the classes those components use | `web/src/theme/tailwind.css` |
+| **Sonner** | toasts: "Posted as PV/…" leaves by itself | `components/ui/sonner.tsx` |
+| **Motion** | a page arrives with a critically damped spring (no overshoot); none for people who asked for less motion | `shell/Layout.tsx` |
+| **Lucide** | spinner and close icons inside the new components (the branded menu icons stay) | |
+
+**Rules:** Tailwind has **no reset** (no preflight), its palette is cleared and every colour, radius and shadow name points at a name in `tokens.css`; our own stylesheet is unlayered and wins where they meet. So nothing already built changes, the theme test still guards colours and sizes, and a new component takes its colours from the theme like everything else.
+
+**Already moved over:** the reason box of every "Cancel / Reject / Close with a reason" button is now a Radix Popover; posting a bill or a debit note asks first in a Dialog; success messages on the bill, transporter-bill and debit-note screens are toasts. More screens move to these components in later steps.

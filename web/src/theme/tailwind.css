@@ -1,0 +1,51 @@
+/* Tailwind CSS v4 in utilities-only mode, for the shadcn/ui components (src/components/ui).
+   Two things keep the theme the single source of truth:
+   - there is NO Tailwind reset (no "preflight"): every screen already built looks exactly as before;
+   - Tailwind's own palette is cleared, and its colour, radius and shadow names point at the theme names in tokens.css.
+   Our own stylesheet is unlayered, so it still wins over a Tailwind utility where the two meet. */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import 'tw-animate-css'; /* the open and close animations shadcn/ui's components use */
+
+@theme inline {
+  --color-*: initial;
+  --color-background: var(--cream);
+  --color-foreground: var(--navy-deep);
+  --color-card: var(--paper);
+  --color-card-foreground: var(--navy-deep);
+  --color-popover: var(--paper);
+  --color-popover-foreground: var(--navy-deep);
+  --color-primary: var(--navy-deep);
+  --color-primary-hover: var(--navy-mid);
+  --color-primary-foreground: var(--on-dark);
+  --color-secondary: var(--gold-pale);
+  --color-secondary-foreground: var(--navy-deep);
+  --color-muted: var(--grey-wash);
+  --color-muted-foreground: var(--grey);
+  --color-accent: var(--hover-row);
+  --color-accent-foreground: var(--navy-deep);
+  --color-destructive: var(--danger);
+  --color-destructive-foreground: var(--on-dark);
+  --color-destructive-soft: var(--danger-bg);
+  --color-success: var(--ok);
+  --color-success-soft: var(--ok-bg);
+  --color-warning: var(--warn);
+  --color-warning-soft: var(--warn-bg);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-bg);
+  --color-brand: var(--brand-red);
+  --color-gold: var(--gold);
+  --color-border: var(--hairline-strong);
+  --color-hairline: var(--hairline);
+  --color-input: var(--hairline-strong);
+  --color-ring: var(--focus);
+  --color-overlay: var(--overlay);
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-xl: var(--r-xl);
+  --shadow-card: var(--shadow-card);
+  --shadow-lift: var(--shadow-lift);
+  --font-sans: var(--font);
+}

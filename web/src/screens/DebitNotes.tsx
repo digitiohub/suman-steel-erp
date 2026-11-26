@@ -5,9 +5,11 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { HowToButton } from '../howto/HowTo';
-import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, rupees, Section } from '../masters/kit';
+import { ConfirmAction } from '../components/confirm';
+import { toast } from '../components/ui/sonner';
+import { Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, rupees, Section } from '../masters/kit';
 import { navigate } from '../router';
-import { Card, Notice, Problem } from '../ui';
+import { Card, Problem } from '../ui';
 
 interface Row {
   id: number;
@@ -211,7 +213,6 @@ interface NoteDetail {
 export function DebitNoteViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<NoteDetail | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const load = () => api<NoteDetail>('GET', `/debit-notes/${id}`).then(setData).catch((e) => setProblem(message(e)));
   useEffect(() => {
     void load();
@@ -229,11 +230,18 @@ export function DebitNoteViewScreen({ id }: { id: number }) {
         <div className="view-actions">
           <HowToButton slug="debit-note" />
           {data.may.edit ? <button type="button" className="secondary" onClick={() => navigate(`/debit-notes/${id}/edit`)}>Change</button> : null}
-          {data.may.post ? <ActButton label="Post the debit note" kind="primary" run={() => api<{ number: string }>('POST', `/debit-notes/${id}/post`, {}).then(async (x) => (setNotice(`Posted as ${x.number}. The bill’s balance has gone down.`), await load()))} /> : null}
+          {data.may.post ? (
+            <ConfirmAction
+              label="Post the debit note"
+              title="Post this debit note?"
+              description="It gets its number and lowers the bill’s balance. A posted debit note never changes."
+              confirmLabel="Yes, post it"
+              onConfirm={() => api<{ number: string }>('POST', `/debit-notes/${id}/post`, {}).then(async (x) => (toast.success(`Posted as ${x.number}. The bill’s balance has gone down.`), await load()))}
+            />
+          ) : null}
           {data.may.cancel ? <ReasonAction label="Cancel the draft" kind="danger" placeholder="Why?" onConfirm={(reason) => api('POST', `/debit-notes/${id}/cancel`, { reason }).then(load)} /> : null}
         </div>
       </div>
-      {notice ? <Notice>{notice}</Notice> : null}
       <Problem message={problem} />
       <Card title="The debit note" wide>
         <Facts>

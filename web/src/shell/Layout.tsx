@@ -4,9 +4,12 @@
 //   page head   — icon, red title, one grey line, and the module's tabs
 // On a phone the side menu folds away behind the ☰ button.
 
+import { motion, useReducedMotion } from 'motion/react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Me } from '../api';
 import { navigate } from '../router';
+import { Toaster } from '../components/ui/sonner';
+import { TooltipProvider } from '../components/ui/tooltip';
 import { BrandBlock, Logo } from '../ui';
 import { AppIconGradients } from '../icons/app';
 import { Icon } from './icons';
@@ -40,6 +43,7 @@ export function Layout({
   children: ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const still = useReducedMotion();
   // Choosing a page on a phone closes the menu.
   useEffect(() => setMenuOpen(false), [path]);
 
@@ -50,6 +54,7 @@ export function Layout({
   const recordTab = tabs.length && !tabs.some((t) => t.path === path) ? title : null;
 
   return (
+    <TooltipProvider delayDuration={300}>
     <div className={menuOpen ? 'shell menu-open' : 'shell'}>
       {/* The app icons' shared gradients (Step 2h), drawn once for every page. */}
       <AppIconGradients />
@@ -142,10 +147,16 @@ export function Layout({
               </nav>
             ) : null}
           </div>
-          {children}
+          {/* A page arrives with a short critically damped spring (no overshoot), and not at all for people who asked for less motion. */}
+          <motion.div key={path} initial={still ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ type: 'spring', bounce: 0, duration: 0.4 }}>
+            {children}
+          </motion.div>
         </main>
       </div>
     </div>
+    {/* Outside the page grid: toasts float over it and take no cell of it. */}
+    <Toaster />
+    </TooltipProvider>
   );
 }
 

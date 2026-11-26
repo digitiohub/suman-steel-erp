@@ -344,8 +344,9 @@ test('Buttons — grades and products: change, deactivate and make active, remov
   await page.goto('/approvals');
   const waiting = page.locator('.card', { hasText: 'Equivalent grades (1)' });
   await waiting.getByRole('button', { name: 'Reject', exact: true }).click();
-  await waiting.getByRole('textbox', { name: 'Reason: Reject' }).fill('DEMO different material');
-  await waiting.locator('.reason-box').getByRole('button', { name: 'Reject', exact: true }).click();
+  // The reason box is a Radix popover: it floats over the page instead of sitting inside the card.
+  await page.getByRole('textbox', { name: 'Reason: Reject' }).fill('DEMO different material');
+  await page.locator('.reason-box').getByRole('button', { name: 'Reject', exact: true }).click();
   await expect(page.getByText(/^Rejected: (D2 = SS 304|SS 304 = D2)\.$/)).toBeVisible();
   // A new grade started and then cancelled saves nothing.
   await page.goto('/grades/new');

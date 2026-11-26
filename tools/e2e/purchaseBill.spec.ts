@@ -125,6 +125,7 @@ test('B01 / A01 / A03 — Purchase enters the vendor’s invoice against its GRN
   await actAs(page, 'head', new URL(billUrl).pathname);
   await expect(page.getByText('Landed cost')).toBeVisible();
   await page.getByRole('button', { name: 'Approve and post' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, post the bill' }).click();
   await expect(page.getByText(/Posted as PV\//)).toBeVisible();
   await snap(page, '04-bill-posted');
   await expect(page.locator('.view-head h2 code')).toContainText('PV/');
@@ -237,6 +238,7 @@ test('D01 / D02 / D04 — A rejected bar goes back; its debit note is raised fro
   const noteUrl = new URL(page.url()).pathname;
   await actAs(page, 'head', noteUrl);
   await page.getByRole('button', { name: 'Post the debit note' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Yes, post it' }).click();
   await expect(page.getByText(/Posted as DN\//)).toBeVisible();
   await snap(page, 'debit-note-1-view');
   await saveGif(page, testInfo, 'flow-3c-3-debit-note', OUT_3C);

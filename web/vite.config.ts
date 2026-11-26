@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
@@ -6,7 +7,7 @@ const server = process.env.ERP_API_URL ?? 'http://127.0.0.1:3000';
 const apiPaths = ['/health', '/demo', '/auth', '/users', '/roles', '/settings', '/security-log', '/alerts', '/activity-log', '/numbering', '/financial-years', '/parties', '/customers', '/vendors', '/bank-accounts', '/bank-documents', '/vehicles', '/lists', '/list-entries', '/freight-contracts', '/change-requests', '/vendor-requests', '/approvals', '/imports', '/import-batches', '/company', '/hsn-codes', '/charges', '/tally-ledgers', '/gst-ledgers', '/stock-items', '/materials', '/shapes', '/grades', '/grade-equivalents', '/products', '/requisitions', '/purchase-orders', '/purchase-settings', '/purchase', '/grns', '/grn-documents', '/racks', '/stock', '/opening-stock', '/qc', '/vendor-returns', '/mtc', '/mtc-files', '/grn-reversals', '/purchase-bills', '/purchase-bill-amendments', '/transporter-bills', '/debit-notes', '/payables'];
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   // A page opened or refreshed in the browser (it asks for HTML) gets the app itself; data requests and
   // file downloads (a path ending in .xlsx, .pdf …) go to the server.
   server: {

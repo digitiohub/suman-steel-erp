@@ -5,6 +5,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { HowToButton } from '../howto/HowTo';
+import { ConfirmAction } from '../components/confirm';
+import { toast } from '../components/ui/sonner';
 import { ActButton, Badge, Fact, Facts, FormField, History, ListPage, ReasonAction, rupees, Section } from '../masters/kit';
 import { navigate } from '../router';
 import { Card, Notice, Problem } from '../ui';
@@ -411,7 +413,6 @@ interface BillDetail {
 export function BillViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<BillDetail | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [acceptHigher, setAcceptHigher] = useState(false);
   const [fix, setFix] = useState({ invoiceNo: '', lrNo: '', vehicleNo: '', reason: '' });
@@ -430,7 +431,7 @@ export function BillViewScreen({ id }: { id: number }) {
   if (!data) return <Problem message={problem ?? 'Loading…'} />;
   const b = data.bill;
   const t = data.totals;
-  const done = (text: string) => async () => (setNotice(text), await load());
+  const done = (text: string) => async () => (toast.success(text), await load());
   return (
     <div className="view">
       <div className="view-head card card-wide">
@@ -458,7 +459,13 @@ export function BillViewScreen({ id }: { id: number }) {
                   <input type="checkbox" checked={acceptHigher} onChange={(e) => setAcceptHigher(e.target.checked)} /> I accept the rates above the order (B05)
                 </label>
               ) : null}
-              <ActButton label="Approve and post" kind="primary" run={() => api<{ number: string }>('POST', `/purchase-bills/${id}/post`, { acceptHigherRates: acceptHigher }).then((x) => (setNotice(`Posted as ${x.number}. It is now payable.`), load()))} />
+              <ConfirmAction
+                label="Approve and post"
+                title="Post this bill?"
+                description={`It gets its number and becomes payable${data.lines.some((l) => l.aboveOrder) && acceptHigher ? ', with the higher rates accepted' : ''}. A posted bill is never edited: corrections are an amendment or a debit note.`}
+                confirmLabel="Yes, post the bill"
+                onConfirm={() => api<{ number: string }>('POST', `/purchase-bills/${id}/post`, { acceptHigherRates: acceptHigher }).then((x) => (toast.success(`Posted as ${x.number}. It is now payable.`), load()))}
+              />
             </>
           ) : null}
           {data.may.return ? <ReasonAction label="Return for correction" placeholder="What has to be corrected?" onConfirm={(reason) => api('POST', `/purchase-bills/${id}/return`, { reason }).then(done('Sent back to the maker.'))} /> : null}
@@ -466,7 +473,6 @@ export function BillViewScreen({ id }: { id: number }) {
           {data.may.cancel ? <ReasonAction label="Cancel the draft" confirmLabel="Cancel the draft" kind="danger" placeholder="Why is it not needed?" onConfirm={(reason) => api('POST', `/purchase-bills/${id}/cancel`, { reason }).then(done('Cancelled. It stays in the history.'))} /> : null}
         </div>
       </div>
-      {notice ? <Notice>{notice}</Notice> : null}
       <Problem message={problem} />
       {b.status === 'draft' && b.problems.length > 0 ? <Notice>Before it can be submitted: {b.problems.join(' ')}</Notice> : null}
 
