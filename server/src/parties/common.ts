@@ -136,6 +136,9 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   grn_document_size: 'The file is larger than 5 MB.',
   product_code_key: 'Two products were given the same code at the same moment. Please save again.',
   product_mill_length_product_id_length_mm_key: 'The same mill length is given twice.',
+  purchase_bill_invoice_uq: 'This vendor’s invoice number is already on another bill in the same financial year (B08).',
+  purchase_bill_grn_held_uq: 'This GRN is already on another bill: one GRN is never split across two bills (B11).',
+  transporter_bill_uq: 'This transporter’s bill number is already entered for the same financial year (F05).',
   material_name_key: 'A material with this name is already in the list.',
 };
 

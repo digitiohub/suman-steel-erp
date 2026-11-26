@@ -265,8 +265,8 @@ async function lockRequisition(db: import('pg').PoolClient, reqId: number): Prom
 }
 
 /** The History of a requisition (with its lines) or a purchase order (with its lines, revisions and sends), in words. */
-export async function documentHistory(app: FastifyInstance, table: 'purchase_requisition' | 'purchase_order', docId: number): Promise<Record<string, unknown>[]> {
-  const child = table === 'purchase_requisition' ? ['purchase_requisition_line', 'requisition_id'] : ['purchase_order_line', 'po_id'];
+export async function documentHistory(app: FastifyInstance, table: 'purchase_requisition' | 'purchase_order' | 'purchase_bill' | 'purchase_debit_note', docId: number): Promise<Record<string, unknown>[]> {
+  const child = { purchase_requisition: ['purchase_requisition_line', 'requisition_id'], purchase_order: ['purchase_order_line', 'po_id'], purchase_bill: ['purchase_bill_line', 'bill_id'], purchase_debit_note: ['purchase_debit_note_line', 'note_id'] }[table];
   const { rows } = await app.db.query(
     `SELECT l.id, l.at, u.full_name AS "userName", l.table_name AS "tableName", l.record_id AS "recordId", l.action, l.changes::text AS changes, l.reason
        FROM erp.activity_log l LEFT JOIN erp.app_user u ON u.id = l.user_id
