@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.git
+.env
+.env.*
+dist
+**/dist
+docs/screens
+tools
+blueprint
+*.gif
+*.mp4

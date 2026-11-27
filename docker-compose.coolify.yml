@@ -1,0 +1,22 @@
+# Coolify: New Resource > Docker Compose. Set the domain on the "web" service (port 80). PostgreSQL is a separate Coolify
+# database resource reached by its internal address: it is never opened to the internet.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?internal URL of the Coolify PostgreSQL}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?32 random bytes in base64}
+      APP_URL: ${APP_URL:?https://erp.your-domain}
+      ERP_ENV: ${ERP_ENV:-live}
+      TRUST_PROXY: ${TRUST_PROXY:-2}
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
