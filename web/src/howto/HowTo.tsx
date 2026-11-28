@@ -27,6 +27,12 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   'vendor-returns': { title: 'Return challan to the vendor', file: 'vendor_returns.md' },
   mtc: { title: 'MTC (mill test certificate)', file: 'mtc.md' },
   reorder: { title: 'Proposed requisitions', file: 'reorder_proposals.md' },
+  'purchase-bill': { title: 'Purchase bill', file: 'purchase_bill.md' },
+  'transporter-bill': { title: 'Transporter bill', file: 'transporter_bill.md' },
+  'debit-note': { title: 'Debit note', file: 'debit_note.md' },
+  'tally-connection': { title: 'Tally connection', file: 'tally_connection.md' },
+  'tally-vouchers': { title: 'Tally voucher queue', file: 'tally_vouchers.md' },
+  'tally-reconciliation': { title: 'ERP against Tally', file: 'tally_reconciliation.md' },
 };
 
 export function howToText(slug: string): string | null {

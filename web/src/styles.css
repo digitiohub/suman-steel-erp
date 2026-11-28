@@ -1947,3 +1947,562 @@ ul.spellings {
     grid-template-columns: repeat(3, 1fr);
   }
 }
+
+
+/* ---------- the refined look (Apple pass) ----------
+   The same colours, used with more restraint: the system font at lighter weights, sentence-case labels, flat warm page,
+   a frosted menu and header, shadow-only cards with generous corners, calm buttons that answer the press at once, and
+   a soft ring on focus. Written last so it refines every screen without touching one. */
+html {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+body {
+  letter-spacing: -0.006em;
+}
+td,
+.kpi-value,
+.summary-value {
+  font-variant-numeric: tabular-nums;
+}
+h1,
+h2,
+h3 {
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.watermark {
+  display: none;
+}
+
+/* the side menu: a quiet frosted panel instead of the honeycomb */
+.shell::before {
+  background: var(--glass-side-solid);
+  border-right: 1px solid var(--hairline);
+}
+.side-brand {
+  align-items: flex-start;
+  text-align: left;
+  border-bottom: 0;
+  padding: var(--sp-5) var(--sp-4) var(--sp-3);
+}
+.side-company {
+  color: var(--navy-deep);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-black);
+  letter-spacing: 0.04em;
+}
+.side-version {
+  color: var(--grey);
+  font-weight: var(--fw-bold);
+  letter-spacing: var(--track-caps);
+}
+.side-user {
+  margin: 0 var(--sp-3) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow: var(--shadow-card);
+}
+.side-user-words strong {
+  font-weight: var(--fw-black);
+  font-size: var(--fs-sm);
+  color: var(--navy-deep);
+}
+.menu {
+  padding: var(--sp-1) var(--sp-3) 0;
+}
+.menu button {
+  padding: 0.5rem var(--sp-3);
+  font-weight: var(--fw-bold);
+  transition:
+    background 140ms ease-out,
+    transform 100ms ease-out,
+    box-shadow 140ms ease-out;
+}
+.menu button:hover {
+  background: var(--press);
+}
+.menu button:active {
+  transform: scale(0.98);
+}
+.menu button.active {
+  background: var(--paper);
+  color: var(--navy-deep);
+  font-weight: var(--fw-black);
+  box-shadow: var(--shadow-card);
+}
+.menu button.active::before {
+  display: none;
+}
+.menu-group {
+  margin-top: var(--sp-4);
+}
+.menu-heading {
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-black);
+  color: var(--grey);
+  opacity: 1;
+}
+
+/* the header: a frosted bar the page slides under, no heavy gold rule */
+.top {
+  background: var(--glass);
+  -webkit-backdrop-filter: saturate(180%) blur(var(--blur));
+  backdrop-filter: saturate(180%) blur(var(--blur));
+  border-bottom: 1px solid var(--hairline);
+}
+.top-title {
+  color: var(--navy-deep);
+  font-weight: var(--fw-black);
+  letter-spacing: -0.01em;
+}
+.top-date {
+  color: var(--grey);
+}
+.brand-name {
+  letter-spacing: 0.04em;
+}
+.brand-tagline {
+  letter-spacing: 0.14em;
+}
+
+/* page heading and tabs */
+.main {
+  padding-top: var(--sp-6);
+}
+.main h1 {
+  color: var(--navy-deep);
+  font-weight: var(--fw-black);
+  letter-spacing: -0.03em;
+}
+.page-about {
+  margin-top: var(--sp-2);
+  max-width: 62ch;
+}
+.module-tabs {
+  gap: var(--sp-2);
+  border-bottom: 1px solid var(--hairline);
+}
+.module-tabs a,
+.module-tabs span {
+  border-bottom: 2px solid transparent;
+  border-radius: var(--r-sm) var(--r-sm) 0 0;
+  transition: background 140ms ease-out;
+}
+.module-tabs a:hover {
+  background: var(--press);
+}
+.module-tabs .active {
+  color: var(--navy-deep);
+  font-weight: var(--fw-black);
+  border-bottom-color: var(--brand-red);
+}
+
+/* cards: shadow, not outline */
+.card {
+  border: 0;
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-card);
+}
+.card h2,
+.card-title {
+  text-transform: none;
+  letter-spacing: -0.015em;
+  color: var(--navy-deep);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-black);
+}
+.alert-panel {
+  border-width: 1px;
+  border-radius: var(--r-xl);
+}
+
+/* labels, fields, focus */
+.field-label,
+.field > label {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  color: var(--grey);
+}
+input[type='text'],
+input[type='email'],
+input[type='password'],
+input[type='date'],
+input[type='search'],
+input[type='number'],
+input[type='file'],
+select,
+textarea {
+  min-height: 2.5rem;
+  padding: 0.55rem 0.85rem;
+  font-weight: var(--fw-bold);
+  border-color: var(--hairline-strong);
+  border-radius: var(--r-md);
+  transition:
+    border-color 140ms ease-out,
+    box-shadow 140ms ease-out;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--navy-mid);
+  box-shadow: 0 0 0 4px var(--focus-ring);
+}
+button:focus-visible,
+a:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 4px var(--focus-ring);
+}
+
+/* buttons: answer the press at once, settle softly */
+button.primary,
+button.secondary,
+button.danger,
+button.gold,
+button.outline,
+a.button-link {
+  min-height: 2.5rem;
+  padding: 0.5rem 1.15rem;
+  font-weight: var(--fw-black);
+  border-radius: var(--r-md);
+  transition:
+    background 140ms ease-out,
+    border-color 140ms ease-out,
+    box-shadow 140ms ease-out,
+    transform 100ms ease-out;
+}
+button.primary {
+  box-shadow: var(--shadow-card);
+}
+button.secondary,
+a.button-link {
+  background: var(--paper);
+  border: 1px solid var(--hairline-strong);
+}
+button.secondary:hover,
+a.button-link:hover {
+  background: var(--hover-row);
+  border-color: var(--hairline-strong);
+}
+button.outline {
+  border-color: var(--hairline-strong);
+}
+button:active:not(:disabled),
+a.button-link:active {
+  transform: scale(0.97);
+}
+
+/* tables: quiet headings, hairline rows */
+th {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--grey);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  background: transparent;
+  border-bottom: 1px solid var(--hairline-strong);
+}
+th,
+td {
+  padding: 0.8rem var(--sp-3);
+  border-bottom: 1px solid var(--hairline);
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+/* the dashboard figures: big, calm, no coloured edges */
+.kpi {
+  border: 0;
+  border-radius: var(--r-xl);
+  padding: var(--sp-4) var(--sp-5);
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms ease-out,
+    background 140ms ease-out;
+}
+.kpi-red,
+.kpi-green,
+.kpi-gold {
+  border-left: 0;
+}
+button.kpi:hover {
+  background: var(--paper);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lift);
+}
+button.kpi:active {
+  transform: scale(0.98);
+}
+.kpi-label,
+.summary-label {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+}
+.kpi-value,
+.summary-value {
+  letter-spacing: -0.03em;
+  font-weight: var(--fw-black);
+}
+.kpi-value {
+  color: var(--navy-deep);
+}
+.summary-banner {
+  border-radius: var(--r-xl);
+  padding: var(--sp-5);
+}
+
+/* form sections: numbered, in the heading colour; fields a readable width, not the full page */
+fieldset.section {
+  border: 0;
+  border-radius: var(--r-xl);
+}
+fieldset.section > legend {
+  color: var(--navy-deep);
+  font-weight: var(--fw-black);
+  letter-spacing: -0.015em;
+}
+fieldset.section::before {
+  border-radius: var(--r-pill);
+}
+.field > input,
+.field > select,
+.field > textarea,
+.field > label > input,
+.field > label > select {
+  max-width: 34rem;
+}
+input:not([type]),
+input[type='tel'],
+input[type='url'] {
+  min-height: 2.5rem;
+  padding: 0.55rem 0.85rem;
+  font: inherit;
+  font-weight: var(--fw-bold);
+  color: var(--value);
+  background: var(--paper);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-md);
+  transition:
+    border-color 140ms ease-out,
+    box-shadow 140ms ease-out;
+}
+.filter > .small,
+.tile-group-title {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: var(--fw-bold);
+}
+
+/* status panels, notices and tags */
+.status-panel {
+  border: 0;
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-card);
+}
+.status-head {
+  border-bottom: 1px solid var(--hairline);
+  background: transparent;
+}
+.status-title {
+  color: var(--navy-deep);
+  font-weight: var(--fw-black);
+  letter-spacing: -0.015em;
+}
+.status-rows {
+  font-weight: var(--fw-normal);
+}
+.notice,
+.notice-warn {
+  border-radius: var(--r-lg);
+  padding: var(--sp-3) var(--sp-4);
+  font-weight: var(--fw-bold);
+}
+.tag {
+  border-color: transparent;
+  padding: 0.15rem 0.65rem;
+  font-weight: var(--fw-black);
+}
+
+/* people who asked for less motion, less transparency, more contrast */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+  button:active:not(:disabled),
+  a.button-link:active,
+  button.kpi:hover,
+  button.kpi:active,
+  .menu button:active {
+    transform: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .top {
+    background: var(--glass-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .card,
+  .kpi {
+    border: 1px solid var(--hairline-strong);
+  }
+  th,
+  td {
+    border-bottom-color: var(--hairline-strong);
+  }
+}
+@media (max-width: 860px) {
+  .side {
+    background: var(--glass-side-solid);
+    border-right: 1px solid var(--hairline);
+  }
+}
+
+/* ---------- phones and tablets (Phase 3c, responsive) ----------
+   The same colours and look. Tables scroll inside their own box instead of widening the page; on a phone every
+   list row becomes a card (each cell says what it is); buttons and fields are finger-sized; forms stack. */
+@media (max-width: 860px) {
+  .main,
+  .main-col,
+  .card,
+  .card-wide {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .main table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .main button,
+  .main select,
+  .main input:not([type='checkbox']):not([type='radio']),
+  .main .button-link {
+    min-height: var(--touch);
+  }
+  .main input[type='checkbox'],
+  .main input[type='radio'] {
+    width: var(--touch);
+    height: 1.5rem;
+  }
+  .row {
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .fields {
+    grid-template-columns: 1fr;
+  }
+  .view-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-3);
+  }
+  .view-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+  .view-actions > * {
+    flex: 1 1 auto;
+  }
+  .list-tools {
+    flex-wrap: wrap;
+  }
+  .list-tools input,
+  .list-tools select {
+    flex: 1 1 100%;
+  }
+  .module-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+  }
+  .module-tabs a,
+  .module-tabs span {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 640px) {
+  .list-page,
+  .scroll-x {
+    overflow-x: visible;
+  }
+  .list-page table.list:not(.lines-table),
+  .main table.list:not(.lines-table) {
+    min-width: 0;
+    width: 100%;
+    overflow: visible;
+  }
+  .main table.list:not(.lines-table) td code,
+  .main table.list:not(.lines-table) td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-width: 0;
+  }
+  .main table.list:not(.lines-table) tbody tr:hover td {
+    background: transparent;
+  }
+  .main table.list:not(.lines-table) thead {
+    display: none;
+  }
+  .main table.list:not(.lines-table) tbody,
+  .main table.list:not(.lines-table) tr,
+  .main table.list:not(.lines-table) td {
+    display: block;
+  }
+  .main table.list:not(.lines-table) tbody tr {
+    margin-bottom: var(--sp-3);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-card);
+  }
+  .main table.list:not(.lines-table) td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: var(--sp-3);
+    padding: var(--sp-1) 0;
+    border: 0;
+    text-align: right;
+  }
+  .main table.list:not(.lines-table) td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    color: var(--grey);
+    font-weight: 700;
+    text-align: left;
+  }
+  .main table.list:not(.lines-table) td:not([data-label]) {
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+@media (max-width: 640px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: var(--sp-2);
+  }
+  .kpi {
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .kpi-note {
+    display: none;
+  }
+}

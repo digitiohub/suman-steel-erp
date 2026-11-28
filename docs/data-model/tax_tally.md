@@ -62,3 +62,37 @@ GST rates are exact decimals: sent as text ("18", "0.25"), checked against the f
 
 - **CA-1 — Reverse charge:** may reverse-charge GST payable ever share a ledger with output GST? Until the CA answers: no.
 - **CA-2 — TDS and TCS:** which TDS sections apply and whether TCS is needed, before purchase bills are built (Phase 3).
+
+---
+
+# Phase 6, first slice — the Tally link (migration 023)
+
+Rules: `docs/blueprint/Tally_Reports.md` TL01 (a connector on the office computer, automatic), TL02, TL03, TL07, TL10, TL11; Purchase B14, D04. **TallyPrime stays the books of account** (owner's decision, 26 Nov 2026: "mirror Tally, don't rebuild accounting"): the ERP feeds it and mirrors its ledgers and balances; it keeps no second set of books.
+
+## In plain words
+
+- **Tally has no API key.** It is reached on the office computer (its XML/HTTP port, usually 9000). A small **connector program** there (`tools/tally-connector/`) calls out to the ERP with a key the Owner issues on the *Tally connection* page. The key is shown once, only its SHA-256 hash is kept (`tally_connector_key`), and it is revoked with a reason. The ERP never reaches into the office; Tally is never exposed to the internet.
+- **The connection** (`tally_connection`): the exact Tally company name, the purchase and purchase-return ledgers, on/off, and **TEST or Live**. It can go Live only after an Owner records that the TEST copy matched the real books (TL03, `tally_connection_live_needs_proof`). Naming a *different* company sends it back to TEST, off, proof cleared. The connector is refused if it reports another company name: nothing is handed over.
+- **The voucher queue** (`tally_voucher`): posting a purchase bill or a purchase debit note queues its voucher in the same transaction (trigger `tally_queue_on_post`); one row per document, never two (`tally_voucher_once`, TL07). pending → claimed (the connector has it) → sent (Tally took it) or failed (Tally refused, with its reason). A failed one is retried by a person with `tally.export`; one the connector never answered for (10 minutes) is settled by a person who looked in Tally. A voucher Tally took never changes.
+- **The voucher XML** (`server/src/tally/voucherXml.ts`): a bill debits goods (purchase ledger), freight (Freight inward ledger), GST it can claim (CGST/SGST/IGST input, per rate when the company keeps rate-wise ledgers) and the round-off, and credits the vendor's own Tally ledger bill-wise (New Ref = our PV number); a debit note is the same turned round against the bill (Agst Ref). In whole paise; unbalanced by even one paisa it is never made. What is not mapped comes back as plain words ("Link the vendor to its Tally ledger", "Choose the Purchase ledger", "Map and confirm the cgst input ledger"); the voucher is marked refused until fixed and retried.
+- **Ledgers and balances come back** (`/tally/connector/masters`): new Tally ledgers are added to the ERP's list (never overwritten, never linked by guess); closing balances go to `tally_balance`, credit positive. The *ERP against Tally* page compares, per vendor with a linked ledger, the ERP's balance (posted bills less debit notes) with Tally's, and shows the difference. It changes nothing on either side.
+
+## Tables and routes
+
+Tables `tally_connection`, `tally_connector_status` (the heartbeat, kept out of the activity log), `tally_connector_key`, `tally_voucher`, `tally_balance`. Routes for the screens `/tally/status`, `/tally/connection`, `/tally/prove`, `/tally/mode`, `/tally/keys`, `/tally/vouchers`, `/tally/reconciliation` (read: `tally.export` or `company.settings`; change: Owner; retry/settle: `tally.export`). Routes for the connector (permission `connector`: a key, no cookie, no browser origin): `/tally/connector/heartbeat`, `claim`, `result`, `masters`.
+
+## What the database itself refuses
+
+A voucher written straight into the queue; the same document queued twice; a voucher's content changed after queuing; a sent voucher changed; a retry without `tally.export`; going Live without proof; an enabled link without a company name; a key stored as anything but a hash, issued by anyone but an Owner, changed except by being revoked once with a reason, or deleted.
+
+## Upgrade
+
+023 adds tables and triggers only. `db/tests/upgrade/023_*.sql`: earlier Tally ledgers and vendor links are untouched, the connection starts off on TEST, an earlier ledger can be chosen.
+
+## Questions for the owner
+
+- **Q-6-1 — Prove it on a TEST copy (TL03).** Please give the developer a TEST copy of the real Tally company and its version (Prime or ERP 9). The XML tags, the sign of balances (credit positive here) and bill-wise references are verified against it before Live. **[PENDING TL03]**
+- **Q-6-2 — GRN receipt notes and stock items (TL06)** are not sent yet: a GRN has no money value at posting. Send receipt notes with the bill, or separately?
+- **Q-6-3 — An invoice number or date corrected after posting (A04)** does not change a voucher Tally already has: correct it in Tally too. Acceptable?
+- **Q-6-4 — Charges on a bill** all go to the *Freight inward* ledger. Does the CA want separate ledgers per charge (TL04)?
+- **Q-6-5 — Sales, receipts and payments** reach Tally in Phases 4–5 with the same queue; nothing new is needed on the Tally side.

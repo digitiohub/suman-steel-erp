@@ -82,11 +82,22 @@
   --icon-teal: #0e7490;
   --icon-orange: #c2410c;
   /* shadows and veils */
-  --shadow-card: 0 1px 3px rgba(11, 31, 58, 0.07);
+  --shadow-card: 0 1px 2px rgba(11, 31, 58, 0.04), 0 6px 20px rgba(11, 31, 58, 0.06);
+  --shadow-lift: 0 2px 4px rgba(11, 31, 58, 0.05), 0 14px 32px rgba(11, 31, 58, 0.12);
   --shadow-pop: 0 8px 24px rgba(11, 31, 58, 0.28);
   --veil-menu: linear-gradient(180deg, rgba(255, 248, 228, 0.5) 0%, rgba(255, 246, 222, 0.62) 55%, rgba(251, 246, 234, 0.9) 100%);
-  --veil-page: linear-gradient(135deg, #faf7f0 0%, #fdf8ec 45%, #fbefcf 100%);
-  --hover-row: #fff8e4;
+  --veil-page: linear-gradient(180deg, #fbf8f1 0%, #f8f3e6 100%);
+  /* Frosted layers (Apple materials): the header and the side menu let the page show through, blurred. */
+  --glass: rgba(255, 253, 247, 0.72);
+  --glass-side: rgba(247, 238, 214, 0.78);
+  --glass-solid: #fffdf7;
+  --glass-side-solid: #f7eed6;
+  --hairline: rgba(11, 31, 58, 0.09);
+  --hairline-strong: rgba(11, 31, 58, 0.16);
+  --press: rgba(11, 31, 58, 0.06);
+  --focus-ring: rgba(29, 79, 168, 0.22);
+  --blur: 22px;
+  --hover-row: #fbf5e3;
   --overlay: rgba(11, 31, 58, 0.45);
   --focus: #1d4fa8;
   --highlight: rgba(200, 153, 26, 0.35);
@@ -134,12 +145,13 @@
   /* Step 2r1: saved values and their labels on every view page, list and summary. Red is kept for errors,
      Blocked and warnings: a red value would be read as a problem. */
   --value: var(--navy);
-  --value-weight: 700;
+  --value-weight: 600;
   --label: var(--grey);
   --ink: var(--navy);
 
   /* ---------- text ---------- */
-  --font: 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* The system's own font (San Francisco on Apple devices, Segoe UI on Windows): it ships its own optical sizing and tracking. Nunito stays as the fallback that holds the rupee sign. */
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, system-ui, 'Nunito', sans-serif;
   --font-mono: ui-monospace, Menlo, Consolas, monospace;
   --fs-base: 15px; /* inputs and values (step 2r1): the prototype's 12px was too small to read comfortably */
   --fs-2xs: 0.7rem; /* menu group headings (spaced capitals) */
@@ -147,18 +159,19 @@
   --fs-sm: 0.85rem; /* notes, hints */
   --fs-md: 1rem;
   --fs-lg: 1.15rem; /* card headings */
-  --fs-xl: 1.4rem; /* page titles */
+  --fs-xl: 1.75rem; /* page titles */
   --fs-2xl: 1.9rem; /* KPI numbers */
-  --fw-normal: 600;
-  --fw-bold: 800;
-  --fw-black: 900;
+  --fw-normal: 400;
+  --fw-bold: 500;
+  --fw-black: 650;
   --track-caps: 0.08em;
   --track-wide: 0.18em;
 
   /* ---------- shape and space ---------- */
-  --r-sm: 6px;
-  --r-md: 10px;
-  --r-lg: 14px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
   --r-pill: 999px;
   --sp-1: 0.25rem;
   --sp-2: 0.5rem;
@@ -167,10 +180,11 @@
   --sp-5: 1.5rem;
   --sp-6: 2rem;
   --side-width: 250px;
-  --header-height: 64px;
+  --touch: 2.75rem; /* the least height of a button or field on a phone or tablet: a finger, not a mouse */
+  --header-height: 60px;
   --demo-height: 2.5rem; /* the DEMO banner; the header and menu stay below it */
   --logo-size: 44px;
-  --logo-size-big: 72px;
+  --logo-size-big: 56px;
   --icon-size: 18px;
   --mark-size: 1.6rem; /* numbered square on form sections */
   /* Home page app tiles (Step 2h) */

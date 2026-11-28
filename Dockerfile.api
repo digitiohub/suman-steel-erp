@@ -1,0 +1,17 @@
+# The ERP server for Coolify. Runs the database migrations on every start (they are safe to repeat and refuse a changed
+# migration file), then the server. shortcut: runs the TypeScript through tsx rather than compiled JS; fine for 6-10 users,
+# compile it if start-up time or memory ever matters.
+FROM node:24-slim
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY db/package.json db/
+COPY server/package.json server/
+COPY web/package.json web/
+RUN npm ci --no-audit --no-fund
+COPY tsconfig.base.json ./
+COPY db db
+COPY server server
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s CMD node -e "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["sh", "-c", "npm run migrate && npm run dev --workspace server"]

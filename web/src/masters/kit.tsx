@@ -7,6 +7,8 @@
 //   History   — the record's history from the activity log
 // No placeholder buttons: a feature that is not built has no button.
 
+import { Loader2 } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, message } from '../api';
 import { navigate } from '../router';
@@ -240,7 +242,7 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
           {data?.rows.map((row) => (
             <tr key={row.id} className={props.greyed(row) ? 'greyed' : ''} onClick={() => navigate(props.open(row))}>
               {props.columns.map((c) => (
-                <td key={c.key}>{c.render(row)}</td>
+                <td key={c.key} data-label={c.label}>{c.render(row)}</td>
               ))}
             </tr>
           ))}
@@ -355,44 +357,53 @@ export function ReasonAction({
   const [problem, setProblem] = useState<string | null>(null);
   const [changed, setChanged] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (open) input.current?.focus();
-  }, [open]);
-  if (!open)
-    return (
-      <button type="button" className={kind} onClick={() => setOpen(true)}>
-        {label}
-      </button>
-    );
+  const close = () => (setOpen(false), setReason(''), setProblem(null));
+  // shadcn/ui Popover (Radix): opens beside its button, keeps focus inside, closes with Escape or a click outside.
   return (
-    <span className="reason-box">
-      <input ref={input} type="text" aria-label={`Reason: ${label}`} placeholder={placeholder} value={reason} onChange={(e) => setReason(e.target.value)} />
-      <button
-        type="button"
-        className={kind}
-        disabled={!reason.trim() || busy}
-        onClick={async () => {
-          setBusy(true);
-          setProblem(null);
-          try {
-            await onConfirm(reason.trim());
-            setOpen(false);
-            setReason('');
-          } catch (err) {
-            setProblem(problemText(err));
-            setChanged(changedSinceOpened(err));
-          } finally {
-            setBusy(false);
-          }
+    <Popover open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
+      <PopoverTrigger asChild>
+        {/* While the box is open its own button carries the name; the trigger steps out of the accessibility tree so the page never offers two buttons of one name. */}
+        <button type="button" className={kind} aria-hidden={open || undefined} tabIndex={open ? -1 : undefined}>
+          {label}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        className="reason-box"
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          input.current?.focus();
         }}
       >
-        {confirmLabel ?? label}
-      </button>
-      <button type="button" className="link-button" onClick={() => (setOpen(false), setReason(''), setProblem(null))}>
-        Cancel
-      </button>
-      {problem ? <ProblemNote text={problem} changed={changed} /> : null}
-    </span>
+        <input ref={input} type="text" className="w-full" aria-label={`Reason: ${label}`} placeholder={placeholder} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={kind}
+            disabled={!reason.trim() || busy}
+            onClick={async () => {
+              setBusy(true);
+              setProblem(null);
+              try {
+                await onConfirm(reason.trim());
+                close();
+              } catch (err) {
+                setProblem(problemText(err));
+                setChanged(changedSinceOpened(err));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+            {confirmLabel ?? label}
+          </button>
+          <button type="button" className="link-button" onClick={close}>
+            Cancel
+          </button>
+        </div>
+        {problem ? <ProblemNote text={problem} changed={changed} /> : null}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -573,6 +584,7 @@ export function ActButton({ label, kind = 'secondary', run }: { label: string; k
           }
         }}
       >
+        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
         {label}
       </button>
       {problem ? <ProblemNote text={problem} changed={changed} /> : null}

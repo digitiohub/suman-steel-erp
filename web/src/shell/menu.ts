@@ -21,7 +21,7 @@ export interface MenuItem {
 }
 
 /** The prototype's group order; groups with no built module are simply absent. */
-export const GROUP_ORDER = ['Purchase', 'Inventory', 'Logistics', 'Masters', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
+export const GROUP_ORDER = ['Purchase', 'Inventory', 'Logistics', 'Masters', 'Finance', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
 
 export function permissions(me: Me) {
   const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
@@ -35,11 +35,15 @@ export function permissions(me: Me) {
   const canReadRacks = can('stock.view') || can('purchase.receive') || can('stock.rack.manage');
   // Opening stock (owner, 13 Nov 2026): Stores keeps the physical part, the Accounts head (or an Owner) the value.
   const canOpening = can('opening_stock.approve') || can('opening_stock.value.approve');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening };
+  // Phase 3c: bills, transporter bills and debit notes show money: read by whoever enters or approves them (RP10).
+  const canReadBills = can('purchase.bill.create') || can('purchase.bill.approve');
+  // The Tally link: whoever may see what was sent to Tally, and the Owners (company settings).
+  const canTally = can('tally.export') || can('company.settings');
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
@@ -48,6 +52,9 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
     { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
     { path: '/requisitions/proposals', label: 'Proposed requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'orange', about: 'Products below their reorder level: tick them and make a draft requisition in one click.' },
+    { path: '/purchase-bills', label: 'Purchase bills', show: canReadBills, group: 'Purchase', icon: 'order', tone: 'green', about: 'The vendor’s invoice against its GRNs: entered by one person, approved by another, then payable.' },
+    { path: '/transporter-bills', label: 'Transporter bills', show: canReadBills, group: 'Purchase', icon: 'truck', tone: 'orange', about: 'The transporter’s own bill: its freight joins the cost of the bars it carried and is payable to the transporter.' },
+    { path: '/debit-notes', label: 'Debit notes', show: canReadBills, group: 'Purchase', icon: 'rupee', tone: 'red', about: 'Money recovered from a vendor for bars sent back, a rate difference or a short weight.' },
     { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings, group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
 
     { path: '/grns', label: 'Goods receipts', show: canReadGrns, group: 'Inventory', icon: 'receive', tone: 'green', about: 'Goods received against the vendor’s challan: each piece numbered, weighed and put on its rack.' },
@@ -74,6 +81,9 @@ export function menuItems(me: Me): MenuItem[] {
 
     { path: '/approvals', label: 'Approvals', show: canApprove, group: 'Control centre', icon: 'approvals', tone: 'green', about: 'Changes waiting for a second person: credit, bank accounts, masters, grade names.' },
     { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Control centre', icon: 'alerts', tone: 'red', about: 'Locked accounts and logins tried from outside the office.' },
+    { path: '/tally', label: 'Tally connection', show: canTally, group: 'Finance', icon: 'ledger', tone: 'navy', about: 'Connect the ERP to TallyPrime: the connector’s key, which Tally company and ledgers, and TEST before Live.' },
+    { path: '/tally/vouchers', label: 'Tally voucher queue', show: canTally, group: 'Finance', icon: 'rupee', tone: 'orange', about: 'Every posted purchase bill and debit note as a voucher: waiting, with the connector, in Tally or refused.' },
+    { path: '/tally/reconciliation', label: 'ERP against Tally', show: canTally, group: 'Finance', icon: 'approvals', tone: 'green', about: 'What the ERP says you owe each vendor beside what Tally says on its ledger.' },
     { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Control centre', icon: 'activity', tone: 'navy', about: 'Every change to a record: who, when and what changed. Nobody can edit it.' },
 
     { path: '/hsn-codes', label: 'HSN / SAC codes', show: true, group: 'Accounts / Tax & compliance', icon: 'tax', tone: 'red', about: 'HSN and SAC codes with their GST rate from each date.' },

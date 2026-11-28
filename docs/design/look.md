@@ -260,3 +260,43 @@ The side menu keeps its own small line icons (`web/src/shell/icons.tsx`); the ap
 | Module dashboards (Customer Master → Dashboard tab with counts by city, recently added …) | New screens: later steps, screen by screen |
 | The prototype's logo drawing and challan letterhead image | The prototype's logo is a hand-drawn copy; the company's official logo file is used instead |
 | 12 px text, light grey notes | Readability (table above) |
+
+## Phones and tablets (Phase 3c)
+
+Same colours and look; only the layout adapts. The rules live at the end of `web/src/styles.css`:
+
+- **Up to 860 px (tablet, large phone):** the side menu is a drawer behind the ☰ button; tables scroll inside their own box and never widen the page; buttons and fields are at least `--touch` (2.75 rem) tall; forms stack; module tabs scroll sideways; the buttons of a record wrap.
+- **Up to 640 px (phone):** every list row becomes a card; each value shows what it is (`data-label`, set once in `ListPage`).
+- **The check:** `tools/e2e/responsive.spec.ts` opens 22 screens at 390 px and 768 px and fails if a page scrolls sideways or a phone control is under 40 px tall. `npm run e2e:record` also writes a picture of each to `docs/screens/responsive/`.
+
+## The refined look (Apple pass, 26 Nov 2026)
+
+The owner found the first look "ancient and cheap". Same colours; the way they are used changed (Apple's *Designing Fluid Interfaces* and typography talks, translated for the web):
+
+- **Type:** the system font (San Francisco on Apple devices) instead of Nunito, at weights 400 / 500 / 650 instead of 600 / 800 / 900. Page titles are navy-deep, 1.75 rem, tracking −0.03 em. Labels and table headings are sentence case and grey, no longer red capitals. Figures use tabular numbers.
+- **Surfaces:** a flat warm page; the honeycomb menu is a soft panel with a white pill for the open page; the header is a frosted bar (`--glass`, blur) with a hairline instead of the gold rule; cards have a layered shadow and 20 px corners, no outline; dashboard figures lose their coloured edges.
+- **Feedback:** every button answers the press at once (`scale(0.97)`, 100 ms), controls settle in 140 ms, a lifted tile on hover; focus is a soft 4 px ring.
+- **Accessibility:** `prefers-reduced-motion` removes the movement, `prefers-reduced-transparency` makes the header solid, `prefers-contrast: more` adds outlines.
+- **Where:** new names in `theme/tokens.css` (`--glass*`, `--hairline*`, `--focus-ring`, `--shadow-lift`, `--r-xl`); the rules are one block, "the refined look", in `styles.css`, written after the base rules so no screen was touched.
+- **Not changed:** the colours, the logo, the layout of each screen, the DEMO banner.
+
+## Components: shadcn/ui on the ERP's theme (Phase 3c)
+
+The owner asked for modern open-source building blocks. What was added, and why it cannot change the look by surprise:
+
+| Library | Used for | Where |
+|---|---|---|
+| **Radix UI** (Popover, Dialog, Tooltip, Slot) | accessible pop-ups: focus kept inside, Escape closes, screen-reader names | `web/src/components/ui/` |
+| **shadcn/ui** pattern (`cva`, `clsx`, `tailwind-merge`) | the Button, Popover, Dialog, Tooltip and Toaster components | `web/src/components/ui/`, `web/src/lib/utils.ts` |
+| **Tailwind CSS v4**, utilities only | the classes those components use | `web/src/theme/tailwind.css` |
+| **Sonner** | toasts: "Posted as PV/…" leaves by itself | `components/ui/sonner.tsx` |
+| **Motion** | a page arrives with a critically damped spring (no overshoot); none for people who asked for less motion | `shell/Layout.tsx` |
+| **Lucide** | spinner and close icons inside the new components (the branded menu icons stay) | |
+
+**Rules:** Tailwind has **no reset** (no preflight), its palette is cleared and every colour, radius and shadow name points at a name in `tokens.css`; our own stylesheet is unlayered and wins where they meet. So nothing already built changes, the theme test still guards colours and sizes, and a new component takes its colours from the theme like everything else.
+
+**Already moved over:** the reason box of every "Cancel / Reject / Close with a reason" button is now a Radix Popover; posting a bill or a debit note asks first in a Dialog; success messages on the bill, transporter-bill and debit-note screens are toasts. More screens move to these components in later steps.
+
+## Finance menu (Tally link)
+
+A new **Finance** group holds the Tally screens: *Tally connection*, *Tally voucher queue*, *ERP against Tally*. Same components and colours as every other screen; see `docs/data-model/tax_tally.md` for what they do.

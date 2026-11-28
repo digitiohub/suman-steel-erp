@@ -12,6 +12,7 @@
 //
 // The office-only check runs here too, on every request with a session.
 
+import { authenticateConnector } from '../tally/connectorAuth.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { logSecurity, requestInfo } from './log.js';
 import { isAllowedFrom, OUTSIDE_OFFICE_MESSAGE } from './office.js';
@@ -19,7 +20,7 @@ import { endSession, loadSession, SESSION_COOKIE, type LiveSession } from './ses
 import { getSessionSettings } from './settings.js';
 import { loadUser, type AuthUser } from './users.js';
 
-export type Permission = 'public' | 'session' | 'signed_in' | 'owner' | (string & {});
+export type Permission = 'public' | 'session' | 'signed_in' | 'owner' | 'connector' | (string & {});
 
 export interface RouteDeclaration {
   method: string | string[];
@@ -67,6 +68,11 @@ export function registerGuard(app: FastifyInstance): void {
       return reply.code(403).send({ error: 'You do not have permission to do this.' });
     }
     if (permission === 'public') return;
+    // The Tally connector: a key issued by an Owner, no browser session (src/tally/connectorAuth.ts).
+    if (permission === 'connector') {
+      await authenticateConnector(app, request, reply);
+      return;
+    }
 
     const outcome = await authenticate(app, request, reply);
     if (outcome !== 'ok') return;
