@@ -205,6 +205,45 @@ describe('Users (Owner only)', () => {
     expect((await securityEvents(t, victim.id)).some((e) => e.event === 'totp_reset')).toBe(true);
   });
 
+  it('Users — a disabled user can be enabled again with a reason and logs in with their own password and 2-step', async () => {
+    const back = await t.createUser({ fullName: 'Demo Returner', email: 'returner@example.test', roles: ['stores_dispatch'] });
+    expect((await ownerPost(`/users/${back.id}/enable`, { reason: 'Never left' })).json().error).toBe('This user is already active.');
+    await ownerPost(`/users/${back.id}/disable`, { reason: 'On long leave' });
+
+    expect((await ownerPost(`/users/${back.id}/enable`, { reason: '  ' })).statusCode).toBe(400);
+    const salesCookie = await t.login(sales);
+    expect((await t.request({ method: 'POST', url: `/users/${back.id}/enable`, cookie: salesCookie, payload: { reason: 'Back' } })).statusCode).toBe(403);
+
+    const ok = await ownerPost(`/users/${back.id}/enable`, { reason: 'Back from leave' });
+    expect(ok.statusCode).toBe(200);
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie: await t.login(back) })).statusCode).toBe(200);
+    const row = (await t.request({ method: 'GET', url: '/users', cookie: ownerCookie })).json().users.find((u: { id: number }) => u.id === back.id);
+    expect(row).toMatchObject({ isActive: true, disabledReason: null, roles: ['stores_dispatch'] });
+    expect((await securityEvents(t, back.id)).some((e) => e.event === 'user_enabled' && e.detail.reason === 'Back from leave')).toBe(true);
+  });
+
+  it("Users — resetting a login needs the Owner's own code; the old password stops at once and a new set-up link starts them again", async () => {
+    const forgot = await t.createUser({ fullName: 'Demo Forgetful', email: 'forgetful@example.test', roles: ['accounts'] });
+    const cookie = await t.login(forgot);
+
+    expect((await ownerPost(`/users/${owner.id}/login-reset`, { ownerCode: t.nextCode(owner) })).json().error).toMatch(/cannot reset your own login/);
+    const wrong = await ownerPost(`/users/${forgot.id}/login-reset`, { ownerCode: '000000' });
+    expect(wrong.statusCode).toBe(401);
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(200); // a wrong code changes nothing
+
+    const ok = await ownerPost(`/users/${forgot.id}/login-reset`, { ownerCode: t.nextCode(owner) });
+    expect(ok.statusCode).toBe(200);
+    expect(new Date(ok.json().expiresAt).getTime() - t.clock.now().getTime()).toBe(24 * 3_600_000);
+    expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(401);
+    const old = await t.request({ method: 'POST', url: '/auth/login', payload: { login: forgot.login, password: forgot.password } });
+    expect(old.json().error).toBe('Wrong login name or password.');
+
+    const token = ok.json().setupUrl.split('/setup/')[1];
+    const set = await t.request({ method: 'POST', url: `/auth/setup/${token}`, payload: { password: generatePassword() } });
+    expect(set.json()).toEqual({ next: 'totp_setup' });
+    expect((await securityEvents(t, forgot.id)).map((e) => e.event)).toEqual(expect.arrayContaining(['login_reset', 'setup_link_issued', 'setup_link_used']));
+  });
+
   it('Users — users are never deleted (the database refuses)', async () => {
     await expect(t.pool.query('DELETE FROM erp.app_user WHERE id = $1', [sales.id])).rejects.toThrow(/never deleted/);
   });

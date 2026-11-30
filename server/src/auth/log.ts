@@ -20,6 +20,8 @@ export type SecurityEvent =
   | 'setup_link_used'
   | 'user_added'
   | 'user_disabled'
+  | 'user_enabled'
+  | 'login_reset'
   | 'role_changed'
   | 'role_permissions_changed'
   | 'login_anywhere_changed'

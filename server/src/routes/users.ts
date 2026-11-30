@@ -82,7 +82,7 @@ export function registerUserRoutes(app: FastifyInstance): void {
     async (request) => {
       const target = await loadUser(app.db, request.params.id);
       if (!target || !target.isActive) throw new FlowError(404, 'No such active user.');
-      if (target.hasPassword) throw new FlowError(409, 'This user already has a password. To start them again, reset their 2-step verification instead.');
+      if (target.hasPassword) throw new FlowError(409, 'This user already has a password. To start them again, use "Reset login" instead.');
       const link = await issueSetupLink(app, target.id, 'user_setup', request.user!.id, requestInfo(request));
       return { setupUrl: link.url, expiresAt: link.expiresAt };
     },
@@ -124,6 +124,52 @@ export function registerUserRoutes(app: FastifyInstance): void {
         await logSecurity(db, { event: 'user_disabled', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request), detail: { reason: request.body.reason.trim() } });
       }).catch(rethrowRefusal);
       return { ok: true };
+    },
+  );
+
+  // [PENDING users-30nov] Team request of 30 Nov 2026, awaiting the Owner's confirmation (docs/data-model/auth.md).
+  app.post<{ Params: { id: number }; Body: { reason: string } }>(
+    '/users/:id/enable',
+    { config: { permission: 'user.manage' }, schema: { ...idParam, body: { type: 'object', required: ['reason'], properties: { reason: text } } } },
+    async (request) => {
+      const actor = request.user!;
+      const reason = request.body.reason.trim();
+      if (!reason) throw new FlowError(400, 'Give the reason for enabling this user again.');
+      const target = await loadUser(app.db, request.params.id);
+      if (!target) throw new FlowError(404, 'No such user.');
+      if (target.isActive) throw new FlowError(409, 'This user is already active.');
+      const now = app.clock.now();
+      await withActor(app.db, actorOf(request, reason), async (db) => {
+        await db.query(`UPDATE erp.app_user SET is_active = true, disabled_reason = NULL, disabled_at = NULL, disabled_by = NULL WHERE id = $1`, [target.id]);
+        await logSecurity(db, { event: 'user_enabled', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request), detail: { reason } });
+      }).catch(rethrowRefusal);
+      return { ok: true };
+    },
+  );
+
+  // [PENDING users-30nov] For someone who already has a password (forgotten, or both password and phone lost): their
+  // password and 2-step stop working at once, and they start again from a new set-up link. Needs the Owner's own code.
+  app.post<{ Params: { id: number }; Body: { ownerCode: string } }>(
+    '/users/:id/login-reset',
+    { config: { permission: 'user.manage', rateLimit: { max: 20, timeWindow: '1 minute' } }, schema: { ...idParam, body: { type: 'object', required: ['ownerCode'], properties: { ownerCode: { type: 'string', minLength: 1, maxLength: 40 } } } } },
+    async (request) => {
+      const actor = request.user!;
+      if (request.params.id === actor.id) throw new FlowError(400, 'You cannot reset your own login. Change your password from your own menu.');
+      const target = await loadUser(app.db, request.params.id);
+      if (!target || !target.isActive) throw new FlowError(404, 'No such active user.');
+      await assertOwnerCode(app, actor.id, request.body.ownerCode);
+      const now = app.clock.now();
+      await withActor(app.db, actorOf(request), async (db) => {
+        await db.query(
+          'UPDATE erp.app_user SET password_hash = NULL, password_set_at = NULL, totp_secret_enc = NULL, totp_confirmed_at = NULL, failed_logins = 0, locked_until = NULL WHERE id = $1',
+          [target.id],
+        );
+        await db.query('UPDATE erp.recovery_code SET used_at = $2 WHERE user_id = $1 AND used_at IS NULL', [target.id, now]);
+        await endAllSessions(db, target.id, now, 'login reset by the Owner');
+        await logSecurity(db, { event: 'login_reset', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request) });
+      });
+      const link = await issueSetupLink(app, target.id, 'user_setup', actor.id, requestInfo(request));
+      return { setupUrl: link.url, expiresAt: link.expiresAt };
     },
   );
 
