@@ -60,3 +60,11 @@ The application should connect to PostgreSQL as a login role that is a member of
 - ~~A screen to change the idle and absolute session limits~~ **Done in step 1.3b** (*Session limits*, Owner only, 15–240 minutes / 4–24 hours).
 - Showing the Owner's alerts by WhatsApp or email (the *Alerts* screen is done in step 1.3).
 - ~~The tamper-proof audit trail for business documents, financial years and document numbering~~ **Done in step 1.3b**: see [`audit_numbering.md`](audit_numbering.md).
+
+## Reset login and enable again — team request, 30 Nov 2026 [PENDING users-30nov]
+
+**Awaiting the Owner's confirmation.** Asked for by the team after the first Coolify deployment. Not in the blueprint; built so that it can be changed or switched off in one place (`server/src/routes/users.ts`, `web/src/screens/UsersRoles.tsx`).
+
+- **Reset login** (*Users & roles* → Manage). For someone who already has a password and has forgotten it. The Owner enters his own current 2-step code; at once the person's password, 2-step and recovery codes stop working and they are logged out everywhere; the Owner gets a new one-time set-up link (24 hours) on which the person chooses a new password and sets up their phone again. Nobody can reset their own login. Security log: `login_reset`, then `setup_link_issued`.
+- **Enable user** (*Users & roles* → Manage, on a disabled user). The Owner gives a reason; the person logs in again with their own password and 2-step and the same roles as before. Security log: `user_enabled` with the reason (the earlier `user_disabled` entry stays). Users are still never deleted.
+- Tests: `server/test/users.test.ts` ("Users — a disabled user can be enabled again …", "Users — resetting a login needs the Owner's own code …") and `tools/e2e/users.spec.ts`.

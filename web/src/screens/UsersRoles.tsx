@@ -214,17 +214,17 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
   const [picked, setPicked] = useState<string[]>(user.roles);
   const [reason, setReason] = useState('');
   const [ownerCode, setOwnerCode] = useState('');
+  const [resetCode, setResetCode] = useState('');
   const [anywhereReason, setAnywhereReason] = useState(user.loginAnywhereReason ?? '');
   const [anywhereUntil, setAnywhereUntil] = useState(user.loginAnywhereUntil ?? '');
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  // Refresh the fields after a reload, but keep the message: it may hold a new set-up link the Owner still has to copy.
   useEffect(() => {
     setPicked(user.roles);
     setAnywhereReason(user.loginAnywhereReason ?? '');
     setAnywhereUntil(user.loginAnywhereUntil ?? '');
-    setProblem(null);
-    setNotice(null);
   }, [user]);
 
   async function run(action: () => Promise<unknown>, done: string) {
@@ -232,7 +232,7 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
     setNotice(null);
     try {
       await action();
-      setNotice(done);
+      if (done) setNotice(done);
       await onChanged();
     } catch (err) {
       setProblem(message(err));
@@ -278,6 +278,33 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
         </button>
       </div>
 
+      {user.isActive && user.hasPassword && user.id !== myId ? (
+        <>
+          <h3 className="mt-5">Reset login</h3>
+          <p className="small muted">
+            If this person has forgotten their password, reset their login. Their password and 2-step stop working at once, they are logged out everywhere, and you get a new set-up link (works once,
+            24 hours) on which they choose a new password and set up their phone again. Enter your own current code to confirm.
+          </p>
+          <div className="row">
+            <input type="text" inputMode="numeric" placeholder="Your 6-digit code" value={resetCode} onChange={(e) => setResetCode(e.target.value)} />
+            <button
+              className="danger"
+              type="button"
+              disabled={!resetCode}
+              onClick={() =>
+                run(async () => {
+                  const r = await api<{ setupUrl: string }>('POST', `/users/${user.id}/login-reset`, { ownerCode: resetCode });
+                  setResetCode('');
+                  setNotice(`Login reset. New set-up link (works once, 24 hours): ${r.setupUrl}`);
+                }, '')
+              }
+            >
+              Reset login and make a new set-up link
+            </button>
+          </div>
+        </>
+      ) : null}
+
       {!user.isOwner ? (
         <>
           <h3 className="mt-5">Login from outside the office</h3>
@@ -319,8 +346,20 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
           <p className="small muted">Takes effect at once: they are logged out everywhere and cannot log in again. Users are never deleted.</p>
           <div className="row">
             <input type="text" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} className="min-w-md" />
-            <button className="danger" type="button" disabled={!reason.trim()} onClick={() => run(() => api('POST', `/users/${user.id}/disable`, { reason }), 'User disabled.')}>
+            <button className="danger" type="button" disabled={!reason.trim()} onClick={() => run(async () => { await api('POST', `/users/${user.id}/disable`, { reason }); setReason(''); }, 'User disabled.')}>
               Disable user
+            </button>
+          </div>
+        </>
+      ) : null}
+      {!user.isActive ? (
+        <>
+          <h3 className="mt-5">Enable this user again</h3>
+          <p className="small muted">Disabled: {user.disabledReason}. Enabling lets them log in again with their own password and 2-step, with the same roles as before.</p>
+          <div className="row">
+            <input type="text" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} className="min-w-md" />
+            <button className="primary" type="button" disabled={!reason.trim()} onClick={() => run(async () => { await api('POST', `/users/${user.id}/enable`, { reason }); setReason(''); }, 'User enabled again.')}>
+              Enable user
             </button>
           </div>
         </>
