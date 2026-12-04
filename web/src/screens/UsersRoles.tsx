@@ -212,6 +212,9 @@ function RoleChecks({ roles, picked, onChange }: { roles: Role[]; picked: string
 
 function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Role[]; myId: number; onChanged: () => Promise<void> }) {
   const [picked, setPicked] = useState<string[]>(user.roles);
+  const [fullName, setFullName] = useState(user.fullName);
+  const [email, setEmail] = useState(user.email ?? '');
+  const [username, setUsername] = useState(user.username ?? '');
   const [reason, setReason] = useState('');
   const [ownerCode, setOwnerCode] = useState('');
   const [resetCode, setResetCode] = useState('');
@@ -223,6 +226,9 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
   // Refresh the fields after a reload, but keep the message: it may hold a new set-up link the Owner still has to copy.
   useEffect(() => {
     setPicked(user.roles);
+    setFullName(user.fullName);
+    setEmail(user.email ?? '');
+    setUsername(user.username ?? '');
     setAnywhereReason(user.loginAnywhereReason ?? '');
     setAnywhereUntil(user.loginAnywhereUntil ?? '');
   }, [user]);
@@ -244,7 +250,29 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
       <Problem message={problem} />
       {notice ? <Notice>{notice}</Notice> : null}
 
-      <h3>Roles</h3>
+      <h3>Details</h3>
+      <div className="row">
+        <Field label="Full name">
+          <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
+        </Field>
+        <Field label="User name" hint='Letters, digits and dots, e.g. "ravi" or "cutting1"'>
+          <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} />
+        </Field>
+        <Field label="Email" hint={user.isOwner ? 'Required for an Owner' : 'Optional if there is a user name'}>
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+      </div>
+      <p className="small muted">The person logs in with their email or user name, so tell them if you change it. Their password and 2-step stay the same.</p>
+      <button
+        className="primary"
+        type="button"
+        disabled={!fullName.trim()}
+        onClick={() => run(() => api('PUT', `/users/${user.id}/details`, { fullName, email, username }), 'Details saved; recorded in the security log.')}
+      >
+        Save details
+      </button>
+
+      <h3 className="mt-5">Roles</h3>
       <RoleChecks roles={roles} picked={picked} onChange={setPicked} />
       <button className="primary" type="button" onClick={() => run(() => api('PUT', `/users/${user.id}/roles`, { roles: picked }), 'Roles saved.')}>
         Save roles

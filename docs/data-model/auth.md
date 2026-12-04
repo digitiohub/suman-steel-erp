@@ -68,3 +68,12 @@ The application should connect to PostgreSQL as a login role that is a member of
 - **Reset login** (*Users & roles* → Manage). For someone who already has a password and has forgotten it. The Owner enters his own current 2-step code; at once the person's password, 2-step and recovery codes stop working and they are logged out everywhere; the Owner gets a new one-time set-up link (24 hours) on which the person chooses a new password and sets up their phone again. Nobody can reset their own login. Security log: `login_reset`, then `setup_link_issued`.
 - **Enable user** (*Users & roles* → Manage, on a disabled user). The Owner gives a reason; the person logs in again with their own password and 2-step and the same roles as before. Security log: `user_enabled` with the reason (the earlier `user_disabled` entry stays). Users are still never deleted.
 - Tests: `server/test/users.test.ts` ("Users — a disabled user can be enabled again …", "Users — resetting a login needs the Owner's own code …") and `tools/e2e/users.spec.ts`.
+
+## Edit a user's details — team request, 4 Dec 2026 [PENDING users-4dec]
+
+**Awaiting the Owner's confirmation.** Asked for by the team on the live system. Not in the blueprint; built in one place (`PUT /users/:id/details` in `server/src/routes/users.ts`, the *Details* section of *Users & roles* → Manage).
+
+- The Owner (`user.manage`) corrects a user's **full name, email and user name**. Same checks as adding a user: at least one of email or user name; user name 2–40 letters, digits or dots; an Owner keeps an email; an email or user name already used by someone else is refused.
+- The person logs in with the new email or user name at once; their password, 2-step and sessions are unchanged.
+- Security log: `user_details_changed` with the values before and after. Saving the same values again logs nothing.
+- Tests: `server/test/users.test.ts` ("Users — the Owner can correct a user's name, email and user name …", "Users — editing details is refused …").

@@ -142,6 +142,44 @@ describe('Users (Owner only)', () => {
     expect(res.json().error).toMatch(/already exists/);
   });
 
+  it("Users — the Owner can correct a user's name, email and user name; the person logs in with the new one, same password and 2-step [PENDING users-4dec]", async () => {
+    const u = await t.createUser({ fullName: 'Demo Typo', email: 'typo@example.test', roles: ['view_only'] });
+    const res = await ownerPut(`/users/${u.id}/details`, { fullName: '  Demo Fixed  ', email: 'fixed@example.test', username: 'Fixed.One' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, changed: true });
+    const row = (await t.request({ method: 'GET', url: '/users', cookie: ownerCookie })).json().users.find((x: { id: number }) => x.id === u.id);
+    expect([row.fullName, row.email, row.username]).toEqual(['Demo Fixed', 'fixed@example.test', 'fixed.one']);
+    const changed = (await securityEvents(t, u.id)).find((e) => e.event === 'user_details_changed');
+    expect(changed?.detail).toEqual({ from: { fullName: 'Demo Typo', email: 'typo@example.test', username: null }, to: { fullName: 'Demo Fixed', email: 'fixed@example.test', username: 'fixed.one' } });
+    // The old email no longer logs in; the new email and the new user name do.
+    await expect(t.login({ ...u, login: 'typo@example.test' })).rejects.toThrow(/login failed/);
+    await t.login({ ...u, login: 'fixed@example.test' });
+    t.clock.advanceMinutes(1); // a 2-step code is used only once
+    await t.login({ ...u, login: 'fixed.one' });
+    // Saving the same values again changes nothing and logs nothing new.
+    expect((await ownerPut(`/users/${u.id}/details`, { fullName: 'Demo Fixed', email: 'fixed@example.test', username: 'fixed.one' })).json()).toEqual({ ok: true, changed: false });
+  });
+
+  it('Users — editing details is refused for a clash, a bad user name, no login at all, an Owner without email, or a non-Owner [PENDING users-4dec]', async () => {
+    const u = await t.createUser({ fullName: 'Demo Edit', email: 'edit@example.test', roles: ['view_only'] });
+    const cases: [Record<string, string>, number, RegExp][] = [
+      [{ fullName: 'Demo Edit', email: 'SALES@example.test' }, 409, /already exists/],
+      [{ fullName: 'Demo Edit', email: 'edit@example.test', username: 'ravi kumar!' }, 400, /2 to 40 letters/],
+      [{ fullName: 'Demo Edit', email: '', username: '' }, 400, /email or a user name/],
+      [{ fullName: '   ' }, 400, /full name/],
+    ];
+    for (const [body, code, msg] of cases) {
+      const res = await ownerPut(`/users/${u.id}/details`, body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(code);
+      expect(res.json().error).toMatch(msg);
+    }
+    const ownerNoEmail = await ownerPut(`/users/${owner.id}/details`, { fullName: 'Demo Owner', username: 'boss' });
+    expect(ownerNoEmail.statusCode).toBe(400);
+    expect(ownerNoEmail.json().error).toMatch(/Owner must have an email/);
+    const asSales = await t.request({ method: 'PUT', url: `/users/${u.id}/details`, cookie: await t.login(sales), payload: { fullName: 'Hacked', email: 'edit@example.test' } });
+    expect(asSales.statusCode).toBe(403);
+  });
+
   it('Users — roles can be assigned and the change is logged', async () => {
     const res = await ownerPut(`/users/${sales.id}/roles`, { roles: ['sales', 'view_only'] });
     expect(res.statusCode).toBe(200);

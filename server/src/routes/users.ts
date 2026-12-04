@@ -88,6 +88,46 @@ export function registerUserRoutes(app: FastifyInstance): void {
     },
   );
 
+  // [PENDING users-4dec] Team request of 4 Dec 2026, awaiting the Owner's confirmation (docs/data-model/auth.md):
+  // the Owner corrects a user's name, email or user name. The same checks as adding a user; logged with before and after.
+  app.put<{ Params: { id: number }; Body: { fullName: string; email?: string; username?: string } }>(
+    '/users/:id/details',
+    {
+      config: { permission: 'user.manage' },
+      schema: {
+        ...idParam,
+        body: { type: 'object', required: ['fullName'], properties: { fullName: text, email: { type: 'string', maxLength: 200 }, username: { type: 'string', maxLength: 40 } } },
+      },
+    },
+    async (request) => {
+      const actor = request.user!;
+      const target = await loadUser(app.db, request.params.id);
+      if (!target) throw new FlowError(404, 'No such user.');
+      const fullName = request.body.fullName.trim();
+      const email = request.body.email?.trim() || null;
+      const username = request.body.username?.trim().toLowerCase() || null;
+      if (!fullName) throw new FlowError(400, 'Give the full name.');
+      if (!email && !username) throw new FlowError(400, 'Give an email or a user name: the person needs one to log in with.');
+      if (username && !USERNAME_PATTERN.test(username)) throw new FlowError(400, 'A user name is 2 to 40 letters, digits or dots, for example "ravi" or "cutting1".');
+      if (target.roles.includes('owner') && !email) throw new FlowError(400, 'An Owner must have an email.');
+      const clash = async (login: string) => {
+        const other = await findUserByLogin(app.db, login);
+        return other !== null && other.id !== target.id;
+      };
+      if (email && (await clash(email))) throw new FlowError(409, 'A user with this email already exists.');
+      if (username && (await clash(username))) throw new FlowError(409, 'This user name is already taken.');
+      const before = { fullName: target.fullName, email: target.email, username: target.username };
+      const after = { fullName, email, username };
+      if (before.fullName === after.fullName && before.email === after.email && before.username === after.username) return { ok: true, changed: false };
+      const now = app.clock.now();
+      await withActor(app.db, actorOf(request), async (db) => {
+        await db.query('UPDATE erp.app_user SET full_name = $2, email = $3, username = $4 WHERE id = $1', [target.id, fullName, email, username]);
+        await logSecurity(db, { event: 'user_details_changed', at: now, userId: target.id, actorId: actor.id, ...requestInfo(request), detail: { from: before, to: after } });
+      }).catch(rethrowRefusal);
+      return { ok: true, changed: true };
+    },
+  );
+
   app.put<{ Params: { id: number }; Body: { roles: string[] } }>(
     '/users/:id/roles',
     { config: { permission: 'user.manage' }, schema: { ...idParam, body: { type: 'object', required: ['roles'], properties: { roles: roleList } } } },

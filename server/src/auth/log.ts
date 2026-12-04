@@ -21,6 +21,7 @@ export type SecurityEvent =
   | 'user_added'
   | 'user_disabled'
   | 'user_enabled'
+  | 'user_details_changed'
   | 'login_reset'
   | 'role_changed'
   | 'role_permissions_changed'

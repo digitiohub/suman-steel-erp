@@ -226,6 +226,8 @@ export type Purposes = boolean | 'vendor';
 export function ContactFields({ f, at, lists, international, purposes }: { f: Any; at: string; lists: ListsReply | null; international?: boolean; purposes?: Purposes }) {
   const placeholder = international ? '+971501234567 or 10 digits' : '10 digits';
   const c = getAt(f.value, at) as ContactState;
+  // "Select all" (team request, 4 Dec 2026): one tick for WhatsApp and every purpose of the contact.
+  const all: (keyof ContactState)[] = purposes === 'vendor' ? ['whatsappSame', 'forPurchaseOrders', 'forPayments'] : purposes ? ['whatsappSame', 'forInvoice', 'forOutstanding'] : [];
   return (
     <>
       <Fields>
@@ -235,6 +237,13 @@ export function ContactFields({ f, at, lists, international, purposes }: { f: An
         <TextIn f={f} path={`${at}.email`} label="Email" inputMode="email" />
       </Fields>
       <Fields>
+        {all.length ? (
+          <div className="field check">
+            <label>
+              <input type="checkbox" name={`${at}.selectAll`} checked={all.every((k) => Boolean(c[k]))} onChange={(e) => all.forEach((k) => f.set(`${at}.${k}`, e.target.checked))} /> Select all
+            </label>
+          </div>
+        ) : null}
         <CheckIn f={f} path={`${at}.whatsappSame`} label="WhatsApp: same as mobile" />
         {c.whatsappSame ? null : <TextIn f={f} path={`${at}.whatsapp`} label="WhatsApp number" inputMode="tel" placeholder={placeholder} size={international ? 'md' : 'sm'} />}
         {purposes === 'vendor' ? (
