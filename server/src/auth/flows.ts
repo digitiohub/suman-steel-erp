@@ -16,7 +16,8 @@ export const MAX_FAILED_ATTEMPTS = 5;
 export const LOCKOUT_MINUTES = 15;
 export const OUTSIDE_ATTEMPTS_PER_DAY_ALERT = 3;
 export const OWNER_SETUP_LINK_MINUTES = 30;
-export const USER_SETUP_LINK_HOURS = 24;
+// [PENDING users-8dec] 48 hours (was 24): team request of 8 Dec 2026, awaiting the Owner's confirmation.
+export const USER_SETUP_LINK_HOURS = 48;
 
 const WRONG_LOGIN = 'Wrong login name or password.';
 const WRONG_CODE = 'Wrong code. Check the time on your phone and try again.';
@@ -268,6 +269,23 @@ export async function issueSetupLink(app: FastifyInstance, userId: number, purpo
 
 const LINK_PROBLEM = 'This link has expired or was already used. Ask the Owner for a new one.';
 
+/** Why a link no longer works, in words the person can act on (team request, 8 Dec 2026). */
+async function deadLinkReason(app: FastifyInstance, token: string): Promise<string> {
+  const { rows } = await app.db.query<{ purpose: string; used_at: Date | null; has_password: boolean; newer: boolean }>(
+    `SELECT l.purpose, l.used_at, u.password_hash IS NOT NULL AS has_password,
+            EXISTS (SELECT 1 FROM erp.setup_link n WHERE n.user_id = l.user_id AND n.created_at > l.created_at) AS newer
+       FROM erp.setup_link l JOIN erp.app_user u ON u.id = l.user_id WHERE l.token_hash = $1`,
+    [sha256Hex(token)],
+  );
+  const link = rows[0];
+  if (!link) return LINK_PROBLEM;
+  if (link.newer) return 'This link was replaced by a newer one. Use the latest link the Owner gave you, or ask for a new one.';
+  if (link.used_at && link.has_password) return 'This link was already used: your password is set. Log in with your email or user name and that password.';
+  if (link.used_at) return LINK_PROBLEM;
+  const lasts = link.purpose === 'owner_setup' ? `${OWNER_SETUP_LINK_MINUTES} minutes` : `${USER_SETUP_LINK_HOURS} hours`;
+  return `This link has expired (it worked for ${lasts}). Ask the Owner for a new one.`;
+}
+
 interface LinkRow {
   id: number;
   user_id: number;
@@ -279,7 +297,7 @@ async function findLiveLink(app: FastifyInstance, token: string): Promise<LinkRo
     `SELECT id, user_id, purpose FROM erp.setup_link WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2`,
     [sha256Hex(token), app.clock.now()],
   );
-  if (!rows[0]) throw new FlowError(410, LINK_PROBLEM, 'link_invalid');
+  if (!rows[0]) throw new FlowError(410, await deadLinkReason(app, token), 'link_invalid');
   return rows[0];
 }
 

@@ -184,7 +184,7 @@ function AddUser({ roles, onAdded }: { roles: Role[]; onAdded: () => Promise<voi
       </form>
       {link ? (
         <div className="mt-4">
-          <Notice>User added. Give this link to the person yourself; it works once and expires in 24 hours.</Notice>
+          <Notice>User added. Give this link to the person yourself; it works once, until {officeTime(link.expiresAt)}.</Notice>
           <p className="secret">{link.setupUrl}</p>
           <p className="small muted">They open it, choose their own password and set up 2-step verification on their phone. Nobody else sees their password.</p>
         </div>
@@ -281,14 +281,14 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
       {!user.hasPassword && user.isActive ? (
         <>
           <h3 className="mt-5">Set-up link</h3>
-          <p className="small muted">This person has not set a password yet. If their link has expired, make a new one.</p>
+          <p className="small muted">This person has not set a password yet. If their link has expired, make a new one. A new link replaces the old one: only the latest works.</p>
           <button
             className="secondary"
             type="button"
             onClick={() =>
               run(async () => {
-                const r = await api<{ setupUrl: string }>('POST', `/users/${user.id}/setup-link`);
-                setNotice(`New link (works once, 24 hours): ${r.setupUrl}`);
+                const r = await api<{ setupUrl: string; expiresAt: string }>('POST', `/users/${user.id}/setup-link`);
+                setNotice(`New link (works once, until ${officeTime(r.expiresAt)}): ${r.setupUrl}`);
               }, '')
             }
           >
@@ -311,7 +311,7 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
           <h3 className="mt-5">Reset login</h3>
           <p className="small muted">
             If this person has forgotten their password, reset their login. Their password and 2-step stop working at once, they are logged out everywhere, and you get a new set-up link (works once,
-            24 hours) on which they choose a new password and set up their phone again. Enter your own current code to confirm.
+            48 hours) on which they choose a new password and set up their phone again. Enter your own current code to confirm.
           </p>
           <div className="row">
             <input type="text" inputMode="numeric" placeholder="Your 6-digit code" value={resetCode} onChange={(e) => setResetCode(e.target.value)} />
@@ -321,9 +321,9 @@ function ManageUser({ user, roles, myId, onChanged }: { user: UserRow; roles: Ro
               disabled={!resetCode}
               onClick={() =>
                 run(async () => {
-                  const r = await api<{ setupUrl: string }>('POST', `/users/${user.id}/login-reset`, { ownerCode: resetCode });
+                  const r = await api<{ setupUrl: string; expiresAt: string }>('POST', `/users/${user.id}/login-reset`, { ownerCode: resetCode });
                   setResetCode('');
-                  setNotice(`Login reset. New set-up link (works once, 24 hours): ${r.setupUrl}`);
+                  setNotice(`Login reset. New set-up link (works once, until ${officeTime(r.expiresAt)}): ${r.setupUrl}`);
                 }, '')
               }
             >

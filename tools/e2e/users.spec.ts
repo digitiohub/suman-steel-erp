@@ -21,7 +21,7 @@ test('Users — the Owner sees a new set-up link, disables a user and enables th
   await row.getByRole('button', { name: 'Manage' }).click();
   const manage = card(page, 'Manage DEMO Temp Helper');
   await manage.getByRole('button', { name: 'Make a new set-up link' }).click();
-  await expect(manage.locator('.notice')).toContainText(/New link \(works once, 24 hours\): http\S+\/setup\//);
+  await expect(manage.locator('.notice')).toContainText(/New link \(works once, until .+\): http\S+\/setup\//);
 
   await manage.getByPlaceholder('Reason (required)').fill('Trial over');
   await manage.getByRole('button', { name: 'Disable user' }).click();

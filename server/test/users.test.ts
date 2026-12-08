@@ -65,12 +65,12 @@ describe('Roles and permissions', () => {
 });
 
 describe('Users (Owner only)', () => {
-  it('Users — adding a user gives a single-use set-up link valid 24 hours', async () => {
+  it('Users — adding a user gives a single-use set-up link valid 48 hours [PENDING users-8dec]', async () => {
     const res = await ownerPost('/users', { fullName: 'Demo Cutting', email: 'cutting@example.test', roles: ['cutting_operator'] });
     expect(res.statusCode).toBe(201);
     const { setupUrl, expiresAt } = res.json();
     expect(setupUrl).toMatch(new RegExp(`^${ORIGIN}/setup/[A-Za-z0-9_-]{40,}$`));
-    expect(new Date(expiresAt).getTime() - t.clock.now().getTime()).toBe(24 * 3_600_000);
+    expect(new Date(expiresAt).getTime() - t.clock.now().getTime()).toBe(48 * 3_600_000);
 
     const token = setupUrl.split('/setup/')[1];
     const who = await t.request({ method: 'GET', url: `/auth/setup/${token}` });
@@ -87,7 +87,7 @@ describe('Users (Owner only)', () => {
 
     const again = await t.request({ method: 'POST', url: `/auth/setup/${token}`, payload: { password: chosen } });
     expect(again.statusCode).toBe(410);
-    expect(again.json().error).toMatch(/expired or was already used/);
+    expect(again.json().error).toMatch(/already used: your password is set\. Log in/);
     expect((await securityEvents(t)).map((e) => e.event)).toEqual(expect.arrayContaining(['user_added', 'setup_link_issued', 'setup_link_used', 'password_set']));
   });
 
@@ -123,17 +123,20 @@ describe('Users (Owner only)', () => {
     expect(new Date(now.lastLoginAt).getTime()).toBe(t.clock.now().getTime());
   });
 
-  it('Users — an expired set-up link is refused', async () => {
+  it('Users — an expired set-up link is refused and says it expired; a new one replaces it', async () => {
     const res = await ownerPost('/users', { fullName: 'Demo Viewer', email: 'viewer@example.test', roles: ['view_only'] });
     const token = res.json().setupUrl.split('/setup/')[1];
-    t.clock.advanceMinutes(24 * 60 + 1);
+    t.clock.advanceMinutes(48 * 60 + 1);
     const late = await t.request({ method: 'GET', url: `/auth/setup/${token}` });
     expect(late.statusCode).toBe(410);
+    expect(late.json().error).toMatch(/expired \(it worked for 48 hours\)/);
     ownerCookie = await t.login(owner); // a day has passed: the Owner's own session has reached its 12-hour limit
     // The Owner can issue a fresh one for a user who never set a password.
     const renew = await ownerPost(`/users/${res.json().id}/setup-link`);
     expect(renew.statusCode).toBe(200);
     expect((await t.request({ method: 'GET', url: `/auth/setup/${renew.json().setupUrl.split('/setup/')[1]}` })).statusCode).toBe(200);
+    // The old link now says it was replaced, so nobody waits on a link that can never work again [PENDING users-8dec].
+    expect((await t.request({ method: 'GET', url: `/auth/setup/${token}` })).json().error).toMatch(/replaced by a newer one/);
   });
 
   it('Users — the same email twice is refused', async () => {
@@ -271,7 +274,7 @@ describe('Users (Owner only)', () => {
 
     const ok = await ownerPost(`/users/${forgot.id}/login-reset`, { ownerCode: t.nextCode(owner) });
     expect(ok.statusCode).toBe(200);
-    expect(new Date(ok.json().expiresAt).getTime() - t.clock.now().getTime()).toBe(24 * 3_600_000);
+    expect(new Date(ok.json().expiresAt).getTime() - t.clock.now().getTime()).toBe(48 * 3_600_000);
     expect((await t.request({ method: 'GET', url: '/auth/me', cookie })).statusCode).toBe(401);
     const old = await t.request({ method: 'POST', url: '/auth/login', payload: { login: forgot.login, password: forgot.password } });
     expect(old.json().error).toBe('Wrong login name or password.');
