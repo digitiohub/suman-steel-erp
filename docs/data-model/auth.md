@@ -10,7 +10,7 @@
 
 Every person has one login: their email or a simple user name (letters, digits and dots, such as `ravi` or `cutting1`; email is optional for everyone except the Owner) and a password only they know, plus a 6-digit code from an authenticator app on their phone at every login. Nobody, not even the developer, can read a password: only a scrambled form (argon2id) is stored. The phone's secret is stored encrypted with a key that lives on the server, outside the code.
 
-The Owner creates users on the *Users & roles* screen. Each new user gets a one-time link, valid 24 hours, on which they choose their own password and set up their phone. The very first Owner is created the same way from the command line (`npm run setup:owner`). Users are never deleted; they are disabled with a reason, which logs them out everywhere at once.
+The Owner creates users on the *Users & roles* screen. Each new user gets a one-time link, valid 48 hours, on which they choose their own password and set up their phone. The very first Owner is created the same way from the command line (`npm run setup:owner`). Users are never deleted; they are disabled with a reason, which logs them out everywhere at once.
 
 What a person may do comes from their roles (Owner, Accounts head, Accounts, Sales, Purchase, Stores & dispatch, Cutting operator, View only). The server checks this on every request; hiding a button is never the protection. There is no role switch (blueprint SC05).
 
@@ -23,7 +23,7 @@ While *office-only login* is on, staff can use the system only from the office's
 | Users | `app_user` (extended) | email, password hash, encrypted 2-step secret, lockout, disabled reason, "may log in from anywhere" exception |
 | Roles and what they may do | `role`, `permission`, `role_permission`, `user_role` | permission keys such as `customer.create`; the Owner role holds all |
 | Logged-in sessions | `user_session` | only the SHA-256 of the cookie value; idle and absolute limits applied by the server |
-| One-time set-up links | `setup_link` | hashed token; Owner link 30 minutes, user link 24 hours; used once |
+| One-time set-up links | `setup_link` | hashed token; Owner link 30 minutes, user link 48 hours; used once |
 | Recovery codes | `recovery_code` | ten per set-up, hashed, each used once |
 | Used 2-step windows | `totp_used` | the same code cannot be entered twice |
 | Settings | `app_setting` | `office_login`, `session_idle_minutes` (60), `session_absolute_hours` (12) |
@@ -65,7 +65,7 @@ The application should connect to PostgreSQL as a login role that is a member of
 
 **Awaiting the Owner's confirmation.** Asked for by the team after the first Coolify deployment. Not in the blueprint; built so that it can be changed or switched off in one place (`server/src/routes/users.ts`, `web/src/screens/UsersRoles.tsx`).
 
-- **Reset login** (*Users & roles* → Manage). For someone who already has a password and has forgotten it. The Owner enters his own current 2-step code; at once the person's password, 2-step and recovery codes stop working and they are logged out everywhere; the Owner gets a new one-time set-up link (24 hours) on which the person chooses a new password and sets up their phone again. Nobody can reset their own login. Security log: `login_reset`, then `setup_link_issued`.
+- **Reset login** (*Users & roles* → Manage). For someone who already has a password and has forgotten it. The Owner enters his own current 2-step code; at once the person's password, 2-step and recovery codes stop working and they are logged out everywhere; the Owner gets a new one-time set-up link (48 hours) on which the person chooses a new password and sets up their phone again. Nobody can reset their own login. Security log: `login_reset`, then `setup_link_issued`.
 - **Enable user** (*Users & roles* → Manage, on a disabled user). The Owner gives a reason; the person logs in again with their own password and 2-step and the same roles as before. Security log: `user_enabled` with the reason (the earlier `user_disabled` entry stays). Users are still never deleted.
 - Tests: `server/test/users.test.ts` ("Users — a disabled user can be enabled again …", "Users — resetting a login needs the Owner's own code …") and `tools/e2e/users.spec.ts`.
 
@@ -77,3 +77,7 @@ The application should connect to PostgreSQL as a login role that is a member of
 - The person logs in with the new email or user name at once; their password, 2-step and sessions are unchanged.
 - Security log: `user_details_changed` with the values before and after. Saving the same values again logs nothing.
 - Tests: `server/test/users.test.ts` ("Users — the Owner can correct a user's name, email and user name …", "Users — editing details is refused …").
+
+## Set-up links last 48 hours — team request, 8 Dec 2026 [PENDING users-8dec]
+
+**Awaiting the Owner's confirmation.** The team found new users' links stopping too soon. A user's set-up link (new user, new link, reset login) now works for **48 hours** instead of 24 (`USER_SETUP_LINK_HOURS` in `server/src/auth/flows.ts`); the first Owner's command-line link stays 30 minutes. The screen shows the exact time a link stops working. A link that no longer works now says why: **replaced by a newer link** (only the latest works), **already used** (the password is set: log in), or **expired**. Still one use, still one live link per person, and the Owner never sees or sets anyone's password.
