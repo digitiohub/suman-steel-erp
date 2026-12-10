@@ -29,15 +29,8 @@ export function TransporterBillsScreen({ canCreate, isOwner, canCancel }: { canC
   return (
     <>
       <p className="muted">
-        The transporter’s own bill, linked to the GRNs its LR carried. Its amount joins the cost of those bars and is payable to the transporter (F05). <HowToButton slug="transporter-bill" />
+        The transporter’s own bill, linked to the GRNs its LR carried. Its amount joins the cost of those bars and is payable to the transporter. <HowToButton slug="transporter-bill" />
       </p>
-      {canCreate ? (
-        <p>
-          <button type="button" className="primary" onClick={() => setShowForm(!showForm)}>
-            {showForm ? 'Close the form' : 'Enter a transporter bill'}
-          </button>
-        </p>
-      ) : null}
       {showForm ? <TransporterBillForm onSaved={() => (setShowForm(false), setVersion((n) => n + 1))} /> : null}
       <ListPage<Row>
         key={version}
@@ -51,8 +44,8 @@ export function TransporterBillsScreen({ canCreate, isOwner, canCancel }: { canC
           { key: 'transporter', label: 'Transporter', render: (r) => r.transporter },
           { key: 'lr', label: 'LR', render: (r) => r.lrNo },
           { key: 'grns', label: 'GRNs', render: (r) => r.grns ?? '—' },
-          { key: 'amount', label: 'Amount (before GST)', render: (r) => rupees(r.amount) },
-          { key: 'estimate', label: 'Estimate', render: (r) => (r.estimate ? rupees(r.estimate) : '—') },
+          { key: 'amount', label: 'Amount (before GST)', as: 'num', render: (r) => rupees(r.amount) },
+          { key: 'estimate', label: 'Estimate', as: 'num', render: (r) => (r.estimate ? rupees(r.estimate) : '—') },
           {
             key: 'status',
             label: 'Status',
@@ -72,6 +65,13 @@ export function TransporterBillsScreen({ canCreate, isOwner, canCancel }: { canC
               ),
           },
         ]}
+        actions={
+          canCreate ? (
+            <button type="button" className="primary" onClick={() => setShowForm(!showForm)}>
+              {showForm ? 'Close the form' : 'Enter a transporter bill'}
+            </button>
+          ) : null
+        }
         open={() => '/transporter-bills'}
         greyed={(r) => r.status === 'cancelled'}
       />
@@ -129,9 +129,9 @@ function TransporterBillForm({ onSaved }: { onSaved: () => void }) {
         <FormField label="GST %" error={errors.gstRate}><input name="gstRate" inputMode="decimal" value={f.gstRate} onChange={(e) => set('gstRate', e.target.value)} size={5} /></FormField>
         <FormField label="From city (for the estimate)"><input name="fromCity" value={f.fromCity} onChange={(e) => set('fromCity', e.target.value)} /></FormField>
         <FormField label="To city (for the estimate)"><input name="toCity" value={f.toCity} onChange={(e) => set('toCity', e.target.value)} /></FormField>
-        {estimate ? <p className="small">Estimate from the rate contract: <strong>{rupees(estimate)}</strong>. A bill above it by more than the Owner’s limit waits for an Owner (F05).</p> : null}
+        {estimate ? <p className="small">Estimate from the rate contract: <strong>{rupees(estimate)}</strong>. A bill above it by more than the Owner’s limit waits for an Owner.</p> : null}
       </Section>
-      <Section title="GRNs this LR carried" aside="Rejected bars: choose whether their share of the freight is recovered from the vendor or kept in the cost (B03)">
+      <Section title="GRNs this LR carried" aside="Rejected bars: choose whether their share of the freight is recovered from the vendor or kept in the cost">
         <FormField label="Vendor of the material">
           <select name="vendorId" value={vendorId} onChange={(e) => (setVendorId(e.target.value), setPicked({}))}>
             <option value="">Choose…</option>

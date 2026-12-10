@@ -2372,6 +2372,423 @@ input[type='url'] {
   }
 }
 
+/* ---------- the professional pass (10 Dec 2026) ----------
+   One grid for every form, figures lined up, headings that name the record, one place for each button. Before the
+   phone rules, so those still win on a small screen. */
+
+/* Tailwind also has utilities called "grid" and "filter": our tables and boxes of that name stay what they are. */
+table.grid {
+  display: table;
+}
+table.grid th:not(:first-child) {
+  min-width: 5rem;
+}
+
+/* text: dark navy to read, bright navy only for what can be pressed */
+h3,
+.menu button,
+.app-tile,
+.home-greeting h2,
+.tab-bar button,
+.status-rows,
+.checks label,
+.chip,
+.tag,
+.filter > .small,
+.group-row td {
+  color: var(--ink);
+}
+.filter > .small {
+  color: var(--grey);
+}
+::selection {
+  background: var(--highlight);
+}
+:root {
+  accent-color: var(--navy);
+  caret-color: var(--navy);
+  scrollbar-color: var(--grey-light) transparent;
+}
+
+/* the brand stays while the menu scrolls to the open page */
+@media (min-width: 861px) {
+  .side-brand {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--glass-side-solid);
+  }
+}
+
+/* side menu: the brand on one line, groups that fold, the open page marked in the brand's gold */
+.side-brand {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+}
+.side-brand .logo-big {
+  width: var(--logo-size-side);
+  height: var(--logo-size-side);
+}
+.side-user {
+  box-shadow: none;
+  border: 1px solid var(--hairline);
+}
+.menu-group {
+  display: block;
+  margin-top: var(--sp-3);
+}
+.menu-group > button {
+  width: 100%;
+}
+.menu button {
+  padding: 0.4rem var(--sp-3);
+}
+.menu button.active {
+  background: var(--gold-pale);
+  box-shadow: inset 0 0 0 1px var(--gold-soft);
+}
+.menu-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--sp-1) var(--sp-3);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  list-style: none;
+}
+.menu-heading::-webkit-details-marker {
+  display: none;
+}
+.menu-heading::after {
+  content: '';
+  width: 0.85rem;
+  height: 0.85rem;
+  background: var(--chevron) center / contain no-repeat;
+  transition: transform 140ms ease-out;
+}
+.menu-group:not([open]) > .menu-heading::after {
+  transform: rotate(-90deg);
+}
+.menu-heading:hover {
+  background: var(--press);
+}
+.menu-heading:focus-visible {
+  outline: 2px solid var(--focus);
+}
+
+/* header: where you are, not the page title a second time */
+.top-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.top-left > div {
+  min-width: 0;
+}
+.top-group {
+  color: var(--grey);
+  font-weight: var(--fw-bold);
+}
+.top-group::after {
+  content: '/';
+  margin: 0 var(--sp-2);
+  color: var(--grey-light);
+}
+button.outline {
+  border-color: var(--hairline-strong);
+}
+
+/* page heading: the title left, How to right, one line of explanation */
+.main {
+  padding-top: var(--sp-5);
+}
+.main > * {
+  max-width: 1320px;
+}
+.page-title-row {
+  min-height: 2.5rem;
+}
+.page-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--sp-2);
+}
+.page-about {
+  margin-top: var(--sp-1);
+  max-width: none;
+}
+/* A page that opens with its own explanation does not say it twice. */
+.page-head:has(+ div > p.muted:first-child) .page-about,
+.page-head:has(+ div > .view:first-child > p.muted:first-child) .page-about {
+  display: none;
+}
+.page-head + div > p.muted:first-child {
+  max-width: 110ch;
+  margin-bottom: var(--sp-4);
+}
+.main p:empty {
+  display: none;
+}
+
+/* cards and record headings */
+.card,
+fieldset.section,
+.status-panel,
+.kpi,
+.chip {
+  border: 1px solid var(--hairline);
+}
+.card:has(> fieldset.section),
+.card:has(> * > fieldset.section) {
+  border: 0;
+  box-shadow: none;
+}
+.master-form {
+  max-width: none;
+}
+.view-head {
+  align-items: center;
+}
+.view-head h2 {
+  font-size: var(--fs-xl);
+  margin: 0 0 var(--sp-1);
+}
+.view-head h2 code {
+  font-family: inherit;
+  font-size: 1em;
+}
+.view-actions {
+  max-width: 760px;
+}
+.party-changes {
+  padding: var(--sp-3) var(--sp-5);
+}
+dl.facts {
+  grid-template-columns: minmax(150px, 220px) 1fr;
+  gap: var(--sp-2) var(--sp-4);
+}
+.section-aside {
+  letter-spacing: 0;
+}
+.weight-preview {
+  border-left: 0;
+  border-radius: var(--r-md);
+}
+.notice-warn {
+  color: var(--warn);
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+}
+
+/* forms: every section lines its fields up on the same columns */
+.fields,
+fieldset.section {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 0 var(--sp-4);
+  align-items: start;
+}
+.fields.align-end {
+  align-items: end;
+}
+fieldset.section > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+fieldset.section > .field:not(.wide) {
+  grid-column: auto;
+}
+.fields > .field {
+  min-width: 0;
+}
+.fields > .field.wide {
+  grid-column: 1 / -1;
+}
+.fields > button,
+fieldset.section > button {
+  justify-self: start;
+}
+.field > label > input:not([type='checkbox']):not([type='radio']),
+.field > label > select,
+.field > label > textarea {
+  width: 100%;
+  max-width: none;
+}
+.field.wide > label > input,
+.field.wide > label > textarea {
+  max-width: 48rem;
+}
+.field-label {
+  color: var(--ink);
+}
+select {
+  appearance: none;
+  padding-right: 2.2rem !important;
+  background: var(--paper) var(--chevron) right 0.7rem center / 0.9rem no-repeat;
+  text-overflow: ellipsis;
+}
+select:disabled,
+input:disabled {
+  background-color: var(--grey-wash);
+  color: var(--grey);
+}
+::placeholder {
+  color: var(--grey);
+  opacity: 0.85;
+}
+input[type='file']::file-selector-button {
+  margin-right: var(--sp-3);
+  padding: 0.25rem 0.75rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--grey-wash);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+/* lists: search and filters left, buttons right, always together; a wide table scrolls inside its card */
+.list-scroll {
+  overflow-x: auto;
+}
+.list-tools {
+  gap: var(--sp-2) var(--sp-3);
+}
+.search {
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 400px;
+  border-radius: var(--r-md) !important;
+}
+.list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+button.primary,
+button.secondary,
+button.danger,
+button.gold,
+button.outline,
+a.button-link {
+  white-space: nowrap;
+  box-shadow: none;
+}
+th {
+  background: var(--paper-warm);
+  white-space: nowrap;
+}
+th,
+td {
+  padding: 0.65rem var(--sp-3);
+}
+table.list td,
+tr:has(> td > button, > td > .act, > td > .inline-actions) > td {
+  vertical-align: middle;
+}
+th.num,
+td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+th.num button.sort {
+  text-align: right;
+}
+td.line,
+table.list td > code {
+  white-space: nowrap;
+}
+.tag {
+  margin: 1px var(--sp-1) 1px 0;
+  white-space: nowrap;
+}
+
+/* dashboard and home */
+.kpi-value {
+  color: var(--ink);
+}
+.kpi-red .kpi-value {
+  color: var(--danger);
+}
+.kpi-gold .kpi-value {
+  color: var(--warn);
+}
+.main .tile-group-title {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-black);
+  color: var(--ink);
+}
+.kpi-grid {
+  margin-bottom: var(--sp-5);
+}
+.tile-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: var(--sp-4);
+}
+.tile-groups .tile-group {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-xl);
+}
+.tile-groups .tile-group:first-child:has(.app-tile:only-child) {
+  grid-column: 1 / -1;
+}
+.chip {
+  box-shadow: none;
+}
+.chip:not(.chip-waiting) {
+  color: var(--grey);
+}
+
+@media (min-width: 861px) {
+  td button.secondary,
+  td button.danger,
+  td button.primary {
+    min-height: 2rem;
+    padding: 0.2rem 0.75rem;
+    font-size: var(--fs-sm);
+  }
+}
+@media (max-width: 1100px) {
+  .top-group {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .list-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .list-actions > * {
+    flex: 1 1 auto;
+    text-align: center;
+    justify-content: center;
+  }
+  .tile-groups .tile-group {
+    padding: var(--sp-3) var(--sp-2) var(--sp-4);
+  }
+  .tile-groups .tile-group-title {
+    padding-left: var(--sp-2);
+  }
+  dl.facts {
+    grid-template-columns: 38% 1fr;
+  }
+  .view-actions button,
+  .view-actions a {
+    text-align: center;
+    justify-content: center;
+  }
+  fieldset.section::before {
+    left: var(--sp-4);
+  }
+}
+
 /* ---------- phones and tablets (Phase 3c, responsive) ----------
    The same colours and look. Tables scroll inside their own box instead of widening the page; on a phone every
    list row becomes a card (each cell says what it is); buttons and fields are finger-sized; forms stack. */

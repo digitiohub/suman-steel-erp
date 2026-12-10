@@ -22,6 +22,10 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   { name: 'Requisitions', path: '/requisitions', heading: 'Requisitions', probe: '/requisitions' },
   { name: 'Purchase orders', path: '/purchase-orders', heading: 'Purchase orders', probe: '/purchase-orders' },
   { name: 'GRN', path: '/grns', heading: 'Goods receipts', probe: '/grns' },
+  // Phase 3c: the bills and debit notes show money, so only whoever enters or approves them sees these tiles (RP10).
+  { name: 'Purchase bills', path: '/purchase-bills', heading: 'Purchase bills', probe: '/purchase-bills' },
+  { name: 'Transporter bills', path: '/transporter-bills', heading: 'Transporter bills', probe: '/transporter-bills' },
+  { name: 'Debit notes', path: '/debit-notes', heading: 'Debit notes', probe: '/debit-notes' },
   { name: 'Stock', path: '/stock', heading: 'Stock', probe: '/stock' },
   // Phase 3b2: quality check per bar (every role sees stock, so every role sees the tile).
   { name: 'Quality check', path: '/qc', heading: 'Quality check', probe: '/qc/bars' },
@@ -32,6 +36,7 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   { name: 'Products & grades', path: '/products', heading: 'Products', probe: '/products' },
   { name: 'Transporters', path: '/transporters', heading: 'Transporters', probe: '/vendors?type=transporter' },
   { name: 'Tax & HSN', path: '/hsn-codes', heading: 'HSN / SAC codes', probe: '/hsn-codes' },
+  { name: 'Tally link', path: '/tally', heading: 'Tally connection', probe: '/tally/status' },
   { name: 'Import from Excel', path: '/import', heading: 'Import from Excel', probe: null },
   { name: 'Approvals', path: '/approvals', heading: 'Approvals', probe: '/approvals' },
   { name: 'Alerts', path: '/alerts', heading: 'Alerts', probe: '/alerts' },
@@ -43,9 +48,9 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
 /** What each role sees today (owner's list, Step 2h). Written out so a change in a role is a visible change here. */
 const EXPECTED: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', string[]> = {
   owner: TILES.map((t) => t.name),
-  purchase: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
+  purchase: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Tally link', 'Settings'],
   stores: ['Dashboard', 'Requisitions', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
-  head: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
+  head: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Tally link', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
   viewer: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
 };
 

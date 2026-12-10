@@ -40,7 +40,7 @@ export function BillsScreen({ canCreate }: { canCreate: boolean }) {
   return (
     <>
       <p className="muted">
-        A purchase bill is the vendor’s invoice entered against its GRNs. It is submitted, approved by a second person and numbered PV/26-27/0001 (A01, B09). Only posted bills are payable (B13). <HowToButton slug="purchase-bill" />
+        A purchase bill is the vendor’s invoice entered against its GRNs. It is submitted, approved by a second person and numbered PV/26-27/0001. Only posted bills are payable. <HowToButton slug="purchase-bill" />
       </p>
       <p className="small">
         {link('/transporter-bills', 'Transporter bills')} · {link('/debit-notes', 'Debit notes')}
@@ -55,9 +55,9 @@ export function BillsScreen({ canCreate }: { canCreate: boolean }) {
           { key: 'number', label: 'Our number', render: (r) => (r.number ? <code>{r.number}</code> : <span className="muted">Draft</span>) },
           { key: 'vendor', label: 'Vendor', render: (r) => r.vendor },
           { key: 'invoice', label: 'Vendor’s invoice', render: (r) => `${r.invoiceNo} · ${day(r.invoiceDate)}` },
-          { key: 'due', label: 'Due', render: (r) => day(r.dueDate) },
-          { key: 'total', label: 'Total', render: (r) => rupees(r.grandTotal) },
-          { key: 'balance', label: 'Still to pay', render: (r) => (r.balance === null ? '—' : rupees(r.balance)) },
+          { key: 'due', label: 'Due', as: 'line', render: (r) => day(r.dueDate) },
+          { key: 'total', label: 'Total', as: 'num', render: (r) => rupees(r.grandTotal) },
+          { key: 'balance', label: 'Still to pay', as: 'num', render: (r) => (r.balance === null ? '—' : rupees(r.balance)) },
           { key: 'status', label: 'Status', render: (r) => <Badge kind={STATUS_KIND[r.status] ?? 'plain'}>{r.statusLabel}</Badge> },
         ]}
         open={(r) => `/purchase-bills/${r.id}`}
@@ -217,8 +217,8 @@ export function BillFormScreen({ id }: { id?: number }) {
       <p>
         <HowToButton slug="purchase-bill" />
       </p>
-      <Section title="The vendor’s invoice" aside="Every field here is on the vendor’s invoice (B08–B10)">
-        <FormField label="Kind of bill" error={errors.kind} hint="Material bills are made from GRNs; repairs, rent and other services are expense bills (B01).">
+      <Section title="The vendor’s invoice" aside="Every field here is on the vendor’s invoice">
+        <FormField label="Kind of bill" error={errors.kind} hint="Material bills are made from GRNs; repairs, rent and other services are expense bills.">
           <select name="kind" value={kind} disabled={!!id} onChange={(e) => (setKind(e.target.value as 'material' | 'expense'), setLines([]), setPicked([]))}>
             <option value="material">Material bill (from GRNs)</option>
             <option value="expense">Expense bill (service, repair, rent)</option>
@@ -240,7 +240,7 @@ export function BillFormScreen({ id }: { id?: number }) {
         <FormField label="Invoice date" required error={errors.invoiceDate}>
           <input type="date" name="invoiceDate" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
         </FormField>
-        <FormField label="Due date" required error={errors.dueDate} hint="Compulsory: it feeds payables and the MSME alert (B10).">
+        <FormField label="Due date" required error={errors.dueDate} hint="Compulsory: it feeds payables and the MSME alert.">
           <input type="date" name="dueDate" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
         </FormField>
         <FormField label="Transporter" error={errors.transporterId}>
@@ -265,7 +265,7 @@ export function BillFormScreen({ id }: { id?: number }) {
       </Section>
 
       {kind === 'material' ? (
-        <Section title="GRNs on this bill" aside="One GRN is one vendor challan; a bill can cover several GRNs, and a GRN is never split across two bills (B11)">
+        <Section title="GRNs on this bill" aside="One GRN is one vendor challan; a bill can cover several GRNs, and a GRN is never split across two bills">
           {errors.grnIds ? <p className="field-error">{errors.grnIds}</p> : null}
           {vendorId && vendorGrns.length === 0 ? <p className="muted">This vendor has no posted GRN waiting to be billed.</p> : null}
           {vendorGrns.map((g) => (
@@ -276,7 +276,7 @@ export function BillFormScreen({ id }: { id?: number }) {
         </Section>
       ) : null}
 
-      <Section title="Lines" aside={kind === 'material' ? 'The rate basis and the order’s rate come from the GRN. A kg-priced line needs the vendor’s billed kg (B04)' : 'Say what the bill is for and its SAC'}>
+      <Section title="Lines" aside={kind === 'material' ? 'The rate basis and the order’s rate come from the GRN. A kg-priced line needs the vendor’s billed kg' : 'Say what the bill is for and its SAC'}>
         {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
         <table className="lines-table">
           <thead>
@@ -350,7 +350,7 @@ export function BillFormScreen({ id }: { id?: number }) {
         ) : null}
       </Section>
 
-      <Section title="Charges on the bill" aside="Each charge is added to the stock cost or booked as an expense, exactly as ticked (F01)">
+      <Section title="Charges on the bill" aside="Each charge is added to the stock cost or booked as an expense, exactly as ticked">
         {charges.map((c, i) => {
           const chosen = choices.charges.find((x) => String(x.id) === c.chargeId);
           return (
@@ -367,7 +367,7 @@ export function BillFormScreen({ id }: { id?: number }) {
               <label className="small">
                 <input type="checkbox" disabled={kind !== 'material' || !!chosen?.itcBlocked} checked={c.addToLanded} onChange={(e) => setCharges(charges.map((x, j) => (j === i ? { ...x, addToLanded: e.target.checked } : x)))} /> add to stock cost
               </label>
-              {chosen?.itcBlocked ? <Badge kind="warn">GST not claimable: make this an expense bill (F02)</Badge> : null}
+              {chosen?.itcBlocked ? <Badge kind="warn">GST not claimable: make this an expense bill</Badge> : null}
               <button type="button" className="link-button" onClick={() => setCharges(charges.filter((_, j) => j !== i))}>
                 Remove
               </button>
@@ -456,7 +456,7 @@ export function BillViewScreen({ id }: { id: number }) {
             <>
               {data.lines.some((l) => l.aboveOrder) ? (
                 <label className="small">
-                  <input type="checkbox" checked={acceptHigher} onChange={(e) => setAcceptHigher(e.target.checked)} /> I accept the rates above the order (B05)
+                  <input type="checkbox" checked={acceptHigher} onChange={(e) => setAcceptHigher(e.target.checked)} /> I accept the rates above the order
                 </label>
               ) : null}
               <ConfirmAction
@@ -541,7 +541,7 @@ export function BillViewScreen({ id }: { id: number }) {
 
       {b.status === 'posted' ? (
         <Card title="Corrections after posting" wide>
-          <p className="small muted">Only the transporter, LR, vehicle, invoice number and date, and remarks can be corrected; one person asks and another approves (A04). Any other change is a debit note.</p>
+          <p className="small muted">Only the transporter, LR, vehicle, invoice number and date, and remarks can be corrected; one person asks and another approves. Any other change is a debit note.</p>
           {data.amendments.map((a) => (
             <div key={a.id} className="row">
               <Badge kind={a.status === 'approved' ? 'ok' : a.status === 'refused' ? 'off' : 'info'}>{a.status}</Badge> {a.reason} — {[a.newInvoiceNo && `invoice no. ${a.newInvoiceNo}`, a.newLrNo && `LR ${a.newLrNo}`, a.newVehicleNo && `vehicle ${a.newVehicleNo}`, a.newRemarks && `remarks`].filter(Boolean).join(', ')} (asked by {a.requestedBy}

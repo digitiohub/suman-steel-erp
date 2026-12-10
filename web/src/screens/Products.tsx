@@ -175,7 +175,7 @@ export function ProductsScreen({ canCreate, canImport }: { canCreate: boolean; c
   const { shapes } = useShapes();
   return (
     <>
-      <p className="muted">A product is a grade + shape + size, with its own code (P02). Its weight comes from the shape’s formula and the material’s density (P06, P07), to 3 decimals (P08). <HowToButton slug="products" /></p>
+      <p className="muted">A product is a grade + shape + size, with its own code. Its weight comes from the shape’s formula and the material’s density, to 3 decimals. <HowToButton slug="products" /></p>
       <ListPage<ProductRow>
         endpoint="/products"
         dataKey="products"
@@ -198,7 +198,7 @@ export function ProductsScreen({ canCreate, canImport }: { canCreate: boolean; c
           { key: 'code', label: 'Code', render: (r) => <code>{r.code}</code> },
           { key: 'grade', label: 'Grade', render: (r) => <strong>{r.grade}</strong> },
           { key: 'size', label: 'Shape and size', render: (r) => r.size },
-          { key: 'weight', label: 'Weight', render: (r) => weightText(r.weight, r.per) },
+          { key: 'weight', label: 'Weight', as: 'num', render: (r) => weightText(r.weight, r.per) },
           { key: 'hsn', label: 'HSN', render: (r) => <code>{r.hsnCode}</code> },
           { key: 'units', label: 'Buy / sell', render: (r) => `${r.buyUnit} / ${r.sellUnit}` },
           { key: 'tally', label: 'Tally stock item', render: (r) => r.stockItem ?? <Badge kind="warn">Not linked</Badge> },
@@ -383,7 +383,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
         }
       }}
     >
-      <Section title="Grade, shape and size" aside={isNew ? 'They identify the product and never change (P02)' : 'They never change (P02)'}>
+      <Section title="Grade, shape and size" aside={isNew ? 'They identify the product and never change' : 'They never change'}>
         {isNew ? (
           <>
             <Fields>
@@ -403,7 +403,7 @@ export function ProductFormScreen({ id }: { id?: number }) {
         {shape && shape.pieceDims.length ? (
           <>
             <p className="small muted">
-              A {shape.name.toLowerCase()} is one product whatever its {shape.pieceDims.map((d) => d.label.replace(/^./, (c) => c.toLowerCase())).join(' and ')}: each piece’s {shape.pieceDims.length > 1 ? 'size' : 'length'} is recorded in stock when it is received (Phase 3). Type a piece’s {shape.pieceDims.length > 1 ? 'size' : 'length'} here to see its weight; it is not saved.
+              A {shape.name.toLowerCase()} is one product whatever its {shape.pieceDims.map((d) => d.label.replace(/^./, (c) => c.toLowerCase())).join(' and ')}: each piece’s {shape.pieceDims.length > 1 ? 'size' : 'length'} is recorded in stock when it is received. Type a piece’s {shape.pieceDims.length > 1 ? 'size' : 'length'} here to see its weight; it is not saved.
             </p>
             <Fields>
               {shape.pieceDims.map((d) => (
@@ -422,13 +422,13 @@ export function ProductFormScreen({ id }: { id?: number }) {
           <SelectIn f={f} path="hsnId" label="HSN code" required options={hsnOptions} hint="Only verified HSN codes." />
         </Fields>
         <Fields>
-          <SelectIn f={f} path="buyUnit" label="Buying unit" options={UNIT_OPTIONS} hint="Fills purchase orders (P10)." />
-          <SelectIn f={f} path="sellUnit" label="Selling unit" options={UNIT_OPTIONS} hint="Fills sales orders (P10)." />
-          <SelectIn f={f} path="stockUnit" label="Stock unit (as in Tally)" options={STOCK_UNIT_OPTIONS} hint="The Tally stock item’s unit (P14)." />
+          <SelectIn f={f} path="buyUnit" label="Buying unit" options={UNIT_OPTIONS} hint="Fills purchase orders." />
+          <SelectIn f={f} path="sellUnit" label="Selling unit" options={UNIT_OPTIONS} hint="Fills sales orders." />
+          <SelectIn f={f} path="stockUnit" label="Stock unit (as in Tally)" options={STOCK_UNIT_OPTIONS} hint="The Tally stock item’s unit." />
         </Fields>
       </Section>
       {shape && shape.millLengths !== 'none' ? (
-        <Section title="Mill lengths (P09)" aside={shape.millLengths === 'optional' ? `Optional for a ${shape.name.toLowerCase()}; the first is the default on purchase orders` : 'The first is the default on purchase orders'}>
+        <Section title="Mill lengths" aside={shape.millLengths === 'optional' ? `Optional for a ${shape.name.toLowerCase()}; the first is the default on purchase orders` : 'The first is the default on purchase orders'}>
           {f.value.millLengths.map((m, i) => (
             <div className="row" key={i}>
               <TextIn f={f} path={`millLengths.${i}`} label={i === 0 ? 'Mill length mm (default)' : `Mill length mm (${i + 1})`} required={i === 0 && shape.millLengths === 'required'} size="sm" />
@@ -453,12 +453,12 @@ export function ProductFormScreen({ id }: { id?: number }) {
               path="reorderLevel"
               label={`Reorder level (${UNIT_WORDS[shape.reorderUnit]})`}
               size="sm"
-              hint={`P13: for a ${shape.name.toLowerCase()} in ${UNIT_WORDS[shape.reorderUnit]}${shape.reorderUnit === 'kg' ? ' (up to 3 decimals)' : ' (a whole number)'}. Empty: no reorder level.`}
+              hint={`For a ${shape.name.toLowerCase()} in ${UNIT_WORDS[shape.reorderUnit]}${shape.reorderUnit === 'kg' ? ' (up to 3 decimals)' : ' (a whole number)'}. Empty: no reorder level.`}
             />
           ) : null}
         </Fields>
-        {shape?.nestingAllowed ? <CheckIn f={f} path="nesting" label="Nesting: cut from a saved nest (CT12)" hint="Shapes are cut out of this plate only from a saved nest, unless the Owner skips it." /> : null}
-        <SelectIn f={f} path="stockItemId" label="Tally stock item" options={itemOptions} hint="It must have the same HSN and unit as this product (P14)." />
+        {shape?.nestingAllowed ? <CheckIn f={f} path="nesting" label="Nesting: cut from a saved nest" hint="Shapes are cut out of this plate only from a saved nest, unless the Owner skips it." /> : null}
+        <SelectIn f={f} path="stockItemId" label="Tally stock item" options={itemOptions} hint="It must have the same HSN and unit as this product." />
       </Section>
       <Problem message={problem} />
       <div className="form-actions">
@@ -513,7 +513,7 @@ export function ProductViewScreen({ id }: { id: number }) {
               Change
             </button>
             {p.isActive ? (
-              <ReasonAction label="Deactivate" placeholder="Why?" onConfirm={(reason) => api('POST', `/products/${p.id}/deactivate`, { reason }).then(async () => (setNotice('Product deactivated: it is hidden from every new document (P12).'), await load()))} />
+              <ReasonAction label="Deactivate" placeholder="Why?" onConfirm={(reason) => api('POST', `/products/${p.id}/deactivate`, { reason }).then(async () => (setNotice('Product deactivated: it is hidden from every new document.'), await load()))} />
             ) : (
               <ActButton label="Make active" run={() => api('POST', `/products/${p.id}/activate`, {}).then(async () => (setNotice('Product active again.'), await load()))} />
             )}
@@ -530,7 +530,7 @@ export function ProductViewScreen({ id }: { id: number }) {
             ({p.material})
           </Fact>
           <Fact label={"Shape and size"}>{p.size}</Fact>
-          <Fact label={"Weight"}>{p.weight ? weightText(p.weight, p.per) : 'Each plate’s weight comes from its own width × length in stock (Phase 3).'}</Fact>
+          <Fact label={"Weight"}>{p.weight ? weightText(p.weight, p.per) : 'Each plate’s weight comes from its own width × length in stock.'}</Fact>
           <Fact label={"Density"}>{p.density} g/cm³ {p.ownDensity ? '(this product’s own)' : `(the ${p.material.toLowerCase()} default)`}</Fact>
           <Fact label={"HSN"}>
             <code>{p.hsnCode}</code> {p.hsnDescription}
@@ -603,7 +603,7 @@ export function GradesScreen({ canManage, canImport }: { canManage: boolean; can
   const { materials } = useMaterials();
   return (
     <>
-      <p className="muted">One approved grade list (P03): only an Owner adds a grade. Each grade has its material (which gives the density, P07), its DIN number and its other spellings — EN-31, EN 31 and EN31 are always the same grade (P04).</p>
+      <p className="muted">One approved grade list: only an Owner adds a grade. Each grade has its material (which gives the density), its DIN number and its other spellings — EN-31, EN 31 and EN31 are always the same grade.</p>
       <ListPage<GradeRow>
         endpoint="/grades"
         dataKey="grades"
@@ -628,7 +628,7 @@ export function GradesScreen({ canManage, canImport }: { canManage: boolean; can
           { key: 'din', label: 'DIN', render: (r) => r.din ?? '' },
           { key: 'aliases', label: 'Other spellings', render: (r) => r.aliases ?? '' },
           { key: 'eq', label: 'Equivalent grades', render: (r) => <>{r.equivalents ?? ''} {r.equivalentWaiting ? <Badge kind="warn">Waiting</Badge> : null}</> },
-          { key: 'products', label: 'Products', render: (r) => r.products || '' },
+          { key: 'products', label: 'Products', as: 'num', render: (r) => r.products || '' },
           { key: 'status', label: 'Status', render: (r) => (r.isActive ? <Badge kind="ok">Active</Badge> : <Badge kind="off" title={r.statusReason ?? undefined}>Inactive</Badge>) },
         ]}
         open={(r) => `/grades/${r.id}`}
@@ -680,11 +680,11 @@ export function GradeNewScreen() {
         }
       }}
     >
-      <Section title="Grade" aside="Only an Owner adds a grade (P03)">
+      <Section title="Grade" aside="Only an Owner adds a grade">
         <Fields>
           <TextIn f={f} path="code" label="Grade code" required hint="As you write it: EN31, P20, D2, SS 304. It never changes." />
-          <SelectIn f={f} path="materialCode" label="Material" required options={[{ value: '', label: 'Choose…' }, ...materials.map((m) => ({ value: m.code, label: materialLabel(m) }))]} hint="It gives the density (P07)." />
-          <TextIn f={f} path="din" label="DIN number" hint="Optional, like 1.2311 (P04)." size="sm" />
+          <SelectIn f={f} path="materialCode" label="Material" required options={[{ value: '', label: 'Choose…' }, ...materials.map((m) => ({ value: m.code, label: materialLabel(m) }))]} hint="It gives the density." />
+          <TextIn f={f} path="din" label="DIN number" hint="Optional, like 1.2311." size="sm" />
         </Fields>
         <TextIn f={f} path="aliases" label="Other spellings (aliases)" hint="Optional, separated by “;” — for example 535A99; SAE 52100. EN-31, EN 31 and EN31 need none: they are already the same." wide />
         <TextIn f={f} path="description" label="Description" wide />
@@ -770,7 +770,7 @@ export function GradeViewScreen({ id }: { id: number }) {
       await api('POST', '/grade-equivalents', { gradeId: g.id, ...body });
       setOther('');
       setOtherNote('');
-      await done('Proposed: an Owner approves it before it is used (P04).')();
+      await done('Proposed: an Owner approves it before it is used.')();
     } catch (err) {
       setProposeProblem(problemText(err));
     }
@@ -825,7 +825,7 @@ export function GradeViewScreen({ id }: { id: number }) {
         >
           <Section title="Details" aside="The code never changes">
             <Fields>
-              <SelectIn f={f} path="materialCode" label="Material" options={materials.map((m) => ({ value: m.code, label: materialLabel(m) }))} hint={g.products ? 'Products use this grade: its material stays as it is (P07).' : undefined} />
+              <SelectIn f={f} path="materialCode" label="Material" options={materials.map((m) => ({ value: m.code, label: materialLabel(m) }))} hint={g.products ? 'Products use this grade: its material stays as it is.' : undefined} />
               <TextIn f={f} path="din" label="DIN number" size="sm" />
             </Fields>
             <TextIn f={f} path="description" label="Description" wide />
@@ -852,7 +852,7 @@ export function GradeViewScreen({ id }: { id: number }) {
           </Facts>
         </Card>
       )}
-      <Card title="Spellings (P04)" wide>
+      <Card title="Spellings" wide>
         <p className="small muted">Every way this grade is written. Spaces, dashes and capitals never matter (EN-31 = EN 31 = EN31). A spelling belongs to one grade only, so a second grade with it is refused.</p>
         <ul className="spellings">
           {data.spellings.map((s) => (
@@ -889,8 +889,8 @@ export function GradeViewScreen({ id }: { id: number }) {
           </div>
         ) : null}
       </Card>
-      <Card title="Equivalent grades (P04, P05)" wide>
-        <p className="small muted">An approved equivalent may be offered when cutting (P05). Anyone who adds products may propose one; an Owner approves it — on exactly what was on screen.</p>
+      <Card title="Equivalent grades" wide>
+        <p className="small muted">An approved equivalent may be offered when cutting. Anyone who adds products may propose one; an Owner approves it — on exactly what was on screen.</p>
         {data.equivalents.length ? (
           <table>
             <thead>
@@ -1110,10 +1110,10 @@ export function ShapesScreen({ canHistory }: { canHistory: boolean }) {
   return (
     <>
       {notice ? <Notice>{notice}</Notice> : null}
-      <Card title="Shapes and their weight (P06)" wide>
+      <Card title="Shapes and their weight" wide>
         <p className="small muted">
-          Every weight: volume in mm³ × density in g/cm³ ÷ 1,000,000 = kg, rounded to 3 decimals (P08). Bars, pipes and blocks are weighed per metre (a block’s length is recorded per piece); plates, rings and circles per piece. The reorder level of each product is in its
-          shape’s unit (P13). The minimum usable size (RM02) is set by an Owner: a piece smaller than it is scrap (used when cutting, Phase 5); for plates it is a width × a length.
+          Every weight: volume in mm³ × density in g/cm³ ÷ 1,000,000 = kg, rounded to 3 decimals. Bars, pipes and blocks are weighed per metre (a block’s length is recorded per piece); plates, rings and circles per piece. The reorder level of each product is in its
+          shape’s unit. The minimum usable size is set by an Owner: a piece smaller than it is scrap (used when cutting); for plates it is a width × a length.
         </p>
         <table>
           <thead>
@@ -1159,7 +1159,7 @@ export function ShapesScreen({ canHistory }: { canHistory: boolean }) {
           </tbody>
         </table>
       </Card>
-      <Card title="Materials and their density (P07)" wide>
+      <Card title="Materials and their density" wide>
         <table>
           <thead>
             <tr>

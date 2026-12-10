@@ -50,7 +50,7 @@ export function AlertsScreen() {
 
   return (
     <Card title="Alerts" wide>
-      <p className="small muted">Things the Owners should know about: locked accounts, login attempts from outside the office, goods received with a weight difference (Q05), and later low margins and new products.</p>
+      <p className="small muted">Things the Owners should know about: locked accounts, login attempts from outside the office, goods received with a weight difference, and later low margins and new products.</p>
       <Problem message={problem} />
       <label className="row small mb-3">
         <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show alerts already seen

@@ -97,7 +97,7 @@ test('TL01 / TL02 / TL03 / TL07 / TL11 — An Owner connects Tally (TEST), a bil
   await asConnector(key, '/tally/connector/result', { id: claim.json.vouchers[0]!.id, ok: true, tallyRef: '1021' });
   await asConnector(key, '/tally/connector/result', { id: claim.json.vouchers[1]!.id, ok: false, error: 'Ledger "DEMO Satara Tool Room A/c" does not exist in company DEMO Suman Steels (TEST copy)!' });
   await page.goto('/tally/vouchers');
-  await expect(page.getByText('In Tally').first()).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: 'In Tally' }).first()).toBeVisible();
   await expect(page.getByText('does not exist in company')).toBeVisible();
   await snap(page, 'tally-vouchers-1-queue');
   await beat(page, 1200);

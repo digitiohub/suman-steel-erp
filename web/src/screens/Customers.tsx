@@ -121,7 +121,7 @@ export function CustomersScreen({ canCreate }: { canCreate: boolean }) {
               <StatusBadge status={r.status} reason={r.statusReason} />
               {r.creditHold ? <Badge kind="warn">Credit hold</Badge> : null}
               {r.limitNeeded && !r.replacedBy ? (
-                <Badge kind="missing" title="A credit limit is needed before the first order (C09)">
+                <Badge kind="missing" title="A credit limit is needed before the first order">
                   Credit limit missing
                 </Badge>
               ) : null}
@@ -443,7 +443,7 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
         ) : overseas ? (
           <>
             <SelectIn f={f} path="countryCode" label="Country" required options={[{ value: '', label: 'Choose…' }, ...countries.filter((c) => c.code !== 'IN').map((c) => ({ value: c.code, label: c.name }))]} />
-            <p className="small muted">No GSTIN and no PAN. GST state code 96 (foreign country). How exports are taxed and invoiced (LUT, IGST, currency) is decided in Phase 4.</p>
+            <p className="small muted">No GSTIN and no PAN. GST state code 96 (foreign country). How exports are taxed and invoiced (LUT, IGST, currency) is still to be decided with the CA.</p>
           </>
         ) : (
           <GstinBlock f={f} info={info} kind="customer" />
@@ -453,7 +453,7 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
           <SelectIn f={f} path="salesPersonId" label="Sales person" options={[{ value: '', label: '—' }, ...people.map((p) => ({ value: String(p.id), label: p.name }))]} />
         </Fields>
       </Section>
-      <Section title={f.value.plants.length === 1 ? 'Plant' : `Plants (${f.value.plants.length})`} aside="Each plant has its own addresses, contact and credit terms (C06).">
+      <Section title={f.value.plants.length === 1 ? 'Plant' : `Plants (${f.value.plants.length})`} aside="Each plant has its own addresses, contact and credit terms.">
         {f.value.plants.map((_, i) => (
           <PlantFields
             key={i}
@@ -474,8 +474,8 @@ export function CustomerNewScreen({ isOwner }: { isOwner: boolean }) {
       </Section>
       <Section title="Other">
         <Fields>
-          <PartyPicker kind="vendor" type="transporter" label="Preferred transporter (fills the sales order, C17)" value={transporter} onChange={setTransporter} />
-          <TextIn f={f} path="tallyLedger" label="Tally ledger name" hint="Exactly as in Tally (C14). Optional." />
+          <PartyPicker kind="vendor" type="transporter" label="Preferred transporter (fills the sales order)" value={transporter} onChange={setTransporter} />
+          <TextIn f={f} path="tallyLedger" label="Tally ledger name" hint="Exactly as in Tally. Optional." />
         </Fields>
       </Section>
       <Problem message={problem} />
@@ -956,7 +956,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               onSave={async (body) => {
                 const r = await api<{ applied: boolean }>('POST', `${base}/plants/${p.id}/credit-terms`, body);
                 setEditingTerms(false);
-                setNotice(r.applied ? 'Credit terms changed.' : 'Sent for approval by an Owner or the Accounts head (C11).');
+                setNotice(r.applied ? 'Credit terms changed.' : 'Sent for approval by an Owner or the Accounts head.');
                 await onChanged();
               }}
             />
@@ -969,7 +969,7 @@ function PlantCard({ c, p, may, onChanged, setNotice }: { c: CustomerFull; p: Pl
               <li key={a.id} className={a.isActive ? '' : 'greyed'}>
                 <Badge>{a.kind === 'billing' ? 'Billing' : 'Delivery'}</Badge>
                 {a.isDefault ? <Badge kind="ok">Default</Badge> : null}
-                {a.consigneeInIndia ? <Badge kind="info" title="The bill goes abroad; the goods go to this address in India. GST treatment: Phase 4, with the CA.">Consignee in India</Badge> : null}
+                {a.consigneeInIndia ? <Badge kind="info" title="The bill goes abroad; the goods go to this address in India. GST treatment: still to be decided with the CA.">Consignee in India</Badge> : null}
                 {a.isActive ? null : <Badge kind="off">Inactive</Badge>} {addressText(a)}
                 {may.edit && a.isActive && !a.isDefault ? (
                   <span className="row inline-actions">
@@ -1036,7 +1036,7 @@ function CreditTermsForm({ p, isOwner, onSave, onCancel }: { p: Plant; isOwner: 
         {isOwner ? <CheckIn f={f} path="terms.noLimit" label="No limit (Owner only)" /> : null}
       </Fields>
       <TextIn f={f} path="terms.reason" label="Reason" required wide />
-      <p className="small muted">{isOwner ? 'As an Owner, your change applies at once.' : 'An Owner or the Accounts head approves it before it applies (C11).'}</p>
+      <p className="small muted">{isOwner ? 'As an Owner, your change applies at once.' : 'An Owner or the Accounts head approves it before it applies.'}</p>
       <Problem message={problem} />
       <div className="form-actions">
         <button
@@ -1225,7 +1225,7 @@ export function CustomerEditScreen({ id }: { id: number }) {
         }
       }}
     >
-      <Section title={`Edit ${c.code}`} aside="The GSTIN stays fixed (for an overseas customer, its country): one customer is one GSTIN (C06). A typing mistake is corrected with “Correct GSTIN” before first use; a new GSTIN is a new customer, and this one is marked “Replaced by”. Plants, addresses, contacts and credit terms are changed on the Plants tab.">
+      <Section title={`Edit ${c.code}`} aside="The GSTIN stays fixed (for an overseas customer, its country): one customer is one GSTIN. A typing mistake is corrected with “Correct GSTIN” before first use; a new GSTIN is a new customer, and this one is marked “Replaced by”. Plants, addresses, contacts and credit terms are changed on the Plants tab.">
         <TextIn f={f} path="legalName" label="Customer name" required wide />
         <SimilarNames kind="customer" similar={similar} />
         <Fields>
@@ -1244,11 +1244,11 @@ export function CustomerEditScreen({ id }: { id: number }) {
         <Fields>
           <PartyPicker kind="vendor" type="transporter" label="Preferred transporter" value={transporter} onChange={setTransporter} />
           {c.tallyLedger ? (
-            <FormField label="Tally ledger" hint="Linked once (C14).">
+            <FormField label="Tally ledger" hint="Linked once.">
               <input type="text" value={c.tallyLedger} disabled />
             </FormField>
           ) : (
-            <TextIn f={f} path="tallyLedger" label="Tally ledger name" hint="Exactly as in Tally. Linked once (C14)." />
+            <TextIn f={f} path="tallyLedger" label="Tally ledger name" hint="Exactly as in Tally. Linked once." />
           )}
         </Fields>
       </Section>

@@ -89,7 +89,7 @@ export function TallyConnectionScreen({ isOwner }: { isOwner: boolean }) {
 
       {isOwner ? (
         <Card title="Settings" wide>
-          <Section title="Which Tally company and which ledgers" aside="A different company name starts again on TEST and needs a new proof (TL03)">
+          <Section title="Which Tally company and which ledgers" aside="A different company name starts again on TEST and needs a new proof">
             <FormField label="Exact name of the Tally company" required hint="As it appears in Tally’s Select Company list. The connector refuses to send into any other company.">
               <input name="tallyCompany" value={form.tallyCompany} onChange={(e) => setForm({ ...form, tallyCompany: e.target.value })} />
             </FormField>
@@ -203,7 +203,7 @@ export function TallyVouchersScreen({ canAct }: { canAct: boolean }) {
         columns={[
           { key: 'voucher', label: 'Voucher', render: (r) => <span><code>{r.voucherNumber}</code> <span className="small muted">{r.voucherType}</span></span> },
           { key: 'party', label: 'Vendor', render: (r) => r.party },
-          { key: 'amount', label: 'Amount', render: (r) => rupees(r.amount) },
+          { key: 'amount', label: 'Amount', as: 'num', render: (r) => rupees(r.amount) },
           { key: 'status', label: 'Status', render: (r) => (
             <span>
               <Badge kind={r.needsLook ? 'warn' : (STATUS_KIND[r.status] ?? 'plain')}>{r.needsLook ? 'Needs a look' : r.statusLabel}</Badge>

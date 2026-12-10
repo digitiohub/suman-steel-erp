@@ -117,10 +117,7 @@ function GroupRows({
       {group.permissions.map((p) => (
         <tr key={p.key}>
           <td>
-            <div>{p.description}</div>
-            <div className="muted small">
-              <code>{p.key}</code>
-            </div>
+            {p.description}
           </td>
           {roles.map((r) => (
             <td key={r.key} className="centre">

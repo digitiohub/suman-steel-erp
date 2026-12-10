@@ -32,7 +32,7 @@ export function importPages(me: Me) {
 }
 
 export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile[]> {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
   return {
     Overview: [{ name: 'Dashboard', path: '/dashboard', icon: 'dashboard', show: true }],
     Sales: [],
@@ -40,6 +40,10 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
       { name: 'Requisitions', path: '/requisitions', icon: 'requisition', show: canReadRequisitions, badge: badgeFor(me, 'requisitions') },
       { name: 'Purchase orders', path: '/purchase-orders', icon: 'po', show: canReadOrders, badge: badgeFor(me, 'purchase-orders') },
       { name: 'GRN', path: '/grns', icon: 'grn', show: canReadGrns, badge: badgeFor(me, 'grn') },
+      // Phase 3c. The approved icon set has no drawing of their own for these three yet: each borrows the nearest one.
+      { name: 'Purchase bills', path: '/purchase-bills', icon: 'invoice', show: canReadBills },
+      { name: 'Transporter bills', path: '/transporter-bills', icon: 'challan', show: canReadBills },
+      { name: 'Debit notes', path: '/debit-notes', icon: 'payments', show: canReadBills },
     ],
     'Stock & Operations': [
       { name: 'Stock', path: '/stock', icon: 'stock', show: can('stock.view') },
@@ -56,6 +60,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
     ],
     'Control & Accounts': [
       { name: 'Tax & HSN', path: '/hsn-codes', icon: 'tax', show: true },
+      { name: 'Tally link', path: '/tally', icon: 'tally', show: canTally },
       { name: 'Import from Excel', path: '/import', icon: 'imports', show: importPages(me).length > 0 },
       { name: 'Approvals', path: '/approvals', icon: 'approvals', show: canApprove, badge: badgeFor(me, 'approvals') },
       { name: 'Alerts', path: '/alerts', icon: 'alerts', show: can('alerts.view'), badge: badgeFor(me, 'alerts') },
@@ -111,21 +116,23 @@ export function HomeScreen({ me }: { me: Me }) {
         </nav>
       ) : null}
 
-      {HOME_GROUPS.map((g) => {
-        const tiles = groups[g].filter((t) => t.show);
-        if (!tiles.length) return null;
-        return (
-          <section key={g} className="tile-group" aria-label={g}>
-            <h2 className="tile-group-title">{g}</h2>
-            <div className="tile-grid">
-              {tiles.map((t) => {
-                const Icon = APP_ICONS[t.icon]!.Icon;
-                return <AppTile key={t.path} name={t.name} href={t.path} icon={<Icon />} badge={t.badge ? totals[t.badge] : undefined} onOpen={() => navigate(t.path)} />;
-              })}
-            </div>
-          </section>
-        );
-      })}
+      <div className="tile-groups">
+        {HOME_GROUPS.map((g) => {
+          const tiles = groups[g].filter((t) => t.show);
+          if (!tiles.length) return null;
+          return (
+            <section key={g} className="tile-group" aria-label={g}>
+              <h2 className="tile-group-title">{g}</h2>
+              <div className="tile-grid">
+                {tiles.map((t) => {
+                  const Icon = APP_ICONS[t.icon]!.Icon;
+                  return <AppTile key={t.path} name={t.name} href={t.path} icon={<Icon />} badge={t.badge ? totals[t.badge] : undefined} onOpen={() => navigate(t.path)} />;
+                })}
+              </div>
+            </section>
+          );
+        })}
+      </div>
     </>
   );
 }

@@ -82,22 +82,23 @@
   --icon-teal: #0e7490;
   --icon-orange: #c2410c;
   /* shadows and veils */
-  --shadow-card: 0 1px 2px rgba(11, 31, 58, 0.04), 0 6px 20px rgba(11, 31, 58, 0.06);
+  --shadow-card: 0 1px 2px rgba(11, 31, 58, 0.05);
   --shadow-lift: 0 2px 4px rgba(11, 31, 58, 0.05), 0 14px 32px rgba(11, 31, 58, 0.12);
   --shadow-pop: 0 8px 24px rgba(11, 31, 58, 0.28);
   --veil-menu: linear-gradient(180deg, rgba(255, 248, 228, 0.5) 0%, rgba(255, 246, 222, 0.62) 55%, rgba(251, 246, 234, 0.9) 100%);
-  --veil-page: linear-gradient(180deg, #fbf8f1 0%, #f8f3e6 100%);
+  --veil-page: linear-gradient(180deg, #faf9f5 0%, #f6f4ee 100%);
   /* Frosted layers (Apple materials): the header and the side menu let the page show through, blurred. */
-  --glass: rgba(255, 253, 247, 0.72);
-  --glass-side: rgba(247, 238, 214, 0.78);
-  --glass-solid: #fffdf7;
-  --glass-side-solid: #f7eed6;
+  --glass: rgba(255, 253, 247, 0.85);
+    --glass-solid: #fffdf7;
+  --glass-side-solid: #fdfaf2;
+  /* the arrow of a select box, in --grey */
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235a6782' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
   --hairline: rgba(11, 31, 58, 0.09);
   --hairline-strong: rgba(11, 31, 58, 0.16);
   --press: rgba(11, 31, 58, 0.06);
   --focus-ring: rgba(29, 79, 168, 0.22);
   --blur: 22px;
-  --hover-row: #fbf5e3;
+  --hover-row: #faf7ee;
   --overlay: rgba(11, 31, 58, 0.45);
   --focus: #1d4fa8;
   --highlight: rgba(200, 153, 26, 0.35);
@@ -144,10 +145,10 @@
 
   /* Step 2r1: saved values and their labels on every view page, list and summary. Red is kept for errors,
      Blocked and warnings: a red value would be read as a problem. */
-  --value: var(--navy);
+  --value: var(--ink);
   --value-weight: 600;
   --label: var(--grey);
-  --ink: var(--navy);
+  --ink: #1c2a47; /* text and values: a dark, calm navy; the brighter --navy is for links and actions, so a link looks like one */
 
   /* ---------- text ---------- */
   /* The system's own font (San Francisco on Apple devices, Segoe UI on Windows): it ships its own optical sizing and tracking. Nunito stays as the fallback that holds the rupee sign. */
@@ -159,8 +160,8 @@
   --fs-sm: 0.85rem; /* notes, hints */
   --fs-md: 1rem;
   --fs-lg: 1.15rem; /* card headings */
-  --fs-xl: 1.75rem; /* page titles */
-  --fs-2xl: 1.9rem; /* KPI numbers */
+  --fs-xl: 1.5rem; /* page titles */
+  --fs-2xl: 1.75rem; /* KPI numbers */
   --fw-normal: 400;
   --fw-bold: 500;
   --fw-black: 650;
@@ -168,10 +169,10 @@
   --track-wide: 0.18em;
 
   /* ---------- shape and space ---------- */
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
-  --r-xl: 20px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 10px;
+  --r-xl: 12px;
   --r-pill: 999px;
   --sp-1: 0.25rem;
   --sp-2: 0.5rem;
@@ -184,7 +185,8 @@
   --header-height: 60px;
   --demo-height: 2.5rem; /* the DEMO banner; the header and menu stay below it */
   --logo-size: 44px;
-  --logo-size-big: 56px;
+  --logo-size-big: 56px; /* the login page */
+  --logo-size-side: 36px;
   --icon-size: 18px;
   --mark-size: 1.6rem; /* numbered square on form sections */
   /* Home page app tiles (Step 2h) */

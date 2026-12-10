@@ -46,7 +46,7 @@ export const COUNTS: Record<string, ListCount> = {
   'qc-hold': list('qc-hold', 'Bars on QC hold', '/qc', 'status=hold', 'Quality check · On QC hold (not sellable)', '/qc/bars'),
   'qc-rejected': list('qc-rejected', 'Rejected bars to return', '/qc', 'status=rejected', 'Quality check · Rejected — to return to the vendor', '/qc/bars'),
   'qc-samples': list('qc-samples', 'Samples', '/qc', 'status=sample', 'Quality check · Samples (not sellable)', '/qc/bars'),
-  proposals: list('proposals', 'Proposed requisitions', '/requisitions/proposals', '', 'Products below their reorder level (P13)'),
+  proposals: list('proposals', 'Proposed requisitions', '/requisitions/proposals', '', 'Products below their reorder level'),
   'grn-reversal': list('grn-reversal', 'GRN reversals to decide', '/grns', 'reversal=requested', 'Goods receipts · Reversal asked — waiting for an Owner'),
 };
 
