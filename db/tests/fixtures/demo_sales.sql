@@ -31,14 +31,14 @@ UPDATE sales_order SET status = 'confirmed', number = (next_document_number('sal
  WHERE note = 'DEMO SO1';
 
 -- An order cut, sent and invoiced (Phase 5a, 4b, 4c): the Chakan plant orders 4 pieces of EN31 Ø50 × 400 mm; they are
--- cut from the 4,200 mm opening bar, weighed, sent on a challan, invoiced with the same number, and partly paid.
+-- cut from the 1,850 mm opening bar (A-118), weighed, sent on a challan, invoiced with the same number, and partly paid.
 DO $$
 DECLARE u bigint := (SELECT id FROM erp.app_user WHERE full_name = 'DEMO Data Loader');
         s bigint := (SELECT id FROM erp.customer_site WHERE plant_name = 'DEMO Pune Precision Dies — Chakan Plant');
         p bigint := (SELECT p.id FROM erp.product p JOIN erp.grade g ON g.id = p.grade_id WHERE g.code = 'EN31' AND p.shape_code = 'ROUND' AND p.dia_mm = 50);
         bar bigint; o bigint; l bigint; j bigint; c bigint; inv bigint; r bigint; w numeric; num text;
 BEGIN
-  SELECT sp.id INTO bar FROM erp.stock_piece sp JOIN erp.stock_balance b ON b.piece_id = sp.id AND b.location = 'main' WHERE sp.product_id = p AND sp.length_mm = 4200 LIMIT 1;
+  SELECT sp.id INTO bar FROM erp.stock_piece sp JOIN erp.stock_balance b ON b.piece_id = sp.id AND b.location = 'main' WHERE sp.product_id = p AND sp.old_marking = 'A-118' LIMIT 1;
   INSERT INTO erp.sales_order (company_id, customer_site_id, order_date, po_no, po_date, freight_terms, note, created_by)
   VALUES (1, s, erp.today_ist(), 'DEMO-PO-7790', erp.today_ist(), 'paid', 'DEMO SO3', u) RETURNING id INTO o;
   INSERT INTO erp.sales_order_line (order_id, line_no, product_id, unit, quantity, length_mm, weight_kg, rate, rate_basis)
@@ -49,7 +49,7 @@ BEGIN
   VALUES (1, l, bar, (SELECT id FROM erp.machine WHERE code = 'BS-1'), u, 400, 4, 0, u) RETURNING id INTO j;
   UPDATE erp.cutting_job SET status = 'released', released_by = u WHERE id = j;
   w := (SELECT weight_kg FROM erp.stock_balance WHERE piece_id = bar AND location = 'main');
-  PERFORM erp.cutting_weigh(j, ARRAY[6.150, 6.170, 6.140, 6.160]::numeric[], 2588, w - 24.620 - 0.420, u);
+  PERFORM erp.cutting_weigh(j, ARRAY[6.150, 6.170, 6.140, 6.160]::numeric[], 238, w - 24.620 - 0.120, u);
   INSERT INTO erp.delivery_challan (company_id, customer_site_id, challan_date, freight_terms, vehicle_no, created_by) VALUES (1, s, erp.today_ist(), 'paid', 'MH12AB1234', u) RETURNING id INTO c;
   INSERT INTO erp.delivery_challan_line (challan_id, line_no, order_line_id, piece_id, pieces, weight_kg, length_mm)
   SELECT c, row_number() OVER (ORDER BY sp.id), l, sp.id, 1, sp.weight_kg, sp.length_mm FROM erp.stock_piece sp WHERE sp.cutting_job_id = j AND sp.source = 'cut';
