@@ -2923,3 +2923,14 @@ table.list td > code {
     display: none;
   }
 }
+
+/* Sales and money screens: a group of pieces under one order line; a plain list of lines to act on. */
+.section-block {
+  margin-block: var(--sp-1) var(--sp-4);
+}
+.plain-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-3);
+}

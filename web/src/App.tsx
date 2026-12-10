@@ -26,6 +26,8 @@ import { BillFormScreen, BillsScreen, BillViewScreen } from './screens/PurchaseB
 import { TransporterBillsScreen } from './screens/TransporterBills';
 import { TallyConnectionScreen, TallyReconciliationScreen, TallyVouchersScreen } from './screens/TallyLink';
 import { QuotationFormScreen, QuotationsScreen, QuotationViewScreen, SalesOrderFormScreen, SalesOrdersScreen, SalesOrderViewScreen, SalesSettingsScreen } from './screens/Sales';
+import { ChallanFormScreen, ChallansScreen, ChallanViewScreen, CreditNoteFormScreen, CreditNotesScreen, CreditNoteViewScreen, CuttingJobScreen, CuttingScreen, InvoicesScreen, InvoiceViewScreen } from './screens/Dispatch';
+import { OutstandingScreen, PaymentFormScreen, PaymentsScreen, PaymentViewScreen, ReceiptFormScreen, ReceiptsScreen, ReceiptViewScreen } from './screens/Money';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
 import { MtcFormScreen, MtcScreen, MtcViewScreen, ProposalsScreen, QcBarScreen, QcScreen, VendorReturnFormScreen, VendorReturnsScreen, VendorReturnViewScreen } from './screens/Quality';
@@ -121,7 +123,7 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadQuotes, canReadSalesOrders } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadQuotes, canReadSalesOrders, canCutting, canChallans, canInvoices, canReceipts, canPayments } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
@@ -138,6 +140,24 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if ((m = match('/sales-orders/:id/edit', path)) && can('sales.order.create')) return { page: <SalesOrderFormScreen key={`soe${m.id}`} id={Number(m.id)} />, title: 'Change the draft order' };
     if ((m = match('/sales-orders/:id/amend', path)) && can('sales.order.create')) return { page: <SalesOrderFormScreen key={`soa${m.id}`} id={Number(m.id)} amend />, title: 'Amend the order' };
     if ((m = match('/sales-orders/:id', path)) && canReadSalesOrders) return { page: <SalesOrderViewScreen key={m.id} id={Number(m.id)} />, title: 'Sales order' };
+    // Phase 5a, 4b, 4c: cutting, challans, invoices, credit notes, receipts, outstanding, vendor payments.
+    if (path === '/cutting' && canCutting) return { page: <CuttingScreen canPlan={can('stock.cut')} /> };
+    if ((m = match('/cutting/:id', path)) && canCutting) return { page: <CuttingJobScreen key={m.id} id={Number(m.id)} />, title: 'Cutting job' };
+    if (path === '/challans' && canChallans) return { page: <ChallansScreen canCreate={can('sales.delivery.create')} /> };
+    if (path === '/challans/new' && can('sales.delivery.create')) return { page: <ChallanFormScreen key={`ch-new${window.location.search}`} />, title: 'Make a challan' };
+    if ((m = match('/challans/:id', path)) && canChallans) return { page: <ChallanViewScreen key={m.id} id={Number(m.id)} />, title: 'Delivery challan' };
+    if (path === '/invoices' && canInvoices) return { page: <InvoicesScreen /> };
+    if ((m = match('/invoices/:id', path)) && canInvoices) return { page: <InvoiceViewScreen key={m.id} id={Number(m.id)} />, title: 'Sales invoice' };
+    if (path === '/credit-notes' && canInvoices) return { page: <CreditNotesScreen /> };
+    if (path === '/credit-notes/new' && can('sales.invoice.create')) return { page: <CreditNoteFormScreen key={`cn-new${window.location.search}`} />, title: 'Raise a credit note' };
+    if ((m = match('/credit-notes/:id', path)) && canInvoices) return { page: <CreditNoteViewScreen key={m.id} id={Number(m.id)} />, title: 'Credit note' };
+    if (path === '/receipts' && canReceipts) return { page: <ReceiptsScreen canCreate={can('money.receipt.create')} /> };
+    if (path === '/receipts/new' && can('money.receipt.create')) return { page: <ReceiptFormScreen key={`r-new${window.location.search}`} />, title: 'Enter a receipt' };
+    if ((m = match('/receipts/:id', path)) && canReceipts) return { page: <ReceiptViewScreen key={m.id} id={Number(m.id)} />, title: 'Receipt' };
+    if (path === '/outstanding' && canReceipts) return { page: <OutstandingScreen key={window.location.search} /> };
+    if (path === '/payments' && canPayments) return { page: <PaymentsScreen canCreate={can('money.payment.create')} /> };
+    if (path === '/payments/new' && can('money.payment.create')) return { page: <PaymentFormScreen key="p-new" />, title: 'Enter a payment' };
+    if ((m = match('/payments/:id', path)) && canPayments) return { page: <PaymentViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor payment' };
     if (path === '/sales-settings' && can('company.settings')) return { page: <SalesSettingsScreen />, title: 'Sales settings' };
     if (path === '/customers' && can('customer.view')) return { page: <CustomersScreen canCreate={can('customer.create')} /> };
     if (path === '/customers/new' && can('customer.create')) return { page: <CustomerNewScreen key="customer-new" isOwner={me.user.isOwner} />, title: 'Add a customer' };

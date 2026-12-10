@@ -34,3 +34,10 @@ The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bol
 (`![what it shows](img/name.png)`) and links to other guides (`[text](grn.md)`). Nothing else.
 | Quotation | [quotation.md](quotation.md) |
 | Sales order | [sales_order.md](sales_order.md) |
+| Cutting | [cutting.md](cutting.md) |
+| Delivery challan | [challan.md](challan.md) |
+| Sales invoice | [sales_invoice.md](sales_invoice.md) |
+| Credit note | [credit_note.md](credit_note.md) |
+| Receipt | [receipt.md](receipt.md) |
+| Outstanding | [outstanding.md](outstanding.md) |
+| Vendor payment | [vendor_payment.md](vendor_payment.md) |

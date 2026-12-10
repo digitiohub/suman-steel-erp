@@ -36,6 +36,13 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   'tally-reconciliation': { title: 'ERP against Tally', file: 'tally_reconciliation.md' },
   quotation: { title: 'Quotation', file: 'quotation.md' },
   'sales-order': { title: 'Sales order', file: 'sales_order.md' },
+  cutting: { title: 'Cutting', file: 'cutting.md' },
+  challan: { title: 'Delivery challan', file: 'challan.md' },
+  'sales-invoice': { title: 'Sales invoice', file: 'sales_invoice.md' },
+  'credit-note': { title: 'Credit note', file: 'credit_note.md' },
+  receipt: { title: 'Receipt', file: 'receipt.md' },
+  outstanding: { title: 'Outstanding', file: 'outstanding.md' },
+  'vendor-payment': { title: 'Vendor payment', file: 'vendor_payment.md' },
 };
 
 export function howToText(slug: string): string | null {

@@ -31,12 +31,15 @@ export function importPages(me: Me) {
 }
 
 export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile[]> {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadQuotes, canReadSalesOrders } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadQuotes, canReadSalesOrders, canCutting, canChallans, canInvoices, canReceipts, canPayments } = permissions(me);
   return {
     Overview: [{ name: 'Dashboard', path: '/dashboard', icon: 'dashboard', show: true }],
     Sales: [
       { name: 'Quotations', path: '/quotations', icon: 'quotation', show: canReadQuotes },
       { name: 'Sales orders', path: '/sales-orders', icon: 'so', show: canReadSalesOrders },
+      { name: 'Challans', path: '/challans', icon: 'challan', show: canChallans },
+      { name: 'Invoices', path: '/invoices', icon: 'invoice', show: canInvoices },
+      { name: 'Outstanding', path: '/outstanding', icon: 'receivables', show: canReceipts },
     ],
     Purchase: [
       { name: 'Requisitions', path: '/requisitions', icon: 'requisition', show: canReadRequisitions, badge: badgeFor(me, 'requisitions') },
@@ -48,6 +51,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
       { name: 'Debit notes', path: '/debit-notes', icon: 'payments', show: canReadBills },
     ],
     'Stock & Operations': [
+      { name: 'Cutting', path: '/cutting', icon: 'cutting', show: canCutting },
       { name: 'Stock', path: '/stock', icon: 'stock', show: can('stock.view') },
       // Phase 3b2: quality check per bar (with the return challans and MTCs in its module).
       { name: 'Quality check', path: '/qc', icon: 'qc', show: can('stock.view'), badge: badgeFor(me, 'qc') },
@@ -62,6 +66,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
     ],
     'Control & Accounts': [
       { name: 'Tax & HSN', path: '/hsn-codes', icon: 'tax', show: true },
+      { name: 'Vendor payments', path: '/payments', icon: 'payments', show: canPayments },
       { name: 'Tally link', path: '/tally', icon: 'tally', show: canTally },
       { name: 'Import from Excel', path: '/import', icon: 'imports', show: importPages(me).length > 0 },
       { name: 'Approvals', path: '/approvals', icon: 'approvals', show: canApprove, badge: badgeFor(me, 'approvals') },
