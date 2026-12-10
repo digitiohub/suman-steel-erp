@@ -37,6 +37,8 @@ export const OUT_3B2 = path.join(ROOT, 'docs/screens/phase3b2');
 export const OUT_3C = path.join(ROOT, 'docs/screens/phase3c');
 /** Phase 6, first slice: the Tally link. */
 export const OUT_TALLY = path.join(ROOT, 'docs/screens/tally');
+/** Phases 4–5: quotation to receipt. */
+export const OUT_SALES = path.join(ROOT, 'docs/screens/phase4');
 /** Step 2d: the prototype's look on every screen. */
 export const OUT_2D = path.join(ROOT, 'docs/screens/step2d');
 /** Step 2h: Home with app tiles. */

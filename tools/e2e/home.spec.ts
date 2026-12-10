@@ -19,6 +19,12 @@ const tileNames = async (page: Page) => main(page).locator('a.app-tile .app-tile
  */
 const TILES: { name: string; path: string; heading: string; probe: string | null }[] = [
   { name: 'Dashboard', path: '/dashboard', heading: 'Dashboard', probe: null },
+  // Phases 4–5: sales, dispatch and money.
+  { name: 'Quotations', path: '/quotations', heading: 'Quotations', probe: '/quotations' },
+  { name: 'Sales orders', path: '/sales-orders', heading: 'Sales orders', probe: '/sales-orders' },
+  { name: 'Challans', path: '/challans', heading: 'Delivery challans', probe: '/challans' },
+  { name: 'Invoices', path: '/invoices', heading: 'Sales invoices', probe: '/invoices' },
+  { name: 'Outstanding', path: '/outstanding', heading: 'Outstanding', probe: '/receivables' },
   { name: 'Requisitions', path: '/requisitions', heading: 'Requisitions', probe: '/requisitions' },
   { name: 'Purchase orders', path: '/purchase-orders', heading: 'Purchase orders', probe: '/purchase-orders' },
   { name: 'GRN', path: '/grns', heading: 'Goods receipts', probe: '/grns' },
@@ -26,6 +32,7 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   { name: 'Purchase bills', path: '/purchase-bills', heading: 'Purchase bills', probe: '/purchase-bills' },
   { name: 'Transporter bills', path: '/transporter-bills', heading: 'Transporter bills', probe: '/transporter-bills' },
   { name: 'Debit notes', path: '/debit-notes', heading: 'Debit notes', probe: '/debit-notes' },
+  { name: 'Cutting', path: '/cutting', heading: 'Cutting', probe: '/cutting' },
   { name: 'Stock', path: '/stock', heading: 'Stock', probe: '/stock' },
   // Phase 3b2: quality check per bar (every role sees stock, so every role sees the tile).
   { name: 'Quality check', path: '/qc', heading: 'Quality check', probe: '/qc/bars' },
@@ -36,6 +43,7 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   { name: 'Products & grades', path: '/products', heading: 'Products', probe: '/products' },
   { name: 'Transporters', path: '/transporters', heading: 'Transporters', probe: '/vendors?type=transporter' },
   { name: 'Tax & HSN', path: '/hsn-codes', heading: 'HSN / SAC codes', probe: '/hsn-codes' },
+  { name: 'Vendor payments', path: '/payments', heading: 'Vendor payments', probe: '/payments' },
   { name: 'Tally link', path: '/tally', heading: 'Tally connection', probe: '/tally/status' },
   { name: 'Import from Excel', path: '/import', heading: 'Import from Excel', probe: null },
   { name: 'Approvals', path: '/approvals', heading: 'Approvals', probe: '/approvals' },
@@ -48,10 +56,10 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
 /** What each role sees today (owner's list, Step 2h). Written out so a change in a role is a visible change here. */
 const EXPECTED: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', string[]> = {
   owner: TILES.map((t) => t.name),
-  purchase: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Tally link', 'Settings'],
-  stores: ['Dashboard', 'Requisitions', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
-  head: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Tally link', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
-  viewer: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
+  purchase: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Tally link', 'Settings'],
+  stores: ['Dashboard', 'Requisitions', 'GRN', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
+  head: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Tally link', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
+  viewer: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Requisitions', 'Purchase orders', 'GRN', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
 };
 
 test.describe.configure({ mode: 'serial' });
@@ -62,8 +70,8 @@ test('2H-01 — The Owner logs in to Home: greeting, chips for what is waiting, 
   await actAs(page, 'owner', '/');
   await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
   await expect(main(page).getByRole('heading', { level: 2, name: /^Good (morning|afternoon|evening), Owner$/ })).toBeVisible();
-  await expect(main(page).locator('.tile-group-title')).toHaveText(['Overview', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts']);
-  await expect(page.getByRole('navigation', { name: 'What is waiting' }).locator('.chip')).toHaveCount(12);
+  await expect(main(page).locator('.tile-group-title')).toHaveText(['Overview', 'Sales', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts']);
+  await expect(page.getByRole('navigation', { name: 'What is waiting' }).locator('.chip')).toHaveCount(19);
   await expect(page.getByRole('navigation', { name: 'What is waiting' })).not.toContainText('…');
   await beat(page, 1500);
   await snap(page, '01-home-owner');
@@ -95,9 +103,9 @@ test('2H-02 — Each role sees only the tiles it may open (Owner, Purchase, Stor
       expect(shown.includes(t.name), `${who}: tile “${t.name}” shown = server lets ${who} read ${t.probe} (${status})`).toBe(status === 200);
     }
     expect(shown, who).toEqual(EXPECTED[who]);
-    // A group with no tile for this person is not shown at all; Sales has no built module yet.
+    // A group with no tile for this person is not shown at all (Stores has no Sales tile).
     const groups = await main(page).locator('.tile-group-title').allTextContents();
-    expect(groups).not.toContain('Sales');
+    expect(groups.includes('Sales')).toBe(who !== 'stores');
     for (const g of groups) await expect(main(page).getByRole('region', { name: g }).locator('a.app-tile').first()).toBeVisible();
   }
 });
@@ -123,7 +131,8 @@ test('2H-04 — Every chip and every red badge is the number of items its list s
     wanted[label] = Number(await c.getAttribute('data-count'));
   }
   // 3b2 adds the reversals, the quality-check chips and the proposed requisitions (all an Owner's to act on).
-  expect(Object.keys(wanted)).toEqual(['Approvals waiting for you', 'Orders waiting for the Owner', 'Draft purchase orders', 'GRNs waiting for approval', 'GRN reversals to decide', 'Bars waiting for QC', 'Bars on QC hold', 'Rejected bars to return', 'Stock with rate pending', 'Pieces with MTC pending', 'Proposed requisitions', 'Requisitions to order']);
+  // Phases 4–5 add what waits in sales, dispatch and money, first.
+  expect(Object.keys(wanted)).toEqual(['Invoices waiting for approval', 'Payments waiting for the Owner', 'Draft sales orders', 'Cuts planned or on the floor', 'Draft challans', 'Invoices to check', 'Approved payments to pay', 'Approvals waiting for you', 'Orders waiting for the Owner', 'Draft purchase orders', 'GRNs waiting for approval', 'GRN reversals to decide', 'Bars waiting for QC', 'Bars on QC hold', 'Rejected bars to return', 'Stock with rate pending', 'Pieces with MTC pending', 'Proposed requisitions', 'Requisitions to order']);
   // Each chip opens its list, and the list shows that many rows.
   for (const label of Object.keys(wanted)) {
     await page.goto('/');

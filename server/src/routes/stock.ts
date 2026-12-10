@@ -28,7 +28,7 @@ const MAX_OPENING_ROWS = 5000;
 export const READ_RACKS = 'any:stock.view|purchase.receive|stock.rack.manage';
 export const READ_OPENING = 'any:opening_stock.approve|opening_stock.value.approve';
 /** How each stock movement reads on a piece's page (3b2 adds the quality check, the return to the vendor and the reversal). */
-const MOVEMENT_WORDS: Record<string, string> = { receipt: 'Received', opening: 'Opening stock', qc: 'Quality check', return: 'Returned to the vendor', reversal: 'GRN reversed' };
+const MOVEMENT_WORDS: Record<string, string> = { receipt: 'Received', opening: 'Opening stock', qc: 'Quality check', return: 'Returned to the vendor', reversal: 'GRN reversed', cut: 'Cut', cut_piece: 'Cut from its bar', challan: 'Sent on a challan (or back from a cancelled one)' };
 
 export function registerStockRoutes(app: FastifyInstance): void {
   // ---------- racks (Q11) ----------
@@ -157,7 +157,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
         ...r,
         locationLabel: LOCATION_WORDS[r.location as Location],
         lengthLabel: r.lengthStatus === 'nominal' ? 'Nominal' : r.lengthStatus === 'measured' ? 'Measured' : '',
-        sourceLabel: r.source === 'opening' ? 'Opening stock' : (r.grnNumber ?? 'GRN'),
+        sourceLabel: r.source === 'opening' ? 'Opening stock' : r.source === 'cut' ? 'Cut piece' : r.source === 'remnant' ? 'Remnant' : (r.grnNumber ?? 'GRN'),
         basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null,
         mtcPendingText: r.mtcPending ? 'MTC pending' : '',
         qcWarning: r.qcNotDone ? 'QC not done yet' : null,
