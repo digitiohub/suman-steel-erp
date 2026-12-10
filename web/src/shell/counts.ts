@@ -47,6 +47,15 @@ export const COUNTS: Record<string, ListCount> = {
   'qc-rejected': list('qc-rejected', 'Rejected bars to return', '/qc', 'status=rejected', 'Quality check · Rejected — to return to the vendor', '/qc/bars'),
   'qc-samples': list('qc-samples', 'Samples', '/qc', 'status=sample', 'Quality check · Samples (not sellable)', '/qc/bars'),
   proposals: list('proposals', 'Proposed requisitions', '/requisitions/proposals', '', 'Products below their reorder level'),
+  // Phases 4–5: what waits in sales, cutting, dispatch and money — each the total of its list.
+  'so-draft': list('so-draft', 'Draft sales orders', '/sales-orders', 'status=draft', 'Sales orders · Status: draft (to confirm)'),
+  'cut-open': list('cut-open', 'Cuts planned or on the floor', '/cutting', 'status=open', 'Cutting · Planned or released'),
+  'ch-draft': list('ch-draft', 'Draft challans', '/challans', 'status=draft', 'Delivery challans · Status: draft (to post)'),
+  'inv-draft': list('inv-draft', 'Invoices to check', '/invoices', 'status=draft', 'Sales invoices · Status: draft (to submit)'),
+  'inv-submitted': list('inv-submitted', 'Invoices waiting for approval', '/invoices', 'status=submitted', 'Sales invoices · Waiting for approval'),
+  'inv-unpaid': list('inv-unpaid', 'Invoices not yet paid', '/invoices', 'status=unpaid', 'Sales invoices · Posted, not paid'),
+  'pay-draft': list('pay-draft', 'Payments waiting for the Owner', '/payments', 'status=draft', 'Vendor payments · Draft (to approve)'),
+  'pay-approved': list('pay-approved', 'Approved payments to pay', '/payments', 'status=approved', 'Vendor payments · Approved — to pay'),
   'grn-reversal': list('grn-reversal', 'GRN reversals to decide', '/grns', 'reversal=requested', 'Goods receipts · Reversal asked — waiting for an Owner'),
 };
 
@@ -85,6 +94,19 @@ export function mayCount(me: Me, key: string): boolean {
       return canReadRequisitions;
     case 'grn-reversal':
       return canReadGrns;
+    case 'so-draft':
+      return can('sales.order.create') || can('report.view');
+    case 'cut-open':
+      return can('stock.cut') || can('stock.view') || can('sales.order.create');
+    case 'ch-draft':
+      return can('sales.delivery.create') || can('sales.invoice.create') || can('sales.order.create') || can('report.view');
+    case 'inv-draft':
+    case 'inv-submitted':
+    case 'inv-unpaid':
+      return can('sales.invoice.create') || can('sales.invoice.correct.approve') || can('sales.invoice.cancel') || can('money.receipt.create') || can('report.view');
+    case 'pay-draft':
+    case 'pay-approved':
+      return can('money.payment.create') || can('money.payment.approve') || can('purchase.bill.approve');
     default:
       return false;
   }
@@ -146,6 +168,22 @@ export function waitsFor(me: Me, key: string): boolean {
       return can('purchase.requisition.create') && (can('qc.mark') || can('purchase.order.create'));
     case 'grn-reversal':
       return can('purchase.grn.reverse');
+    case 'so-draft':
+      return can('sales.order.create');
+    case 'cut-open':
+      return can('stock.cut');
+    case 'ch-draft':
+      return can('sales.delivery.create');
+    case 'inv-draft':
+      return can('sales.invoice.create');
+    case 'inv-submitted':
+      return can('sales.invoice.correct.approve');
+    case 'inv-unpaid':
+      return can('money.receipt.create');
+    case 'pay-draft':
+      return me.user.isOwner;
+    case 'pay-approved':
+      return can('money.payment.create');
     default:
       return true;
   }

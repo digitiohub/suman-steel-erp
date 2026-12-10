@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { customerBody, gstin, plant } from './partyFixtures.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
+import { loadVoucher, voucherXml } from '../src/tally/voucherXml.js';
 
 let t: TestApp;
 const users: Record<string, DemoUser> = {};
@@ -264,5 +265,35 @@ describe('Vendor payments — Phase 4c', () => {
     const r = await send('purchase', 'POST', '/payments', { vendorId: vendor, paymentDate: today(), amount: '100.00', mode: 'neft', isAdvance: true });
     expect(r.statusCode).toBe(400);
     expect(r.json().fields.bankAccountId).toBeTruthy();
+  });
+});
+
+describe('Tally — sales and money vouchers', () => {
+  it('TL02 — The posted invoice, the posted credit note, each receipt and the paid payment are queued once, in the same step (TL07)', async () => {
+    const { rows } = await t.pool.query<{ type: string; n: number }>(`SELECT voucher_type AS type, count(*)::int AS n FROM erp.tally_voucher GROUP BY 1 ORDER BY 1`);
+    expect(Object.fromEntries(rows.map((r) => [r.type, r.n]))).toMatchObject({ Sales: 1, 'Credit Note': 1, Payment: 1 });
+    expect(rows.find((r) => r.type === 'Receipt')!.n).toBeGreaterThanOrEqual(2);
+  });
+
+  it('TL08 — A voucher that cannot be made yet says what to map, in plain words', async () => {
+    const v = (await t.pool.query<{ company_id: number; source_type: string; source_id: number }>(`SELECT company_id, source_type, source_id::int AS source_id FROM erp.tally_voucher WHERE voucher_type = 'Sales'`)).rows[0]!;
+    const out = await loadVoucher(t.pool, v);
+    expect('problems' in out && out.problems.join(' ')).toMatch(/Link DEMO Pune Precision Dies to its Tally ledger/);
+  });
+
+  it('I24 — With the ledgers mapped, the sales voucher balances to the paisa: party debit, sales and GST credits', async () => {
+    await t.pool.query(`INSERT INTO erp.tally_ledger (company_id, name, tally_group) VALUES (1, 'DEMO Pune Precision Dies', 'Sundry Debtors'), (1, 'DEMO Sales', 'Sales Accounts'),
+        (1, 'DEMO Output CGST', 'Duties & Taxes'), (1, 'DEMO Output SGST', 'Duties & Taxes'), (1, 'DEMO Round off', 'Indirect Expenses')`);
+    await t.pool.query(`INSERT INTO erp.customer_ledger (company_id, customer_id, ledger_id) SELECT 1, $1, id FROM erp.tally_ledger WHERE name = 'DEMO Pune Precision Dies'`, [customer]);
+    await t.pool.query(`UPDATE erp.tally_connection SET sales_ledger_id = (SELECT id FROM erp.tally_ledger WHERE name = 'DEMO Sales')`);
+    await t.pool.query(`INSERT INTO erp.tax_ledger_map (company_id, tax_head, ledger_id, confirmed_by, confirmed_at) SELECT 1, h, l.id, 1, now() FROM (VALUES ('CGST_OUTPUT', 'DEMO Output CGST'), ('SGST_OUTPUT', 'DEMO Output SGST')) x(h, n) JOIN erp.tally_ledger l ON l.name = x.n`);
+    await t.pool.query(`UPDATE erp.company SET round_off_ledger_id = (SELECT id FROM erp.tally_ledger WHERE name = 'DEMO Round off')`);
+    const v = (await t.pool.query<{ company_id: number; source_type: string; source_id: number }>(`SELECT company_id, source_type, source_id::int AS source_id FROM erp.tally_voucher WHERE voucher_type = 'Sales'`)).rows[0]!;
+    const out = await loadVoucher(t.pool, v);
+    expect('data' in out, 'problems' in out ? out.problems.join(' ') : '').toBe(true);
+    if (!('data' in out)) return;
+    const xml = voucherXml('DEMO Books', out.data);
+    expect(xml).toContain('<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>');
+    expect(xml).toContain('<BILLTYPE>New Ref</BILLTYPE><AMOUNT>-5226.00</AMOUNT>');
   });
 });

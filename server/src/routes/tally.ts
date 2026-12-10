@@ -32,7 +32,7 @@ export function registerTallyRoutes(app: FastifyInstance): void {
     const [conn, keys, counts, seen, ledgers] = await Promise.all([
       app.db.query(
         `SELECT c.tally_company_name AS "tallyCompany", c.enabled, c.mode, c.proven_at IS NOT NULL AS proven, to_char(c.proven_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "provenOn",
-                pu.full_name AS "provenBy", c.proven_note AS "provenNote", c.purchase_ledger_id::int AS "purchaseLedgerId", c.purchase_return_ledger_id::int AS "purchaseReturnLedgerId"
+                pu.full_name AS "provenBy", c.proven_note AS "provenNote", c.purchase_ledger_id::int AS "purchaseLedgerId", c.purchase_return_ledger_id::int AS "purchaseReturnLedgerId", c.sales_ledger_id::int AS "salesLedgerId", c.sales_return_ledger_id::int AS "salesReturnLedgerId", c.bank_ledger_id::int AS "bankLedgerId", c.cash_ledger_id::int AS "cashLedgerId", c.tds_receivable_ledger_id::int AS "tdsReceivableLedgerId"
            FROM erp.tally_connection c LEFT JOIN erp.app_user pu ON pu.id = c.proven_by ORDER BY c.company_id LIMIT 1`,
       ),
       app.db.query(
@@ -60,7 +60,7 @@ export function registerTallyRoutes(app: FastifyInstance): void {
     };
   });
 
-  app.put<{ Body: { tallyCompany?: unknown; enabled?: unknown; purchaseLedgerId?: unknown; purchaseReturnLedgerId?: unknown } }>(
+  app.put<{ Body: Record<string, unknown> & { tallyCompany?: unknown; enabled?: unknown; purchaseLedgerId?: unknown; purchaseReturnLedgerId?: unknown } }>(
     '/tally/connection',
     { config: { permission: 'owner' }, schema: { body: anyObject } },
     async (request) => {
@@ -70,8 +70,9 @@ export function registerTallyRoutes(app: FastifyInstance): void {
       if (b.enabled === true && !name) throw new FlowError(400, 'Type the exact name of the Tally company before switching the link on.');
       await withActor(app.db, actorOf(request), (db) =>
         db.query(
-          `UPDATE erp.tally_connection SET tally_company_name = $1, enabled = $2, purchase_ledger_id = $3, purchase_return_ledger_id = $4`,
-          [name, b.enabled === true, b.purchaseLedgerId ? idOf(b.purchaseLedgerId) : null, b.purchaseReturnLedgerId ? idOf(b.purchaseReturnLedgerId) : null],
+          `UPDATE erp.tally_connection SET tally_company_name = $1, enabled = $2, purchase_ledger_id = $3, purchase_return_ledger_id = $4, sales_ledger_id = $5, sales_return_ledger_id = $6,
+                  bank_ledger_id = $7, cash_ledger_id = $8, tds_receivable_ledger_id = $9`,
+          [name, b.enabled === true, ...['purchaseLedgerId', 'purchaseReturnLedgerId', 'salesLedgerId', 'salesReturnLedgerId', 'bankLedgerId', 'cashLedgerId', 'tdsReceivableLedgerId'].map((k) => (b[k] ? idOf(b[k]) : null))],
         ),
       ).catch(rethrowDb);
       return { ok: true };

@@ -101,7 +101,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/outstanding', label: 'Outstanding', show: canReceipts, group: 'Finance', icon: 'list', tone: 'red', about: 'What each customer still owes, by age, with the statement.' },
     { path: '/payments', label: 'Vendor payments', show: canPayments, group: 'Finance', icon: 'rupee', tone: 'gold', about: 'Bills due and payments to vendors: entered, approved by the Owner, paid.' },
     { path: '/tally', label: 'Tally connection', show: canTally, group: 'Finance', icon: 'ledger', tone: 'navy', about: 'Connect the ERP to TallyPrime: the connector’s key, which Tally company and ledgers, and TEST before Live.' },
-    { path: '/tally/vouchers', label: 'Tally voucher queue', show: canTally, group: 'Finance', icon: 'rupee', tone: 'orange', about: 'Every posted purchase bill and debit note as a voucher: waiting, with the connector, in Tally or refused.' },
+    { path: '/tally/vouchers', label: 'Tally voucher queue', show: canTally, group: 'Finance', icon: 'rupee', tone: 'orange', about: 'Every posted bill, debit note, sales invoice, credit note, receipt and payment as a voucher: waiting, with the connector, in Tally or refused.' },
     { path: '/tally/reconciliation', label: 'ERP against Tally', show: canTally, group: 'Finance', icon: 'approvals', tone: 'green', about: 'What the ERP says you owe each vendor beside what Tally says on its ledger.' },
     { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Control centre', icon: 'activity', tone: 'navy', about: 'Every change to a record: who, when and what changed. Nobody can edit it.' },
 

@@ -79,7 +79,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
 }
 
 /** The chips at the top, in this order: what is waiting. Only those whose list this person may read. */
-export const HOME_CHIPS = ['approvals', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
+export const HOME_CHIPS = ['inv-submitted', 'pay-draft', 'so-draft', 'cut-open', 'ch-draft', 'inv-draft', 'pay-approved', 'approvals', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
 
 const IST = { timeZone: 'Asia/Kolkata' } as const;
 const TODAY = new Intl.DateTimeFormat('en-IN', { ...IST, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });

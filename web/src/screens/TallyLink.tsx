@@ -12,7 +12,7 @@ import { navigate } from '../router';
 import { Card, Problem, SummaryBanner } from '../ui';
 
 interface Status {
-  connection: { tallyCompany: string | null; enabled: boolean; mode: 'test' | 'live'; proven: boolean; provenOn: string | null; provenBy: string | null; provenNote: string | null; purchaseLedgerId: number | null; purchaseReturnLedgerId: number | null };
+  connection: { tallyCompany: string | null; enabled: boolean; mode: 'test' | 'live'; proven: boolean; provenOn: string | null; provenBy: string | null; provenNote: string | null; purchaseLedgerId: number | null; purchaseReturnLedgerId: number | null; salesLedgerId: number | null; salesReturnLedgerId: number | null; bankLedgerId: number | null; cashLedgerId: number | null; tdsReceivableLedgerId: number | null };
   connector: { lastSeen: string; online: boolean; version: string | null; tallyVersion: string | null; tallyCompany: string | null } | null;
   keys: { id: number; label: string; prefix: string; createdOn: string; createdBy: string; revoked: boolean; revokeReason: string | null }[];
   counts: { pending: number; claimed: number; sent: number; failed: number; needsLook: number };
@@ -25,17 +25,28 @@ const link = (to: string, text: string) => (
   </a>
 );
 
+/** The ledgers the vouchers need, chosen once on the connection. */
+const LEDGER_KEYS = [
+  ['purchaseLedgerId', 'Purchase ledger', 'The Tally ledger a bill’s goods are debited to.'],
+  ['purchaseReturnLedgerId', 'Purchase return ledger', 'Where a debit note credits them.'],
+  ['salesLedgerId', 'Sales ledger', 'The ledger an invoice’s goods are credited to.'],
+  ['salesReturnLedgerId', 'Sales return ledger', 'Where a credit note debits them.'],
+  ['bankLedgerId', 'Bank ledger', 'Receipts and payments by bank.'],
+  ['cashLedgerId', 'Cash ledger', 'Receipts and payments in cash.'],
+  ['tdsReceivableLedgerId', 'TDS receivable ledger', 'The TDS a customer deducts from a payment.'],
+] as const;
+
 export function TallyConnectionScreen({ isOwner }: { isOwner: boolean }) {
   const [s, setS] = useState<Status | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [form, setForm] = useState({ tallyCompany: '', enabled: false, purchaseLedgerId: '', purchaseReturnLedgerId: '' });
+  const [form, setForm] = useState<Record<string, string | boolean> & { tallyCompany: string; enabled: boolean }>({ tallyCompany: '', enabled: false });
   const [label, setLabel] = useState('');
   const [newKey, setNewKey] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
       const r = await api<Status>('GET', '/tally/status');
       setS(r);
-      setForm({ tallyCompany: r.connection.tallyCompany ?? '', enabled: r.connection.enabled, purchaseLedgerId: r.connection.purchaseLedgerId ? String(r.connection.purchaseLedgerId) : '', purchaseReturnLedgerId: r.connection.purchaseReturnLedgerId ? String(r.connection.purchaseReturnLedgerId) : '' });
+      setForm({ tallyCompany: r.connection.tallyCompany ?? '', enabled: r.connection.enabled, ...Object.fromEntries(LEDGER_KEYS.map(([k]) => [k, r.connection[k] ? String(r.connection[k]) : ''])) });
     } catch (err) {
       setProblem(message(err));
     }
@@ -93,23 +104,19 @@ export function TallyConnectionScreen({ isOwner }: { isOwner: boolean }) {
             <FormField label="Exact name of the Tally company" required hint="As it appears in Tally’s Select Company list. The connector refuses to send into any other company.">
               <input name="tallyCompany" value={form.tallyCompany} onChange={(e) => setForm({ ...form, tallyCompany: e.target.value })} />
             </FormField>
-            <FormField label="Purchase ledger" hint="The Tally ledger a bill’s goods are debited to.">
-              <select name="purchaseLedgerId" value={form.purchaseLedgerId} onChange={(e) => setForm({ ...form, purchaseLedgerId: e.target.value })}>
-                <option value="">Choose…</option>
-                {s.ledgers.map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}
-              </select>
-            </FormField>
-            <FormField label="Purchase return ledger" hint="Where a debit note credits them.">
-              <select name="purchaseReturnLedgerId" value={form.purchaseReturnLedgerId} onChange={(e) => setForm({ ...form, purchaseReturnLedgerId: e.target.value })}>
-                <option value="">Choose…</option>
-                {s.ledgers.map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}
-              </select>
-            </FormField>
+            {LEDGER_KEYS.map(([k, label, hint]) => (
+              <FormField key={k} label={label} hint={hint}>
+                <select name={k} value={String(form[k] ?? '')} onChange={(e) => setForm({ ...form, [k]: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {s.ledgers.map((l) => (<option key={l.id} value={l.id}>{l.name}</option>))}
+                </select>
+              </FormField>
+            ))}
             <label className="row">
               <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /> Switch the link on (the connector is handed vouchers only while this is ticked)
             </label>
           </Section>
-          <ActButton label="Save the settings" kind="primary" run={() => api('PUT', '/tally/connection', { ...form, purchaseLedgerId: form.purchaseLedgerId ? Number(form.purchaseLedgerId) : null, purchaseReturnLedgerId: form.purchaseReturnLedgerId ? Number(form.purchaseReturnLedgerId) : null }).then(() => (toast.success('Saved.'), load()))} />
+          <ActButton label="Save the settings" kind="primary" run={() => api('PUT', '/tally/connection', { ...form, ...Object.fromEntries(LEDGER_KEYS.map(([k]) => [k, form[k] ? Number(form[k]) : null])) }).then(() => (toast.success('Saved.'), load()))} />
           <p className="small muted">The vendor’s own Tally ledger is linked on its Vendor page; the GST, freight and round-off ledgers on the {link('/gst-ledgers', 'GST ledgers')} page and in Company settings.</p>
         </Card>
       ) : null}

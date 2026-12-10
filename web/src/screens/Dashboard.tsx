@@ -11,6 +11,18 @@ import { AlertPanel, Card, KpiTile, StatusPanel } from '../ui';
 /** The Dashboard's cards in their groups: which shared count (shell/counts.ts), and its colour when it is above 0. */
 const GROUPS: { title: string; cards: { key: string; kpi: 'red' | 'navy' | 'gold' }[] }[] = [
   {
+    title: 'Sales and money',
+    cards: [
+      { key: 'so-draft', kpi: 'gold' },
+      { key: 'cut-open', kpi: 'gold' },
+      { key: 'ch-draft', kpi: 'gold' },
+      { key: 'inv-submitted', kpi: 'red' },
+      { key: 'inv-unpaid', kpi: 'navy' },
+      { key: 'pay-draft', kpi: 'red' },
+      { key: 'pay-approved', kpi: 'gold' },
+    ],
+  },
+  {
     title: 'Purchase',
     cards: [
       { key: 'po-pending', kpi: 'red' },
