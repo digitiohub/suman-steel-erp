@@ -32,3 +32,5 @@ The same text opens inside the ERP with the **How to** button on each screen —
 Writing a page: plain English, short sentences, 5–10 numbered steps, 2–4 pictures in `img/` (900 px wide at most).
 The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bold**, `code`, pictures
 (`![what it shows](img/name.png)`) and links to other guides (`[text](grn.md)`). Nothing else.
+| Quotation | [quotation.md](quotation.md) |
+| Sales order | [sales_order.md](sales_order.md) |

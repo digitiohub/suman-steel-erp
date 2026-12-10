@@ -22,8 +22,7 @@ export interface HomeTile {
   badge?: string;
 }
 
-/** The groups in the owner's order: Overview on top (the Dashboard; Reports joins it later, owner 16 Nov 2026). Sales
- *  has no built module yet, so it is hidden for everyone today. */
+/** The groups in the owner's order: Overview on top (the Dashboard; Reports joins it later, owner 16 Nov 2026). */
 export const HOME_GROUPS = ['Overview', 'Sales', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts'] as const;
 
 /** The pages "Import from Excel" offers this person: every import page their role may open (from the menu). */
@@ -32,10 +31,13 @@ export function importPages(me: Me) {
 }
 
 export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile[]> {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadQuotes, canReadSalesOrders } = permissions(me);
   return {
     Overview: [{ name: 'Dashboard', path: '/dashboard', icon: 'dashboard', show: true }],
-    Sales: [],
+    Sales: [
+      { name: 'Quotations', path: '/quotations', icon: 'quotation', show: canReadQuotes },
+      { name: 'Sales orders', path: '/sales-orders', icon: 'so', show: canReadSalesOrders },
+    ],
     Purchase: [
       { name: 'Requisitions', path: '/requisitions', icon: 'requisition', show: canReadRequisitions, badge: badgeFor(me, 'requisitions') },
       { name: 'Purchase orders', path: '/purchase-orders', icon: 'po', show: canReadOrders, badge: badgeFor(me, 'purchase-orders') },

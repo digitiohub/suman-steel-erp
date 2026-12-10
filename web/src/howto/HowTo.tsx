@@ -34,6 +34,8 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   'tally-connection': { title: 'Tally connection', file: 'tally_connection.md' },
   'tally-vouchers': { title: 'Tally voucher queue', file: 'tally_vouchers.md' },
   'tally-reconciliation': { title: 'ERP against Tally', file: 'tally_reconciliation.md' },
+  quotation: { title: 'Quotation', file: 'quotation.md' },
+  'sales-order': { title: 'Sales order', file: 'sales_order.md' },
 };
 
 export function howToText(slug: string): string | null {

@@ -21,7 +21,7 @@ export interface MenuItem {
 }
 
 /** The prototype's group order; groups with no built module are simply absent. */
-export const GROUP_ORDER = ['Purchase', 'Inventory', 'Logistics', 'Masters', 'Finance', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
+export const GROUP_ORDER = ['Sales', 'Purchase', 'Inventory', 'Logistics', 'Masters', 'Finance', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
 
 export function permissions(me: Me) {
   const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
@@ -39,15 +39,22 @@ export function permissions(me: Me) {
   const canReadBills = can('purchase.bill.create') || can('purchase.bill.approve');
   // The Tally link: whoever may see what was sent to Tally, and the Owners (company settings).
   const canTally = can('tally.export') || can('company.settings');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally };
+  // Phase 4a: quotations to those who quote or take orders; orders also to dispatch and invoicing; both to report readers.
+  const canReadQuotes = can('sales.quotation.create') || can('sales.order.create') || can('report.view');
+  const canReadSalesOrders = can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('report.view');
+  return { canReadQuotes, canReadSalesOrders, can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadQuotes, canReadSalesOrders } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
     { path: '/dashboard', label: 'Dashboard', show: true, icon: 'dashboard', tone: 'red', about: 'Your day at a glance: what is waiting and the main counts.' },
+
+    { path: '/quotations', label: 'Quotations', show: canReadQuotes, group: 'Sales', icon: 'list', tone: 'gold', about: 'Prices offered to a customer, with options and revisions; the accepted option becomes an order.' },
+    { path: '/sales-orders', label: 'Sales orders', show: canReadSalesOrders, group: 'Sales', icon: 'order', tone: 'red', about: 'The customer’s orders: draft, confirmed, on hold, amended — checked against the credit limit.' },
+    { path: '/sales-settings', label: 'Sales settings', show: can('company.settings'), group: 'Sales', icon: 'settings', tone: 'navy', about: 'Validity, delivery days, margin, over-send, tolerance, discount and e-way bill limits.' },
 
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
     { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
@@ -126,7 +133,7 @@ export interface ModuleTab {
  * Tab names never repeat a menu name ("Customer list", not "Customers"), so each name points to one place.
  */
 export function moduleTabs(me: Me, path: string): ModuleTab[] {
-  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening, canReadQuotes, canReadSalesOrders } = permissions(me);
   const imp = can('master.import');
   const mod = (base: string, list: [string, boolean], create: [string, boolean, string?], importPath: [string, boolean] | null) => ({
     base,
@@ -142,6 +149,8 @@ export function moduleTabs(me: Me, path: string): ModuleTab[] {
     mod('/transporters', ['Transporter list', can('vendor.view')], ['New transporter', can('vendor.create')], null),
     mod('/products', ['Product list', can('product.view')], ['New product', can('product.create')], ['/import/products', imp && can('product.create')]),
     mod('/grades', ['Grade list', can('product.view')], ['New grade', can('grade.manage')], ['/import/grades', imp && can('grade.manage')]),
+    mod('/quotations', ['Quotation list', canReadQuotes], ['New quotation', can('sales.quotation.create')], null),
+    mod('/sales-orders', ['Order list', canReadSalesOrders], ['New order', can('sales.order.create')], null),
     mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),
     mod('/purchase-orders', ['Order list', canReadOrders], ['New order', can('purchase.order.create')], null),
     mod('/grns', ['GRN list', canReadGrns], ['Receive goods', can('purchase.receive')], null),

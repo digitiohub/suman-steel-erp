@@ -25,6 +25,7 @@ import { GrnFormScreen, GrnsScreen, GrnViewScreen } from './screens/Grns';
 import { BillFormScreen, BillsScreen, BillViewScreen } from './screens/PurchaseBills';
 import { TransporterBillsScreen } from './screens/TransporterBills';
 import { TallyConnectionScreen, TallyReconciliationScreen, TallyVouchersScreen } from './screens/TallyLink';
+import { QuotationFormScreen, QuotationsScreen, QuotationViewScreen, SalesOrderFormScreen, SalesOrdersScreen, SalesOrderViewScreen, SalesSettingsScreen } from './screens/Sales';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
 import { MtcFormScreen, MtcScreen, MtcViewScreen, ProposalsScreen, QcBarScreen, QcScreen, VendorReturnFormScreen, VendorReturnsScreen, VendorReturnViewScreen } from './screens/Quality';
@@ -120,13 +121,24 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadQuotes, canReadSalesOrders } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
     let m: Record<string, string> | null;
     // Every screen of one record is keyed by that record (and each "new" or import screen by its own key), so
     // opening another record never reuses the form state of the one before: a form starts from its own record.
+    // Phase 4a: quotations, sales orders and the sales settings.
+    if (path === '/quotations' && canReadQuotes) return { page: <QuotationsScreen canCreate={can('sales.quotation.create')} /> };
+    if (path === '/quotations/new' && can('sales.quotation.create')) return { page: <QuotationFormScreen key="q-new" />, title: 'Make a quotation' };
+    if ((m = match('/quotations/:id/edit', path)) && can('sales.quotation.create')) return { page: <QuotationFormScreen key={`qe${m.id}`} id={Number(m.id)} />, title: 'Change the draft quotation' };
+    if ((m = match('/quotations/:id', path)) && canReadQuotes) return { page: <QuotationViewScreen key={m.id} id={Number(m.id)} />, title: 'Quotation' };
+    if (path === '/sales-orders' && canReadSalesOrders) return { page: <SalesOrdersScreen canCreate={can('sales.order.create')} /> };
+    if (path === '/sales-orders/new' && can('sales.order.create')) return { page: <SalesOrderFormScreen key="so-new" />, title: 'Make a sales order' };
+    if ((m = match('/sales-orders/:id/edit', path)) && can('sales.order.create')) return { page: <SalesOrderFormScreen key={`soe${m.id}`} id={Number(m.id)} />, title: 'Change the draft order' };
+    if ((m = match('/sales-orders/:id/amend', path)) && can('sales.order.create')) return { page: <SalesOrderFormScreen key={`soa${m.id}`} id={Number(m.id)} amend />, title: 'Amend the order' };
+    if ((m = match('/sales-orders/:id', path)) && canReadSalesOrders) return { page: <SalesOrderViewScreen key={m.id} id={Number(m.id)} />, title: 'Sales order' };
+    if (path === '/sales-settings' && can('company.settings')) return { page: <SalesSettingsScreen />, title: 'Sales settings' };
     if (path === '/customers' && can('customer.view')) return { page: <CustomersScreen canCreate={can('customer.create')} /> };
     if (path === '/customers/new' && can('customer.create')) return { page: <CustomerNewScreen key="customer-new" isOwner={me.user.isOwner} />, title: 'Add a customer' };
     if ((m = match('/customers/:id/edit', path)) && can('customer.edit')) return { page: <CustomerEditScreen key={`ce${m.id}`} id={Number(m.id)} />, title: 'Edit customer' };

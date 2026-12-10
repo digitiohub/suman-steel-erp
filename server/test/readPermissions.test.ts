@@ -175,6 +175,21 @@ const READS: Record<string, string> = {
   '/stock-items/export.xlsx': EVERYONE_SIGNED_IN,
   '/stock-items/choices': EVERYONE_SIGNED_IN,
   '/stock-items/:id': EVERYONE_SIGNED_IN,
+  // Sales (Phase 4a): quotations to those who make quotations or orders, orders also to dispatch and invoicing; reports (report.view).
+  '/sales-settings': 'company.settings',
+  '/sales/choices': 'any:sales.quotation.create|sales.order.create|sales.delivery.create|sales.invoice.create|money.receipt.create',
+  '/sales/last-rate': 'any:sales.quotation.create|sales.order.create|sales.delivery.create|sales.invoice.create|money.receipt.create',
+  '/sales/credit': 'any:sales.quotation.create|sales.order.create|sales.delivery.create|sales.invoice.create|money.receipt.create',
+  '/quotations': 'any:sales.quotation.create|sales.order.create|report.view',
+  '/quotations/export.xlsx': 'any:sales.quotation.create|sales.order.create|report.view',
+  '/quotations/:id': 'any:sales.quotation.create|sales.order.create|report.view',
+  '/quotations/:id/history': 'activity.log.view',
+  '/quotations/:id/quotation.pdf': 'any:sales.quotation.create|sales.order.create|report.view',
+  '/sales-orders': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|report.view',
+  '/sales-orders/export.xlsx': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|report.view',
+  '/sales-orders/:id': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|report.view',
+  '/sales-orders/:id/history': 'activity.log.view',
+  '/sales-orders/:id/order.pdf': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|report.view',
 };
 
 let t: TestApp;

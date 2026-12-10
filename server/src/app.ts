@@ -29,6 +29,7 @@ import { registerTallyRoutes } from './routes/tally.js';
 import { registerPurchaseBillRoutes } from './routes/purchaseBills.js';
 import { registerTransporterBillRoutes } from './routes/transporterBills.js';
 import { registerDebitNoteRoutes } from './routes/debitNotes.js';
+import { registerSalesRoutes } from './routes/sales.js';
 import { registerTaxRoutes } from './routes/tax.js';
 import { registerUserRoutes } from './routes/users.js';
 
@@ -184,6 +185,7 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerTransporterBillRoutes(app);
   registerDebitNoteRoutes(app);
   registerTallyRoutes(app);
+  registerSalesRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();
