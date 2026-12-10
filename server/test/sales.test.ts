@@ -42,7 +42,7 @@ async function made(url: string, body: unknown, who = 'sales'): Promise<number> 
   expect(r.statusCode, r.body).toBe(201);
   return r.json().id;
 }
-async function sentQuote(body = quote()): Promise<number> {
+async function sentQuote(body: Record<string, unknown> = quote()): Promise<number> {
   const id = await made('/quotations', body);
   expect((await send('owner', 'POST', `/quotations/${id}/approve-margin`, {})).statusCode).toBe(200);
   const s = await send('sales', 'POST', `/quotations/${id}/send`, { via: 'email' });
