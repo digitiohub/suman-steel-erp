@@ -117,4 +117,14 @@ describe('Stock control — Phase 5b', () => {
     expect(r.totals.value).toBe('2776.30');
     expect((await send('owner', 'GET', '/stock-report?status=remnants')).json().total).toBe(0);
   });
+
+  it('RM05 — Scrap is weighed into stock by family, valued at the Owner’s ₹/kg, and never goes below zero', async () => {
+    expect((await send('stores', 'POST', '/scrap/movements', { family: 'ALLOY', kg: '12.500', note: 'DEMO end pieces from the bandsaw' })).statusCode).toBe(201);
+    const out = await send('stores', 'POST', '/scrap/movements', { family: 'ALLOY', kg: '20.000', direction: 'out', note: 'DEMO' });
+    expect(out.statusCode).toBe(409);
+    expect((await send('stores', 'PUT', '/scrap/families/ALLOY', { rate: '38.00' })).statusCode).toBe(403);
+    expect((await send('owner', 'PUT', '/scrap/families/ALLOY', { rate: '38.00' })).statusCode).toBe(200);
+    const alloy = (await send('owner', 'GET', '/scrap')).json().families.find((f: { code: string }) => f.code === 'ALLOY');
+    expect(alloy).toMatchObject({ kg: '12.500', value: '475.00' });
+  });
 });

@@ -161,6 +161,37 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
     await must(db, `UPDATE erp.stock_count SET status = 'cancelled', status_reason = $2 WHERE id = $1 AND status IN ('open', 'submitted')`, [id, reason], 'This count is already approved or cancelled.');
   }, 'cancelling the count');
 
+  // ---------- scrap stock by family (RM05) ----------
+  app.get('/scrap', { config: { permission: READ } }, async (request) => {
+    const money = may(request, 'cost.view');
+    const [families, moves] = await Promise.all([
+      app.db.query(`SELECT code, name, CASE WHEN $1 THEN rate_per_kg::text END AS rate, kg::text AS kg, CASE WHEN $1 THEN value::text END AS value FROM erp.scrap_stock ORDER BY sort_order`, [money]),
+      app.db.query(`SELECT m.id::int AS id, f.name AS family, m.kg::text AS kg, to_char(m.on_date, 'YYYY-MM-DD') AS "onDate", coalesce(m.note, CASE WHEN m.cutting_job_id IS NOT NULL THEN 'From cut ' || m.cutting_job_id
+                             WHEN m.complaint_return_id IS NOT NULL THEN 'Scrapped after a complaint' END) AS note, u.full_name AS "by"
+                      FROM erp.scrap_movement m JOIN erp.scrap_family f ON f.code = m.family LEFT JOIN erp.app_user u ON u.id = m.recorded_by ORDER BY m.id DESC LIMIT 100`),
+    ]);
+    return { families: families.rows, movements: moves.rows, may: { weigh: may(request, 'stock.rack.manage') || may(request, 'stock.adjust.enter'), rates: may(request, 'company.settings') } };
+  });
+  app.post<{ Body: Body }>('/scrap/movements', { config: { permission: 'any:stock.rack.manage|stock.adjust.enter' }, schema: { body: anyObject } }, async (request, reply) => {
+    const errors: Errors = {};
+    const family = typeof request.body.family === 'string' && /^[A-Z_]{2,20}$/.test(request.body.family) ? request.body.family : null;
+    if (!family) errors.family = 'Choose the scrap family.';
+    const kg = kgField(request.body.kg, 'kilograms', errors, 'kg', true);
+    const out = request.body.direction === 'out';
+    const note = textField(request.body.note, 300, 'note', errors, 'note', true);
+    throwIfAny(errors);
+    await withActor(app.db, actorOf(request, note), (db) => db.query(`INSERT INTO erp.scrap_movement (family, kg, on_date, note, recorded_by) VALUES ($1, $2::numeric, erp.today_ist(), $3, $4)`,
+      [family, out ? `-${kg}` : kg, note, me(request)])).catch(rethrowDb);
+    return reply.code(201).send({ ok: true });
+  });
+  app.put<{ Params: { code: string }; Body: Body }>('/scrap/families/:code', { config: { permission: 'company.settings' }, schema: { body: anyObject } }, async (request) => {
+    const errors: Errors = {};
+    const rate = rupeesField(request.body.rate, 'rate per kg', errors, 'rate', true);
+    throwIfAny(errors);
+    await withActor(app.db, actorOf(request), (db) => must(db, `UPDATE erp.scrap_family SET rate_per_kg = $2::numeric WHERE code = $1`, [request.params.code, rate], 'No such scrap family.')).catch(rethrowDb);
+    return { ok: true };
+  });
+
   // ---------- stock reports (SK05, SK06) ----------
   registerList(app, {
     path: '/stock-report', permission: READ, key: 'rows', order: 'r.grade, r.shape_code, r.product, r.number', file: 'stock-report',

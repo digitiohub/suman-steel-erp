@@ -9,6 +9,7 @@
 5. Below the limit in the stock settings it is **Done** at once, and the Owner gets an alert. Above it, it shows **Waiting for the Owner**.
 6. The Owner presses **Approve** (or **Refuse**, with a reason) in the list below; only then does the stock change.
 7. To move the bar, choose the **new rack**, type a reason and press **Move the bar**. Every move is recorded.
+8. **Scrap stock** at the bottom shows the kg and value of scrap by family. Scrap from cuts and complaints comes in by itself; weigh other scrap in (or out) with what it is. The Owner sets each family's ₹ per kg.
 
 ![Stock control: a bar found, an adjustment and the list](img/stock-control-1.png)
 

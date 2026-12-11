@@ -151,7 +151,60 @@ export function StockControlScreen({ canAdjust, canMove }: { canAdjust: boolean;
         open={() => '/stock-control'}
         greyed={(r) => r.status === 'refused'}
       />
+      <ScrapCard />
     </>
+  );
+}
+
+/** RM05: scrap stock by family — weigh scrap in or out; the Owner sets each family's ₹/kg. */
+function ScrapCard() {
+  const [d, setD] = useState<{ families: { code: string; name: string; rate: string | null; kg: string; value: string | null }[]; movements: { id: number; family: string; kg: string; onDate: string; note: string | null; by: string | null }[]; may: { weigh: boolean; rates: boolean } } | null>(null);
+  const [f, setF] = useState({ family: 'ALLOY', kg: '', direction: 'in', note: '' });
+  const [rates, setRates] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState<string | null>(null);
+  const load = () => api<NonNullable<typeof d>>('GET', '/scrap').then((x) => (setD(x), setRates(Object.fromEntries(x.families.map((r) => [r.code, r.rate ?? '']))))).catch((e) => setProblem(message(e)));
+  useEffect(() => {
+    void load();
+  }, []);
+  if (!d) return <Problem message={problem} />;
+  return (
+    <Card title="Scrap stock" wide>
+      <table className="list">
+        <thead><tr><th>Family</th><th className="num">Kg</th><th className="num">₹ per kg</th><th className="num">Value</th></tr></thead>
+        <tbody>
+          {d.families.map((r) => (
+            <tr key={r.code}>
+              <td>{r.name}</td>
+              <td className="num">{r.kg}</td>
+              <td className="num">
+                {d.may.rates ? (
+                  <span className="row">
+                    <input aria-label={`${r.name} rate per kg`} size={6} inputMode="decimal" value={rates[r.code] ?? ''} onChange={(e) => setRates({ ...rates, [r.code]: e.target.value })} />
+                    <ActButton label="Save" run={() => api('PUT', `/scrap/families/${r.code}`, { rate: rates[r.code] }).then(load)} />
+                  </span>
+                ) : r.rate ? rupees(r.rate) : '—'}
+              </td>
+              <td className="num">{r.value ? rupees(r.value) : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {d.may.weigh ? (
+        <div className="row">
+          <select aria-label="Scrap family" value={f.family} onChange={(e) => setF({ ...f, family: e.target.value })}>
+            {d.families.map((r) => <option key={r.code} value={r.code}>{r.name}</option>)}
+          </select>
+          <select aria-label="In or out" value={f.direction} onChange={(e) => setF({ ...f, direction: e.target.value })}>
+            <option value="in">Weighed in</option>
+            <option value="out">Taken out</option>
+          </select>
+          <input aria-label="Scrap kg" placeholder="kg" size={8} inputMode="decimal" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} />
+          <input aria-label="Scrap note" placeholder="What it is" size={30} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+          <ActButton label="Save" run={() => api('POST', '/scrap/movements', f).then(() => (setF({ ...f, kg: '', note: '' }), load()))} />
+        </div>
+      ) : null}
+      <p className="small muted">Scrap from cuts and from complaints comes in by itself. Last movements: {d.movements.slice(0, 5).map((m) => `${m.onDate} ${m.family} ${m.kg} kg${m.note ? ` (${m.note})` : ''}`).join(' · ') || 'none yet'}.</p>
+    </Card>
   );
 }
 
