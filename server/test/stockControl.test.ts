@@ -82,7 +82,7 @@ describe('Stock control — Phase 5b', () => {
     expect(r.statusCode, r.body).toBe(201);
     const row = (await send('head', 'GET', '/stock-report?q=SK-3')).json();
     const bars = (await send('head', 'GET', '/stock-control/bar?number=' + encodeURIComponent((await t.pool.query<{ n: string }>('SELECT number AS n FROM erp.stock_piece WHERE id = $1', [bar['SK-3']])).rows[0]!.n))).json();
-    expect(bars.bar.lengthMm).toBe('950');
+    expect(bars.bar?.lengthMm, JSON.stringify(bars)).toBe('950');
     expect(row).toBeTruthy();
   });
 
@@ -137,5 +137,17 @@ describe('Stock control — Phase 5b', () => {
     expect(bad.json().fields.interestRatePct).toMatch(/0 to 36/);
     expect((await send('owner', 'PUT', '/settings/money', { ...now.money, writeoffLimit: '250.00', interestRatePct: '12.50' })).statusCode).toBe(200);
     expect((await send('owner', 'GET', '/settings/money-stock')).json().money).toMatchObject({ writeoffLimit: '250.00', interestRatePct: '12.50' });
+  });
+
+  it('SK07 — A bar entered as Ø50 that is really Ø52 is converted to that product; the weight difference is recorded and the Owner hears', async () => {
+    await t.pool.query(`INSERT INTO erp.product (grade_id, shape_code, dia_mm, hsn_id) SELECT grade_id, 'ROUND', 52, hsn_id FROM erp.product WHERE dia_mm = 50`);
+    const p52 = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.product WHERE dia_mm = 52`)).rows[0]!.id;
+    const r = await send('head', 'POST', '/stock-adjustments', { pieceId: bar['SK-3'], kind: 'convert', newProductId: p52, newWeightKg: '16.650', reason: 'DEMO measured Ø52 with the vernier' });
+    expect(r.statusCode, r.body).toBe(201);
+    expect(r.json().status).toBe('posted');
+    expect((await t.pool.query(`SELECT product_id::int AS p FROM erp.stock_piece WHERE id = $1`, [bar['SK-3']])).rows[0].p).toBe(p52);
+    expect(await kgOf(bar['SK-3']!)).toBe('16.650');
+    expect((await t.pool.query(`SELECT 1 FROM erp.owner_alert WHERE kind = 'stock_adjusted' AND message LIKE '%convert%'`)).rowCount).toBe(1);
+    await expect(t.pool.query(`UPDATE erp.stock_piece SET product_id = $2 WHERE id = $1`, [bar['SK-2'], p52])).rejects.toThrow(/never changes/);
   });
 });

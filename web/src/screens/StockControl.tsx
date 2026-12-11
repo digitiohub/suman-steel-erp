@@ -10,7 +10,7 @@ import { ActButton, Badge, FormField, ListPage, ReasonAction, rupees, Section } 
 import { navigate } from '../router';
 import { Card, Problem } from '../ui';
 
-interface Bar { id: number; number: string; product: string; lengthMm: string | null; places: { location: string; pieces: number; weightKg: string; rack: string }[] }
+interface Bar { id: number; number: string; product: string; lengthMm: string | null; convertTo?: { id: number; label: string }[]; places: { location: string; pieces: number; weightKg: string; rack: string }[] }
 const PLACE: Record<string, string> = { main: 'Main stock', qc_hold: 'QC hold', samples: 'Samples', rejected: 'Rejected' };
 
 /** Look a bar up by its number (typed or scanned). */
@@ -52,6 +52,7 @@ export function StockControlScreen({ canAdjust, canMove }: { canAdjust: boolean;
   const [whole, setWhole] = useState(false);
   const [kg, setKg] = useState('');
   const [length, setLength] = useState('');
+  const [toProduct, setToProduct] = useState('');
   const [reason, setReason] = useState('');
   const [rackId, setRackId] = useState('');
   const [moveReason, setMoveReason] = useState('');
@@ -61,7 +62,7 @@ export function StockControlScreen({ canAdjust, canMove }: { canAdjust: boolean;
   async function adjust() {
     setProblem(null);
     try {
-      const r = await api<{ statusLabel: string }>('POST', '/stock-adjustments', { pieceId: bar?.id ?? null, kind, location, wholeBar: whole, weightKg: whole ? null : kg || null, newLengthMm: length || null, reason });
+      const r = await api<{ statusLabel: string }>('POST', '/stock-adjustments', { pieceId: bar?.id ?? null, kind, location, wholeBar: whole, weightKg: whole || kind === 'convert' ? null : kg || null, newWeightKg: kind === 'convert' ? kg || null : null, newProductId: kind === 'convert' ? toProduct || null : null, newLengthMm: length || null, reason });
       toast.success(`Saved — ${r.statusLabel}.`);
       setKg('');
       setLength('');
@@ -101,12 +102,21 @@ export function StockControlScreen({ canAdjust, canMove }: { canAdjust: boolean;
                   <option value="write_off">Write off</option>
                   <option value="gain">Weight found</option>
                   <option value="correction">Correction (measured length or weight)</option>
+                  <option value="convert">Really another product (for example Ø52, not Ø50)</option>
                 </select>
               </FormField>
               {kind === 'write_off' ? (
                 <p className="small"><label><input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} /> The whole bar</label></p>
               ) : null}
-              {!whole ? <FormField label={kind === 'gain' ? 'Kg found' : 'Kg lost'}><input name="weightKg" inputMode="decimal" value={kg} onChange={(e) => setKg(e.target.value)} /></FormField> : null}
+              {kind === 'convert' ? (
+                <FormField label="The product it really is">
+                  <select name="newProductId" value={toProduct} onChange={(e) => setToProduct(e.target.value)}>
+                    <option value="">Choose the product</option>
+                    {(bar?.convertTo ?? []).map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                </FormField>
+              ) : null}
+              {!whole ? <FormField label={kind === 'convert' ? 'Kg weighed now (leave empty if the same)' : kind === 'gain' ? 'Kg found' : 'Kg lost'}><input name="weightKg" inputMode="decimal" value={kg} onChange={(e) => setKg(e.target.value)} /></FormField> : null}
               {kind === 'correction' ? <FormField label="Length measured (mm)"><input name="newLengthMm" inputMode="decimal" value={length} onChange={(e) => setLength(e.target.value)} /></FormField> : null}
               <FormField label="Reason" required wide><input name="reason" value={reason} onChange={(e) => setReason(e.target.value)} /></FormField>
               <button type="button" className="primary" onClick={() => void adjust()}>Save the adjustment</button>

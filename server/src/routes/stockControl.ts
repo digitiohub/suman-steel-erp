@@ -17,7 +17,7 @@ import { placeWord } from '../stock/rules.js';
 import { may } from './customers.js';
 
 const READ = 'stock.view';
-const KIND_WORDS: Record<string, string> = { write_off: 'Write-off', loss: 'Weight loss', gain: 'Weight gain', correction: 'Correction' };
+const KIND_WORDS: Record<string, string> = { write_off: 'Write-off', loss: 'Weight loss', gain: 'Weight gain', correction: 'Correction', convert: 'Converted to another product' };
 const ADJ_WORDS: Record<string, string> = { posted: 'Done', pending: 'Waiting for the Owner', refused: 'Refused' };
 const COUNT_WORDS: Record<string, string> = { open: 'Being counted', submitted: 'Waiting for the Owner', approved: 'Approved', cancelled: 'Cancelled' };
 
@@ -44,7 +44,9 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
     const n = clean(request.query.number);
     const r = await app.db.query(
       `SELECT sp.id::int AS id, sp.number, erp.product_label(sp.product_id) AS product, trim_scale(erp.piece_length(sp.id))::text AS "lengthMm",
-              coalesce((SELECT jsonb_agg(jsonb_build_object('location', b.location, 'pieces', b.pieces, 'weightKg', b.weight_kg::text, 'rack', r.code)) FROM erp.stock_balance b JOIN erp.rack r ON r.id = b.rack_id WHERE b.piece_id = sp.id AND b.pieces > 0), '[]') AS places
+              coalesce((SELECT jsonb_agg(jsonb_build_object('location', b.location, 'pieces', b.pieces, 'weightKg', b.weight_kg::text, 'rack', r.code)) FROM erp.stock_balance b JOIN erp.rack r ON r.id = b.rack_id WHERE b.piece_id = sp.id AND b.pieces > 0), '[]') AS places,
+              coalesce((SELECT jsonb_agg(jsonb_build_object('id', o.id, 'label', erp.product_label(o.id)) ORDER BY o.dia_mm, o.id) FROM erp.product o
+                         WHERE o.grade_id = (SELECT grade_id FROM erp.product WHERE id = sp.product_id) AND o.id <> sp.product_id AND o.is_active), '[]') AS "convertTo"
          FROM erp.stock_piece sp WHERE sp.number = $1`, [n]);
     if (!r.rows[0]) throw new FlowError(404, `There is no bar numbered ${n}.`);
     return { bar: r.rows[0], racks: (await app.db.query(`SELECT id::int AS id, code, name FROM erp.rack WHERE is_active ORDER BY code`)).rows };
@@ -54,10 +56,12 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
     const b = request.body;
     const errors: Errors = {};
     const pieceId = idField(b.pieceId, 'bar', errors, 'pieceId', true);
-    const kind = oneOf(b.kind, ['write_off', 'loss', 'gain', 'correction'] as const, 'kind', errors, 'kind', true);
+    const kind = oneOf(b.kind, ['write_off', 'loss', 'gain', 'correction', 'convert'] as const, 'kind', errors, 'kind', true);
+    const newProductId = idField(b.newProductId, 'product it really is', errors, 'newProductId', kind === 'convert');
+    const newKg = kind === 'convert' ? kgField(b.newWeightKg, 'weight now', errors, 'newWeightKg') : null;
     const location = oneOf(b.location, ['main', 'qc_hold', 'samples', 'rejected', 'returned_qc'] as const, 'place', errors, 'location') ?? 'main';
     const whole = b.wholeBar === true && kind === 'write_off';
-    const kg = kgField(b.weightKg, 'kilograms', errors, 'weightKg', kind !== 'correction' && !whole);
+    const kg = kind === 'convert' ? null : kgField(b.weightKg, 'kilograms', errors, 'weightKg', kind !== 'correction' && !whole);
     const newLength = rupeesField(b.newLengthMm, 'length measured', errors, 'newLengthMm', kind === 'correction');
     const reason = textField(b.reason, 300, 'reason', errors, 'reason', true);
     throwIfAny(errors);
@@ -66,11 +70,13 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
       if (!have && kind !== 'gain') throw new FlowError(409, `This bar is not in ${placeWord(location)}.`);
       // A write-off of the whole bar takes all of it out; otherwise only the kg (a part of it, or a correction).
       const pieces = whole ? -have!.pieces : 0;
-      const weight = whole ? `-${have!.kg}` : kg === null ? '0' : kind === 'gain' ? kg : `-${kg}`;
+      // SK07 case 2: a conversion records the difference between the weight now and what the bar had.
+      const weight = newKg !== null ? (await db.query<{ d: string }>('SELECT ($1::numeric - $2::numeric)::text AS d', [newKg, have!.kg])).rows[0]!.d
+        : whole ? `-${have!.kg}` : kg === null ? '0' : kind === 'gain' ? kg : `-${kg}`;
       return (await db.query<{ id: number }>(
-        `INSERT INTO erp.stock_adjustment (company_id, piece_id, kind, location, pieces, weight_kg, new_length_mm, reason, status, entered_by)
-         VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8, 'pending', $9) RETURNING id::int AS id`,
-        [await companyId(db), pieceId, kind, location, pieces, weight, newLength, reason, me(request)])).rows[0]!.id;
+        `INSERT INTO erp.stock_adjustment (company_id, piece_id, kind, location, pieces, weight_kg, new_length_mm, reason, status, entered_by, old_product_id, new_product_id)
+         VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8, 'pending', $9, CASE WHEN $10::bigint IS NOT NULL THEN (SELECT product_id FROM erp.stock_piece WHERE id = $2) END, $10) RETURNING id::int AS id`,
+        [await companyId(db), pieceId, kind, location, pieces, weight, newLength, reason, me(request), newProductId])).rows[0]!.id;
     }).catch(rethrowDb);
     const status = (await app.db.query<{ status: string }>('SELECT status FROM erp.stock_adjustment WHERE id = $1', [id])).rows[0]!.status;
     return reply.code(201).send({ id, status, statusLabel: ADJ_WORDS[status] });
