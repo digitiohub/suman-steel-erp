@@ -49,6 +49,7 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   complaint: { title: 'Complaint', file: 'complaint.md' },
   'job-work': { title: 'Job work', file: 'job_work.md' },
   reports: { title: 'Reports', file: 'reports.md' },
+  collections: { title: 'Collections', file: 'collections.md' },
 };
 
 export function howToText(slug: string): string | null {

@@ -119,16 +119,28 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     const values = [customerId, receiptDate, amount, mode, textField(b.bank, 80, 'bank', errors, 'bank'), mode === 'cheque' ? chequeNo : null, dateField(b.chequeDate, 'cheque date', errors, 'chequeDate'), utr,
       rupeesField(b.tdsAmount, 'TDS', errors, 'tdsAmount') ?? '0', idField(b.advanceOrderId, 'order', errors, 'advanceOrderId'), textField(b.note, 300, 'note', errors, 'note')];
     throwIfAny(errors);
-    const out = await withActor(app.db, actorOf(request), async (db) => {
-      const number = (await nextDocumentNumber(db, 'receipt', 'receipt', receiptDate!, me(request))).formatted;
-      const id = (await db.query<{ id: number }>(
-        `INSERT INTO erp.receipt (company_id, number, customer_id, receipt_date, amount, mode, bank, cheque_no, cheque_date, utr, tds_amount, advance_order_id, note, created_by)
-         VALUES ($1, $2, $3, $4::date, $5::numeric, $6, $7, $8, $9::date, $10, $11::numeric, $12, $13, $14) RETURNING id::int AS id`,
-        [await companyId(db), number, ...values, me(request)])).rows[0]!.id;
-      if (!values[9]) await allocate(db, id, b.allocations ?? 'auto', me(request));   // an advance against an order stays on account (S09)
-      return { id, number };
-    }).catch(rethrowDb);
+    const out = await withActor(app.db, actorOf(request), (db) => makeReceipt(db, me(request), values, b.allocations ?? 'auto')).catch(rethrowDb);
     return reply.code(201).send(out);
+  });
+  /** values: customer, date, amount, mode, bank, cheque no., cheque date, UTR, TDS, advance order, note. */
+  async function makeReceipt(db: pg.PoolClient, userId: number, values: unknown[], allocations: unknown) {
+    const number = (await nextDocumentNumber(db, 'receipt', 'receipt', values[1] as string, userId)).formatted;
+    const id = (await db.query<{ id: number }>(
+      `INSERT INTO erp.receipt (company_id, number, customer_id, receipt_date, amount, mode, bank, cheque_no, cheque_date, utr, tds_amount, advance_order_id, note, created_by)
+       VALUES ($1, $2, $3, $4::date, $5::numeric, $6, $7, $8, $9::date, $10, $11::numeric, $12, $13, $14) RETURNING id::int AS id`,
+      [await companyId(db), number, ...values, userId])).rows[0]!.id;
+    if (!values[9]) await allocate(db, id, allocations, userId);   // an advance against an order stays on account (S09)
+    return { id, number };
+  }
+
+  // M14: a deposited post-dated cheque that clears becomes a receipt, applied to the oldest invoices.
+  stepsOf(app, '/pdc-cheques')('clear', 'money.receipt.create', async (db, id, request) => {
+    const c = (await db.query<{ customer_id: number; amount: string; bank: string; cheque_no: string; cheque_date: string }>(
+      `SELECT customer_id::int, amount::text, bank, cheque_no, cheque_date::text FROM erp.pdc_cheque WHERE id = $1 AND status = 'deposited' FOR UPDATE`, [id])).rows[0];
+    if (!c) throw new FlowError(409, 'Only a deposited cheque clears.');
+    const r = await makeReceipt(db, me(request), [c.customer_id, todayIn(app), c.amount, 'cheque', c.bank, c.cheque_no, c.cheque_date, null, '0', null, 'Post-dated cheque cleared'], 'auto');
+    await db.query(`UPDATE erp.pdc_cheque SET status = 'cleared', receipt_id = $2 WHERE id = $1`, [id, r.id]);
+    return r;
   });
 
   const rstep = stepsOf(app, '/receipts');

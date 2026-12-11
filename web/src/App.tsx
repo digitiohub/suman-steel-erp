@@ -31,6 +31,7 @@ import { StockControlScreen, StockCountScreen, StockCountsScreen, StockReportScr
 import { ComplaintFormScreen, ComplaintsScreen, ComplaintViewScreen } from './screens/Complaints';
 import { JobWorkScreen, JobWorkViewScreen } from './screens/JobWork';
 import { ReportsScreen } from './screens/Reports';
+import { CollectionsScreen } from './screens/Collections';
 import { OutstandingScreen, PaymentFormScreen, PaymentsScreen, PaymentViewScreen, ReceiptFormScreen, ReceiptsScreen, ReceiptViewScreen } from './screens/Money';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
@@ -162,6 +163,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/payments' && canPayments) return { page: <PaymentsScreen canCreate={can('money.payment.create')} /> };
     if (path === '/payments/new' && can('money.payment.create')) return { page: <PaymentFormScreen key="p-new" />, title: 'Enter a payment' };
     if ((m = match('/payments/:id', path)) && canPayments) return { page: <PaymentViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor payment' };
+    if (path === '/collections' && canReceipts) return { page: <CollectionsScreen /> };
     // Phase 6: reports.
     if (path === '/reports' && (can('report.view') || can('report.profit.view'))) return { page: <ReportsScreen /> };
     // Phase 5d: job work.

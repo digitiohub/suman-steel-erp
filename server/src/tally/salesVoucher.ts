@@ -6,13 +6,14 @@ import type { Db } from '../db.js';
 import { paise } from '../decimal.js';
 import { gstLedger, loadMaps, signedPaise, type Entry, type VoucherData } from './voucherXml.js';
 
-interface Ledgers { sales: string | null; salesReturn: string | null; bank: string | null; cash: string | null; tdsReceivable: string | null }
+interface Ledgers { sales: string | null; salesReturn: string | null; bank: string | null; cash: string | null; tdsReceivable: string | null; writeoff: string | null }
 async function loadLedgers(db: Db, companyId: number): Promise<Ledgers> {
   const r = await db.query<Ledgers>(
-    `SELECT s.name AS sales, sr.name AS "salesReturn", b.name AS bank, c.name AS cash, t.name AS "tdsReceivable" FROM erp.tally_connection x
+    `SELECT s.name AS sales, sr.name AS "salesReturn", b.name AS bank, c.name AS cash, t.name AS "tdsReceivable", w.name AS writeoff FROM erp.tally_connection x
        LEFT JOIN erp.tally_ledger s ON s.id = x.sales_ledger_id LEFT JOIN erp.tally_ledger sr ON sr.id = x.sales_return_ledger_id LEFT JOIN erp.tally_ledger b ON b.id = x.bank_ledger_id
-       LEFT JOIN erp.tally_ledger c ON c.id = x.cash_ledger_id LEFT JOIN erp.tally_ledger t ON t.id = x.tds_receivable_ledger_id WHERE x.company_id = $1`, [companyId]);
-  return r.rows[0] ?? { sales: null, salesReturn: null, bank: null, cash: null, tdsReceivable: null };
+       LEFT JOIN erp.tally_ledger c ON c.id = x.cash_ledger_id LEFT JOIN erp.tally_ledger t ON t.id = x.tds_receivable_ledger_id
+       LEFT JOIN erp.tally_ledger w ON w.id = x.writeoff_ledger_id WHERE x.company_id = $1`, [companyId]);
+  return r.rows[0] ?? { sales: null, salesReturn: null, bank: null, cash: null, tdsReceivable: null, writeoff: null };
 }
 
 const CUSTOMER_LEDGER = (customer: string, site: string) =>
@@ -91,6 +92,20 @@ export async function loadSalesVoucher(db: Db, row: { company_id: number; source
     const entries: Entry[] = [{ ledger: party, side: 'Cr', paise: paise(h.amount) + tds, bill: h.invoice ? { name: h.invoice, type: 'Agst Ref' } : { name: h.number, type: 'On Account' } }, { ledger: money, side: 'Dr', paise: paise(h.amount) }];
     if (tds > 0n) entries.push({ ledger: tdsLedger, side: 'Dr', paise: tds });
     return { data: { type: 'Receipt', number: h.number, date: h.date, party, reference: h.utr ?? h.cheque, referenceDate: null, narration: `Receipt ${h.number} from ${h.customer}`, entries } };
+  }
+
+  // M12: a write-off journal — the customer is credited against the invoice, the write-off ledger debited.
+  if (row.source_type === 'money_writeoff') {
+    const h = (await db.query<{ amount: string; reason: string; invoice: string; customer: string; party: string | null }>(
+      `SELECT w.amount::text AS amount, w.reason, i.number AS invoice, c.legal_name AS customer, ${CUSTOMER_LEDGER('c.id', 's.id')} AS party
+         FROM erp.money_writeoff w JOIN erp.sales_invoice i ON i.id = w.invoice_id JOIN erp.customer_site s ON s.id = i.customer_site_id JOIN erp.customer c ON c.id = s.customer_id WHERE w.id = $1`, [row.source_id])).rows[0];
+    if (!h) return { problems: ['The write-off is not found.'] };
+    const party = need(h.party, `Link ${h.customer} to its Tally ledger on the Customer page (C14).`);
+    const ledger = need(led.writeoff, 'Choose the write-off ledger in the Tally connection.');
+    if (problems.length) return { problems: [...new Set(problems)] };
+    const v = (await db.query<{ number: string; date: string }>(`SELECT voucher_number AS number, voucher_date::text AS date FROM erp.tally_voucher WHERE source_type = 'money_writeoff' AND source_id = $1`, [row.source_id])).rows[0]!;
+    return { data: { type: 'Journal', number: v.number, date: v.date, party, reference: h.invoice, referenceDate: null, narration: `Written off invoice ${h.invoice} of ${h.customer}: ${h.reason}`,
+      entries: [{ ledger: party, side: 'Cr', paise: paise(h.amount), bill: { name: h.invoice, type: 'Agst Ref' } }, { ledger, side: 'Dr', paise: paise(h.amount) }] } };
   }
 
   // vendor_payment

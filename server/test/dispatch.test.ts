@@ -207,9 +207,62 @@ describe('Challan and invoice — Phase 4b', () => {
   });
 });
 
+describe('Collections — Phase 4c', () => {
+  const balance = async () => (await send('accounts', 'GET', `/invoices/${s.invoice}`)).json().invoice.balance as string;
+  it('M12 — A small difference is written off at once with its reason and goes to Tally; above the limit it waits for the Owner', async () => {
+    const small = await ok('accounts', 'POST', '/writeoffs', { invoiceId: s.invoice, amount: '40.00', kind: 'bank_charges', reason: 'DEMO bank charges deducted' });
+    expect(small.status).toBe('posted');
+    expect(await balance()).toBe('5150.00');
+    expect((await t.pool.query(`SELECT voucher_type FROM erp.tally_voucher WHERE source_type = 'money_writeoff' AND source_id = $1`, [small.id])).rows[0].voucher_type).toBe('Journal');
+    const big = await ok('accounts', 'POST', '/writeoffs', { invoiceId: s.invoice, amount: '150.00', kind: 'cash_discount', reason: 'DEMO cash discount asked' });
+    expect(big.status).toBe('pending');
+    expect((await send('head', 'POST', `/writeoffs/${big.id}/approve`, {})).statusCode).toBe(403);
+    await ok('owner', 'POST', `/writeoffs/${big.id}/refuse`, { reason: 'DEMO no discount on this order' });
+    expect(await balance()).toBe('5150.00');
+  });
+
+  it('M14 — A post-dated cheque is deposited on its date, not before; cleared, it becomes a receipt — U07: which closes the promise to pay', async () => {
+    const promise = (await ok('accounts', 'POST', '/promises', { customerId: customer, promisedDate: today(), amount: '1000.00', note: 'DEMO Mr Rao on the phone' })).id;
+    const tomorrow = new Date(Date.parse(`${today()}T00:00:00Z`) + 864e5).toISOString().slice(0, 10);
+    const later = (await ok('accounts', 'POST', '/pdc-cheques', { customerId: customer, chequeNo: '200001', bank: 'DEMO Axis', chequeDate: tomorrow, amount: '1000.00' })).id;
+    const r = await send('accounts', 'POST', `/pdc-cheques/${later}/deposit`, {});
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toMatch(/deposited on or after/);
+    const now = (await ok('accounts', 'POST', '/pdc-cheques', { customerId: customer, chequeNo: '200002', bank: 'DEMO Axis', chequeDate: today(), amount: '1000.00' })).id;
+    expect((await send('accounts', 'GET', '/collections')).json().cheques.find((c: { id: number }) => c.id === now).depositToday).toBe(true);
+    await ok('accounts', 'POST', `/pdc-cheques/${now}/deposit`);
+    const receipt = await ok('accounts', 'POST', `/pdc-cheques/${now}/clear`);
+    expect(receipt.number).toMatch(/^RCT\//);
+    expect(await balance()).toBe('4150.00');
+    expect((await t.pool.query(`SELECT status FROM erp.payment_promise WHERE id = $1`, [promise])).rows[0].status).toBe('kept');
+  });
+
+  it('U05 — Interest is worked out from the due date at the Owner’s rate, approved by the Owner, with its working to send', async () => {
+    const early = await send('accounts', 'POST', '/interest-claims', { invoiceId: s.invoice });
+    expect(early.statusCode).toBe(409);
+    const due = (await t.pool.query<{ d: string }>(`SELECT (due_date + 30)::text AS d FROM erp.sales_invoice WHERE id = $1`, [s.invoice])).rows[0]!.d;
+    const id = (await ok('accounts', 'POST', '/interest-claims', { invoiceId: s.invoice, toDate: due })).id;
+    const k = (await t.pool.query(`SELECT days, amount::text AS amount, round(principal * 18 * 30 / 36500, 2)::text AS want FROM erp.interest_claim WHERE id = $1`, [id])).rows[0];
+    expect(k.days).toBe(30);
+    expect(k.amount).toBe(k.want);
+    expect((await send('head', 'POST', `/interest-claims/${id}/approve`, {})).statusCode).toBe(403);
+    await ok('owner', 'POST', `/interest-claims/${id}/approve`);
+    expect((await send('accounts', 'GET', `/interest-claims/${id}/working.pdf`)).headers['content-type']).toBe('application/pdf');
+  });
+
+  it('U06 — A final notice needs the Owner or the Accounts head; U08 — Accounts puts the hold on from collections, only the Owner lifts it', async () => {
+    expect((await send('accounts', 'POST', '/reminders', { invoiceId: s.invoice, stage: 'final', channel: 'email' })).statusCode).toBe(403);
+    expect((await send('head', 'POST', '/reminders', { invoiceId: s.invoice, stage: 'final', channel: 'email' })).statusCode).toBe(201);
+    await ok('accounts', 'POST', `/collections/customers/${customer}/hold`, { reason: 'DEMO 30 days overdue' });
+    expect((await send('accounts', 'POST', `/customers/${customer}/release-hold`, { reason: 'DEMO' })).statusCode).toBe(403);
+    await ok('owner', 'POST', `/customers/${customer}/release-hold`, { reason: 'DEMO paid in full' });
+  });
+});
+
 describe('Receipts and outstanding — Phase 4c', () => {
   it('M09 — A receipt equal to an invoice’s balance is applied to it; the invoice is then paid', async () => {
-    const r = await ok('accounts', 'POST', '/receipts', { customerId: customer, receiptDate: today(), amount: '5190.00', mode: 'neft', bank: 'DEMO HDFC', utr: 'DEMOUTR0001' });
+    const left = (await send('accounts', 'GET', `/invoices/${s.invoice}`)).json().invoice.balance as string;
+    const r = await ok('accounts', 'POST', '/receipts', { customerId: customer, receiptDate: today(), amount: left, mode: 'neft', bank: 'DEMO HDFC', utr: 'DEMOUTR0001' });
     expect(r.number).toMatch(/^RCT\/\d\d-\d\d\/\d+$/);
     expect((await send('accounts', 'GET', `/invoices/${s.invoice}`)).json().invoice.balance).toBe('0.00');
     expect((await send('accounts', 'GET', `/receivables?customerId=${customer}`)).json().invoices).toHaveLength(0);

@@ -103,6 +103,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/approvals', label: 'Approvals', show: canApprove, group: 'Control centre', icon: 'approvals', tone: 'green', about: 'Changes waiting for a second person: credit, bank accounts, masters, grade names.' },
     { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Control centre', icon: 'alerts', tone: 'red', about: 'Locked accounts and logins tried from outside the office.' },
     { path: '/receipts', label: 'Receipts', show: canReceipts, group: 'Finance', icon: 'rupee', tone: 'green', about: 'Money from customers, applied to their invoices; what is left stays on account.' },
+    { path: '/collections', label: 'Collections', show: canReceipts, group: 'Finance', icon: 'approvals', tone: 'orange', about: 'Reminders due today, promises to pay, post-dated cheques, write-offs, interest on late payment and the credit hold.' },
     { path: '/outstanding', label: 'Outstanding', show: canReceipts, group: 'Finance', icon: 'list', tone: 'red', about: 'What each customer still owes, by age, with the statement.' },
     { path: '/payments', label: 'Vendor payments', show: canPayments, group: 'Finance', icon: 'rupee', tone: 'gold', about: 'Bills due and payments to vendors: entered, approved by the Owner, paid.' },
     { path: '/reports', label: 'Reports', show: can('report.view') || can('report.profit.view'), group: 'Finance', icon: 'list', tone: 'navy', about: 'Sales and purchase registers, GST cross-checks, ageing, stock by HSN, profit (Owners) and the morning summary.' },

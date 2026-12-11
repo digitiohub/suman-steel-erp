@@ -239,6 +239,8 @@ const READS: Record<string, string> = {
   '/reports/:name/export.xlsx': 'any:report.view|report.profit.view',
   '/reports/:name/report.pdf': 'any:report.view|report.profit.view',
   '/reports/morning-summary': 'report.view',
+  '/collections': 'any:money.receipt.create|sales.invoice.create|report.view',
+  '/interest-claims/:id/working.pdf': 'any:money.receipt.create|sales.invoice.create|report.view',
   // Complaints (Phase 5c).
   '/complaints': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|qc.mark|report.view',
   '/complaints/export.xlsx': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|qc.mark|report.view',

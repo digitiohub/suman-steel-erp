@@ -12,7 +12,7 @@ import { navigate } from '../router';
 import { Card, Problem, SummaryBanner } from '../ui';
 
 interface Status {
-  connection: { tallyCompany: string | null; enabled: boolean; mode: 'test' | 'live'; proven: boolean; provenOn: string | null; provenBy: string | null; provenNote: string | null; purchaseLedgerId: number | null; purchaseReturnLedgerId: number | null; salesLedgerId: number | null; salesReturnLedgerId: number | null; bankLedgerId: number | null; cashLedgerId: number | null; tdsReceivableLedgerId: number | null };
+  connection: { tallyCompany: string | null; enabled: boolean; mode: 'test' | 'live'; proven: boolean; provenOn: string | null; provenBy: string | null; provenNote: string | null; purchaseLedgerId: number | null; purchaseReturnLedgerId: number | null; salesLedgerId: number | null; salesReturnLedgerId: number | null; bankLedgerId: number | null; cashLedgerId: number | null; tdsReceivableLedgerId: number | null; writeoffLedgerId: number | null };
   connector: { lastSeen: string; online: boolean; version: string | null; tallyVersion: string | null; tallyCompany: string | null } | null;
   keys: { id: number; label: string; prefix: string; createdOn: string; createdBy: string; revoked: boolean; revokeReason: string | null }[];
   counts: { pending: number; claimed: number; sent: number; failed: number; needsLook: number };
@@ -34,6 +34,7 @@ const LEDGER_KEYS = [
   ['bankLedgerId', 'Bank ledger', 'Receipts and payments by bank.'],
   ['cashLedgerId', 'Cash ledger', 'Receipts and payments in cash.'],
   ['tdsReceivableLedgerId', 'TDS receivable ledger', 'The TDS a customer deducts from a payment.'],
+  ['writeoffLedgerId', 'Write-off ledger', 'Small differences, bank charges and cash discounts written off an invoice.'],
 ] as const;
 
 export function TallyConnectionScreen({ isOwner }: { isOwner: boolean }) {
