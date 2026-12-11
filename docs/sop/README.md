@@ -46,3 +46,4 @@ The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bol
 | Stock reports | [stock_report.md](stock_report.md) |
 | Complaint | [complaint.md](complaint.md) |
 | Job work | [job_work.md](job_work.md) |
+| Reports | [reports.md](reports.md) |

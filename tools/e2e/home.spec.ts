@@ -46,6 +46,7 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   { name: 'Transporters', path: '/transporters', heading: 'Transporters', probe: '/vendors?type=transporter' },
   { name: 'Tax & HSN', path: '/hsn-codes', heading: 'HSN / SAC codes', probe: '/hsn-codes' },
   { name: 'Vendor payments', path: '/payments', heading: 'Vendor payments', probe: '/payments' },
+  { name: 'Reports', path: '/reports', heading: 'Reports', probe: '/reports' },
   { name: 'Tally link', path: '/tally', heading: 'Tally connection', probe: '/tally/status' },
   { name: 'Import from Excel', path: '/import', heading: 'Import from Excel', probe: null },
   { name: 'Approvals', path: '/approvals', heading: 'Approvals', probe: '/approvals' },
@@ -58,10 +59,10 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
 /** What each role sees today (owner's list, Step 2h). Written out so a change in a role is a visible change here. */
 const EXPECTED: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', string[]> = {
   owner: TILES.map((t) => t.name),
-  purchase: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Tally link', 'Settings'],
+  purchase: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Reports', 'Tally link', 'Settings'],
   stores: ['Dashboard', 'Complaints', 'Requisitions', 'GRN', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
-  head: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Tally link', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
-  viewer: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
+  head: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Reports', 'Tally link', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
+  viewer: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Reports', 'Settings'],
 };
 
 test.describe.configure({ mode: 'serial' });

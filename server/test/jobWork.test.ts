@@ -145,4 +145,21 @@ describe('Job work — Phase 5d', () => {
     const v = (await t.pool.query(`SELECT voucher_type, voucher_number FROM erp.tally_voucher WHERE source_type = 'sales_invoice_cancel' AND source_id = $1`, [inv])).rows[0];
     expect(v.voucher_type).toBe('Journal');
   });
+
+  it('RP05 — The sales register lists the period’s invoices with their status and exact totals; RP09 — it exports to Excel and PDF', async () => {
+    const r = (await send('head', 'GET', `/reports/sales-register?from=${today()}&to=${today()}`)).json();
+    expect(r.rows.some((x: { status: string }) => x.status === 'cancelled')).toBe(true);
+    const sum = r.rows.reduce((a: bigint, x: { total: string }) => a + BigInt(x.total.replace('.', '')), 0n);
+    expect(r.totals.total.replace('.', '')).toBe(sum.toString());
+    for (const end of ['export.xlsx', 'report.pdf']) expect((await send('head', 'GET', `/reports/sales-register/${end}?from=${today()}&to=${today()}`)).statusCode).toBe(200);
+  });
+
+  it('RP02 — The GSTR-3B summary gives output GST and input credit; RP07 — profit is for Owners only; RP08 — the morning summary', async () => {
+    const r = (await send('head', 'GET', '/reports/gstr3b')).json();
+    expect(r.rows.map((x: { head: string }) => x.head.slice(0, 6))).toEqual(['3.1(a)', '4(A)(5']);
+    expect((await send('head', 'GET', '/reports/profit')).statusCode).toBe(403);
+    expect((await send('owner', 'GET', '/reports/profit')).statusCode).toBe(200);
+    expect((await send('head', 'GET', '/reports')).json().reports.some((x: { name: string }) => x.name === 'profit')).toBe(false);
+    expect((await send('head', 'GET', '/reports/morning-summary')).json().summary).toHaveProperty('overdue');
+  });
 });

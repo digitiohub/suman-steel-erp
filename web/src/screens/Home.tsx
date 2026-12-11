@@ -69,6 +69,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
     'Control & Accounts': [
       { name: 'Tax & HSN', path: '/hsn-codes', icon: 'tax', show: true },
       { name: 'Vendor payments', path: '/payments', icon: 'payments', show: canPayments },
+      { name: 'Reports', path: '/reports', icon: 'reports', show: can('report.view') || can('report.profit.view') },
       { name: 'Tally link', path: '/tally', icon: 'tally', show: canTally },
       { name: 'Import from Excel', path: '/import', icon: 'imports', show: importPages(me).length > 0 },
       { name: 'Approvals', path: '/approvals', icon: 'approvals', show: canApprove, badge: badgeFor(me, 'approvals') },
