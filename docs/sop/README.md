@@ -41,3 +41,6 @@ The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bol
 | Receipt | [receipt.md](receipt.md) |
 | Outstanding | [outstanding.md](outstanding.md) |
 | Vendor payment | [vendor_payment.md](vendor_payment.md) |
+| Stock control | [stock_control.md](stock_control.md) |
+| Physical count | [stock_count.md](stock_count.md) |
+| Stock reports | [stock_report.md](stock_report.md) |

@@ -27,6 +27,7 @@ import { TransporterBillsScreen } from './screens/TransporterBills';
 import { TallyConnectionScreen, TallyReconciliationScreen, TallyVouchersScreen } from './screens/TallyLink';
 import { QuotationFormScreen, QuotationsScreen, QuotationViewScreen, SalesOrderFormScreen, SalesOrdersScreen, SalesOrderViewScreen, SalesSettingsScreen } from './screens/Sales';
 import { ChallanFormScreen, ChallansScreen, ChallanViewScreen, CreditNoteFormScreen, CreditNotesScreen, CreditNoteViewScreen, CuttingJobScreen, CuttingScreen, InvoicesScreen, InvoiceViewScreen } from './screens/Dispatch';
+import { StockControlScreen, StockCountScreen, StockCountsScreen, StockReportScreen } from './screens/StockControl';
 import { OutstandingScreen, PaymentFormScreen, PaymentsScreen, PaymentViewScreen, ReceiptFormScreen, ReceiptsScreen, ReceiptViewScreen } from './screens/Money';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
@@ -158,6 +159,11 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/payments' && canPayments) return { page: <PaymentsScreen canCreate={can('money.payment.create')} /> };
     if (path === '/payments/new' && can('money.payment.create')) return { page: <PaymentFormScreen key="p-new" />, title: 'Enter a payment' };
     if ((m = match('/payments/:id', path)) && canPayments) return { page: <PaymentViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor payment' };
+    // Phase 5b: stock control.
+    if (path === '/stock-control' && can('stock.view')) return { page: <StockControlScreen canAdjust={can('stock.adjust.enter')} canMove={can('stock.rack.manage') || can('stock.adjust.enter')} /> };
+    if (path === '/stock-counts' && can('stock.view')) return { page: <StockCountsScreen canStart={can('stock.rack.manage') || can('stock.adjust.enter')} /> };
+    if ((m = match('/stock-counts/:id', path)) && can('stock.view')) return { page: <StockCountScreen key={m.id} id={Number(m.id)} />, title: 'Physical count' };
+    if (path === '/stock-report' && can('stock.view')) return { page: <StockReportScreen /> };
     if (path === '/sales-settings' && can('company.settings')) return { page: <SalesSettingsScreen />, title: 'Sales settings' };
     if (path === '/customers' && can('customer.view')) return { page: <CustomersScreen canCreate={can('customer.create')} /> };
     if (path === '/customers/new' && can('customer.create')) return { page: <CustomerNewScreen key="customer-new" isOwner={me.user.isOwner} />, title: 'Add a customer' };

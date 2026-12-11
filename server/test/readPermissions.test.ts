@@ -223,6 +223,16 @@ const READS: Record<string, string> = {
   '/payments/export.xlsx': 'any:money.payment.create|money.payment.approve|purchase.bill.approve',
   '/payments/due': 'any:money.payment.create|money.payment.approve|purchase.bill.approve',
   '/payments/:id': 'any:money.payment.create|money.payment.approve|purchase.bill.approve',
+  // Stock control (Phase 5b): read by whoever sees stock.
+  '/stock-adjustments': 'stock.view',
+  '/stock-adjustments/export.xlsx': 'stock.view',
+  '/stock-control/bar': 'stock.view',
+  '/rack-moves': 'stock.view',
+  '/stock-counts': 'stock.view',
+  '/stock-counts/export.xlsx': 'stock.view',
+  '/stock-counts/:id': 'stock.view',
+  '/stock-report': 'stock.view',
+  '/stock-report/export.xlsx': 'stock.view',
 };
 
 let t: TestApp;
