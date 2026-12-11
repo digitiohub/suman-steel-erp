@@ -164,4 +164,31 @@ export function registerJobWorkRoutes(app: FastifyInstance): void {
     await withActor(app.db, actorOf(request), (db) => must(db, `UPDATE erp.mg_process SET charge_id = $2, rate = $3::numeric WHERE id = $1`, [request.params.id, chargeId, rate], 'No such process.')).catch(rethrowDb);
     return { ok: true };
   });
+
+  // JW10: a job-work bill (an expense bill) matched to the jobs received from its vendor, checked at the agreed rate.
+  app.get<{ Params: { id: number } }>('/purchase-bills/:id/job-work', { config: { permission: 'any:purchase.bill.create|purchase.bill.approve' }, schema: { params: idParams } }, async (request) => {
+    const bill = (await app.db.query<{ vendor_id: number; status: string; kind: string }>(`SELECT vendor_id::int, status, kind FROM erp.purchase_bill WHERE id = $1`, [request.params.id])).rows[0];
+    if (!bill) throw notFound('bill');
+    const lines = await app.db.query(
+      `SELECT x.id::int AS id, o.number AS "order", c.number AS challan, sp.number AS piece, x.back_kg::text AS "backKg", x.job_cost::text AS "jobCost",
+              to_char(x.received_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "receivedOn", m.bill_id = $1 AS matched
+         FROM erp.job_work_challan_line x JOIN erp.job_work_challan c ON c.id = x.challan_id JOIN erp.job_work_order o ON o.id = c.order_id JOIN erp.stock_piece sp ON sp.id = x.piece_id
+         LEFT JOIN erp.job_work_bill_match m ON m.challan_line_id = x.id
+        WHERE o.vendor_id = $2 AND x.received_at IS NOT NULL AND NOT x.rejected AND (m.id IS NULL OR m.bill_id = $1) ORDER BY x.received_at, x.id`, [request.params.id, bill.vendor_id]);
+    const expected = (await app.db.query<{ e: string | null }>(`SELECT erp.job_work_bill_expected($1)::text AS e`, [request.params.id])).rows[0]!.e;
+    return { lines: lines.rows, expected, may: { match: bill.status === 'draft' && bill.kind === 'expense' && may(request, 'purchase.bill.create') } };
+  });
+  app.put<{ Params: { id: number }; Body: Body }>('/purchase-bills/:id/job-work', { config: { permission: 'purchase.bill.create' }, schema: { params: idParams, body: anyObject } }, async (request) => {
+    const raw = Array.isArray(request.body.lineIds) ? request.body.lineIds : null;
+    const ids = raw?.map((v) => idOf(v));
+    if (!ids || ids.some((v) => v === null)) throw new FlowError(400, 'Tick the jobs this bill is for.');
+    await withActor(app.db, actorOf(request), async (db) => {
+      await db.query(`DELETE FROM erp.job_work_bill_match WHERE bill_id = $1`, [request.params.id]);
+      for (const id of ids) await db.query(`INSERT INTO erp.job_work_bill_match (bill_id, challan_line_id, matched_by) VALUES ($1, $2, $3)`, [request.params.id, id, request.user!.id]);
+    }).catch((e: unknown) => {
+      if (e instanceof Error && /job_work_bill_match_once/.test(e.message)) throw new FlowError(409, 'One of these jobs is already on another bill.');
+      return rethrowDb(e);
+    });
+    return { ok: true };
+  });
 }

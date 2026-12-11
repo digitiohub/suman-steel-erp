@@ -10,6 +10,7 @@
 6. When pieces come back, type the **kg back** and press **Received**: the piece returns to Main stock at that weight, and the job cost is added to its cost.
 7. A piece that is not right: press **Rejected** with the reason; it stays at the vendor for rework.
 8. When every piece is back, the order shows **All back**.
+9. The vendor's bill: Accounts enters it in **Purchase bills** as an **expense** bill with the machining SAC, then ticks the jobs it is for under **Job work on this bill** and presses **Save the jobs ticked**. If the bill is not what the jobs come to at the agreed rate, it shows **Different** and the Owner is told when it is posted. TDS 194C is taken when the vendor is paid.
 
 ![A job-work order with its pieces sent and received](img/job-work-1.png)
 

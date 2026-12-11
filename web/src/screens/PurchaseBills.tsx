@@ -410,6 +410,37 @@ interface BillDetail {
   may: { edit: boolean; submit: boolean; return: boolean; post: boolean; cancel: boolean; amend: boolean; decide: boolean; release: boolean };
 }
 
+/** JW10: the jobs received from this vendor that the bill is for, and what they come to at the agreed rate. */
+function JobWorkMatch({ id, taxable }: { id: number; taxable: string }) {
+  const [d, setD] = useState<{ lines: { id: number; order: string; challan: string; piece: string; backKg: string; jobCost: string | null; receivedOn: string; matched: boolean }[]; expected: string | null; may: { match: boolean } } | null>(null);
+  const [ticked, setTicked] = useState<number[]>([]);
+  const load = useCallback(() => api<NonNullable<typeof d>>('GET', `/purchase-bills/${id}/job-work`).then((r) => (setD(r), setTicked(r.lines.filter((l) => l.matched).map((l) => l.id)))), [id]);
+  useEffect(() => {
+    void load().catch(() => setD(null));
+  }, [load]);
+  if (!d || (!d.lines.length && !d.expected)) return null;
+  return (
+    <Card title="Job work on this bill" wide>
+      <table className="list">
+        <thead><tr><th /><th>Job-work order</th><th>Challan</th><th>Piece</th><th>Received</th><th className="num">Kg back</th><th className="num">At the agreed rate</th></tr></thead>
+        <tbody>
+          {d.lines.map((l) => (
+            <tr key={l.id}>
+              <td><input type="checkbox" aria-label={`Bill piece ${l.piece}`} disabled={!d.may.match} checked={ticked.includes(l.id)} onChange={(e) => setTicked(e.target.checked ? [...ticked, l.id] : ticked.filter((x) => x !== l.id))} /></td>
+              <td>{l.order}</td><td>{l.challan}</td><td><code>{l.piece}</code></td><td>{l.receivedOn}</td><td className="num">{l.backKg}</td><td className="num">{l.jobCost ? rupees(l.jobCost) : '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="small">
+        Jobs ticked come to {d.expected ? rupees(d.expected) : '—'} at the agreed rate; this bill is {rupees(taxable)} before GST.
+        {d.expected && d.expected !== taxable ? <> <Badge kind="warn">Different</Badge> The Owner is told when it is posted.</> : null}
+      </p>
+      {d.may.match ? <ActButton label="Save the jobs ticked" run={() => api('PUT', `/purchase-bills/${id}/job-work`, { lineIds: ticked }).then(load)} /> : null}
+    </Card>
+  );
+}
+
 export function BillViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<BillDetail | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -538,6 +569,8 @@ export function BillViewScreen({ id }: { id: number }) {
           Taxable {rupees(t.taxable)} · {b.interState ? `IGST ${rupees(t.igst)}` : `CGST ${rupees(t.cgst)} + SGST ${rupees(t.sgst)}`} · round-off {t.roundOff} · <strong>Total {rupees(t.grandTotal)}</strong>
         </p>
       </Card>
+
+      {b.kind === 'expense' ? <JobWorkMatch id={id} taxable={t.taxable} /> : null}
 
       {b.status === 'posted' ? (
         <Card title="Corrections after posting" wide>

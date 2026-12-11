@@ -162,4 +162,21 @@ describe('Job work — Phase 5d', () => {
     expect((await send('head', 'GET', '/reports')).json().reports.some((x: { name: string }) => x.name === 'profit')).toBe(false);
     expect((await send('head', 'GET', '/reports/morning-summary')).json().summary).toHaveProperty('overdue');
   });
+
+  it('JW10 — The vendor’s job-work bill is matched to the jobs received; a value off the agreed rate alerts the Owner at posting', async () => {
+    const sac = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.hsn_code WHERE code = '998898'`)).rows[0]!.id;
+    const bill = (await ok('purchase', 'POST', '/purchase-bills', { kind: 'expense', vendorId: s.vendor, vendorInvoiceNo: 'GW-77', invoiceDate: today(), dueDate: today(), grnIds: [], charges: [],
+      lines: [{ description: 'DEMO grinding, 2 pieces', hsnId: sac, quantity: '1', rate: '100.00' }] })).id;
+    const jw = (await send('purchase', 'GET', `/purchase-bills/${bill}/job-work`)).json();
+    expect(jw.lines.length).toBeGreaterThan(0);
+    await ok('purchase', 'PUT', `/purchase-bills/${bill}/job-work`, { lineIds: jw.lines.map((l: { id: number }) => l.id) });
+    const want = (await send('purchase', 'GET', `/purchase-bills/${bill}/job-work`)).json().expected;
+    expect(want).toBe(jw.lines.reduce((a: bigint, l: { jobCost: string }) => a + BigInt(l.jobCost.replace('.', '')), 0n).toString().replace(/(\d\d)$/, '.$1'));
+    const other = (await ok('purchase', 'POST', '/purchase-bills', { kind: 'expense', vendorId: s.vendor, vendorInvoiceNo: 'GW-78', invoiceDate: today(), dueDate: today(), grnIds: [], charges: [],
+      lines: [{ description: 'DEMO again', hsnId: sac, quantity: '1', rate: '10.00' }] })).id;
+    expect((await send('purchase', 'PUT', `/purchase-bills/${other}/job-work`, { lineIds: [jw.lines[0].id] })).statusCode).toBe(409);
+    await ok('purchase', 'POST', `/purchase-bills/${bill}/submit`);
+    await ok('head', 'POST', `/purchase-bills/${bill}/post`);
+    expect((await t.pool.query(`SELECT message FROM erp.owner_alert WHERE kind = 'job_work_bill_rate'`)).rows[0].message).toMatch(/agreed rate/);
+  });
 });
