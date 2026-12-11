@@ -297,3 +297,58 @@ describe('Tally — sales and money vouchers', () => {
     expect(xml).toContain('<BILLTYPE>New Ref</BILLTYPE><AMOUNT>-5226.00</AMOUNT>');
   });
 });
+
+describe('Complaints — Phase 5c', () => {
+  it('MC02 — A credit note on a complaint waits for the inspection; a piece comes back into “Returned — QC” (K06)', async () => {
+    await t.pool.query(`UPDATE erp.customer SET credit_hold = false, credit_hold_reason = NULL, credit_hold_by = NULL, credit_hold_at = NULL`);
+    s.complaint = (await ok('sales', 'POST', '/complaints', { customerSiteId: site, invoiceId: s.invoice, kind: 'quality', description: 'DEMO cracks on two pieces' })).id;
+    const line = (await send('accounts', 'GET', `/invoices/${s.invoice}`)).json().lines[0].id;
+    const early = await send('accounts', 'POST', '/credit-notes', { invoiceId: s.invoice, complaintId: s.complaint, kind: 'other', reason: 'DEMO cracks', lines: [{ invoiceLineId: line, quantity: '1.000', rate: '10.00' }] });
+    expect(early.statusCode).toBe(409);
+    expect(early.json().error).toMatch(/only after the inspection/);
+    const d = (await send('sales', 'GET', `/complaints/${s.complaint}`)).json();
+    expect(d.returnable).toHaveLength(4);
+    s.piece = d.returnable[0].pieceId;
+    await ok('sales', 'POST', `/complaints/${s.complaint}/receive`, { pieceId: s.piece, weightKg: '6.150', rackId: d.racks[0].id });
+    expect((await t.pool.query(`SELECT erp.piece_location($1) AS l`, [s.piece])).rows[0].l).toBe('returned_qc');
+  });
+
+  it('MC02 — Only quality (QC) or an Owner inspects; after it the returned piece goes back to stock', async () => {
+    expect((await send('sales', 'POST', `/complaints/${s.complaint}/inspect`, { decision: 'accepted', note: 'DEMO' })).statusCode).toBe(403);
+    await ok('stores', 'POST', `/complaints/${s.complaint}/inspect`, { decision: 'accepted', note: 'DEMO hairline cracks confirmed on one piece' });
+    const ret = (await send('stores', 'GET', `/complaints/${s.complaint}`)).json().returns[0];
+    await ok('stores', 'POST', `/complaint-returns/${ret.id}/decide`, { outcome: 'to_stock' });
+    expect((await t.pool.query(`SELECT erp.piece_location($1) AS l`, [s.piece])).rows[0].l).toBe('main');
+  });
+
+  it('MC03 — The free replacement goes on a challan made from the complaint, approved by the Owner, with no invoice', async () => {
+    const r = await send('sales', 'POST', '/challans', { customerSiteId: site, kind: 'replacement', complaintId: s.complaint, lines: [{ pieceId: s.piece }] });
+    expect(r.statusCode, r.body).toBe(201);
+    const blocked = await send('sales', 'POST', `/challans/${r.json().id}/post`, {});
+    expect(blocked.json().error).toMatch(/Owner’s approval/);
+    await ok('owner', 'POST', `/challans/${r.json().id}/approve`, { reason: 'DEMO replacement agreed' });
+    await ok('sales', 'POST', `/challans/${r.json().id}/post`);
+    expect((await t.pool.query(`SELECT count(*)::int AS n FROM erp.sales_invoice WHERE challan_id = $1`, [r.json().id])).rows[0].n).toBe(0);
+    const noReplacement = await send('sales', 'POST', '/challans', { customerSiteId: site, kind: 'replacement', lines: [{ pieceId: s.piece }] });
+    expect(noReplacement.statusCode).toBe(409);
+  });
+
+  it('MC01 — A complaint closes only with its case and root cause, and shows its profit or loss', async () => {
+    const early = await send('sales', 'POST', `/complaints/${s.complaint}/close`, {});
+    expect(early.statusCode).toBe(409);
+    expect(early.json().error).toMatch(/root cause/);
+    await ok('sales', 'PUT', `/complaints/${s.complaint}`, { caseCode: 'C2', extraCost: '250.00', vendorRecovery: '0', rootCause: 'DEMO saw blade worn; changed' });
+    await ok('sales', 'POST', `/complaints/${s.complaint}/close`);
+    const d = (await send('owner', 'GET', `/complaints/${s.complaint}`)).json();
+    expect(d.complaint.status).toBe('closed');
+    expect(d.result.extra).toBe('250.00');
+    expect(d.result.net.startsWith('-')).toBe(true);
+  });
+
+  it('L20 — A shortage reported on delivery opens a complaint by itself', async () => {
+    const r = await ok('sales', 'POST', `/challans/${s.challan}/delivered`, { note: 'DEMO one piece short', shortage: true });
+    expect(r.complaintId).toBeTruthy();
+    const d = (await send('sales', 'GET', `/complaints/${r.complaintId}`)).json();
+    expect(d.complaint).toMatchObject({ source: 'delivery_shortage', status: 'open' });
+  });
+});

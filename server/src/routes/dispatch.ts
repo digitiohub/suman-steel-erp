@@ -203,9 +203,25 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
   });
 
   // L02, L12: what a plant can be sent — each open order line with the free pieces that fit it (its own cut pieces first).
-  app.get<{ Querystring: { siteId?: string; challanId?: string } }>('/challans/ready', { config: { permission: 'sales.delivery.create' } }, async (request) => {
+  app.get<{ Querystring: { siteId?: string; challanId?: string; complaintId?: string } }>('/challans/ready', { config: { permission: 'sales.delivery.create' } }, async (request) => {
     const site = idOf(request.query.siteId);
     if (!site) return { lines: [] };
+    const complaint = idOf(request.query.complaintId);
+    if (complaint) {
+      // MC03: a replacement may be any free piece of a product the complaint's challan sent (or an approved equivalent).
+      const { rows } = await app.db.query(
+        `SELECT NULL::int AS "orderLineId", 'Replacement' AS "order", false AS "onHold", row_number() OVER (ORDER BY x.product_id)::int AS "lineNo", erp.product_label(x.product_id) AS product,
+                NULL::text AS "customerGrade", 'pcs' AS unit, '0' AS quantity, NULL::text AS "orderedKg", '0.000' AS "sentKg",
+                coalesce((SELECT jsonb_agg(jsonb_build_object('pieceId', sp.id, 'number', sp.number, 'weightKg', b.weight_kg::text, 'pieces', b.pieces, 'lengthMm', trim_scale(sp.length_mm)::text,
+                                                              'cutForLine', false, 'product', erp.product_label(sp.product_id)) ORDER BY sp.source = 'remnant' DESC, sp.received_on, sp.id)
+                            FROM erp.stock_piece sp JOIN erp.stock_balance b ON b.piece_id = sp.id AND b.location = 'main' AND b.pieces > 0
+                           WHERE sp.product_id IN (SELECT erp.products_for(x.product_id)) AND erp.piece_free(sp.id) AND sp.cutting_job_id IS NULL), '[]') AS pieces
+           FROM (SELECT DISTINCT sp.product_id FROM erp.complaint c LEFT JOIN erp.sales_invoice i ON i.id = c.invoice_id
+                   JOIN erp.delivery_challan_line d ON d.challan_id = coalesce(c.challan_id, i.challan_id) JOIN erp.stock_piece sp ON sp.id = d.piece_id WHERE c.id = $1) x`,
+        [complaint],
+      );
+      return { lines: rows };
+    }
     const { rows } = await app.db.query(
       `SELECT l.id::int AS "orderLineId", o.number AS "order", o.on_hold AS "onHold", l.line_no AS "lineNo", erp.product_label(l.product_id) AS product, l.customer_grade AS "customerGrade",
               l.unit, l.quantity::text AS quantity, l.weight_kg::text AS "orderedKg", erp.order_line_sent_kg(l.id)::text AS "sentKg",
@@ -224,7 +240,7 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     return { lines: rows };
   });
 
-  interface ChallanInput { customerSiteId: number; deliveryAddressId: number | null; kind: 'sale' | 'replacement' | 'scrap'; freightTerms: string | null; transporterId: number | null; vehicleNo: string | null; lines: { orderLineId: number | null; pieceId: number; printGrade: string | null }[] }
+  interface ChallanInput { complaintId: number | null; customerSiteId: number; deliveryAddressId: number | null; kind: 'sale' | 'replacement' | 'scrap'; freightTerms: string | null; transporterId: number | null; vehicleNo: string | null; lines: { orderLineId: number | null; pieceId: number; printGrade: string | null }[] }
   function checkChallan(b: Body): ChallanInput {
     const errors: Errors = {};
     const lines = (Array.isArray(b.lines) ? (b.lines as Body[]) : []).slice(0, 200).map((l, i) => ({
@@ -234,6 +250,7 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     }));
     if (lines.length === 0) errors.lines = 'Choose at least one piece to send (L12).';
     const input = {
+      complaintId: idField(b.complaintId, 'complaint', errors, 'complaintId'),
       customerSiteId: idField(b.customerSiteId, 'customer and plant', errors, 'customerSiteId', true) ?? 0,
       deliveryAddressId: idField(b.deliveryAddressId, 'delivery address', errors, 'deliveryAddressId'),
       kind: oneOf(b.kind, ['sale', 'replacement', 'scrap'] as const, 'kind of challan', errors, 'kind') ?? 'sale',
@@ -254,9 +271,9 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     const freight = c.freightTerms ?? (await db.query<{ f: string | null }>(`SELECT o.freight_terms AS f FROM erp.sales_order_line l JOIN erp.sales_order o ON o.id = l.order_id WHERE l.id = $1`, [c.lines.find((l) => l.orderLineId)?.orderLineId ?? 0])).rows[0]?.f ?? null;
     if (id === null) {
       id = (await db.query<{ id: number }>(
-        `INSERT INTO erp.delivery_challan (company_id, kind, customer_site_id, delivery_address_id, challan_date, freight_terms, transporter_id, vehicle_no, created_by)
-         VALUES ($1, $2, $3, $4, erp.today_ist(), $5, $6, $7, $8) RETURNING id::int AS id`,
-        [await companyId(db), c.kind, c.customerSiteId, delivery, freight, c.transporterId, c.vehicleNo, userId],
+        `INSERT INTO erp.delivery_challan (company_id, kind, customer_site_id, delivery_address_id, challan_date, freight_terms, transporter_id, vehicle_no, created_by, complaint_id)
+         VALUES ($1, $2, $3, $4, erp.today_ist(), $5, $6, $7, $8, $9) RETURNING id::int AS id`,
+        [await companyId(db), c.kind, c.customerSiteId, delivery, freight, c.transporterId, c.vehicleNo, userId, c.complaintId],
       )).rows[0]!.id;
     } else {
       await must(db, `UPDATE erp.delivery_challan SET delivery_address_id = $2, freight_terms = $3, transporter_id = $4, vehicle_no = $5, credit_approved_by = NULL, over_send_approved_by = NULL WHERE id = $1 AND status = 'draft'`,
@@ -376,7 +393,17 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     if (note && note.length > 300) throw new FlowError(400, 'The note is longer than 300 characters.');
     const r = await must(db, `UPDATE erp.delivery_challan SET status = CASE WHEN status = 'invoiced' THEN status ELSE 'delivered' END, received_note = $2 WHERE id = $1 AND status IN ('ready', 'dispatched', 'invoiced') RETURNING number`,
       [id, note], 'Only a challan on its way is marked delivered.');
-    if (request.body?.shortage === true) await alertOwner(db, 'challan_shortage', 'delivery_challan', id, `Challan ${r.rows[0].number}: the customer reports a shortage or damage — ${note ?? 'no details'}.`);
+    if (request.body?.shortage === true) {
+      // L20: a shortage or damage at the customer starts a complaint at once, and the Owner hears.
+      await db.query(`SELECT set_config('erp.challan_shortage', $1, true)`, [String(id)]);
+      const c = await db.query<{ id: number }>(
+        `INSERT INTO erp.complaint (company_id, customer_site_id, challan_id, invoice_id, source, kind, description, reported_on, created_by)
+         SELECT d.company_id, d.customer_site_id, d.id, (SELECT i.id FROM erp.sales_invoice i WHERE i.challan_id = d.id AND i.status = 'posted'), 'delivery_shortage', 'short_weight',
+                $2, erp.today_ist(), $3 FROM erp.delivery_challan d WHERE d.id = $1 RETURNING id::int AS id`,
+        [id, `Shortage or damage reported on delivery of challan ${r.rows[0].number}: ${note ?? 'no details'}`, request.user!.id]);
+      await alertOwner(db, 'challan_shortage', 'complaint', c.rows[0]!.id, `Challan ${r.rows[0].number}: the customer reports a shortage or damage — ${note ?? 'no details'}. A complaint is open.`);
+      return { complaintId: c.rows[0]!.id };
+    }
   });
   dstep('cancel', 'sales.delivery.create', async (db, id, request, reason) => {
     await db.query('SELECT erp.challan_cancel($1, $2, $3)', [id, reason, me(request)]);
@@ -583,6 +610,7 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     const invoiceId = idField(b.invoiceId, 'invoice', errors, 'invoiceId', true);
     const kind = oneOf(b.kind, ['rate_difference', 'short_supply', 'return', 'other'] as const, 'kind', errors, 'kind', true);
     const reason = textField(b.reason, 300, 'reason', errors, 'reason', true);
+    const complaintId = idField(b.complaintId, 'complaint', errors, 'complaintId');
     const lines = (Array.isArray(b.lines) ? (b.lines as Body[]) : []).slice(0, 100).map((l, i) => ({
       invoiceLineId: idField(l.invoiceLineId, `invoice line of line ${i + 1}`, errors, `lines.${i}.invoiceLineId`, true),
       quantity: kgField(l.quantity, `quantity of line ${i + 1}`, errors, `lines.${i}.quantity`, true),
@@ -591,8 +619,8 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     if (lines.length === 0) errors.lines = 'Add at least one line.';
     throwIfAny(errors);
     const id = await withActor(app.db, actorOf(request, reason), async (db) => {
-      const nid = (await db.query<{ id: number }>(`INSERT INTO erp.sales_credit_note (company_id, invoice_id, kind, note_date, reason, created_by) VALUES ($1, $2, $3, erp.today_ist(), $4, $5) RETURNING id::int AS id`,
-        [await companyId(db), invoiceId, kind, reason, me(request)])).rows[0]!.id;
+      const nid = (await db.query<{ id: number }>(`INSERT INTO erp.sales_credit_note (company_id, invoice_id, kind, note_date, reason, created_by, complaint_id) VALUES ($1, $2, $3, erp.today_ist(), $4, $5, $6) RETURNING id::int AS id`,
+        [await companyId(db), invoiceId, kind, reason, me(request), complaintId])).rows[0]!.id;
       for (const l of lines) await db.query(`INSERT INTO erp.sales_credit_note_line (note_id, invoice_line_id, quantity, rate) VALUES ($1, $2, $3::numeric, $4::numeric)`, [nid, l.invoiceLineId, l.quantity, l.rate]);
       return nid;
     }).catch(rethrowDb);

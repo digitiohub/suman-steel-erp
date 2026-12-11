@@ -25,6 +25,7 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   { name: 'Challans', path: '/challans', heading: 'Delivery challans', probe: '/challans' },
   { name: 'Invoices', path: '/invoices', heading: 'Sales invoices', probe: '/invoices' },
   { name: 'Outstanding', path: '/outstanding', heading: 'Outstanding', probe: '/receivables' },
+  { name: 'Complaints', path: '/complaints', heading: 'Complaints', probe: '/complaints' },
   { name: 'Requisitions', path: '/requisitions', heading: 'Requisitions', probe: '/requisitions' },
   { name: 'Purchase orders', path: '/purchase-orders', heading: 'Purchase orders', probe: '/purchase-orders' },
   { name: 'GRN', path: '/grns', heading: 'Goods receipts', probe: '/grns' },
@@ -56,10 +57,10 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
 /** What each role sees today (owner's list, Step 2h). Written out so a change in a role is a visible change here. */
 const EXPECTED: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', string[]> = {
   owner: TILES.map((t) => t.name),
-  purchase: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Tally link', 'Settings'],
-  stores: ['Dashboard', 'Requisitions', 'GRN', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
-  head: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Tally link', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
-  viewer: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Requisitions', 'Purchase orders', 'GRN', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
+  purchase: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Tally link', 'Settings'],
+  stores: ['Dashboard', 'Complaints', 'Requisitions', 'GRN', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
+  head: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Tally link', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
+  viewer: ['Dashboard', 'Quotations', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Cutting', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
 };
 
 test.describe.configure({ mode: 'serial' });
@@ -103,9 +104,9 @@ test('2H-02 — Each role sees only the tiles it may open (Owner, Purchase, Stor
       expect(shown.includes(t.name), `${who}: tile “${t.name}” shown = server lets ${who} read ${t.probe} (${status})`).toBe(status === 200);
     }
     expect(shown, who).toEqual(EXPECTED[who]);
-    // A group with no tile for this person is not shown at all (Stores has no Sales tile).
+    // A group with no tile for this person is not shown at all (Stores sees only Complaints under Sales).
     const groups = await main(page).locator('.tile-group-title').allTextContents();
-    expect(groups.includes('Sales')).toBe(who !== 'stores');
+    expect(groups.includes('Sales')).toBe(true);
     for (const g of groups) await expect(main(page).getByRole('region', { name: g }).locator('a.app-tile').first()).toBeVisible();
   }
 });

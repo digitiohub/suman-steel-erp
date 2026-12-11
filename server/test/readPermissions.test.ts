@@ -233,6 +233,11 @@ const READS: Record<string, string> = {
   '/stock-counts/:id': 'stock.view',
   '/stock-report': 'stock.view',
   '/stock-report/export.xlsx': 'stock.view',
+  // Complaints (Phase 5c).
+  '/complaints': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|qc.mark|report.view',
+  '/complaints/export.xlsx': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|qc.mark|report.view',
+  '/complaints/invoices': 'any:sales.order.create|sales.delivery.create|sales.invoice.create',
+  '/complaints/:id': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|qc.mark|report.view',
 };
 
 let t: TestApp;

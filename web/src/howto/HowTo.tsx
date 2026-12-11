@@ -46,6 +46,7 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   'stock-control': { title: 'Stock control', file: 'stock_control.md' },
   'stock-count': { title: 'Physical count', file: 'stock_count.md' },
   'stock-report': { title: 'Stock reports', file: 'stock_report.md' },
+  complaint: { title: 'Complaint', file: 'complaint.md' },
 };
 
 export function howToText(slug: string): string | null {

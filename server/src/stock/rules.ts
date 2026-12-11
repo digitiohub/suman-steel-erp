@@ -10,6 +10,8 @@ export const LOCATIONS = ['main', 'qc_hold', 'samples', 'rejected'] as const;
 export type Location = (typeof LOCATIONS)[number];
 /** Only Main stock is ever sellable (N06, N07, Q10). */
 export const LOCATION_WORDS: Record<Location, string> = { main: 'Main stock', qc_hold: 'QC hold', samples: 'Samples', rejected: 'Rejected — return to vendor' };
+/** Every place a bar can be, in words — also "Returned — QC", where material a customer sent back waits for inspection (K06). */
+export const placeWord = (l: string): string => LOCATION_WORDS[l as Location] ?? (l === 'returned_qc' ? 'Returned — QC' : l);
 export const SPLIT_MODES = ['length', 'weighed'] as const;
 export type SplitMode = (typeof SPLIT_MODES)[number];
 export const SPLIT_WORDS: Record<SplitMode, string> = { length: 'Split by length / size', weighed: 'Weighed piece by piece' };

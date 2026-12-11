@@ -28,6 +28,7 @@ import { TallyConnectionScreen, TallyReconciliationScreen, TallyVouchersScreen }
 import { QuotationFormScreen, QuotationsScreen, QuotationViewScreen, SalesOrderFormScreen, SalesOrdersScreen, SalesOrderViewScreen, SalesSettingsScreen } from './screens/Sales';
 import { ChallanFormScreen, ChallansScreen, ChallanViewScreen, CreditNoteFormScreen, CreditNotesScreen, CreditNoteViewScreen, CuttingJobScreen, CuttingScreen, InvoicesScreen, InvoiceViewScreen } from './screens/Dispatch';
 import { StockControlScreen, StockCountScreen, StockCountsScreen, StockReportScreen } from './screens/StockControl';
+import { ComplaintFormScreen, ComplaintsScreen, ComplaintViewScreen } from './screens/Complaints';
 import { OutstandingScreen, PaymentFormScreen, PaymentsScreen, PaymentViewScreen, ReceiptFormScreen, ReceiptsScreen, ReceiptViewScreen } from './screens/Money';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
@@ -159,6 +160,11 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/payments' && canPayments) return { page: <PaymentsScreen canCreate={can('money.payment.create')} /> };
     if (path === '/payments/new' && can('money.payment.create')) return { page: <PaymentFormScreen key="p-new" />, title: 'Enter a payment' };
     if ((m = match('/payments/:id', path)) && canPayments) return { page: <PaymentViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor payment' };
+    // Phase 5c: complaints.
+    const canComplaints = can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('qc.mark') || can('report.view');
+    if (path === '/complaints' && canComplaints) return { page: <ComplaintsScreen canCreate={can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create')} /> };
+    if (path === '/complaints/new' && (can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create'))) return { page: <ComplaintFormScreen key="mc-new" />, title: 'Record a complaint' };
+    if ((m = match('/complaints/:id', path)) && canComplaints) return { page: <ComplaintViewScreen key={m.id} id={Number(m.id)} />, title: 'Complaint' };
     // Phase 5b: stock control.
     if (path === '/stock-control' && can('stock.view')) return { page: <StockControlScreen canAdjust={can('stock.adjust.enter')} canMove={can('stock.rack.manage') || can('stock.adjust.enter')} /> };
     if (path === '/stock-counts' && can('stock.view')) return { page: <StockCountsScreen canStart={can('stock.rack.manage') || can('stock.adjust.enter')} /> };

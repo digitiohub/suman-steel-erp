@@ -333,7 +333,9 @@ interface ReadyLine { orderLineId: number; order: string; onHold: boolean; lineN
 
 export function ChallanFormScreen() {
   const choices = useSalesChoices();
-  const [siteId, setSite] = useState(new URLSearchParams(window.location.search).get('site') ?? '');
+  const params = new URLSearchParams(window.location.search);
+  const complaintId = params.get('complaint');
+  const [siteId, setSite] = useState(params.get('site') ?? '');
   const [ready, setReady] = useState<ReadyLine[]>([]);
   const [picked, setPicked] = useState<Record<number, { orderLineId: number; printGrade: string }>>({});
   const [deliveryAddressId, setDelivery] = useState('');
@@ -342,7 +344,7 @@ export function ChallanFormScreen() {
   useEffect(() => {
     setPicked({});
     if (!siteId) return setReady([]);
-    api<{ lines: ReadyLine[] }>('GET', `/challans/ready?siteId=${siteId}`).then((r) => setReady(r.lines)).catch((e) => setProblem(message(e)));
+    api<{ lines: ReadyLine[] }>('GET', `/challans/ready?siteId=${siteId}${complaintId ? `&complaintId=${complaintId}` : ''}`).then((r) => setReady(r.lines)).catch((e) => setProblem(message(e)));
   }, [siteId]);
   if (!choices) return <Problem message="Loading…" />;
   const site = choices.sites.find((s) => String(s.id) === siteId);
@@ -350,7 +352,7 @@ export function ChallanFormScreen() {
     setProblem(null);
     try {
       const lines = Object.entries(picked).map(([pieceId, p]) => ({ pieceId: Number(pieceId), orderLineId: p.orderLineId, printGrade: p.printGrade || null }));
-      const r = await api<{ id: number }>('POST', '/challans', { customerSiteId: Number(siteId), deliveryAddressId: deliveryAddressId ? Number(deliveryAddressId) : null, vehicleNo: vehicleNo || null, lines });
+      const r = await api<{ id: number }>('POST', '/challans', { kind: complaintId ? 'replacement' : 'sale', complaintId: complaintId ? Number(complaintId) : null, customerSiteId: Number(siteId), deliveryAddressId: deliveryAddressId ? Number(deliveryAddressId) : null, vehicleNo: vehicleNo || null, lines });
       navigate(`/challans/${r.id}`);
     } catch (err) {
       setProblem(err instanceof ApiError ? message(err) : message(err));
@@ -359,9 +361,10 @@ export function ChallanFormScreen() {
   return (
     <section className="card card-wide">
       <p><HowToButton slug="challan" /></p>
+      {complaintId ? <p className="small">A free replacement for complaint {complaintId}: the Owner approves it before it is posted, and it has no invoice.</p> : null}
       <Section title="Customer">
         <FormField label="Customer and plant" required>
-          <select name="customerSiteId" value={siteId} onChange={(e) => setSite(e.target.value)}>
+          <select name="customerSiteId" value={siteId} disabled={!!complaintId} onChange={(e) => setSite(e.target.value)}>
             <option value="">Choose…</option>
             {choices.sites.map((s) => (
               <option key={s.id} value={s.id}>
@@ -753,6 +756,7 @@ export function CreditNotesScreen() {
 
 export function CreditNoteFormScreen() {
   const invoiceId = new URLSearchParams(window.location.search).get('invoice') ?? '';
+  const complaintId = new URLSearchParams(window.location.search).get('complaint');
   const [inv] = useDoc<InvoiceDetail>(`/invoices/${invoiceId}`);
   const [kind, setKind] = useState('rate_difference');
   const [reason, setReason] = useState('');
@@ -764,7 +768,7 @@ export function CreditNoteFormScreen() {
     setProblem(null);
     try {
       const lines = Object.entries(rows).filter(([, r]) => r.quantity || r.rate).map(([lid, r]) => ({ invoiceLineId: Number(lid), ...r }));
-      const r = await api<{ id: number }>('POST', '/credit-notes', { invoiceId: Number(invoiceId), kind, reason, lines });
+      const r = await api<{ id: number }>('POST', '/credit-notes', { invoiceId: Number(invoiceId), complaintId: complaintId ? Number(complaintId) : null, kind, reason, lines });
       navigate(`/credit-notes/${r.id}`);
     } catch (err) {
       if (err instanceof ApiError) setErrors(err.fields);

@@ -62,6 +62,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/challans', label: 'Delivery challans', show: canChallans, group: 'Sales', icon: 'truck', tone: 'green', about: 'Pieces sent to the customer against confirmed orders; posting makes the invoice with the same number.' },
     { path: '/invoices', label: 'Sales invoices', show: canInvoices, group: 'Sales', icon: 'rupee', tone: 'navy', about: 'One invoice per challan, same number: checked by one person, posted by another.' },
     { path: '/credit-notes', label: 'Credit notes', show: canInvoices, group: 'Sales', icon: 'rupee', tone: 'orange', about: 'Money given back against a posted invoice: rate difference, short supply, returns.' },
+    { path: '/complaints', label: 'Complaints', show: can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('qc.mark') || can('report.view'), group: 'Sales', icon: 'alerts', tone: 'red', about: 'What customers report after delivery: inspection, credit note or free replacement, root cause and profit or loss.' },
     { path: '/sales-settings', label: 'Sales settings', show: can('company.settings'), group: 'Sales', icon: 'settings', tone: 'navy', about: 'Validity, delivery days, margin, over-send, tolerance, discount and e-way bill limits.' },
 
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },

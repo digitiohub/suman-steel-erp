@@ -40,6 +40,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
       { name: 'Challans', path: '/challans', icon: 'challan', show: canChallans },
       { name: 'Invoices', path: '/invoices', icon: 'invoice', show: canInvoices },
       { name: 'Outstanding', path: '/outstanding', icon: 'receivables', show: canReceipts },
+      { name: 'Complaints', path: '/complaints', icon: 'complaints', show: can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('qc.mark') || can('report.view') },
     ],
     Purchase: [
       { name: 'Requisitions', path: '/requisitions', icon: 'requisition', show: canReadRequisitions, badge: badgeFor(me, 'requisitions') },

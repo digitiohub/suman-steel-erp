@@ -13,7 +13,7 @@ import { companyId, rethrowDb } from '../parties/common.js';
 import { clean } from '../parties/rules.js';
 import { idOf, notFound } from '../purchase/lines.js';
 import { anyObject, idField, idParams, kgField, must, oneOf, registerList, rupeesField, stepsOf, textField, throwIfAny, type Body, type Errors } from '../sales/common.js';
-import { LOCATION_WORDS, type Location } from '../stock/rules.js';
+import { placeWord } from '../stock/rules.js';
 import { may } from './customers.js';
 
 const READ = 'stock.view';
@@ -34,7 +34,7 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
     search: ['sp.number', 'a.reason'],
     statuses: { pending: `a.status = 'pending'`, posted: `a.status = 'posted'`, refused: `a.status = 'refused'` },
     excel: [['Bar', 'bar'], ['Product', 'product'], ['Kind', 'kindLabel'], ['Kg', 'weightKg'], ['Value (₹)', 'value'], ['Reason', 'reason'], ['Status', 'statusLabel'], ['Entered by', 'enteredBy'], ['On', 'enteredOn']],
-    finish: (rows, request) => rows.map((r) => ({ ...r, kindLabel: KIND_WORDS[r.kind as string], statusLabel: ADJ_WORDS[r.status as string], locationLabel: LOCATION_WORDS[r.location as Location],
+    finish: (rows, request) => rows.map((r) => ({ ...r, kindLabel: KIND_WORDS[r.kind as string], statusLabel: ADJ_WORDS[r.status as string], locationLabel: placeWord(r.location as string),
       value: may(request, 'cost.view') ? r.value : null, mayDecide: r.status === 'pending' && may(request, 'stock.adjust.approve') && r.enteredById !== me(request) })),
     extra: (request) => ({ may: { enter: may(request, 'stock.adjust.enter'), move: may(request, 'stock.rack.manage') || may(request, 'stock.adjust.enter') } }),
   });
@@ -55,7 +55,7 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
     const errors: Errors = {};
     const pieceId = idField(b.pieceId, 'bar', errors, 'pieceId', true);
     const kind = oneOf(b.kind, ['write_off', 'loss', 'gain', 'correction'] as const, 'kind', errors, 'kind', true);
-    const location = oneOf(b.location, ['main', 'qc_hold', 'samples', 'rejected'] as const, 'place', errors, 'location') ?? 'main';
+    const location = oneOf(b.location, ['main', 'qc_hold', 'samples', 'rejected', 'returned_qc'] as const, 'place', errors, 'location') ?? 'main';
     const whole = b.wholeBar === true && kind === 'write_off';
     const kg = kgField(b.weightKg, 'kilograms', errors, 'weightKg', kind !== 'correction' && !whole);
     const newLength = rupeesField(b.newLengthMm, 'length measured', errors, 'newLengthMm', kind === 'correction');
@@ -63,7 +63,7 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
     throwIfAny(errors);
     const id = await withActor(app.db, actorOf(request, reason), async (db) => {
       const have = (await db.query<{ pieces: number; kg: string }>(`SELECT pieces, weight_kg::text AS kg FROM erp.stock_balance WHERE piece_id = $1 AND location = $2`, [pieceId, location])).rows[0];
-      if (!have && kind !== 'gain') throw new FlowError(409, `This bar is not in ${LOCATION_WORDS[location]}.`);
+      if (!have && kind !== 'gain') throw new FlowError(409, `This bar is not in ${placeWord(location)}.`);
       // A write-off of the whole bar takes all of it out; otherwise only the kg (a part of it, or a correction).
       const pieces = whole ? -have!.pieces : 0;
       const weight = whole ? `-${have!.kg}` : kg === null ? '0' : kind === 'gain' ? kg : `-${kg}`;
@@ -131,7 +131,7 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
       `SELECT l.id::int AS id, sp.number AS bar, erp.product_label(sp.product_id) AS product, l.location, l.expected_pieces AS "expectedPieces", l.expected_kg::text AS "expectedKg", l.found,
               l.counted_kg::text AS "countedKg", l.note FROM erp.stock_count_line l JOIN erp.stock_piece sp ON sp.id = l.piece_id WHERE l.count_id = $1 ORDER BY sp.number`, [request.params.id])).rows;
     const counter = may(request, 'stock.rack.manage') || may(request, 'stock.adjust.enter');
-    return { count: { ...head, statusLabel: COUNT_WORDS[head.status] }, lines: lines.map((l) => ({ ...l, locationLabel: LOCATION_WORDS[l.location as Location] })),
+    return { count: { ...head, statusLabel: COUNT_WORDS[head.status] }, lines: lines.map((l) => ({ ...l, locationLabel: placeWord(l.location as string) })),
       may: { tick: head.status === 'open' && counter, submit: head.status === 'open' && counter, reopen: head.status === 'submitted' && counter, approve: head.status === 'submitted' && request.user!.isOwner,
              cancel: (head.status === 'open' || head.status === 'submitted') && counter } };
   });
@@ -175,7 +175,7 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
     },
     excel: [['Bar', 'bar'], ['Product', 'product'], ['Grade', 'grade'], ['Shape', 'shape'], ['Place', 'locationLabel'], ['Rack', 'rack'], ['Pieces', 'pieces'], ['Kg', 'weightKg'], ['Length (mm)', 'lengthMm'],
             ['Received', 'receivedOn'], ['Age (days)', 'ageDays'], ['Last moved', 'lastMoved'], ['Value (₹)', 'value']],
-    finish: (rows, request) => rows.map((r) => ({ ...r, locationLabel: LOCATION_WORDS[r.location as Location], value: may(request, 'cost.view') ? r.value : null })),
+    finish: (rows, request) => rows.map((r) => ({ ...r, locationLabel: placeWord(r.location as string), value: may(request, 'cost.view') ? r.value : null })),
     extra: async (request) => ({
       totals: may(request, 'cost.view')
         ? (await app.db.query(`SELECT count(*)::int AS bars, coalesce(sum(weight_kg), 0)::text AS kg, coalesce(sum(value), 0)::text AS value FROM erp.stock_report WHERE location = 'main'`)).rows[0]
