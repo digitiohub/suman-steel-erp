@@ -968,13 +968,14 @@ const SETTING_FIELDS: [string, string, string][] = [
 
 export function SalesSettingsScreen() {
   const [s, setS] = useState<Record<string, string | number> | null>(null);
-  const [processes, setProcesses] = useState<{ id: number; name: string; basis: string; rate: string | null }[]>([]);
+  const [processes, setProcesses] = useState<{ id: number; name: string; basis: string; rate: string | null; chargeId: number | null }[]>([]);
+  const [charges, setCharges] = useState<{ id: number; name: string }[]>([]);
   const [canEdit, setCanEdit] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
-    api<{ settings: Record<string, string | number>; processes: typeof processes; may: { edit: boolean } }>('GET', '/sales-settings')
-      .then((r) => (setS(r.settings), setProcesses(r.processes), setCanEdit(r.may.edit)))
+    api<{ settings: Record<string, string | number>; processes: typeof processes; charges: typeof charges; may: { edit: boolean } }>('GET', '/sales-settings')
+      .then((r) => (setS(r.settings), setProcesses(r.processes), setCharges(r.charges ?? []), setCanEdit(r.may.edit)))
       .catch((e) => setProblem(message(e)));
   }, []);
   if (!s) return <Problem message={problem ?? 'Loading…'} />;
@@ -999,14 +1000,26 @@ export function SalesSettingsScreen() {
           </FormField>
         ))}
       </Section>
-      <Section title="Machining and grinding processes">
-        <ul>
-          {processes.map((p) => (
-            <li key={p.id}>
-              {p.name} — {p.basis === 'per_pc' ? '₹ per piece' : p.basis === 'per_kg' ? '₹ per kg' : '₹ per square inch'}
-            </li>
-          ))}
-        </ul>
+      <Section title="Machining and grinding processes" aside="Each process needs its charge (with its SAC) to be invoiced to the customer">
+        <table className="list">
+          <thead><tr><th>Process</th><th>Basis</th><th>Charge on the invoice</th><th>Usual rate (₹)</th><th /></tr></thead>
+          <tbody>
+            {processes.map((p, i) => (
+              <tr key={p.id}>
+                <td>{p.name}</td>
+                <td>{p.basis === 'per_pc' ? 'per piece' : p.basis === 'per_kg' ? 'per kg' : 'per square inch'}</td>
+                <td>
+                  <select aria-label={`${p.name} charge`} disabled={!canEdit} value={p.chargeId ?? ''} onChange={(e) => setProcesses(processes.map((x, k) => (k === i ? { ...x, chargeId: e.target.value ? Number(e.target.value) : null } : x)))}>
+                    <option value="">Not chosen</option>
+                    {charges.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </td>
+                <td><input aria-label={`${p.name} rate`} size={8} inputMode="decimal" disabled={!canEdit} value={p.rate ?? ''} onChange={(e) => setProcesses(processes.map((x, k) => (k === i ? { ...x, rate: e.target.value } : x)))} /></td>
+                <td>{canEdit ? <ActButton label="Save" run={() => api('PUT', `/sales-settings/processes/${p.id}`, { chargeId: p.chargeId, rate: p.rate || null })} /> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </Section>
       <Problem message={problem} />
       {canEdit ? (

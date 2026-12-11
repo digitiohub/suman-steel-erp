@@ -218,7 +218,8 @@ export function registerSalesRoutes(app: FastifyInstance): void {
     eway_inter_limit::text AS "ewayInterLimit", eway_intra_limit::text AS "ewayIntraLimit", row_version::int AS "rowVersion"`;
   app.get('/sales-settings', { config: { permission: 'company.settings' } }, async (request) => ({
     settings: (await app.db.query(`SELECT ${SETTINGS} FROM erp.sales_settings ORDER BY company_id LIMIT 1`)).rows[0],
-    processes: (await app.db.query(`SELECT id::int AS id, code, name, basis, rate::text AS rate, is_active AS "isActive" FROM erp.mg_process ORDER BY id`)).rows,
+    processes: (await app.db.query(`SELECT id::int AS id, code, name, basis, rate::text AS rate, charge_id::int AS "chargeId", is_active AS "isActive" FROM erp.mg_process ORDER BY id`)).rows,
+    charges: (await app.db.query(`SELECT id::int AS id, name FROM erp.charge WHERE is_active AND confirmed_at IS NOT NULL AND applies_to IN ('sales', 'both') ORDER BY name`)).rows,
     may: { edit: may(request, 'company.settings') },
   }));
   app.put<{ Body: Body }>('/sales-settings', { config: { permission: 'company.settings' }, schema: { body: anyObject } }, async (request) => {

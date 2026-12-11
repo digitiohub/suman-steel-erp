@@ -1,0 +1,124 @@
+// Phase 5d — job work through the server: the job from a confirmed M&G line, the job-work order, the challan that sends
+// the pieces to "At vendor", receiving them back with loss or rejection, the cost on the piece, and the M&G charge on
+// the customer's invoice. Every test names its rule (Operations JW01–JW12). Demo data only.
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { customerBody, gstin, plant } from './partyFixtures.js';
+import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
+
+let t: TestApp;
+const users: Record<string, DemoUser> = {};
+const cookies: Record<string, string> = {};
+const s: Record<string, number> = {};
+let pieces: number[] = [];
+
+beforeAll(async () => {
+  t = await makeTestApp();
+  for (const [name, role] of [['owner', 'owner'], ['sales', 'sales'], ['purchase', 'purchase'], ['stores', 'stores_dispatch'], ['head', 'accounts_head']] as const) {
+    users[name] = await t.createUser({ fullName: `DEMO ${name}`, email: `${name}@example.test`, roles: [role] });
+    cookies[name] = await t.login(users[name]!);
+  }
+  await t.pool.query(`INSERT INTO erp.hsn_code (code, kind, description, status, verified_by, verified_at) VALUES ('7228', 'HSN', 'DEMO Bars', 'verified', 1, now()), ('998898', 'SAC', 'DEMO Machining', 'verified', 1, now())`);
+  await t.pool.query(`INSERT INTO erp.hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) SELECT id, 18, daterange(DATE '2017-07-01', NULL), 1, now() FROM erp.hsn_code`);
+  await t.pool.query(`INSERT INTO erp.charge (code, name, sac_id, applies_to, confirmed_by, confirmed_at, ca_note, ca_date) SELECT 'MG', 'DEMO Machining charge', id, 'sales', 1, now(), 'DEMO', current_date FROM erp.hsn_code WHERE code = '998898'`);
+  await t.pool.query(`INSERT INTO erp.grade (code, material_code, description) VALUES ('P20', 'TOOL', 'DEMO Mould')`);
+  await t.pool.query(`INSERT INTO erp.product (grade_id, shape_code, dia_mm, hsn_id) SELECT g.id, 'ROUND', 50, h.id FROM erp.grade g, erp.hsn_code h WHERE h.code = '7228'`);
+  await t.pool.query(`INSERT INTO erp.product_mill_length (product_id, seq, length_mm) SELECT id, 1, 5500 FROM erp.product`);
+  await t.pool.query(`INSERT INTO erp.rack (company_id, code, name, area) VALUES (1, 'W-A/R01/C1', 'DEMO Rack', 'DEMO A')`);
+  await t.pool.query(`INSERT INTO erp.vendor (legal_name, type_ids, gstin, pan, state_code, credit_days) VALUES ('DEMO Grinding Works', ARRAY[erp.list_entry_id('vendor_type', 'Machining & Grinding')], $1, 'AAKCM9106F', '27', 30)`, [gstin('27', 'AAKCM9106F')]);
+  s.vendor = (await t.pool.query<{ id: number }>('SELECT id::int AS id FROM erp.vendor')).rows[0]!.id;
+  s.product = (await t.pool.query<{ id: number }>('SELECT id::int AS id FROM erp.product')).rows[0]!.id;
+  s.process = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.mg_process WHERE code = 'SG_ALL'`)).rows[0]!.id;
+  // Two opening pieces of 300 mm, valued at ₹200/kg.
+  const c = await t.pool.connect();
+  try {
+    await c.query('BEGIN');
+    const b = (await c.query<{ id: number }>(`INSERT INTO erp.opening_stock_batch (company_id, source, note, created_by) VALUES (1, 'screen', 'DEMO JW', $1) RETURNING id::int AS id`, [users.stores!.id])).rows[0]!.id;
+    await c.query(`INSERT INTO erp.opening_stock_line (batch_id, line_no, product_id, pieces, length_mm, weight_kg, location, rack_id) SELECT $1, n, $2, 1, 300, 4.624, 'main', (SELECT id FROM erp.rack) FROM generate_series(1, 2) n`, [b, s.product]);
+    await c.query(`SELECT set_config('erp.opening_approve', $1, true)`, [String(b)]);
+    await c.query(`UPDATE erp.opening_stock_batch SET status = 'approved', approved_by = created_by, approved_at = now() WHERE id = $1`, [b]);
+    await c.query(`SELECT erp.opening_write_stock($1, $2, current_date)`, [b, users.stores!.id]);
+    await c.query(`INSERT INTO erp.opening_stock_rate (batch_id, product_id, rate, entered_by) VALUES ($1, $2, 200, $3)`, [b, s.product, users.head!.id]);
+    await c.query(`SELECT set_config('erp.opening_value', $1, true)`, [String(b)]);
+    await c.query(`UPDATE erp.opening_stock_batch SET value_status = 'approved', value_approved_by = $2, value_approved_at = now() WHERE id = $1`, [b, users.head!.id]);
+    await c.query(`SELECT erp.opening_write_value($1)`, [b]);
+    await c.query('COMMIT');
+  } finally {
+    c.release();
+  }
+  pieces = (await t.pool.query<{ id: number }>('SELECT id::int AS id FROM erp.stock_piece ORDER BY id')).rows.map((r) => r.id);
+  const r = await send('owner', 'POST', '/customers', customerBody('DEMO Pune Moulds', gstin('27', 'AAPCP9001K'), [plant('DEMO Pune Moulds — Main', { creditLimit: '900000' })]));
+  expect(r.statusCode, r.body).toBe(201);
+  s.site = (await t.pool.query<{ id: number }>('SELECT id::int AS id FROM erp.customer_site')).rows[0]!.id;
+});
+afterAll(() => t?.close());
+
+const send = (who: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) =>
+  t.request({ method, url, cookie: cookies[who], ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }) });
+async function ok(who: string, method: 'POST' | 'PUT', url: string, payload: unknown = {}) {
+  const r = await send(who, method, url, payload);
+  expect(r.statusCode, `${url}: ${r.body}`).toBeLessThan(300);
+  return r.json();
+}
+const place = async (id: number) => (await t.pool.query(`SELECT erp.piece_location($1) AS l`, [id])).rows[0].l as string | null;
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(t.clock.now());
+
+describe('Job work — Phase 5d', () => {
+  it('JW01 — A job appears only when the order with an M&G line is confirmed', async () => {
+    s.order = (await ok('sales', 'POST', '/sales-orders', { customerSiteId: s.site, verbalBy: 'DEMO', lines: [{ productId: s.product, unit: 'pcs', quantity: '2', lengthMm: '300', rate: '250.00', rateBasis: 'per_kg', finishSize: '48x295', roughSize: '50x300', mgProcessId: s.process, mgQuantity: '2', mgRate: '45.00' }] })).id;
+    expect((await send('purchase', 'GET', '/job-work/to-order')).json().lines).toHaveLength(0);
+    await ok('sales', 'POST', `/sales-orders/${s.order}/confirm`);
+    const lines = (await send('purchase', 'GET', '/job-work/to-order')).json().lines;
+    expect(lines).toHaveLength(1);
+    s.line = lines[0].orderLineId;
+  });
+
+  it('JW02 — The job-work order: process, finish size, quantity, rate and return date; numbered JWO/ when sent', async () => {
+    s.jwo = (await ok('purchase', 'POST', '/job-work', { vendorId: s.vendor, orderLineId: s.line, processId: s.process, finishSize: '48x295', quantity: '2', rate: '45.00', returnBy: today() })).id;
+    const r = await ok('purchase', 'POST', `/job-work/${s.jwo}/send`);
+    expect(r.number).toMatch(/^JWO\/\d\d-\d\d\/\d+$/);
+    expect((await send('purchase', 'GET', '/job-work/to-order')).json().lines).toHaveLength(0);
+  });
+
+  it('JW05 — The job-work challan sends real pieces: they move to “At vendor” and count their days (JW06, JW07)', async () => {
+    const r = await ok('purchase', 'POST', `/job-work/${s.jwo}/challan`, { pieceIds: pieces, vehicleNo: 'MH12JW0001' });
+    expect(r.number).toMatch(/^JW\/\d+$/);
+    expect(await place(pieces[0]!)).toBe('at_vendor');
+    const at = (await send('owner', 'GET', '/job-work/at-vendor')).json().pieces;
+    expect(at).toHaveLength(2);
+    expect(at[0]).toMatchObject({ daysOut: 0, over300: false, value: '924.80' });
+    const pdf = await send('purchase', 'GET', `/job-work-challans/${r.challanId}/challan.pdf`);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+  });
+
+  it('JW09 — A rejection needs its reason and the piece stays at the vendor for rework', async () => {
+    const lines = (await send('stores', 'GET', `/job-work/${s.jwo}`)).json().lines;
+    expect((await send('stores', 'POST', `/job-work-lines/${lines[1].id}/receive`, { rejected: true })).statusCode).toBe(400);
+    await ok('stores', 'POST', `/job-work-lines/${lines[1].id}/receive`, { rejected: true, reason: 'DEMO under size on one face' });
+    expect(await place(pieces[1]!)).toBe('at_vendor');
+  });
+
+  it('JW08 — A piece comes back at the weight returned (the rest is machining loss) and its job cost is added (JW11)', async () => {
+    const lines = (await send('stores', 'GET', `/job-work/${s.jwo}`)).json().lines;
+    expect((await send('stores', 'POST', `/job-work-lines/${lines[0].id}/receive`, { backKg: '5.000' })).statusCode).toBe(409);
+    await ok('stores', 'POST', `/job-work-lines/${lines[0].id}/receive`, { backKg: '4.410' });
+    expect(await place(pieces[0]!)).toBe('main');
+    expect((await t.pool.query(`SELECT weight_kg::text AS kg FROM erp.stock_balance WHERE piece_id = $1`, [pieces[0]])).rows[0].kg).toBe('4.410');
+    expect((await t.pool.query(`SELECT erp.piece_job_cost($1)::text AS c`, [pieces[0]])).rows[0].c).toBe('45.00');
+    // the rejected piece is received after rework, and the order closes
+    await ok('stores', 'POST', `/job-work-lines/${lines[1].id}/receive`, { backKg: '4.400' });
+    expect((await send('purchase', 'GET', `/job-work/${s.jwo}`)).json().order.status).toBe('closed');
+  });
+
+  it('JW12 — The customer’s invoice carries the M&G charge of the same order line once the process has its charge', async () => {
+    const charge = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.charge WHERE code = 'MG'`)).rows[0]!.id;
+    expect((await send('sales', 'PUT', `/sales-settings/processes/${s.process}`, { chargeId: charge, rate: '45.00' })).statusCode).toBe(403);
+    await ok('owner', 'PUT', `/sales-settings/processes/${s.process}`, { chargeId: charge, rate: '45.00' });
+    const ch = (await ok('sales', 'POST', '/challans', { customerSiteId: s.site, lines: pieces.map((p) => ({ orderLineId: s.line, pieceId: p })) })).id;
+    await ok('sales', 'POST', `/challans/${ch}/post`);
+    const inv = (await t.pool.query<{ id: number }>('SELECT id::int AS id FROM erp.sales_invoice WHERE challan_id = $1', [ch])).rows[0]!.id;
+    const d = (await send('head', 'GET', `/invoices/${inv}`)).json();
+    expect(d.charges).toHaveLength(1);
+    expect(d.charges[0]).toMatchObject({ name: 'DEMO Machining charge', amount: '90.00' });
+  });
+});

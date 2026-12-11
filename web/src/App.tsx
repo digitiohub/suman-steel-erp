@@ -29,6 +29,7 @@ import { QuotationFormScreen, QuotationsScreen, QuotationViewScreen, SalesOrderF
 import { ChallanFormScreen, ChallansScreen, ChallanViewScreen, CreditNoteFormScreen, CreditNotesScreen, CreditNoteViewScreen, CuttingJobScreen, CuttingScreen, InvoicesScreen, InvoiceViewScreen } from './screens/Dispatch';
 import { StockControlScreen, StockCountScreen, StockCountsScreen, StockReportScreen } from './screens/StockControl';
 import { ComplaintFormScreen, ComplaintsScreen, ComplaintViewScreen } from './screens/Complaints';
+import { JobWorkScreen, JobWorkViewScreen } from './screens/JobWork';
 import { OutstandingScreen, PaymentFormScreen, PaymentsScreen, PaymentViewScreen, ReceiptFormScreen, ReceiptsScreen, ReceiptViewScreen } from './screens/Money';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
@@ -160,6 +161,10 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/payments' && canPayments) return { page: <PaymentsScreen canCreate={can('money.payment.create')} /> };
     if (path === '/payments/new' && can('money.payment.create')) return { page: <PaymentFormScreen key="p-new" />, title: 'Enter a payment' };
     if ((m = match('/payments/:id', path)) && canPayments) return { page: <PaymentViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor payment' };
+    // Phase 5d: job work.
+    const canJobWork = can('purchase.order.create') || can('purchase.receive') || can('sales.order.create') || can('report.view');
+    if (path === '/job-work' && canJobWork) return { page: <JobWorkScreen canCreate={can('purchase.order.create')} /> };
+    if ((m = match('/job-work/:id', path)) && canJobWork) return { page: <JobWorkViewScreen key={m.id} id={Number(m.id)} />, title: 'Job-work order' };
     // Phase 5c: complaints.
     const canComplaints = can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('qc.mark') || can('report.view');
     if (path === '/complaints' && canComplaints) return { page: <ComplaintsScreen canCreate={can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create')} /> };

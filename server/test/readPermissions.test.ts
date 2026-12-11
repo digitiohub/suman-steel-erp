@@ -238,6 +238,14 @@ const READS: Record<string, string> = {
   '/complaints/export.xlsx': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|qc.mark|report.view',
   '/complaints/invoices': 'any:sales.order.create|sales.delivery.create|sales.invoice.create',
   '/complaints/:id': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|qc.mark|report.view',
+  // Job work (Phase 5d).
+  '/job-work': 'any:purchase.order.create|purchase.receive|sales.order.create|report.view',
+  '/job-work/export.xlsx': 'any:purchase.order.create|purchase.receive|sales.order.create|report.view',
+  '/job-work/to-order': 'any:purchase.order.create|purchase.receive|sales.order.create|report.view',
+  '/job-work/at-vendor': 'any:purchase.order.create|purchase.receive|sales.order.create|report.view',
+  '/job-work/choices': 'any:purchase.order.create|purchase.receive|sales.order.create|report.view',
+  '/job-work/:id': 'any:purchase.order.create|purchase.receive|sales.order.create|report.view',
+  '/job-work-challans/:id/challan.pdf': 'any:purchase.order.create|purchase.receive|sales.order.create|report.view',
 };
 
 let t: TestApp;

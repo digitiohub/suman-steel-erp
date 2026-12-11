@@ -45,3 +45,4 @@ The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bol
 | Physical count | [stock_count.md](stock_count.md) |
 | Stock reports | [stock_report.md](stock_report.md) |
 | Complaint | [complaint.md](complaint.md) |
+| Job work | [job_work.md](job_work.md) |

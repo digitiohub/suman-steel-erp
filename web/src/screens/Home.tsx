@@ -53,6 +53,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
     ],
     'Stock & Operations': [
       { name: 'Cutting', path: '/cutting', icon: 'cutting', show: canCutting },
+      { name: 'Job work', path: '/job-work', icon: 'jobwork', show: can('purchase.order.create') || can('purchase.receive') || can('sales.order.create') || can('report.view') },
       { name: 'Stock', path: '/stock', icon: 'stock', show: can('stock.view') },
       // Phase 3b2: quality check per bar (with the return challans and MTCs in its module).
       { name: 'Quality check', path: '/qc', icon: 'qc', show: can('stock.view'), badge: badgeFor(me, 'qc') },
