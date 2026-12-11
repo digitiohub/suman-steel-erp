@@ -567,7 +567,23 @@ interface InvoiceDetail {
   charges: { id: number; chargeId: number; name: string; amount: string; gstRate: string | null }[];
   totals: { taxable: string; cgst: string; sgst: string; igst: string; roundOff: string; grandTotal: string };
   creditNotes: { id: number; number: string | null; status: string; total: string }[];
-  may: { edit: boolean; submit: boolean; return: boolean; post: boolean; cancel: boolean; correct: boolean; creditNote: boolean; print: boolean };
+  may: { edit: boolean; submit: boolean; return: boolean; post: boolean; cancel: boolean; correct: boolean; creditNote: boolean; print: boolean; approveDiscount?: boolean };
+}
+
+/** I21: the wording of a posted invoice — line descriptions and the note — corrected with a reason. */
+function CorrectWording({ id, lines, note, done }: { id: number; lines: { id: number; lineNo: number; description: string }[]; note: string | null; done: () => void }) {
+  const [text, setText] = useState<Record<number, string>>(Object.fromEntries(lines.map((l) => [l.id, l.description])));
+  const [n, setN] = useState(note ?? '');
+  return (
+    <Card title="Correct the wording" wide>
+      <p className="small muted">Only words change here; anything that changes money goes through a credit note.</p>
+      {lines.map((l) => (
+        <div key={l.id} className="row"><span className="small">Line {l.lineNo}</span><input aria-label={`Line ${l.lineNo} wording`} size={60} value={text[l.id] ?? ''} onChange={(e) => setText({ ...text, [l.id]: e.target.value })} /></div>
+      ))}
+      <div className="row"><span className="small">Note</span><input aria-label="Invoice note" size={60} value={n} onChange={(e) => setN(e.target.value)} /></div>
+      <ReasonAction label="Save the correction" placeholder="Why is it corrected?" onConfirm={(reason) => api('POST', `/invoices/${id}/correct`, { reason, note: n || null, lines: lines.map((l) => ({ id: l.id, description: text[l.id] })) }).then(done)} />
+    </Card>
+  );
 }
 
 export function InvoiceViewScreen({ id }: { id: number }) {
@@ -601,6 +617,7 @@ export function InvoiceViewScreen({ id }: { id: number }) {
   return (
     <div className="view">
       <Head back={['/invoices', 'Invoices']} title={<code>{v.number}</code>} badge={v.statusLabel} tone={INV_TONE[v.status] ?? 'plain'} sub={[v.submittedBy ? `submitted by ${v.submittedBy}` : '', v.postedBy ? `posted by ${v.postedBy}` : ''].filter(Boolean).join(', ')} slug="sales-invoice">
+        {d.may.approveDiscount ? <ReasonAction label="Approve the discount" kind="primary" placeholder="Why is it allowed?" onConfirm={(reason) => api('POST', `/invoices/${id}/approve-discount`, { reason }).then(load)} /> : null}
         {d.may.submit ? <ActButton label="Submit for approval" kind="primary" run={() => api('POST', `/invoices/${id}/submit`, {}).then(load)} /> : null}
         {d.may.post ? (
           <ConfirmAction label="Approve and post" title="Post this invoice?" description="It becomes owed by the customer, its due date is fixed and the challan shows as invoiced. A posted invoice is corrected only by a credit note." confirmLabel="Yes, post it"
@@ -709,6 +726,7 @@ export function InvoiceViewScreen({ id }: { id: number }) {
           Value {rupees(t.taxable)} · {v.interState ? `IGST ${rupees(t.igst)}` : `CGST ${rupees(t.cgst)} + SGST ${rupees(t.sgst)}`} · round-off {t.roundOff} · <strong>Total {rupees(t.grandTotal)}</strong>
         </p>
       </Card>
+      {d.may.correct ? <CorrectWording id={id} lines={d.lines} note={v.note} done={() => void load()} /> : null}
       {d.creditNotes.length ? (
         <Card title="Credit notes" wide>
           <ul>

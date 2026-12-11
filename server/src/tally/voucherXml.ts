@@ -15,7 +15,7 @@ export interface Entry {
   bill?: { name: string; type: 'New Ref' | 'Agst Ref' | 'Advance' | 'On Account' };
 }
 export interface VoucherData {
-  type: 'Purchase' | 'Debit Note' | 'Sales' | 'Credit Note' | 'Receipt' | 'Payment';
+  type: 'Purchase' | 'Debit Note' | 'Sales' | 'Credit Note' | 'Receipt' | 'Payment' | 'Journal';
   number: string;
   date: string; // YYYY-MM-DD
   party: string;
@@ -95,7 +95,7 @@ interface Group { kind: string; rate: string | null; taxable: string; cgst: stri
  * the GST it can claim (and the round-off) and credits the vendor; a debit note is the same turned round.
  */
 export async function loadVoucher(db: Db, row: { company_id: number; source_type: string; source_id: number }): Promise<{ data: VoucherData } | { problems: string[] }> {
-  if (['sales_invoice', 'sales_credit_note', 'receipt', 'vendor_payment'].includes(row.source_type)) return loadSalesVoucher(db, row);
+  if (['sales_invoice', 'sales_credit_note', 'receipt', 'vendor_payment', 'sales_invoice_cancel', 'receipt_cancel'].includes(row.source_type)) return loadSalesVoucher(db, row);
   const problems: string[] = [];
   const isBill = row.source_type === 'purchase_bill';
   const head = isBill

@@ -9,7 +9,8 @@
 5. Press **Save changes**, then **Submit for approval**.
 6. A second person opens it and presses **Approve and post**. The due date is fixed from the plant’s credit days, and the challan shows **Invoiced**.
 7. Press **Print (PDF)** for the three copies: Original, Duplicate for transporter, Triplicate.
-8. For a later correction of money, press **Raise a credit note**.
+8. For a later correction of money, press **Raise a credit note**. To correct only the wording (a grade name, the note), the Owner or Accounts head uses **Correct the wording** with a reason.
+9. A rate cut below the order's by more than the discount limit waits for the Owner's **Approve the discount** before it can be submitted.
 
 ![A posted invoice with its GST split and total](img/sales-invoice-1-view.png)
 

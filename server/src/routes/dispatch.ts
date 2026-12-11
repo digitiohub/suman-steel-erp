@@ -475,6 +475,7 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
         post: st === 'submitted' && may(request, 'sales.invoice.correct.approve') && meId !== head.createdById && meId !== head.submittedById,
         cancel: st === 'posted' && may(request, 'sales.invoice.cancel'), correct: st === 'posted' && may(request, 'sales.invoice.correct.approve'),
         creditNote: st === 'posted' && may(request, 'sales.invoice.create'), print: st !== 'cancelled',
+        approveDiscount: st === 'draft' && request.user!.isOwner && (head.problems as string[]).some((p) => p.includes('(I10)')),
       },
     };
   }
@@ -542,6 +543,10 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     if (low > 0) await alertOwner(db, 'invoice_low_margin', 'sales_invoice', id, `Invoice ${number} was posted with ${low} line(s) below your margin limit or without a known cost.`);
     return { number };
   });
+  // I10: the Owner approves a discount above the limit (on a draft).
+  istep('approve-discount', 'owner', async (db, id, request) => {
+    await must(db, `UPDATE erp.sales_invoice SET discount_approved_by = $2, discount_approved_at = now() WHERE id = $1 AND status = 'draft'`, [id, me(request)], 'A discount is approved while the invoice is a draft.');
+  }, 'approving the discount');
   istep('cancel', 'sales.invoice.cancel', async (db, id, _r, reason) => {
     await must(db, `UPDATE erp.sales_invoice SET status = 'cancelled', status_reason = $2 WHERE id = $1 AND status = 'posted'`, [id, reason], 'Only a posted invoice is cancelled here; a draft goes with its challan.');
   }, 'cancelling the invoice');

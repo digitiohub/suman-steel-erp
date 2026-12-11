@@ -121,4 +121,28 @@ describe('Job work — Phase 5d', () => {
     expect(d.charges).toHaveLength(1);
     expect(d.charges[0]).toMatchObject({ name: 'DEMO Machining charge', amount: '90.00' });
   });
+
+  it('I10 — A discount above the limit stops the invoice until the Owner approves it; I21 — wording is corrected after posting with a reason', async () => {
+    const inv = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.sales_invoice WHERE status = 'draft' ORDER BY id DESC LIMIT 1`)).rows[0]!.id;
+    const d = (await send('sales', 'GET', `/invoices/${inv}`)).json();
+    const lines = d.lines.map((l: { id: number; rate: string }) => ({ id: l.id, rate: '225.00', rateReason: 'DEMO agreed 10% off' }));
+    await ok('sales', 'PUT', `/invoices/${inv}`, { invoiceDate: today(), lines, charges: d.charges.map((c: { chargeId: number; amount: string }) => ({ chargeId: c.chargeId, amount: c.amount })) });
+    const r = await send('sales', 'POST', `/invoices/${inv}/submit`, {});
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toMatch(/discount of 10.00% is above your limit/);
+    expect((await send('head', 'POST', `/invoices/${inv}/approve-discount`, { reason: 'DEMO' })).statusCode).toBe(403);
+    await ok('owner', 'POST', `/invoices/${inv}/approve-discount`, { reason: 'DEMO long-standing customer' });
+    await ok('sales', 'POST', `/invoices/${inv}/submit`);
+    await ok('head', 'POST', `/invoices/${inv}/post`);
+    const line = (await send('head', 'GET', `/invoices/${inv}`)).json().lines[0];
+    await ok('head', 'POST', `/invoices/${inv}/correct`, { reason: 'DEMO customer wants their grade name', note: 'DEMO', lines: [{ id: line.id, description: 'DEMO 1.2311 — P20 Round Ø50' }] });
+    expect((await send('head', 'GET', `/invoices/${inv}`)).json().lines[0].description).toBe('DEMO 1.2311 — P20 Round Ø50');
+  });
+
+  it('I22 — Cancelling a posted invoice queues its reversal for Tally', async () => {
+    const inv = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.sales_invoice WHERE status = 'posted' ORDER BY id DESC LIMIT 1`)).rows[0]!.id;
+    await ok('head', 'POST', `/invoices/${inv}/cancel`, { reason: 'DEMO entered against the wrong customer' });
+    const v = (await t.pool.query(`SELECT voucher_type, voucher_number FROM erp.tally_voucher WHERE source_type = 'sales_invoice_cancel' AND source_id = $1`, [inv])).rows[0];
+    expect(v.voucher_type).toBe('Journal');
+  });
 });

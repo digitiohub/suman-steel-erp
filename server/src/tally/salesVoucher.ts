@@ -20,6 +20,14 @@ const CUSTOMER_LEDGER = (customer: string, site: string) =>
      ORDER BY cl.customer_site_id IS NULL LIMIT 1)`;
 
 export async function loadSalesVoucher(db: Db, row: { company_id: number; source_type: string; source_id: number }): Promise<{ data: VoucherData } | { problems: string[] }> {
+  // I22, M: a cancelled invoice or a bounced / cancelled receipt goes to Tally as a journal that turns the first voucher round.
+  if (row.source_type === 'sales_invoice_cancel' || row.source_type === 'receipt_cancel') {
+    const first = await loadSalesVoucher(db, { ...row, source_type: row.source_type === 'sales_invoice_cancel' ? 'sales_invoice' : 'receipt' });
+    if ('problems' in first) return first;
+    const v = first.data;
+    return { data: { ...v, type: 'Journal', number: `${v.number}-REV`, date: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date()),
+      narration: `Reversal of ${v.narration.charAt(0).toLowerCase()}${v.narration.slice(1)}`, entries: v.entries.map((e) => ({ ...e, side: e.side === 'Dr' ? 'Cr' : 'Dr', ...(e.bill ? { bill: { name: e.bill.name, type: 'Agst Ref' as const } } : {}) })) } };
+  }
   const problems: string[] = [];
   const m = await loadMaps(db, row.company_id);
   const led = await loadLedgers(db, row.company_id);
