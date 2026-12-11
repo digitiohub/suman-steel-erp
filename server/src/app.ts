@@ -37,6 +37,7 @@ import { registerComplaintRoutes } from './routes/complaints.js';
 import { registerJobWorkRoutes } from './routes/jobWork.js';
 import { registerReportRoutes } from './routes/reports.js';
 import { registerCollectionRoutes } from './routes/collections.js';
+import { registerSettingsRoutes } from './routes/settings.js';
 import { registerTaxRoutes } from './routes/tax.js';
 import { registerUserRoutes } from './routes/users.js';
 
@@ -200,6 +201,7 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerJobWorkRoutes(app);
   registerReportRoutes(app);
   registerCollectionRoutes(app);
+  registerSettingsRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

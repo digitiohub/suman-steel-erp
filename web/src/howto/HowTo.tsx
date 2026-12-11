@@ -50,6 +50,7 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   'job-work': { title: 'Job work', file: 'job_work.md' },
   reports: { title: 'Reports', file: 'reports.md' },
   collections: { title: 'Collections', file: 'collections.md' },
+  settings: { title: 'Settings', file: 'settings.md' },
 };
 
 export function howToText(slug: string): string | null {

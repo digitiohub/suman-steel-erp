@@ -63,7 +63,6 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/invoices', label: 'Sales invoices', show: canInvoices, group: 'Sales', icon: 'rupee', tone: 'navy', about: 'One invoice per challan, same number: checked by one person, posted by another.' },
     { path: '/credit-notes', label: 'Credit notes', show: canInvoices, group: 'Sales', icon: 'rupee', tone: 'orange', about: 'Money given back against a posted invoice: rate difference, short supply, returns.' },
     { path: '/complaints', label: 'Complaints', show: can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('qc.mark') || can('report.view'), group: 'Sales', icon: 'alerts', tone: 'red', about: 'What customers report after delivery: inspection, credit note or free replacement, root cause and profit or loss.' },
-    { path: '/sales-settings', label: 'Sales settings', show: can('company.settings'), group: 'Sales', icon: 'settings', tone: 'navy', about: 'Validity, delivery days, margin, over-send, tolerance, discount and e-way bill limits.' },
 
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
     { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
@@ -71,7 +70,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/purchase-bills', label: 'Purchase bills', show: canReadBills, group: 'Purchase', icon: 'order', tone: 'green', about: 'The vendor’s invoice against its GRNs: entered by one person, approved by another, then payable.' },
     { path: '/transporter-bills', label: 'Transporter bills', show: canReadBills, group: 'Purchase', icon: 'truck', tone: 'orange', about: 'The transporter’s own bill: its freight joins the cost of the bars it carried and is payable to the transporter.' },
     { path: '/debit-notes', label: 'Debit notes', show: canReadBills, group: 'Purchase', icon: 'rupee', tone: 'red', about: 'Money recovered from a vendor for bars sent back, a rate difference or a short weight.' },
-    { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings, group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
+    { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings && !can('company.settings'), group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
 
     { path: '/grns', label: 'Goods receipts', show: canReadGrns, group: 'Inventory', icon: 'receive', tone: 'green', about: 'Goods received against the vendor’s challan: each piece numbered, weighed and put on its rack.' },
     { path: '/cutting', label: 'Cutting', show: canCutting, group: 'Inventory', icon: 'shapes', tone: 'red', about: 'Confirmed order lines to cut: plan on a bar, release, weigh every piece — stock goes down at weighing.' },
@@ -122,6 +121,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/import/tally-ledgers', label: 'Import Tally ledgers', show: can('master.import'), group: 'Accounts / Tax & compliance', icon: 'import', tone: 'green', about: `Load the ledger list exported from TallyPrime. ${fromExcel}` },
     { path: '/import/stock-items', label: 'Import stock items', show: can('master.import'), group: 'Accounts / Tax & compliance', icon: 'import', tone: 'green', about: `Load stock items exported from TallyPrime. ${fromExcel}` },
 
+    { path: '/settings', label: 'Settings', show: can('company.settings'), group: 'Administration', icon: 'settings', tone: 'navy', about: 'Every setting in one place: company, sales, purchase, money and stock limits.' },
     { path: '/company', label: 'Company settings', show: true, group: 'Administration', icon: 'company', tone: 'red', about: 'Our company’s name, GSTIN, state and other details.' },
     { path: '/users', label: 'Users & roles', show: can('user.view'), group: 'Administration', icon: 'users', tone: 'navy', about: 'Who may log in, their roles, 2-step verification and office access.' },
     { path: '/roles', label: 'What each role may do', show: can('role.manage'), group: 'Administration', icon: 'roles', tone: 'violet', about: 'The permissions of each role.' },

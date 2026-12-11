@@ -17,4 +17,4 @@
 
 - **At the vendor** lists every piece out with its days; a yellow mark at 300 days is the GST one-year rule — bring it back.
 - A piece at the vendor cannot be cut, sold or sent again.
-- The customer's invoice carries the machining charge of the same order line once its process has a charge in **Sales settings**.
+- The customer's invoice carries the machining charge of the same order line once its process has a charge in **Settings › Sales**.

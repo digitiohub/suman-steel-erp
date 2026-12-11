@@ -127,4 +127,15 @@ describe('Stock control — Phase 5b', () => {
     const alloy = (await send('owner', 'GET', '/scrap')).json().families.find((f: { code: string }) => f.code === 'ALLOY');
     expect(alloy).toMatchObject({ kg: '12.500', value: '475.00' });
   });
+
+  it('SC07 — The money and stock limits are changed in one Settings place, by an Owner only, checked on their text', async () => {
+    const now = (await send('owner', 'GET', '/settings/money-stock')).json();
+    expect(now.stock.slowMovingDays).toMatch(/^\d+$/);
+    expect((await send('head', 'PUT', '/settings/stock', { adjustLimitValue: '8000.00', slowMovingDays: '120' })).statusCode).toBe(403);
+    const bad = await send('owner', 'PUT', '/settings/money', { ...now.money, interestRatePct: '48' });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().fields.interestRatePct).toMatch(/0 to 36/);
+    expect((await send('owner', 'PUT', '/settings/money', { ...now.money, writeoffLimit: '250.00', interestRatePct: '12.50' })).statusCode).toBe(200);
+    expect((await send('owner', 'GET', '/settings/money-stock')).json().money).toMatchObject({ writeoffLimit: '250.00', interestRatePct: '12.50' });
+  });
 });

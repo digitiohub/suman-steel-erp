@@ -18,5 +18,5 @@
 
 - **Planned** can be changed or cancelled; **Released** is on the shop floor; **Cut and weighed** is final.
 - What is left below the shape’s minimum length is scrap, not a remnant. The **saw loss** is what the cut took.
-- A piece far from its worked-out weight (more than the tolerance in Sales settings) sends the Owner an alert.
+- A piece far from its worked-out weight (more than the tolerance in Settings › Sales) sends the Owner an alert.
 - A bar on QC hold — or any bar of a held heat — is never offered, and neither are its remnants.
