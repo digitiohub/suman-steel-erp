@@ -78,7 +78,7 @@ export function registerGuard(app: FastifyInstance): void {
     if (outcome !== 'ok') return;
 
     if (permission === 'session') return;
-    if (!request.session!.totpVerified) {
+    if (!request.session!.totpVerified && !app.authConfig.twoStepOff) {
       return reply.code(401).send({ error: 'Enter your 2-step code first.', code: 'totp_required' });
     }
     if (permission === 'signed_in') return;

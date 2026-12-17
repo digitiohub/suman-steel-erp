@@ -224,13 +224,16 @@ export async function logout(app: FastifyInstance, user: AuthUser, session: Live
 }
 
 /** Own password: current password and a 2-step code are both required. Other sessions are ended. */
-export async function changePassword(app: FastifyInstance, user: AuthUser, session: LiveSession, input: { currentPassword: string; code: string; newPassword: string }, info: RequestInfo): Promise<void> {
+export async function changePassword(app: FastifyInstance, user: AuthUser, session: LiveSession, input: { currentPassword: string; code?: string; newPassword: string }, info: RequestInfo): Promise<void> {
   const { rows } = await app.db.query<{ password_hash: string }>('SELECT password_hash FROM erp.app_user WHERE id = $1', [user.id]);
   if (!(await verifyPassword(rows[0]?.password_hash ?? '', input.currentPassword))) {
     await recordFailedAttempt(app, user, info, 'wrong current password');
     throw new FlowError(401, 'The current password is wrong.');
   }
-  await checkTotp(app, user, input.code, info);
+  if (!app.authConfig.twoStepOff) {
+    if (!input.code) throw new FlowError(400, 'Enter the 2-step code from your app.');
+    await checkTotp(app, user, input.code, info);
+  }
   const problem = passwordProblem(input.newPassword, user);
   if (problem) throw new FlowError(400, problem);
 

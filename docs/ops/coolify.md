@@ -18,6 +18,7 @@ The ERP runs as two containers behind Coolify's own proxy, with PostgreSQL as a 
 | `APP_ENCRYPTION_KEY` | 32 random bytes in base64: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Keep a copy in the password manager: without it nobody's 2-step secret can be read |
 | `APP_URL` | the exact public address, `https://erp.your-domain` (no slash at the end). The server refuses every change that does not come from this address |
 | `ERP_ENV` | `test` for the first dry run, then `live`. Both refuse to start if any DEMO row is in the database |
+| `TWO_STEP_LOGIN` | `off` until the production build (client, 17 Dec 2026): password alone logs in. **Set `on` for production.** Turning it on asks everyone for a code at their next screen; people who never set up the app are asked to set it up |
 | `TRUST_PROXY` | `2` (Coolify's proxy + nginx). Never more than there are: a wrong number lets a visitor fake the address that the office-only login checks |
 
 ## Known limits to close before go-live (for the reviewer)

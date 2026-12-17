@@ -113,8 +113,8 @@ function Screens() {
   }
 
   const { me } = who;
-  if (!me.totpSetUp) return <TotpSetupScreen onDone={refresh} onLogout={logout} />;
-  if (!me.totpVerified) return <EnterCodeScreen onVerified={refresh} onLogout={logout} />;
+  if (me.twoStepLogin && !me.totpSetUp) return <TotpSetupScreen onDone={refresh} onLogout={logout} />;
+  if (me.twoStepLogin && !me.totpVerified) return <EnterCodeScreen onVerified={refresh} onLogout={logout} />;
 
   return <Shell me={me} path={path} onLogout={logout} />;
 }
@@ -226,7 +226,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/lists' && can('master.list.manage')) return { page: <ListsScreen /> };
     if (path === '/numbering' && me.user.isOwner) return { page: <NumberingScreen /> };
     if (path === '/session-limits' && me.user.isOwner) return { page: <SessionLimitsScreen /> };
-    if (path === '/password') return { page: <ChangePasswordScreen /> };
+    if (path === '/password') return { page: <ChangePasswordScreen twoStepLogin={me.twoStepLogin} /> };
     if (path === '/dashboard') return { page: <DashboardScreen me={me} />, title: 'Dashboard' };
     // Step 2h: "Import from Excel" on Home — the import pages this person may open.
     if (path === '/import' && importPages(me).length) return { page: <ImportChooserScreen key="import-chooser" me={me} />, title: 'Import from Excel' };
