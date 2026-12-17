@@ -52,6 +52,7 @@ The application should connect to PostgreSQL as a login role that is a member of
 |---|---|
 | `APP_ENCRYPTION_KEY` | 32 random bytes, base64; encrypts each person's 2-step secret. Kept in the host's secret store, never in the code. Losing it means every user must set up 2-step verification again. |
 | `APP_URL` / `APP_ORIGINS` | The web app's address, used in set-up links and as the only origin allowed to make changes |
+| `TWO_STEP_LOGIN` | `on` (default) or `off`. Off: password alone logs in. See the section below. |
 | `TRUST_PROXY` | How many proxies sit in front of the server (0 locally, 1 on managed hosting), so the real client address is read from the provider's `X-Forwarded-For` header for the office-only check and never from a header a visitor could forge |
 
 ## Left for later
@@ -81,3 +82,7 @@ The application should connect to PostgreSQL as a login role that is a member of
 ## Set-up links last 48 hours — team request, 8 Dec 2026 [PENDING users-8dec]
 
 **Awaiting the Owner's confirmation.** The team found new users' links stopping too soon. A user's set-up link (new user, new link, reset login) now works for **48 hours** instead of 24 (`USER_SETUP_LINK_HOURS` in `server/src/auth/flows.ts`); the first Owner's command-line link stays 30 minutes. The screen shows the exact time a link stops working. A link that no longer works now says why: **replaced by a newer link** (only the latest works), **already used** (the password is set: log in), or **expired**. Still one use, still one live link per person, and the Owner never sees or sets anyone's password.
+
+## 2-step login switched off until production — client request, 17 Dec 2026 [PENDING twostep-17dec]
+
+**Goes against the plan of record** (`Production_Rebuild_Plan.md`: 2-step is compulsory for the owner, accounts and approvers) **until the production build.** The client asked for 2-step login to be off for every account now and on again for production. One setting does it: `TWO_STEP_LOGIN=off` (the Coolify deploy file defaults to `off`; the code and `.env.example` default to `on`). While off, the server accepts a password-only session on every screen (`server/src/auth/guard.ts`), the screens skip the 2-step set-up and code pages, and changing your own password needs no code. Nothing is deleted: secrets, recovery codes and the 2-step routes stay. Sessions made while it is off are still marked "no code entered", so **setting `TWO_STEP_LOGIN=on` asks everyone for a code at their next screen**, and anyone who never set up the app is taken to the set-up page. Tests: `server/test/twoStepOff.test.ts`.

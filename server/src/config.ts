@@ -25,6 +25,8 @@ export interface AuthConfig {
   trustProxy: number;
   /** Shown in the authenticator app. */
   issuer: string;
+  /** TWO_STEP_LOGIN=off: password alone logs in (client's request, 17 Dec 2026, until the production build). Absent = 2-step on. */
+  twoStepOff?: boolean;
 }
 
 const DEFAULT_APP_URL = 'http://localhost:5173';
@@ -50,6 +52,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`ERP_ENV must be dev, demo, test or live, not "${env.ERP_ENV}".`);
   }
 
+  const twoStep = (env.TWO_STEP_LOGIN ?? 'on').trim().toLowerCase();
+  if (twoStep !== 'on' && twoStep !== 'off') {
+    throw new Error(`TWO_STEP_LOGIN must be on or off, not "${env.TWO_STEP_LOGIN}".`);
+  }
+
   // One list of allowed origins for every state-changing request (login, set-up link, password,
   // 2-step, and every other POST, PUT and DELETE). On the DEMO preview in Codespaces the web app is
   // opened on the codespace's forwarded address: it becomes the web app's address (so the set-up
@@ -71,6 +78,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       appUrl,
       trustProxy,
       issuer: 'SUMAN STEELS ERP',
+      twoStepOff: twoStep === 'off',
     },
   };
 }

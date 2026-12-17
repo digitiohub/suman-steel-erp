@@ -53,7 +53,7 @@ export function SetPasswordScreen({ token, onDone }: { token: string; onDone: ()
             </Field>
             <Problem message={problem} />
             <button className="primary" type="submit" disabled={busy}>
-              Save and continue to 2-step verification
+              Save and continue
             </button>
           </form>
         ) : (
@@ -65,7 +65,7 @@ export function SetPasswordScreen({ token, onDone }: { token: string; onDone: ()
 }
 
 /** Own password, from the menu. Needs the current password and a 2-step code. */
-export function ChangePasswordScreen() {
+export function ChangePasswordScreen({ twoStepLogin }: { twoStepLogin: boolean }) {
   const [currentPassword, setCurrent] = useState('');
   const [code, setCode] = useState('');
   const [newPassword, setNew] = useState('');
@@ -84,7 +84,7 @@ export function ChangePasswordScreen() {
     setProblem(null);
     setDone(false);
     try {
-      await api('POST', '/auth/password/change', { currentPassword, code, newPassword });
+      await api('POST', '/auth/password/change', { currentPassword, code: code || undefined, newPassword });
       setDone(true);
       setCurrent('');
       setCode('');
@@ -103,9 +103,11 @@ export function ChangePasswordScreen() {
         <Field label="Current password">
           <input type="password" value={currentPassword} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
         </Field>
-        <Field label="2-step code from your app">
-          <input type="text" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} required />
-        </Field>
+        {twoStepLogin ? (
+          <Field label="2-step code from your app">
+            <input type="text" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} required />
+          </Field>
+        ) : null}
         <Field label="New password" hint={PASSWORD_HINT}>
           <input type="password" value={newPassword} onChange={(e) => setNew(e.target.value)} autoComplete="new-password" required />
         </Field>

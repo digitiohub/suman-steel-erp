@@ -61,6 +61,8 @@ export interface Me {
   user: { id: number; fullName: string; email: string | null; username: string | null; roles: string[]; isOwner: boolean; permissions: string[] };
   totpSetUp: boolean;
   totpVerified: boolean;
+  /** False while the server runs with TWO_STEP_LOGIN=off: password alone logs in. */
+  twoStepLogin: boolean;
 }
 
 /** Null when nobody is logged in. */

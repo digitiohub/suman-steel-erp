@@ -12,6 +12,8 @@ services:
       APP_URL: ${APP_URL:?https://erp.your-domain}
       ERP_ENV: ${ERP_ENV:-live}
       TRUST_PROXY: ${TRUST_PROXY:-2}
+      # 2-step login is OFF until the production build (client, 17 Dec 2026). For production set TWO_STEP_LOGIN=on in Coolify.
+      TWO_STEP_LOGIN: ${TWO_STEP_LOGIN:-off}
   web:
     build:
       context: .

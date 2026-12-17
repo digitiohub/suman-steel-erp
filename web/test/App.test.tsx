@@ -56,13 +56,25 @@ describe('Screens', () => {
     fakeServer({
       'GET /auth/me': {
         status: 200,
-        body: { user: { id: 1, fullName: 'Demo Sales', email: 's@example.test', username: null, roles: ['sales'], isOwner: false, permissions: [] }, totpSetUp: true, totpVerified: false },
+        body: { user: { id: 1, fullName: 'Demo Sales', email: 's@example.test', username: null, roles: ['sales'], isOwner: false, permissions: [] }, totpSetUp: true, totpVerified: false, twoStepLogin: true },
       },
     });
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Enter your 2-step code' })).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: /Lost your phone/ }));
     expect(await screen.findByRole('heading', { name: 'Use a recovery code' })).toBeDefined();
+  });
+
+  it('2-step switch — when the server has 2-step off, the password alone opens the screens', async () => {
+    fakeServer({
+      'GET /auth/me': {
+        status: 200,
+        body: { user: { id: 1, fullName: 'Demo Owner', email: 'o@example.test', username: null, roles: ['owner'], isOwner: true, permissions: [] }, totpSetUp: false, totpVerified: false, twoStepLogin: false },
+      },
+      'GET /health': { status: 200, body: { status: 'ok', database: 'reachable' } },
+    });
+    render(<App />);
+    expect(await screen.findByRole('button', { name: 'Users & roles' })).toBeDefined();
   });
 
   it('Set password — the set-up link screen greets the person by name', async () => {
@@ -76,7 +88,7 @@ describe('Screens', () => {
   it('Shell — a logged-in Owner sees the side menu with Users & roles; Sales does not', async () => {
     const me = (roles: string[], isOwner: boolean, permissions: string[]) => ({
       status: 200,
-      body: { user: { id: 1, fullName: 'Demo Person', email: 'p@example.test', username: null, roles, isOwner, permissions }, totpSetUp: true, totpVerified: true },
+      body: { user: { id: 1, fullName: 'Demo Person', email: 'p@example.test', username: null, roles, isOwner, permissions }, totpSetUp: true, totpVerified: true, twoStepLogin: true },
     });
     fakeServer({ 'GET /auth/me': me(['owner'], true, []), 'GET /health': { status: 200, body: { status: 'ok', database: 'reachable' } } });
     render(<App />);

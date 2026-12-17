@@ -43,6 +43,7 @@ export function registerAuthRoutes(app: FastifyInstance): void {
       user: { id: user.id, fullName: user.fullName, email: user.email, username: user.username, roles: user.roles, isOwner: user.isOwner, permissions: [...user.permissions] },
       totpSetUp: user.totpSetUp,
       totpVerified: request.session!.totpVerified,
+      twoStepLogin: !app.authConfig.twoStepOff,
     };
   });
 
@@ -88,11 +89,11 @@ export function registerAuthRoutes(app: FastifyInstance): void {
     return { ok: true };
   });
 
-  app.post<{ Body: { currentPassword: string; code: string; newPassword: string } }>(
+  app.post<{ Body: { currentPassword: string; code?: string; newPassword: string } }>(
     '/auth/password/change',
     {
       config: { permission: 'signed_in', rateLimit: LOGIN_RATE },
-      schema: { body: { type: 'object', required: ['currentPassword', 'code', 'newPassword'], properties: { currentPassword: text, code: text, newPassword: text } } },
+      schema: { body: { type: 'object', required: ['currentPassword', 'newPassword'], properties: { currentPassword: text, code: text, newPassword: text } } },
     },
     async (request) => {
       await changePassword(app, request.user!, request.session!, request.body, requestInfo(request));

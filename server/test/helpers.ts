@@ -92,7 +92,7 @@ export function cookieOf(res: { cookies: { name: string; value: string }[] }): s
  * the migrations: the database an upgraded server would have (upgrade tests, server/test/upgrade/).
  */
 export async function makeTestApp(
-  options: { auth?: { origins: string[]; appUrl: string }; erpEnv?: ErpEnv; upgrade?: { before: string; seed: (db: pg.Client) => Promise<void> } } = {},
+  options: { auth?: { origins?: string[]; appUrl?: string; twoStepOff?: boolean }; erpEnv?: ErpEnv; upgrade?: { before: string; seed: (db: pg.Client) => Promise<void> } } = {},
 ): Promise<TestApp> {
   const baseUrl = process.env.DATABASE_URL;
   if (!baseUrl) throw new Error('DATABASE_URL is not set. Copy .env.example to .env and fill it in.');

@@ -38,7 +38,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: () => void }) {
           </button>
         </form>
         <p className="muted small mt-4">
-          After your password you will enter the code from your authenticator app. No password? Ask the Owner for a set-up link.
+          When 2-step login is on, you then enter the code from your authenticator app. No password? Ask the Owner for a set-up link.
         </p>
       </Card>
     </Centred>
