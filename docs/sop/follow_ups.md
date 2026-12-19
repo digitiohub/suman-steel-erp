@@ -7,7 +7,8 @@
 3. Press **Open the quotation** or **Open the enquiry** to see what it is about.
 4. After the call press **Log a call**, choose who it was, write what was said, and choose the next date if there is one.
 5. Press **Done** on the follow-up you have finished.
-6. To see what is coming, choose **All open**. To see the whole team, choose **Everyone's**.
+6. Open **quiet customers** at the top, when it is there: regular customers with nothing for a long time. Call one or two a day.
+7. To see what is coming, choose **All open**. To see the whole team, choose **Everyone's**.
 
 ![The follow-ups due today](img/follow-ups-1-list.png)
 

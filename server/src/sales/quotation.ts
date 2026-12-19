@@ -24,6 +24,8 @@ export interface QuoteLine {
   rate: string | null; rateBasis: string; materialAmount: string | null; mg: boolean; lightCut: boolean; mgProcessId: number | null; mgProcess: string | null;
   mgRate: string | null; mgOwnRate: boolean; mgPerPiece: string | null; mgAmount: string | null; cutBasis: string | null; cutRate: string | null; cutCount: number | null; cutAmount: string | null;
   gstRate: string | null; note: string | null;
+  /** The 2nd and 3rd make offered for this line (E10). */
+  options?: { make: string | null; rate: string | null; amount: string | null }[];
 }
 export interface QuoteTotals { weightKg: string; material: string; mg: string; cutting: string; subTotal: string; gst: string; cgst: string | null; sgst: string | null; igst: string | null; roundOff: string; grandTotal: string }
 
@@ -69,6 +71,14 @@ export function readLines(raw: unknown): { lines: LineRecord[]; errors: FieldErr
     if (cutBasis && !CUT_BASES.includes(cutBasis)) own.cutBasis = 'Choose the cutting charge: per cut, per piece or a lump sum.';
     const make = clean(l.make as string) || null;
     if (make && make.length > 80) own.make = 'The make is at most 80 characters.';
+    const options = (Array.isArray(l.options) ? l.options : []).map((o: Record<string, unknown> | null, k) => {
+      const r = parseRate(o?.rate);
+      if (r.error) own[`options.${k + 1}.rate`] = r.error;
+      const name = clean(o?.make as string) || null;
+      if (name && name.length > 80) own[`options.${k + 1}.make`] = 'The make is at most 80 characters.';
+      return { make: name, rate: r.value ?? null };
+    });
+    if (options.length > 2) own.make = 'At most three makes on a line (E10).';
     const note = clean(l.note as string) || null;
     if (note && note.length > 300) own.note = 'The note is at most 300 characters.';
     const [aw, al, at] = checkAllowance(l, own);
@@ -77,7 +87,7 @@ export function readLines(raw: unknown): { lines: LineRecord[]; errors: FieldErr
     return {
       line_no: n, grade_id: idOf(l.gradeId), shape_code: clean(l.shapeCode as string).toUpperCase(), dims, make, unit, quantity, weight_typed: weight, rate: rate.value ?? null, rate_basis: basis,
       mg: l.mg === true, light_cut: l.lightCut === true, allow_width_mm: aw, allow_length_mm: al, allow_thick_mm: at, mg_process_id: idOf(l.mgProcessId), mg_rate: mgRate.value ?? null, mg_own_rate: l.mgOwnRate === true,
-      cut_basis: cutBasis, cut_rate: cutRate.value ?? null, cut_count: cuts && !own.cutCount ? cuts : null, note,
+      cut_basis: cutBasis, cut_rate: cutRate.value ?? null, cut_count: cuts && !own.cutCount ? cuts : null, note, options: options.slice(0, 2),
     } as LineRecord;
   });
   return { lines, errors };
@@ -95,7 +105,7 @@ export function refuseUnsavable(lines: LineRecord[], errors: FieldErrors, shapes
 }
 
 const COLUMNS = ['line_no', 'grade_id', 'shape_code', 'dims', 'make', 'unit', 'quantity', 'weight_typed', 'rate', 'rate_basis', 'mg', 'light_cut', 'allow_width_mm', 'allow_length_mm', 'allow_thick_mm',
-  'mg_process_id', 'mg_rate', 'mg_own_rate', 'cut_basis', 'cut_rate', 'cut_count', 'note'].join(', ');
+  'mg_process_id', 'mg_rate', 'mg_own_rate', 'cut_basis', 'cut_rate', 'cut_count', 'note', 'options'].join(', ');
 
 export async function saveQuotationLines(db: pg.PoolClient, quotationId: number, lines: LineRecord[]): Promise<void> {
   await db.query('DELETE FROM erp.quotation_line WHERE quotation_id = $1', [quotationId]);

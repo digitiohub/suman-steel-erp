@@ -83,7 +83,7 @@ SELECT pg_temp.fails('RP11', 'The activity log cannot be truncated', $q$TRUNCATE
 SELECT pg_temp.eq('RP11', 'The application role cannot change or delete the activity log',
   has_table_privilege('erp_app', 'erp.activity_log', 'UPDATE') OR has_table_privilege('erp_app', 'erp.activity_log', 'DELETE'), false);
 SELECT pg_temp.eq('RP11', 'Every master table and the user/role/setting tables are audited',
-  (SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\_audit' AND NOT tgisinternal AND tgrelid NOT IN ('erp.import_batch'::regclass, 'erp.list_entry'::regclass, 'erp.vendor_vehicle'::regclass, 'erp.vendor_bank_document'::regclass)), 82::bigint);   -- 34, 7 from 015 (purchase settings, requisitions, orders, lines, sends, revisions), 1 from 017 (holidays); 11 from 020 (racks, GRNs, their lines, bars and photos, opening stock batches, rows, item rates and row rates, stock pieces, bar numbers); 6 from 021 (QC marks, return challans and their lines, MTC files and links, GRN reversals); 9 from 022 (bills, held GRNs, lines, charges, transporter bills and their GRNs, amendments, debit notes and their lines); 3 from 023 (Tally connection, connector keys, voucher queue); 8 from 024 (sales settings, M&G processes, customer terms and M&G rates, prospects, enquiries and their files, calls and follow-ups); 3 from 026 (quotations, their lines and kept versions)
+  (SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%\_audit' AND NOT tgisinternal AND tgrelid NOT IN ('erp.import_batch'::regclass, 'erp.list_entry'::regclass, 'erp.vendor_vehicle'::regclass, 'erp.vendor_bank_document'::regclass)), 89::bigint);   -- 34, 7 from 015 (purchase settings, requisitions, orders, lines, sends, revisions), 1 from 017 (holidays); 11 from 020 (racks, GRNs, their lines, bars and photos, opening stock batches, rows, item rates and row rates, stock pieces, bar numbers); 6 from 021 (QC marks, return challans and their lines, MTC files and links, GRN reversals); 9 from 022 (bills, held GRNs, lines, charges, transporter bills and their GRNs, amendments, debit notes and their lines); 3 from 023 (Tally connection, connector keys, voucher queue); 8 from 024 (sales settings, M&G processes, customer terms and M&G rates, prospects, enquiries and their files, calls and follow-ups); 3 from 026 (quotations, their lines and kept versions); 7 from 027 (Ads spend, delivery points, brokerage, RFQs, their lines, vendors and replies)
 
 -- ---------- Financial years ----------
 SELECT pg_temp.eq('FY', 'Years run 1 April – 31 March: 31 Mar 2027 is 26-27, 1 Apr 2027 is 27-28',
@@ -146,7 +146,7 @@ SELECT pg_temp.fails('Numbering', 'A yearly series without {fy} in its prefix is
 SELECT pg_temp.fails('Numbering', 'A prefix with characters GST does not allow is refused',
   $q$INSERT INTO number_series (key, name, prefix_pattern, restarts_yearly, padding, max_length, document_types)
      VALUES ('bad_chars', 'Bad', 'Q.T#{fy}/', true, 4, 16, ARRAY['x'])$q$);
-SELECT pg_temp.eq('Numbering', 'Eighteen series are seeded (DPO from 017; RC and GRR from 021)', (SELECT count(*) FROM number_series), 18::bigint);
+SELECT pg_temp.eq('Numbering', 'Nineteen series are seeded (DPO from 017; RC and GRR from 021; RFQ from 027)', (SELECT count(*) FROM number_series), 19::bigint);
 SELECT pg_temp.eq('JW02', 'A job-work order is numbered JWO/<year>/0001 and restarts every April',
   (SELECT formatted FROM next_document_number('job_work_order', 'job_work_order', '2026-10-12')), 'JWO/26-27/0001');
 SELECT pg_temp.eq('B09', 'A purchase bill gets our own voucher number PV/<year>/0001',

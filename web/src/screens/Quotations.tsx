@@ -9,8 +9,8 @@ import { toast } from '../components/ui/sonner';
 import { HowToButton } from '../howto/HowTo';
 import { Badge, Fact, Facts, Fields, FormField, History, ListPage, ReasonAction, rupees, Section, when } from '../masters/kit';
 import { navigate } from '../router';
-import { LogCall, LostBox, noParty, partyBody, PartyChooser, partyFromAddress, type Activity, type Party } from '../sales/common';
-import { applyBulkCut, applyBulkMg, emptyLine, lineBody, type LineForm } from '../sales/lines';
+import { LogCall, LostBox, noParty, partyBody, PartyChooser, partyFromAddress, ReaderBox, type Activity, type Party } from '../sales/common';
+import { applyBulkCut, applyBulkMg, emptyLine, fromRead, fromSaved, lineBody, withRead, type LineForm } from '../sales/lines';
 import { Card, Problem } from '../ui';
 import { ActivityList, FACE_WORDS, MG_BASIS } from './Sales';
 
@@ -29,6 +29,7 @@ interface Line {
   weightTyped: string | null; weightKg: string | null; rate: string | null; rateBasis: string; materialAmount: string | null; mg: boolean; lightCut: boolean; allowWidthMm: string | null; allowLengthMm: string | null; allowThickMm: string | null;
   mgProcessId: number | null; mgProcess: string | null; mgRate: string | null; mgOwnRate: boolean; mgPerPiece: string | null; mgAmount: string | null; cutBasis: string | null; cutRate: string | null; cutCount: number | null; cutAmount: string | null; gstRate: string | null; note: string | null;
   problem?: { field: string; message: string } | null; group?: string; thicknesses?: number; duplicateOf?: number; lastQuoted?: { rate: string; basis: string; number: string; date: string } | null; margin?: Margin; productId: number | null;
+  options?: { make: string | null; rate: string | null; amount: string | null }[];
 }
 interface Totals { weightKg: string; material: string; mg: string; cutting: string; subTotal: string; gst: string; cgst: string | null; sgst: string | null; igst: string | null; roundOff: string; grandTotal: string }
 interface Head {
@@ -40,7 +41,7 @@ interface Detail {
   quotation: Head; party: { name: string; code: string | null; gstin: string | null; state: string | null; address: string | null }; lines: Line[]; totals: Totals; problems: string[]; confidentialWords: string[];
   revisions: { revision: number; reason: string; at: string; by: string | null; grandTotal: string }[]; may: Record<'edit' | 'prepare' | 'send' | 'revise' | 'accept' | 'lost' | 'cancel' | 'allowWords', boolean>;
 }
-interface Shape { code: string; name: string; per: string; dims: { key: string; label: string; letter: string }[]; pieceDims: { key: string; label: string; letter: string }[] }
+export interface Shape { code: string; name: string; per: string; dims: { key: string; label: string; letter: string }[]; pieceDims: { key: string; label: string; letter: string }[] }
 interface Choices { today: string; validUntil: string; me: number; mgShapes: string[]; salespeople: { id: number; name: string }[]; lostReasons: { id: number; name: string }[]; processes: { id: number; name: string; rateBasis: string; sellRate: string | null; faceRule: string | null }[] }
 
 // ---------- the list ----------
@@ -82,7 +83,7 @@ export function QuotationsScreen() {
 
 const gradeKey = (s: string | null | undefined) => (s ?? '').replace(/[^A-Za-z0-9.]/g, '').toUpperCase();
 /** The grade as it is spoken (EN-31, en 31): the list offers what it finds; an exact spelling is taken at once. */
-function GradeInput({ n, text, onChange }: { n: number; text: string; onChange: (text: string, id: number | null) => void }) {
+export function GradeInput({ n, text, onChange }: { n: number; text: string; onChange: (text: string, id: number | null) => void }) {
   const [found, setFound] = useState<{ id: number; code: string; matchedSpelling: string | null }[]>([]);
   const latest = useRef(onChange);
   latest.current = onChange;
@@ -110,6 +111,57 @@ function GradeInput({ n, text, onChange }: { n: number; text: string; onChange: 
   );
 }
 
+/** Makes used earlier for this grade are offered; any other may be typed (E10). */
+export function MakeInput({ name, label, gradeId, value, onChange }: { name: string; label: string; gradeId: number | null; value: string; onChange: (v: string) => void }) {
+  const [makes, setMakes] = useState<string[]>([]);
+  const ask = () => gradeId && api<{ makes: string[] }>('GET', `/quotations/makes?gradeId=${gradeId}`).then((r) => setMakes(r.makes)).catch(() => undefined);
+  return (
+    <>
+      <input type="text" name={name} aria-label={label} list={`${name}-list`} placeholder="Make" size={10} value={value} onFocus={ask} onChange={(e) => onChange(e.target.value)} />
+      <datalist id={`${name}-list`}>{makes.map((m) => (<option key={m} value={m} />))}</datalist>
+    </>
+  );
+}
+
+/** "Repeat last quotation" and "Copy": the lines of an earlier one, all or only the ticked ones. The old one never changes. */
+function EarlierQuotations({ party, except, onCopy }: { party: Party; except?: number; onCopy: (lines: LineForm[], from: string) => void }) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [open, setOpen] = useState<Detail | null>(null);
+  const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const who = party.customer ? `customerId=${party.customer.id}` : party.prospect ? `prospectId=${party.prospect.id}` : '';
+  useEffect(() => {
+    setOpen(null);
+    if (!who) return setRows([]);
+    let live = true;
+    api<{ quotations: Row[] }>('GET', `/quotations?${who}&pageSize=10`).then((r) => live && setRows(r.quotations.filter((q) => q.id !== except && q.shownStatus !== 'cancelled'))).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [who, except]);
+  if (!rows.length) return null;
+  const show = (qid: number) => api<Detail>('GET', `/quotations/${qid}`).then((d) => (setOpen(d), setTicked(new Set(d.lines.map((l) => l.lineNo))))).catch((e) => toast.error(message(e)));
+  const repeat = () => api<Detail>('GET', `/quotations/${rows[0]!.id}`).then((d) => onCopy(d.lines.map(fromSaved), d.quotation.title)).catch((e) => toast.error(message(e)));
+  return (
+    <div aria-label="Earlier quotations">
+      <div className="row">
+        <button type="button" className="secondary" onClick={() => void repeat()}>Repeat the last quotation ({rows[0]!.title}, {date(rows[0]!.date)})</button>
+        <label className="filter"><span className="small muted">or copy lines from</span>
+          <select name="copyFrom" value={open?.quotation.id ?? ''} onChange={(e) => (e.target.value ? void show(Number(e.target.value)) : setOpen(null))}>
+            <option value="">Choose a quotation…</option>
+            {rows.map((r) => (<option key={r.id} value={r.id}>{r.title} · {date(r.date)} · {rupees(r.grandTotal)} · {r.statusLabel}</option>))}
+          </select>
+        </label>
+      </div>
+      {open ? (
+        <div className="card">
+          {open.lines.map((l) => (<label key={l.lineNo} className="check"><input type="checkbox" aria-label={`Copy line ${l.lineNo}`} checked={ticked.has(l.lineNo)} onChange={() => setTicked((t) => { const n = new Set(t); if (!n.delete(l.lineNo)) n.add(l.lineNo); return n; })} /> {l.grade} {l.size}, {l.quantity} {l.unit}{l.rate ? ` at ${rupees(l.rate)}` : ''}</label>))}
+          <div className="row"><button type="button" className="secondary" disabled={ticked.size === 0} onClick={() => (onCopy(open.lines.filter((l) => ticked.has(l.lineNo)).map(fromSaved), open.quotation.title), setOpen(null))}>Copy {ticked.size} {ticked.size === 1 ? 'line' : 'lines'}</button></div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** The size boxes of a shape: its own, and the length of one piece. A section's kg per metre comes from Products. */
 export function sizeBoxes(s: Shape | undefined): { key: string; letter: string; label: string }[] {
   if (!s) return [];
@@ -132,6 +184,7 @@ export function QuotationFormScreen({ id }: { id?: number }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [enquiryText, setEnquiryText] = useState('');
 
   useEffect(() => {
     let live = true;
@@ -143,7 +196,12 @@ export function QuotationFormScreen({ id }: { id?: number }) {
       if (!id) {
         const p = await partyFromAddress(window.location.search);
         if (!live) return;
-        setEnquiryId(Number(new URLSearchParams(window.location.search).get('enquiry')) || null);
+        const address = new URLSearchParams(window.location.search);
+        const enq = Number(address.get('enquiry')) || null;
+        setEnquiryId(enq);
+        if (enq) setEnquiryText((await api<{ enquiry: { items: string } }>('GET', `/enquiries/${enq}`)).enquiry.items);
+        if (Number(address.get('copy'))) setLines((await api<Detail>('GET', `/quotations/${Number(address.get('copy'))}`)).lines.map(fromSaved));
+        if (!live) return;
         setH((x) => ({ ...x, quoteDate: c.today, validUntil: c.validUntil, salespersonId: String(c.me) }));
         await chooseParty(p);
       } else {
@@ -158,10 +216,7 @@ export function QuotationFormScreen({ id }: { id?: number }) {
         setRevision(q.revision);
         setNumbered(q.number !== null);
         setH({ quoteDate: q.quoteDate, validUntil: q.validUntil, salespersonId: String(q.salespersonId), allowWidthMm: q.allowWidthMm ?? '', allowLengthMm: q.allowLengthMm ?? '', allowThickMm: q.allowThickMm ?? '', paymentTerms: q.paymentTerms ?? '', deliveryTerms: q.deliveryTerms ?? '', freightTerms: q.freightTerms ?? '', otherTerms: q.otherTerms ?? '', printRoughSize: q.printRoughSize, internalNote: q.internalNote ?? '' });
-        setLines(d.lines.map((l) => emptyLine({
-          gradeText: l.grade ?? '', gradeId: l.gradeId, shapeCode: l.shapeCode, dims: l.dims ?? {}, make: l.make ?? '', unit: l.unit, quantity: l.quantity, weightTyped: l.weightTyped ?? '', rate: l.rate ?? '', rateBasis: l.rateBasis, mg: l.mg, lightCut: l.lightCut, mgProcessId: l.mgProcessId ? String(l.mgProcessId) : '',
-          mgRate: l.mgRate ?? '', mgOwnRate: l.mgOwnRate, allowWidthMm: l.allowWidthMm ?? '', allowLengthMm: l.allowLengthMm ?? '', allowThickMm: l.allowThickMm ?? '', cutBasis: l.cutBasis ?? '', cutRate: l.cutRate ?? '', cutCount: l.cutCount ? String(l.cutCount) : '', note: l.note ?? '',
-        })));
+        setLines(d.lines.map(fromSaved));
       }
       if (live) setLoaded(true);
     })().catch((e) => live && setProblem(message(e)));
@@ -210,6 +265,8 @@ export function QuotationFormScreen({ id }: { id?: number }) {
   async function save(prepare: boolean) {
     setErrors({});
     setProblem(null);
+    const amber = lines.flatMap((l, i) => (l.unclear.length ? [i + 1] : []));
+    if (amber.length) return setProblem(`Line ${amber.join(', ')}: the reader was not sure. Correct it, then press "I have checked this line".`);
     try {
       const data = JSON.parse(body) as Record<string, unknown>;
       const qid = id ? (await api('PUT', `/quotations/${id}`, data), id) : (await api<{ id: number }>('POST', '/quotations', data)).id;
@@ -236,6 +293,11 @@ export function QuotationFormScreen({ id }: { id?: number }) {
       </Section>
 
       <Section title="Lines" aside="Sizes in mm. Tab moves on; Enter on the last line adds another">
+        {numbered ? null : <ReaderBox key={enquiryText} start={enquiryText} open={Boolean(enquiryText)} onRead={(r) => {
+          setLines((all) => withRead(all, r.lines.map(fromRead)).concat(r.lines.length ? [] : all.length ? [] : [emptyLine()]));
+          if (r.party && !party.customer && !party.prospect) void partyFromAddress(`?${r.party.kind}=${r.party.id}`).then((p) => chooseParty(p)).then(() => toast.success(`From ${r.party!.name}: found by the phone number or email.`)).catch((e) => setProblem(message(e)));
+        }} />}
+        {revision === 0 ? <EarlierQuotations party={party} except={id} onCopy={(copied, from) => (setLines((all) => withRead(all, copied)), toast.success(`${copied.length} ${copied.length === 1 ? 'line' : 'lines'} copied from ${from}. Check the rates.`))} /> : null}
         {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
         <div className="overflow-x-auto">
           <table className="lines-table" aria-label="Quotation lines">
@@ -248,7 +310,7 @@ export function QuotationFormScreen({ id }: { id?: number }) {
                 const started = l.gradeText || l.quantity || Object.values(l.dims).some(Boolean);
                 const noMg = !choices.mgShapes.includes(l.shapeCode);
                 return (
-                  <tr key={l.key} className="align-top">
+                  <tr key={l.key} className={`align-top${l.unclear.length ? ' bg-amber-50' : ''}`}>
                     <td><input type="checkbox" aria-label={`Tick line ${n}`} checked={l.selected} onChange={(e) => set(l.key, { selected: e.target.checked })} /><div className="small muted">{n}</div></td>
                     <td><GradeInput n={n} text={l.gradeText} onChange={(gradeText, gradeId) => set(l.key, { gradeText, gradeId })} /></td>
                     <td>
@@ -269,10 +331,10 @@ export function QuotationFormScreen({ id }: { id?: number }) {
                           </>
                         ) : null}
                       </div>
-                      <details className="small" open={Boolean(l.cutBasis || l.make || l.note || l.weightTyped || l.allowWidthMm || l.allowLengthMm || l.allowThickMm) || undefined}>
+                      <details className="small" open={Boolean(l.cutBasis || l.make || l.options.length || l.note || l.weightTyped || l.allowWidthMm || l.allowLengthMm || l.allowThickMm) || undefined}>
                         <summary>Make, cutting, note</summary>
                         <div className="mt-1 flex flex-wrap gap-1">
-                          <input type="text" name={`lines.${n}.make`} aria-label={`Line ${n} make`} placeholder="Make" size={10} value={l.make} onChange={(e) => set(l.key, { make: e.target.value })} />
+                          <MakeInput name={`lines.${n}.make`} label={`Line ${n} make`} gradeId={l.gradeId} value={l.make} onChange={(make) => set(l.key, { make })} />
                           <select name={`lines.${n}.cutBasis`} aria-label={`Line ${n} cutting`} value={l.cutBasis} onChange={(e) => set(l.key, { cutBasis: e.target.value })}>{CUTS.map(([v, t]) => (<option key={v} value={v}>{t}</option>))}</select>
                           {l.cutBasis ? <input type="text" name={`lines.${n}.cutRate`} aria-label={`Line ${n} cutting rate`} placeholder="₹" inputMode="decimal" size={7} value={l.cutRate} onChange={(e) => set(l.key, { cutRate: e.target.value })} /> : null}
                           {l.cutBasis === 'per_cut' ? <input type="text" name={`lines.${n}.cutCount`} aria-label={`Line ${n} cuts`} placeholder="cuts" inputMode="numeric" size={5} value={l.cutCount} onChange={(e) => set(l.key, { cutCount: e.target.value })} /> : null}
@@ -280,9 +342,23 @@ export function QuotationFormScreen({ id }: { id?: number }) {
                           {l.mg && !l.lightCut ? (['allowWidthMm', 'allowLengthMm', 'allowThickMm'] as const).map((k, j) => (<input key={k} name={`lines.${n}.${k}`} aria-label={`Line ${n} allowance ${'WLT'[j]}`} placeholder={`+${'WLT'[j]} mm`} inputMode="decimal" size={6} value={l[k]} onChange={(e) => set(l.key, { [k]: e.target.value })} />)) : null}
                           <input type="text" name={`lines.${n}.note`} aria-label={`Line ${n} note`} placeholder="Note (printed)" value={l.note} onChange={(e) => set(l.key, { note: e.target.value })} />
                         </div>
+                        {l.options.map((o, k) => {
+                          const change = (p: Partial<typeof o>) => set(l.key, { options: l.options.map((x, j) => (j === k ? { ...x, ...p } : x)) });
+                          return (
+                            <div key={k} className="mt-1 flex flex-wrap items-center gap-1">
+                              <span className="small">or</span>
+                              <MakeInput name={`lines.${n}.options.${k + 1}.make`} label={`Line ${n} make ${k + 2}`} gradeId={l.gradeId} value={o.make} onChange={(make) => change({ make })} />
+                              <input type="text" name={`lines.${n}.options.${k + 1}.rate`} aria-label={`Line ${n} rate of make ${k + 2}`} placeholder="₹ rate" inputMode="decimal" size={8} value={o.rate} onChange={(e) => change({ rate: e.target.value })} />
+                              <span className="small muted">{BASIS_WORD[l.rateBasis]?.replace('₹ ', '')}{w?.options?.[k]?.amount ? ` = ${rupees(w.options[k]!.amount!)}` : ''}</span>
+                              <button type="button" className="link-button" onClick={() => set(l.key, { options: l.options.filter((_, j) => j !== k) })}>Remove</button>
+                            </div>
+                          );
+                        })}
+                        {l.options.length < 2 ? <button type="button" className="link-button" onClick={() => set(l.key, { options: [...l.options, { make: '', rate: '' }] })}>Offer another make</button> : null}
                       </details>
                       {w?.roughSize && l.mg ? <div className="small muted">Cut to {w.roughSize}</div> : null}
                       {w?.group ? <Badge kind="info">{w.group} · Same size · {w.thicknesses} thicknesses</Badge> : null} {w?.duplicateOf ? <Badge kind="warn">Duplicate line? Same as line {w.duplicateOf}</Badge> : null}
+                      {l.unclear.length ? <div className="notice notice-warn" role="note">{l.unclear.map((m) => (<div key={m}>{m}</div>))}<button type="button" className="secondary" onClick={() => set(l.key, { unclear: [] })}>I have checked this line</button></div> : null}
                       {found.map((m) => (<div key={m} className="field-error">{m}</div>))}
                       {started && w?.problem && !found.length ? <div className="field-error">{w.problem.message}</div> : null}
                     </td>
@@ -351,7 +427,7 @@ export function QuotationFormScreen({ id }: { id?: number }) {
 /** Cost for whoever may see purchase rates; the margin for Owners only. The server sends nothing else. */
 function MarginNote({ m }: { m?: Margin }) {
   if (!m) return null;
-  const from = m.costSource === 'stock' ? 'stock' : 'last order';
+  const from = m.costSource === 'stock' ? 'stock' : m.costSource === 'rfq' ? 'Vendor RFQ' : 'last order';
   return (
     <div className="small muted">
       {m.costSource === 'none' ? 'No cost known' : `Cost ${rupees(m.costPerKg!)} / kg (${from})`}
@@ -387,8 +463,9 @@ function LinesTable({ lines }: { lines: Line[] }) {
             <tr key={l.lineNo} className="align-top">
               <td>{l.lineNo}</td>
               <td>
-                <strong>{l.grade}</strong> {l.shape} {l.size}
+                <strong>{l.grade}</strong> {l.size}
                 {l.make ? <div className="small">Make: {l.make}</div> : null}
+                {l.options?.map((o) => (<div key={o.make} className="small">or make {o.make}: {o.rate ? rupees(o.rate) : '—'} {BASIS_WORD[l.rateBasis]?.replace('₹ ', '')}{o.amount ? ` = ${rupees(o.amount)}` : ''}</div>))}
                 {l.note ? <div className="small">{l.note}</div> : null}
                 {l.mg ? <div className="small muted">{l.mgProcess}{l.mgOwnRate ? ' (own rate)' : ''} · {l.lightCut ? 'light cut' : `cut to ${l.roughSize}`}</div> : null}
                 {l.group ? <Badge kind="info">{l.group} · Same size · {l.thicknesses} thicknesses</Badge> : null} {l.duplicateOf ? <Badge kind="warn">Duplicate line? Same as line {l.duplicateOf}</Badge> : null}
@@ -410,7 +487,7 @@ function LinesTable({ lines }: { lines: Line[] }) {
   );
 }
 
-function StepBox({ label, confirm, endpoint, fields, onDone, kind = 'primary' }: { label: string; confirm: string; endpoint: string; fields: { key: string; label: string; required?: boolean; type?: string; options?: [string, string][]; hint?: string }[]; onDone: () => void; kind?: string }) {
+function StepBox({ label, confirm, endpoint, fields, onDone, kind = 'primary', toBody = (f) => f }: { toBody?: (f: Record<string, string>) => unknown; label: string; confirm: string; endpoint: string; fields: { key: string; label: string; required?: boolean; type?: string; options?: [string, string][]; hint?: string }[]; onDone: () => void; kind?: string }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState<Record<string, string>>(Object.fromEntries(fields.map((x) => [x.key, x.options?.[0]?.[0] ?? ''])));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -424,7 +501,19 @@ function StepBox({ label, confirm, endpoint, fields, onDone, kind = 'primary' }:
         </FormField>
       ))}
       <Problem message={problem} />
-      <div className="row"><button type="button" className={kind} onClick={() => api('POST', endpoint, f).then(() => (setOpen(false), onDone())).catch((err) => (setErrors(err instanceof ApiError ? err.fields : {}), setProblem(message(err))))}>{confirm}</button><button type="button" className="link-button" onClick={() => setOpen(false)}>Cancel</button></div>
+      <div className="row"><button type="button" className={kind} onClick={() => api('POST', endpoint, toBody(f)).then(() => (setOpen(false), onDone())).catch((err) => (setErrors(err instanceof ApiError ? err.fields : {}), setProblem(message(err))))}>{confirm}</button><button type="button" className="link-button" onClick={() => setOpen(false)}>Cancel</button></div>
+    </div>
+  );
+}
+
+/** "Share on WhatsApp" (owner, 13 Nov 2026): a short text to copy; the PDF goes with it, from your own phone. */
+function ShareBox({ id }: { id: number }) {
+  const [text, setText] = useState<string | null>(null);
+  if (text === null) return <button type="button" className="secondary" onClick={() => void api<{ text: string }>('GET', `/quotations/${id}/share-text`).then((r) => setText(r.text)).catch((e) => toast.error(message(e)))}>Share on WhatsApp</button>;
+  return (
+    <div className="send-box card" aria-label="Share on WhatsApp">
+      <FormField label="Text for WhatsApp" hint="Copy it, paste it in WhatsApp, and attach the PDF. Then press Mark as sent."><textarea name="shareText" rows={10} readOnly value={text} /></FormField>
+      <div className="row"><button type="button" className="primary" onClick={() => void navigator.clipboard.writeText(text).then(() => toast.success('Copied.')).catch(() => toast.error('Copying is not allowed here: select the text and copy it.'))}>Copy the text</button><button type="button" className="link-button" onClick={() => setText(null)}>Close</button></div>
     </div>
   );
 }
@@ -482,8 +571,10 @@ export function QuotationViewScreen({ id, canHistory }: { id: number; canHistory
           {may.prepare ? <ConfirmAction label="Prepare" title="Give this quotation its number?" description="It takes the next number of the year and keeps it. You can still change it until it is sent." confirmLabel="Yes, prepare it" onConfirm={() => api<{ number: string }>('POST', `/quotations/${id}/prepare`).then(async (r) => (toast.success(`Prepared as ${r.number}.`), await load()))} /> : null}
           {may.edit ? <button type="button" className="secondary" onClick={() => navigate(`/quotations/${id}/edit`)}>Change</button> : null}
           {q.status !== 'cancelled' ? <a className="button-link" href={`/quotations/${id}/quotation.pdf`}>Download {q.status === 'draft' ? 'draft ' : ''}PDF</a> : null}
+          {q.number && q.status !== 'cancelled' ? <ShareBox id={id} /> : null}
+          <button type="button" className="secondary" onClick={() => navigate(`/quotations/new?copy=${id}&${q.customerId ? `customer=${q.customerId}` : `prospect=${q.prospectId}`}`)}>Copy to a new quotation</button>
           {may.send ? <StepBox label="Mark as sent" confirm="It is sent" endpoint={`/quotations/${id}/send`} onDone={load} fields={[{ key: 'via', label: 'How', required: true, options: VIA }, { key: 'to', label: 'To whom', required: true, hint: 'A name, number or email. The ERP does not send it: you do, with the PDF.' }]} /> : null}
-          {may.accept ? <StepBox label="Accepted" confirm="The customer accepted it" endpoint={`/quotations/${id}/accept`} onDone={load} fields={[{ key: 'byName', label: 'Who accepted it', required: true }, { key: 'on', label: 'On', type: 'date', hint: 'Empty: today.' }, { key: 'poRef', label: 'Their PO number, if any' }]} /> : null}
+          {may.accept ? <StepBox label="Accepted" confirm="The customer accepted it" endpoint={`/quotations/${id}/accept`} onDone={load} toBody={(f) => ({ ...f, makes: Object.fromEntries(data.lines.filter((l) => l.options?.length).map((l) => [l.lineNo, f[`make.${l.lineNo}`]])) })} fields={[...data.lines.filter((l) => l.options?.length).map((l) => ({ key: `make.${l.lineNo}`, label: `Make they chose for line ${l.lineNo}`, required: true, options: [['', 'Choose…'], ...[l.make, ...l.options!.map((o) => o.make)].map((m, k) => [String(k + 1), `${m} at ${rupees((k ? l.options![k - 1]!.rate : l.rate)!)}`])] as [string, string][] })), { key: 'byName', label: 'Who accepted it', required: true }, { key: 'on', label: 'On', type: 'date', hint: 'Empty: today.' }, { key: 'poRef', label: 'Their PO number, if any' }]} /> : null}
           {may.revise ? <ReasonAction label="Make a revision" placeholder="Why does it change?" onConfirm={(reason) => api('POST', `/quotations/${id}/revise`, { reason }).then(() => navigate(`/quotations/${id}/edit`))} /> : null}
           {may.lost ? <LostBox endpoint={`/quotations/${id}/lost`} reasons={reasons} onDone={load} /> : null}
           {may.cancel ? <ReasonAction label="Cancel the draft" kind="danger" placeholder="Why?" onConfirm={(reason) => api('POST', `/quotations/${id}/cancel`, { reason }).then(load)} /> : null}

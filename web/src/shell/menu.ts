@@ -53,8 +53,11 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/dashboard', label: 'Dashboard', show: true, icon: 'dashboard', tone: 'red', about: 'Your day at a glance: what is waiting and the main counts.' },
 
     { path: '/enquiries', label: 'Enquiries', show: canReadSales, group: 'Sales', icon: 'list', tone: 'navy', about: 'Every enquiry with its source: new, quoted, in negotiation, won or lost.' },
+    { path: '/pipeline', label: 'Pipeline', show: canReadSales, group: 'Sales', icon: 'list', tone: 'gold', about: 'Every open enquiry on a board: new, quoted, negotiation, won, lost.' },
     { path: '/quotations', label: 'Quotations', show: can('sales.quotation.create'), group: 'Sales', icon: 'order', tone: 'red', about: 'Quotations to customers and prospects: kg, machining, cutting, GST and terms worked out; every sent version kept.' },
     { path: '/follow-ups', label: 'My follow-ups', show: canReadSales, group: 'Sales', icon: 'activity', tone: 'green', about: 'Who to call today, and what was said last time.' },
+    { path: '/rfqs', label: 'Vendor RFQ', show: can('sales.rfq.create'), group: 'Sales', icon: 'requisition', tone: 'green', about: 'Ask vendors and brokers for rates, and compare the true cost per kg.' },
+    { path: '/sales-reports', label: 'Sales reports', show: canReadSales, group: 'Sales', icon: 'activity', tone: 'navy', about: 'Conversion, value per month, lost reasons, customers, sources and Google Ads, vendor replies.' },
     { path: '/sales-settings', label: 'Sales settings', show: canSalesSettings, group: 'Sales', icon: 'settings', tone: 'gold', about: 'Validity, terms, rough-size allowance, margin limit, and the machining and grinding processes.' },
 
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },

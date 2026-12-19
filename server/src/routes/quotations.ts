@@ -11,7 +11,7 @@ import { sendWorkbook } from '../parties/excel.js';
 import { clean, type FieldErrors } from '../parties/rules.js';
 import { nextDocumentNumber } from '../numbering.js';
 import { idOf, isoDate, needReason, notFound, SEND_VIA, VIA_WORDS } from '../purchase/lines.js';
-import { quotationPdf, quotationTitle, type QuoteDocument } from '../sales/pdf.js';
+import { quotationPdf, quotationTitle, shareText, type QuoteDocument } from '../sales/pdf.js';
 import { groupLines, MARGIN_JSON, readLines, refuseUnsavable, saveQuotationLines, visibleMargins, workOut, type LineRecord, type Margin, type QuoteLine, type Worked } from '../sales/quotation.js';
 import { may } from './customers.js';
 import { documentHistory } from './requisitions.js';
@@ -100,14 +100,14 @@ export function registerQuotationRoutes(app: FastifyInstance): void {
       `SELECT k.id AS company, coalesce(c.state_code, p.state_code) <> k.state_code AS inter, coalesce(c.is_overseas, false) AS export
          FROM (SELECT id, state_code FROM erp.company ORDER BY id LIMIT 1) k LEFT JOIN erp.customer c ON c.id = $1 LEFT JOIN erp.prospect p ON p.id = $2`, [customerId, prospectId]);
     const p = rows[0]!;
-    const header = { company_id: p.company, customer_id: customerId, prospect_id: prospectId, quote_date: isoDate(request.body.quoteDate) ?? todayIn(app), is_export: p.export, inter_state: p.inter, allow_width_mm: aw, allow_length_mm: al, allow_thick_mm: at };
+    const header = { company_id: p.company, enquiry_id: request.body.enquiryId ? idOf(request.body.enquiryId) : null, customer_id: customerId, prospect_id: prospectId, quote_date: isoDate(request.body.quoteDate) ?? todayIn(app), is_export: p.export, inter_state: p.inter, allow_width_mm: aw, allow_length_mm: al, allow_thick_mm: at };
     const out = await workOut(app.db, header, ready);
     return { lines: await decorate(request, out.lines, out.margins, customerId, prospectId, idOf(request.body.id) ?? 0), totals: out.totals, interState: p.inter, isExport: p.export, errors: { ...errors, ...head } };
   });
 
   // ---------- list ----------
   for (const all of [false, true]) {
-    app.get<{ Querystring: { q?: string; status?: string; mine?: string; low?: string; from?: string; to?: string; page?: number; pageSize?: number } }>(
+    app.get<{ Querystring: { q?: string; status?: string; mine?: string; customerId?: string; prospectId?: string; from?: string; to?: string; page?: number; pageSize?: number } }>(
       all ? '/quotations/export.xlsx' : '/quotations',
       { config: { permission: QUOTE }, schema: { querystring: { type: 'object', additionalProperties: true } } },
       async (request, reply) => {
@@ -117,14 +117,14 @@ export function registerQuotationRoutes(app: FastifyInstance): void {
         const status = QUOTATION_WORDS[request.query.status ?? ''] ? request.query.status! : null;
         const where = `($1 = '' OR q.number ILIKE $2 OR c.legal_name ILIKE $2 OR p.name ILIKE $2 OR q.customer_po_ref ILIKE $2 OR EXISTS (SELECT 1 FROM erp.quotation_line l JOIN erp.grade g ON g.id = l.grade_id WHERE l.quotation_id = q.id AND g.code ILIKE $2))
                        AND ($3::text IS NULL OR ($3 = 'expired' AND q.status = 'sent' AND q.valid_until < $4::date) OR ($3 = 'sent' AND q.status = 'sent' AND q.valid_until >= $4::date) OR ($3 NOT IN ('sent', 'expired') AND q.status = $3))
-                       AND ($5::bigint IS NULL OR q.salesperson_id = $5) AND ($6::date IS NULL OR q.quote_date >= $6) AND ($7::date IS NULL OR q.quote_date <= $7)`;
-        const args = [q, likePattern(q), status, today, request.query.mine === 'yes' ? request.user!.id : null, isoDate(request.query.from), isoDate(request.query.to)];
+                       AND ($5::bigint IS NULL OR q.salesperson_id = $5) AND ($6::date IS NULL OR q.quote_date >= $6) AND ($7::date IS NULL OR q.quote_date <= $7) AND ($8::bigint IS NULL OR q.customer_id = $8) AND ($9::bigint IS NULL OR q.prospect_id = $9)`;
+        const args = [q, likePattern(q), status, today, request.query.mine === 'yes' ? request.user!.id : null, isoDate(request.query.from), isoDate(request.query.to), idOf(request.query.customerId), idOf(request.query.prospectId)];
         const from = 'erp.quotation q LEFT JOIN erp.customer c ON c.id = q.customer_id LEFT JOIN erp.prospect p ON p.id = q.prospect_id JOIN erp.app_user u ON u.id = q.salesperson_id';
         const [list, total] = await Promise.all([
           app.db.query(
             `SELECT q.id::int AS id, q.number, q.revision::int AS revision, q.status, coalesce(c.legal_name, p.name) AS party, CASE WHEN c.id IS NULL THEN 'prospect' ELSE 'customer' END AS "partyKind", u.full_name AS salesperson,
                     to_char(q.quote_date, 'YYYY-MM-DD') AS date, to_char(q.valid_until, 'YYYY-MM-DD') AS "validUntil", t.j->>'weightKg' AS "weightKg", t.j->>'subTotal' AS "subTotal", t.j->>'grandTotal' AS "grandTotal"
-               FROM ${from} CROSS JOIN LATERAL (SELECT erp.quotation_totals_json(erp.quotation_lines_of(q.id), q.inter_state) AS j) t WHERE ${where} ORDER BY q.id DESC LIMIT $8 OFFSET $9`,
+               FROM ${from} CROSS JOIN LATERAL (SELECT erp.quotation_totals_json(erp.quotation_lines_of(q.id), q.inter_state) AS j) t WHERE ${where} ORDER BY q.id DESC LIMIT $10 OFFSET $11`,
             [...args, all ? null : pageSize, all ? 0 : (page - 1) * pageSize],
           ),
           app.db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${from} WHERE ${where}`, args),
@@ -189,6 +189,10 @@ export function registerQuotationRoutes(app: FastifyInstance): void {
       return { ...rows[0].snapshot, reason: rows[0].reason, title: quotationTitle(rows[0].snapshot.quotation) };
     },
   );
+  async function checkWords(quotationId: number): Promise<void> {
+    const { rows } = await app.db.query<{ words: string[]; allowed: boolean }>('SELECT erp.quotation_confidential(id) AS words, words_allowed_by IS NOT NULL AS allowed FROM erp.quotation WHERE id = $1', [quotationId]);
+    if (rows[0]!.words.length && !rows[0]!.allowed) throw new FlowError(409, `The quotation contains confidential words (${rows[0]!.words.join(', ')}): take them out, or an Owner allows them with a reason (E13).`);
+  }
   // E13: a PDF with a confidential word is not made until it is taken out, or an Owner allows it.
   app.get<{ Params: { id: number }; Querystring: { revision?: string } }>('/quotations/:id/quotation.pdf', { config: { permission: QUOTE }, schema: { params: idParams, querystring: { type: 'object', additionalProperties: true } } }, async (request, reply) => {
     let doc = await document(request.params.id);
@@ -197,11 +201,25 @@ export function registerQuotationRoutes(app: FastifyInstance): void {
       if (!rows[0]) throw notFound('earlier version');
       doc = rows[0].snapshot;
     } else {
-      const { rows } = await app.db.query<{ words: string[]; allowed: boolean }>('SELECT erp.quotation_confidential(id) AS words, words_allowed_by IS NOT NULL AS allowed FROM erp.quotation WHERE id = $1', [request.params.id]);
-      if (rows[0]!.words.length && !rows[0]!.allowed) throw new FlowError(409, `The quotation contains confidential words (${rows[0]!.words.join(', ')}): take them out, or an Owner allows them with a reason (E13).`);
+      await checkWords(request.params.id);
     }
     const name = `${quotationTitle(doc.quotation).replaceAll('/', '-')}${doc.quotation.number ? '' : `-${request.params.id}`}.pdf`;
     return reply.header('content-type', 'application/pdf').header('content-disposition', `attachment; filename="${name}"`).send(await quotationPdf(doc));
+  });
+
+  // "Share on WhatsApp" (owner, 13 Nov 2026): a short text to paste, with the same confidential-word check as the PDF (E13).
+  app.get<{ Params: { id: number } }>('/quotations/:id/share-text', { config: { permission: QUOTE }, schema: { params: idParams } }, async (request) => {
+    const d = await document(request.params.id);
+    if (!d.quotation.number) throw new FlowError(409, 'Prepare the quotation first: it gets its number (E04).');
+    await checkWords(request.params.id);
+    return { text: shareText(d) };
+  });
+  // The makes used earlier for this grade: a suggestion, never a fixed list (E10).
+  app.get<{ Querystring: { gradeId?: string } }>('/quotations/makes', { config: { permission: 'any:sales.quotation.create|sales.rfq.create' }, schema: { querystring: { type: 'object', additionalProperties: true } } }, async (request) => {
+    const { rows } = await app.db.query<{ make: string }>(
+      `SELECT min(make) AS make FROM (SELECT make FROM erp.quotation_line WHERE grade_id = $1 UNION ALL SELECT o->>'make' FROM erp.quotation_line l CROSS JOIN LATERAL jsonb_array_elements(l.options) o WHERE l.grade_id = $1
+         UNION ALL SELECT r.make FROM erp.rfq_reply r JOIN erp.rfq_line l ON l.id = r.rfq_line_id WHERE l.grade_id = $1) x WHERE make IS NOT NULL GROUP BY lower(make) ORDER BY count(*) DESC, lower(min(make)) LIMIT 30`, [idOf(request.query.gradeId)]);
+    return { makes: rows.map((r) => r.make) };
   });
 
   // ---------- make and change ----------
@@ -301,7 +319,7 @@ export function registerQuotationRoutes(app: FastifyInstance): void {
     return { revision };
   });
 
-  app.post<{ Params: { id: number }; Body: { on?: string; byName?: string; poRef?: string } }>('/quotations/:id/accept', { config: { permission: QUOTE }, schema: { params: idParams, body: anyObject } }, async (request) => {
+  app.post<{ Params: { id: number }; Body: { on?: string; byName?: string; poRef?: string; makes?: Record<string, unknown> } }>('/quotations/:id/accept', { config: { permission: QUOTE }, schema: { params: idParams, body: anyObject } }, async (request) => {
     const errors: FieldErrors = {};
     const on = request.body.on ? isoDate(request.body.on) : todayIn(app);
     if (!on || on > todayIn(app)) errors.on = 'Enter the date it was accepted, not later than today.';
@@ -309,11 +327,17 @@ export function registerQuotationRoutes(app: FastifyInstance): void {
     if (!byName || byName.length > 200) errors.byName = 'Write who accepted it at the customer.';
     const ref = clean(request.body.poRef) || null;
     if (ref && ref.length > 100) errors.poRef = 'At most 100 characters.';
+    // E10: the make the customer took, for each line offered in several.
+    const makes: Record<string, number> = {};
+    for (const [line, n] of Object.entries(request.body.makes ?? {})) {
+      if (/^\d{1,3}$/.test(line) && [1, 2, 3].includes(Number(n))) makes[line] = Number(n);
+      else errors.makes = 'Choose the make the customer took (E10).';
+    }
     refuse(errors);
     await withActor(app.db, actorOf(request), async (db) => {
       const cur = await lock(db, request.params.id);
       if (cur.status !== 'sent') throw new FlowError(409, 'Only a sent quotation is accepted.');
-      await db.query(`UPDATE erp.quotation SET status = 'accepted', accepted_on = $2::date, accepted_by_name = $3, customer_po_ref = $4 WHERE id = $1`, [cur.id, on, byName, ref]);
+      await db.query(`UPDATE erp.quotation SET status = 'accepted', accepted_on = $2::date, accepted_by_name = $3, customer_po_ref = $4, accepted_makes = $5 WHERE id = $1`, [cur.id, on, byName, ref, JSON.stringify(makes)]);
     }).catch(rethrowDb);
     return { ok: true };
   });

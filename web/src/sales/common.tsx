@@ -5,6 +5,7 @@ import { api, ApiError, message } from '../api';
 import { FormField, Fields } from '../masters/kit';
 import { PartyPicker, type PartyRef } from '../masters/party';
 import { Problem } from '../ui';
+import type { ReadLine } from './lines';
 
 export interface Prospect { id: number; name: string; contactName: string | null; phone: string | null; email: string | null; city: string | null; stateCode: string | null; state: string | null; customerId: number | null; customer: string | null }
 export interface Party { customer: PartyRef | null; prospect: Prospect | null }
@@ -127,8 +128,8 @@ export function ProspectForm({ start, existing, onSaved, onCancel }: { start?: s
 }
 
 /** Why it was lost: from the list, with the competitor's rate when known. Used on an enquiry and on a quotation. */
-export function LostBox({ endpoint, reasons, onDone }: { endpoint: string; reasons: { id: number; name: string }[]; onDone: () => void }) {
-  const [open, setOpen] = useState(false);
+export function LostBox({ endpoint, reasons, onDone, onCancel, openAtStart = false }: { endpoint: string; reasons: { id: number; name: string }[]; onDone: () => void; onCancel?: () => void; openAtStart?: boolean }) {
+  const [open, setOpen] = useState(openAtStart);
   const [f, setF] = useState({ lostReasonId: '', competitorRate: '', note: '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
@@ -146,7 +147,7 @@ export function LostBox({ endpoint, reasons, onDone }: { endpoint: string; reaso
       <Problem message={problem} />
       <div className="row">
         <button type="button" className="danger" onClick={() => api('POST', endpoint, f).then(() => (setOpen(false), onDone())).catch((err) => (setErrors(err instanceof ApiError ? err.fields : {}), setProblem(message(err))))}>Yes, it is lost</button>
-        <button type="button" className="link-button" onClick={() => setOpen(false)}>Cancel</button>
+        <button type="button" className="link-button" onClick={() => (setOpen(false), onCancel?.())}>Cancel</button>
       </div>
     </div>
   );
@@ -185,6 +186,50 @@ export function LogCall({ about, onDone, openAtStart }: { about: Record<string, 
       <FormField label="Follow up on" error={errors.followUpOn} hint="Leave empty when there is nothing more to do."><input type="date" name="followUpOn" value={f.followUpOn} onChange={(e) => setF({ ...f, followUpOn: e.target.value })} /></FormField>
       <Problem message={problem} />
       <div className="row"><button type="button" className="primary" onClick={() => void save()}>Save the call</button><button type="button" className="link-button" onClick={() => setOpen(false)}>Cancel</button></div>
+    </div>
+  );
+}
+
+export interface ReadResult { lines: ReadLine[]; ignored: string[]; text: string; message: string | null; party: { kind: 'customer' | 'prospect'; id: number; name: string } | null }
+const base64 = (f: File) => new Promise<string>((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+  r.onerror = () => reject(new Error('The file could not be read.'));
+  r.readAsDataURL(f);
+});
+
+/** The enquiry reader: paste a WhatsApp or email message, or choose an Excel file or a digital PDF. Simple rules, no AI. */
+export function ReaderBox({ start = '', onRead, open: openAtStart = false }: { start?: string; onRead: (r: ReadResult) => void; open?: boolean }) {
+  const [open, setOpen] = useState(openAtStart);
+  const [text, setText] = useState(start);
+  const [said, setSaid] = useState<string | null>(null);
+  const [ignored, setIgnored] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  async function read(body: Record<string, string>) {
+    setBusy(true);
+    setSaid(null);
+    try {
+      const r = await api<ReadResult>('POST', '/enquiries/read', body);
+      const amber = r.lines.filter((l) => l.unclear.length).length;
+      setIgnored(r.lines.length ? r.ignored : []);
+      setSaid(r.message ?? `${r.lines.length} ${r.lines.length === 1 ? 'line' : 'lines'} read${amber ? `: ${amber} to check, marked amber` : ''}.`);
+      onRead(r);
+    } catch (err) {
+      setSaid(message(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!open) return <button type="button" className="secondary" onClick={() => setOpen(true)}>Read an enquiry (paste, Excel or PDF)</button>;
+  return (
+    <div className="card" aria-label="Read an enquiry">
+      <FormField label="The customer’s message" hint="Paste it from WhatsApp or email. Nothing is guessed: what is unclear is marked amber." wide><textarea name="readText" rows={5} value={text} onChange={(e) => setText(e.target.value)} /></FormField>
+      <div className="row">
+        <button type="button" className="secondary" disabled={busy || !text.trim()} onClick={() => void read({ text })}>Read the lines</button>
+        <label className="small">or an Excel file or a PDF: <input type="file" name="readFile" accept=".xlsx,.pdf,.jpg,.jpeg,.png" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void base64(f).then((fileBase64) => read({ fileBase64 })).catch((err) => setSaid(message(err))); }} /></label>
+      </div>
+      {said ? <p role="status">{said}</p> : null}
+      {ignored.length ? <details className="small"><summary>{ignored.length} other {ignored.length === 1 ? 'line' : 'lines'} of the message, not read as steel</summary><ul>{ignored.map((t, i) => (<li key={i}>{t}</li>))}</ul></details> : null}
     </div>
   );
 }

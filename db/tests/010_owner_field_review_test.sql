@@ -86,7 +86,7 @@ END $$;
 -- ---------- 2A2-LIST: editable lists ----------
 SELECT pg_temp.eq('2A2-LIST', 'The seeded lists: 7 customer categories, 7 designations, 6 vendor types (and, since 011, 6 vehicle types; since 024, 8 enquiry sources and 5 lost reasons)',
   (SELECT string_agg(list || ':' || n, ' ' ORDER BY list) FROM (SELECT list, count(*) AS n FROM list_entry GROUP BY list) x),
-  'contact_designation:7 customer_category:7 enquiry_source:8 lost_reason:5 vehicle_type:6 vendor_type:6');
+  'contact_designation:7 customer_category:7 enquiry_source:8 lost_reason:5 steel_condition:4 vehicle_type:6 vendor_type:6');
 SELECT pg_temp.eq('2A2-LIST', 'Each vendor type says where it may be used (Supplier: material purchase; Transporter: freight; Office supplies: expense)',
   (SELECT string_agg(name || '=' || array_to_string(uses, ','), ' ' ORDER BY sort_order) FROM list_entry WHERE list = 'vendor_type'),
   'Supplier=material_purchase Machining & Grinding=job_work Transporter=freight Broker=broker Office supplies=expense Maintenance=expense');

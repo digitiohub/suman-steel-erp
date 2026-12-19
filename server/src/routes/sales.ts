@@ -93,7 +93,7 @@ export function registerSalesRoutes(app: FastifyInstance): void {
       app.db.query(
         `SELECT validity_days AS "validityDays", trim_scale(margin_limit_pct)::text AS "marginLimitPct", trim_scale(allow_width_mm)::text AS "allowWidthMm", trim_scale(allow_length_mm)::text AS "allowLengthMm",
                 trim_scale(allow_thick_mm)::text AS "allowThickMm", payment_terms AS "paymentTerms", delivery_terms AS "deliveryTerms", freight_terms AS "freightTerms", other_terms AS "otherTerms",
-                trim_scale(gst_rate)::text AS "gstRate", mg_shapes AS "mgShapes", confidential_words AS "confidentialWords", row_version::text AS version
+                trim_scale(gst_rate)::text AS "gstRate", mg_shapes AS "mgShapes", confidential_words AS "confidentialWords", silent_days::int AS "silentDays", row_version::text AS version
            FROM erp.sales_settings ORDER BY company_id LIMIT 1`,
       ),
       app.db.query(
@@ -110,6 +110,8 @@ export function registerSalesRoutes(app: FastifyInstance): void {
     const errors: FieldErrors = {};
     const days = clean(String(b.validityDays ?? ''));
     if (!/^\d{1,3}$/.test(days) || Number(days) < 1 || Number(days) > 365) errors.validityDays = 'The validity is 1 to 365 days (E05).';
+    const silent = b.silentDays === undefined ? null : clean(String(b.silentDays));
+    if (silent !== null && (!/^\d{1,4}$/.test(silent) || Number(silent) < 7 || Number(silent) > 1000)) errors.silentDays = 'A customer is quiet after 7 to 1,000 days.';
     const margin = optionalDecimal(b.marginLimitPct, 2, 'The margin limit', errors, 'marginLimitPct', 100n, true);
     if (margin === null && !errors.marginLimitPct) errors.marginLimitPct = 'Enter the margin limit in %, for example 10.';
     const allow = checkAllowance(b, errors).map((x) => x ?? '0');
@@ -124,8 +126,8 @@ export function registerSalesRoutes(app: FastifyInstance): void {
     await withActor(app.db, actorOf(request), (db) =>
       db.query(
         `UPDATE erp.sales_settings SET validity_days = $1, margin_limit_pct = $2::numeric, allow_width_mm = $3::numeric, allow_length_mm = $4::numeric, allow_thick_mm = $5::numeric,
-                payment_terms = $6, delivery_terms = $7, freight_terms = $8, other_terms = $9, gst_rate = $10::numeric, confidential_words = $11, mg_shapes = $12, updated_by = $13, updated_at = now()`,
-        [days, margin, ...allow, ...terms, gst, words, shapes, request.user!.id],
+                payment_terms = $6, delivery_terms = $7, freight_terms = $8, other_terms = $9, gst_rate = $10::numeric, confidential_words = $11, mg_shapes = $12, updated_by = $13, silent_days = coalesce($14::smallint, silent_days), updated_at = now()`,
+        [days, margin, ...allow, ...terms, gst, words, shapes, request.user!.id, silent],
       ),
     ).catch(rethrowDb);
     return { ok: true };
@@ -310,7 +312,7 @@ export function registerSalesRoutes(app: FastifyInstance): void {
     const { rows } = await app.db.query(`SELECT ${ENQUIRY} FROM ${ENQUIRY_FROM} WHERE e.id = $1`, [request.params.id]);
     const e = rows[0];
     if (!e) throw notFound('enquiry');
-    const [docs, acts, quotes] = await Promise.all([
+    const [docs, acts, quotes, rfqs] = await Promise.all([
       app.db.query(`SELECT d.id::int AS id, d.file_name AS "fileName", d.uploaded_at AS "uploadedAt", u.full_name AS "uploadedBy" FROM erp.enquiry_document d JOIN erp.app_user u ON u.id = d.uploaded_by WHERE d.enquiry_id = $1 ORDER BY d.id`, [request.params.id]),
       activities('a.enquiry_id = $1', [request.params.id]),
       app.db.query(
@@ -318,6 +320,7 @@ export function registerSalesRoutes(app: FastifyInstance): void {
            FROM erp.quotation q WHERE q.enquiry_id = $1 ORDER BY q.id DESC`,
         [request.params.id, todayIn(app)],
       ),
+      app.db.query(`SELECT r.id::int AS id, r.number, r.status, count(*)::int AS asked, count(*) FILTER (WHERE v.status <> 'waiting')::int AS replied FROM erp.rfq r JOIN erp.rfq_vendor v ON v.rfq_id = r.id WHERE r.enquiry_id = $1 AND $2 GROUP BY r.id ORDER BY r.id DESC`, [request.params.id, may(request, 'sales.rfq.create')]),
     ]);
     const open = !['won', 'lost'].includes(e.status as string);
     return {
@@ -325,7 +328,8 @@ export function registerSalesRoutes(app: FastifyInstance): void {
       documents: docs.rows,
       activities: acts,
       quotations: quotes.rows,
-      may: { edit: open && may(request, 'sales.enquiry.create'), quote: open && may(request, 'sales.quotation.create') },
+      rfqs: rfqs.rows,
+      may: { ask: open && may(request, 'sales.rfq.create'), edit: open && may(request, 'sales.enquiry.create'), quote: open && may(request, 'sales.quotation.create') },
     };
   });
   app.get<{ Params: { id: number } }>('/enquiries/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: idParams } }, async (request) => ({ entries: await documentHistory(app, 'enquiry', request.params.id) }));

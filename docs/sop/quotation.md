@@ -4,11 +4,11 @@
 
 1. Open **Quotations** and press **New quotation**, or press **Make a quotation** on the enquiry.
 2. Choose the customer or the prospect. Their own payment, delivery and freight terms are filled in; change them if needed.
-3. For each line type the **grade**, choose the **shape**, type the **finish size** in mm, the **quantity** and the **rate** with its basis: per kg, piece, bar or metre. Press **Enter** on the last line for another one; **Copy** repeats a line.
+3. To save typing: press **Read the lines** under the customer's message (pasted, an Excel file or a digital PDF), or **Repeat the last quotation**, or copy lines from an earlier one. Amber lines were not clear: correct them, then press **I have checked this line**. Or type the lines yourself: for each line type the **grade**, choose the **shape**, type the **finish size** in mm, the **quantity** and the **rate** with its basis: per kg, piece, bar or metre. Press **Enter** on the last line for another one; **Copy** repeats a line.
 4. For machining or grinding tick **M&G** and choose the process. The rough size is worked out with the allowance, and the kg are those of the rough size. Tick **Light cut** when no allowance is needed.
-5. To set one M&G rate or a cutting charge on many lines, tick the lines and use the boxes below the table. A line marked **Own M&G rate** keeps its own.
+5. To offer two or three makes, open **Make, cutting, note**, write the make and press **Offer another make** with its own rate. The total counts the first make; when the customer accepts, you choose the make they took. To set one M&G rate or a cutting charge on many lines, tick the lines and use the boxes below the table. A line marked **Own M&G rate** keeps its own.
 6. Look at the totals, then press **Save and prepare**: the quotation gets its number **QT/26-27/0001**.
-7. Press **Download PDF** and send it to the customer yourself. Then press **Mark as sent** and write how and to whom.
+7. Press **Share on WhatsApp**, copy the short text, and send it with the PDF (**Download PDF**) from your own phone or email. Then press **Mark as sent** and write how and to whom.
 8. If the customer wants a change, press **Make a revision** and write why. The number stays and gets **-R1**; the earlier version is kept below.
 9. Press **Accepted** with the customer's name and PO number, or **Mark as lost** with the reason.
 

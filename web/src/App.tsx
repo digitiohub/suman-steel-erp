@@ -27,6 +27,8 @@ import { TransporterBillsScreen } from './screens/TransporterBills';
 import { TallyConnectionScreen, TallyReconciliationScreen, TallyVouchersScreen } from './screens/TallyLink';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { QuotationFormScreen, QuotationsScreen, QuotationViewScreen } from './screens/Quotations';
+import { RfqFormScreen, RfqsScreen, RfqViewScreen } from './screens/Rfq';
+import { PipelineScreen, SalesReportsScreen } from './screens/SalesReports';
 import { EnquiriesScreen, EnquiryFormScreen, EnquiryViewScreen, FollowUpsScreen, SalesSettingsScreen } from './screens/Sales';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
 import { MtcFormScreen, MtcScreen, MtcViewScreen, ProposalsScreen, QcBarScreen, QcScreen, VendorReturnFormScreen, VendorReturnsScreen, VendorReturnViewScreen } from './screens/Quality';
@@ -184,6 +186,12 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/quotations/new' && can('sales.quotation.create')) return { page: <QuotationFormScreen key={`q-new${window.location.search}`} />, title: 'New quotation' };
     if ((m = match('/quotations/:id/edit', path)) && can('sales.quotation.create')) return { page: <QuotationFormScreen key={`qe${m.id}`} id={Number(m.id)} />, title: 'Change the quotation' };
     if ((m = match('/quotations/:id', path)) && can('sales.quotation.create')) return { page: <QuotationViewScreen key={m.id} id={Number(m.id)} canHistory={can('activity.log.view')} />, title: 'Quotation' };
+    // Phase 4a2: the pipeline, the Vendor RFQ and the sales reports.
+    if (path === '/pipeline' && canReadSales) return { page: <PipelineScreen /> };
+    if (path === '/rfqs' && can('sales.rfq.create')) return { page: <RfqsScreen /> };
+    if (path === '/rfqs/new' && can('sales.rfq.create')) return { page: <RfqFormScreen key={`r-new${window.location.search}`} />, title: 'Ask vendors' };
+    if ((m = match('/rfqs/:id', path)) && can('sales.rfq.create')) return { page: <RfqViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor RFQ' };
+    if (path === '/sales-reports' && canReadSales) return { page: <SalesReportsScreen owner={can('margin.view')} /> };
     if (path === '/follow-ups' && canReadSales) return { page: <FollowUpsScreen /> };
     if (path === '/sales-settings' && canSalesSettings) return { page: <SalesSettingsScreen /> };
     // Phase 3c: the purchase bill, the transporter's bill and debit notes.

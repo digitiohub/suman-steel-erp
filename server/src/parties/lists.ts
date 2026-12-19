@@ -5,7 +5,7 @@
 
 import type { Db } from '../db.js';
 
-export const LISTS = ['customer_category', 'contact_designation', 'vendor_type', 'vehicle_type', 'enquiry_source', 'lost_reason'] as const;
+export const LISTS = ['customer_category', 'contact_designation', 'vendor_type', 'vehicle_type', 'enquiry_source', 'lost_reason', 'steel_condition'] as const;
 export type ListKind = (typeof LISTS)[number];
 
 export const LIST_WORDS: Record<ListKind, { title: string; one: string }> = {
@@ -15,6 +15,7 @@ export const LIST_WORDS: Record<ListKind, { title: string; one: string }> = {
   vehicle_type: { title: 'Vehicle types', one: 'vehicle type' },
   enquiry_source: { title: 'Enquiry sources', one: 'enquiry source' },
   lost_reason: { title: 'Reasons an enquiry is lost', one: 'lost reason' },
+  steel_condition: { title: 'Steel conditions and routes (Vendor RFQ)', one: 'condition' },
 };
 
 /** Where a vendor type may be used once those documents exist (Phases 3–5). */

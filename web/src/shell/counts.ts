@@ -50,6 +50,8 @@ export const COUNTS: Record<string, ListCount> = {
   proposals: list('proposals', 'Proposed requisitions', '/requisitions/proposals', '', 'Products below their reorder level (P13)'),
   // Phase 4a1: the salesperson's calls due, and the enquiries nobody has quoted yet.
   'follow-ups': list('follow-ups', 'Follow-ups due today', '/follow-ups', '', 'My follow-ups · due today or late'),
+  'rfq-waiting': list('rfq-waiting', 'RFQ replies waiting', '/rfqs', 'status=waiting', 'Vendor RFQ · Replies waiting'),
+  silent: { ...list('silent', 'Quiet customers', '/follow-ups', '', 'My follow-ups · customers with nothing for longer than the set days', '/follow-ups/silent'), open: '/follow-ups?show=quiet' },
   'enquiry-new': list('enquiry-new', 'Enquiries to quote', '/enquiries', 'status=new', 'Enquiries · Status: new'),
   'grn-reversal': list('grn-reversal', 'GRN reversals to decide', '/grns', 'reversal=requested', 'Goods receipts · Reversal asked — waiting for an Owner'),
 };
@@ -59,8 +61,11 @@ export function mayCount(me: Me, key: string): boolean {
   const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadSales } = permissions(me);
   switch (key) {
     case 'follow-ups':
+    case 'silent':
     case 'enquiry-new':
       return canReadSales;
+    case 'rfq-waiting':
+      return can('sales.rfq.create');
     case 'approvals':
       return canApprove;
     case 'alerts':
@@ -172,7 +177,7 @@ export function waitsFor(me: Me, key: string): boolean {
  *   Enquiries       — may quote: new enquiries nobody has quoted.  Follow-ups — this person's, due today or late. (4a1)
  *   Stock and the other tiles: no badge (rate pending and MTC pending are chips).
  */
-export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc' | 'enquiries' | 'follow-ups'): string | undefined {
+export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc' | 'enquiries' | 'follow-ups' | 'rfqs'): string | undefined {
   const { can, canApprove } = permissions(me);
   switch (tile) {
     case 'purchase-orders':
@@ -189,6 +194,8 @@ export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn
       return can('sales.quotation.create') ? 'enquiry-new' : undefined;
     case 'follow-ups':
       return can('sales.enquiry.create') ? 'follow-ups' : undefined;
+    case 'rfqs':
+      return can('sales.rfq.create') ? 'rfq-waiting' : undefined;
     case 'qc':
       return can('qc.mark') ? 'qc-waiting' : can('qc.release') ? 'qc-hold' : undefined;
   }

@@ -139,7 +139,8 @@ interface EnquiryDetail {
   documents: { id: number; fileName: string; uploadedAt: string; uploadedBy: string }[];
   activities: Activity[];
   quotations: { id: number; number: string | null; revision: number; status: string; expired: boolean; date: string; grandTotal: string }[];
-  may: { edit: boolean; quote: boolean };
+  rfqs: { id: number; number: string; status: string; asked: number; replied: number }[];
+  may: { edit: boolean; quote: boolean; ask: boolean };
 }
 export function EnquiryViewScreen({ id }: { id: number }) {
   const [data, setData] = useState<EnquiryDetail | null>(null);
@@ -163,6 +164,7 @@ export function EnquiryViewScreen({ id }: { id: number }) {
         <div className="view-actions">
           <HowToButton slug="enquiry" />
           {data.may.quote ? <button type="button" className="primary" onClick={() => navigate(`/quotations/new?enquiry=${id}&${e.customerId ? `customer=${e.customerId}` : `prospect=${e.prospectId}`}`)}>Make a quotation</button> : null}
+          {data.may.ask ? <button type="button" className="secondary" onClick={() => navigate(`/rfqs/new?enquiry=${id}`)}>Ask vendors</button> : null}
           {data.may.edit ? <button type="button" className="secondary" onClick={() => navigate(`/enquiries/${id}/edit`)}>Change</button> : null}
           <LogCall about={{ enquiryId: id }} onDone={load} />
           {data.may.edit ? <LostBox endpoint={`/enquiries/${id}/lost`} reasons={reasons} onDone={load} /> : null}
@@ -180,6 +182,7 @@ export function EnquiryViewScreen({ id }: { id: number }) {
           <ul>{data.quotations.map((q) => (<li key={q.id}>{link(`/quotations/${q.id}`, <code>{q.number ? `${q.number}${q.revision ? `-R${q.revision}` : ''}` : 'Draft'}</code>)} · {date(q.date)} · {q.expired ? 'expired' : q.status} · {rupees(q.grandTotal)}</li>))}</ul>
         )}
       </Card>
+      {data.rfqs.length ? <Card title="Vendor RFQ" wide><ul>{data.rfqs.map((r) => (<li key={r.id}>{link(`/rfqs/${r.id}`, <code>{r.number}</code>)} · {r.replied} of {r.asked} replied{r.status === 'closed' ? ' · closed' : ''}</li>))}</ul></Card> : null}
       <Card title="Calls and follow-ups" wide><ActivityList rows={data.activities} onDone={load} /></Card>
     </div>
   );
@@ -205,6 +208,25 @@ export function ActivityList({ rows, onDone }: { rows: Activity[]; onDone: () =>
   );
 }
 
+/** Customers with no enquiry, quotation or call for longer than the Owner's number of days (Sales settings). */
+function QuietCustomers({ whose, only }: { whose: string; only: boolean }) {
+  const [d, setD] = useState<{ customers: { id: number; name: string; lastContact: string; days: number; salesperson: string | null }[]; total: number; days: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<NonNullable<typeof d>>('GET', `/follow-ups/silent?whose=${whose}`).then((r) => live && setD(r)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [whose]);
+  if (!d || (d.total === 0 && !only)) return null;
+  return (
+    <details className="card" open={only || undefined} aria-label="Quiet customers">
+      <summary><span className={only ? 'count' : undefined}>{d.total} quiet {d.total === 1 ? 'customer' : 'customers'}</span> <span className="small muted">nothing for more than {d.days} days</span></summary>
+      <ul>{d.customers.map((c) => (<li key={c.id}>{link(`/customers/${c.id}`, c.name)} · last on {date(c.lastContact)} ({c.days} days){c.salesperson ? ` · ${c.salesperson}` : ''}</li>))}</ul>
+    </details>
+  );
+}
+
 export function FollowUpsScreen() {
   const read = () => new URLSearchParams(window.location.search);
   const [whose, setWhose] = useState(read().get('whose') === 'all' ? 'all' : 'mine');
@@ -221,6 +243,7 @@ export function FollowUpsScreen() {
   return (
     <section className="card card-wide">
       <p className="muted">Who to call today. A follow-up is made by itself 2 working days after a quotation is sent and the day before it expires; two days late, the Owners get an alert. <HowToButton slug="follow-ups" /></p>
+      <QuietCustomers whose={whose} only={read().get('show') === 'quiet'} />
       <div className="row">
         <label className="filter"><span className="small muted">Whose</span><select value={whose} onChange={(e) => setWhose(e.target.value)}><option value="mine">Mine</option><option value="all">Everyone’s</option></select></label>
         <label className="filter"><span className="small muted">When</span><select value={whenDue} onChange={(e) => setWhenDue(e.target.value)}><option value="due">Due today or late</option><option value="all">All open</option></select></label>
@@ -312,6 +335,7 @@ export function SalesSettingsScreen() {
           <Fields>
             {box('validityDays', 'Valid for (days)', 'E05')}
             {box('marginLimitPct', 'Margin limit (%)', 'Below it, the quotation is still sent and the Owners get an alert.')}
+            {box('silentDays', 'A customer is quiet after (days)', 'Then the customer is on the salesperson’s follow-up list.')}
             {box('gstRate', 'GST (%) of a size not in Products', 'A product uses its own HSN’s rate.')}
           </Fields>
         </Section>

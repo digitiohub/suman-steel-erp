@@ -26,6 +26,19 @@ const BASIS: Record<string, string> = { per_kg: 'per kg', per_piece: 'per piece'
 const plain = (s: string) => s.replaceAll('Ø', 'Dia ').replaceAll('×', 'x').replaceAll('₹', 'Rs. ').replaceAll('–', '-').replaceAll('’', "'");
 let logo: Buffer | null = null;
 
+/** The quotation in a few lines for WhatsApp. Built from the customer's document, so it holds nothing internal. */
+export function shareText(d: QuoteDocument): string {
+  const q = d.quotation;
+  const lines = d.lines.slice(0, 15).map((l) => {
+    const makes = [{ make: l.make, rate: l.rate }, ...(l.options ?? [])].map((m) => `${m.make ? `${m.make} ` : ''}${rupeeText(m.rate).replace('Rs. ', '₹')} ${BASIS[l.rateBasis]}`).join(' / ');
+    return `${l.lineNo}. ${l.grade} ${l.size} — ${l.quantity} ${UNIT_WORDS[l.unit]} — ${makes}${l.mgPerPiece ? ` + ${l.mgProcess} ${rupeeText(l.mgPerPiece).replace('Rs. ', '₹')} per piece` : ''}`;
+  });
+  if (d.lines.length > 15) lines.push(`… and ${d.lines.length - 15} more lines in the PDF.`);
+  const terms = [['Payment', q.paymentTerms], ['Delivery', q.deliveryTerms], ['Freight', q.freightTerms]].filter(([, t]) => t).map(([k, t]) => `${k}: ${t}`);
+  const total = `Total: ${rupeeText(d.totals.grandTotal).replace('Rs. ', '₹')}${q.isExport ? '' : ' including GST'}${d.lines.some((l) => l.options?.length) ? ' (with the first make of each line)' : ''}`;
+  return [`${d.company.name}`, `Quotation ${quotationTitle(q)} · ${day(q.quoteDate)} · valid until ${day(q.validUntil)}`, '', ...lines, '', total, ...terms, 'The PDF is attached.'].join('\n');
+}
+
 export function quotationPdf(d: QuoteDocument): Promise<Buffer> {
   const q = d.quotation;
   const isDraft = q.status === 'draft';
@@ -82,8 +95,10 @@ export function quotationPdf(d: QuoteDocument): Promise<Buffer> {
   row(cols.map((c) => c.label), true);
   for (const l of d.lines) {
     const unit = UNIT_WORDS[l.unit];
-    const item = [`${l.grade} ${l.shape} ${l.size}`, q.printRoughSize && l.roughSize ? `Rough size ${l.roughSize}` : null, l.make ? `Make: ${l.make}` : null, l.note].filter(Boolean).join('\n');
+    const item = [`${l.grade} ${l.size}`, q.printRoughSize && l.roughSize ? `Rough size ${l.roughSize}` : null, l.make ? `Make: ${l.make}` : null, l.note].filter(Boolean).join('\n');
     row([String(l.lineNo), plain(item), `${l.quantity} ${unit}`, l.weightKg ?? '-', l.rate ? `${rupeeText(l.rate)} ${BASIS[l.rateBasis]}` : '-', l.materialAmount ? rupeeText(l.materialAmount) : '-']);
+    // E10: each make with its own rate and amount; the totals below count the first make only.
+    for (const o of l.options ?? []) row(['', plain(`or make: ${o.make}`), '', '', `${rupeeText(o.rate)} ${BASIS[l.rateBasis]}`, rupeeText(o.amount)]);
     if (l.mg && l.mgAmount) row(['', plain(`+ ${l.mgProcess}`), `${l.quantity} ${unit}`, '', `${rupeeText(l.mgPerPiece)} per piece`, rupeeText(l.mgAmount)]);
     if (l.cutAmount) {
       const how = l.cutBasis === 'per_cut' ? [`${l.cutCount} cuts`, `${rupeeText(l.cutRate)} per cut`] : l.cutBasis === 'per_piece' ? [`${l.quantity} ${unit}`, `${rupeeText(l.cutRate)} per piece`] : ['', 'lump sum'];
@@ -111,6 +126,7 @@ export function quotationPdf(d: QuoteDocument): Promise<Buffer> {
     doc.font('Helvetica').fontSize(9);
     for (const [label, t] of terms) doc.text(plain(label ? `${label}: ${t}` : t!), left, undefined, { width });
   }
+  if (d.lines.some((l) => l.options?.length)) doc.font('Helvetica').fontSize(9).text('Where several makes are offered, the total counts the first make. Please tell us the make you choose.', left, undefined, { width });
   doc.font('Helvetica').fontSize(9).text('Weights are approximate.', left);
   doc.moveDown(1.5).text(`For ${d.company.name}`, { align: 'right' }).text(plain(q.salesperson), { align: 'right' });
   doc.end();

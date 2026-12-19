@@ -7,7 +7,7 @@
 3. Choose **where it came from**. This is always needed: the reports later show which source brings orders.
 4. Paste the customer's message into **Items**, or type grade, size and quantity. Attach their **file** if they sent one.
 5. Press **Save the enquiry**.
-6. Press **Make a quotation** on the enquiry when you are ready. When the quotation is sent, the enquiry becomes **Quoted** by itself.
+6. Press **Make a quotation** on the enquiry when you are ready: the sizes can be read from the message. To ask vendors for rates first, press **Ask vendors**. When the quotation is sent, the enquiry becomes **Quoted** by itself.
 7. After a phone call, press **Log call**: write what was said and the date to **follow up**.
 8. If it goes nowhere, press **Mark as lost** and choose the reason; add the competitor's rate if you know it.
 

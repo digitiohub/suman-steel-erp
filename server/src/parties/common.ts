@@ -93,6 +93,8 @@ export async function companyId(db: Db): Promise<number> {
 
 /** Friendly words for the database's own refusals (the server normally checks first), by constraint or index name. Every name here exists in the schema (tested). */
 export const CONSTRAINT_MESSAGES: Record<string, string> = {
+  delivery_point_name_uq: 'This delivery point is already in the list.',
+  rfq_vendor_uq: 'This vendor is already asked on this RFQ.',
   customer_code_key: 'Two customers were given the same code at the same moment. Please save again.',
   vendor_code_key: 'Two vendors were given the same code at the same moment. Please save again.',
   customer_site_customer_id_site_no_key: 'Another plant was added to this customer at the same moment. Please save again.',

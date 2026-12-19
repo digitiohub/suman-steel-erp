@@ -22,6 +22,10 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   // Phase 4a1.
   { name: 'Enquiries', path: '/enquiries', heading: 'Enquiries', probe: '/enquiries' },
   { name: 'Quotations', path: '/quotations', heading: 'Quotations', probe: '/quotations' },
+  // Phase 4a2.
+  { name: 'Pipeline', path: '/pipeline', heading: 'Pipeline', probe: '/enquiries/pipeline' },
+  { name: 'Vendor RFQ', path: '/rfqs', heading: 'Vendor RFQ', probe: '/rfqs' },
+  { name: 'Sales reports', path: '/sales-reports', heading: 'Sales reports', probe: '/sales/reports/conversion' },
   { name: 'My follow-ups', path: '/follow-ups', heading: 'My follow-ups', probe: '/follow-ups' },
   { name: 'Requisitions', path: '/requisitions', heading: 'Requisitions', probe: '/requisitions' },
   { name: 'Purchase orders', path: '/purchase-orders', heading: 'Purchase orders', probe: '/purchase-orders' },
@@ -47,7 +51,7 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
 /** What each role sees today (owner's list, Step 2h). Written out so a change in a role is a visible change here. */
 const EXPECTED: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', string[]> = {
   owner: TILES.map((t) => t.name),
-  purchase: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
+  purchase: ['Dashboard', 'Vendor RFQ', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
   stores: ['Dashboard', 'Requisitions', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
   head: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
   viewer: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
@@ -62,7 +66,7 @@ test('2H-01 — The Owner logs in to Home: greeting, chips for what is waiting, 
   await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
   await expect(main(page).getByRole('heading', { level: 2, name: /^Good (morning|afternoon|evening), Owner$/ })).toBeVisible();
   await expect(main(page).locator('.tile-group-title')).toHaveText(['Overview', 'Sales', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts']);
-  await expect(page.getByRole('navigation', { name: 'What is waiting' }).locator('.chip')).toHaveCount(14);
+  await expect(page.getByRole('navigation', { name: 'What is waiting' }).locator('.chip')).toHaveCount(16);
   await expect(page.getByRole('navigation', { name: 'What is waiting' })).not.toContainText('…');
   await beat(page, 1500);
   await snap(page, '01-home-owner');
@@ -94,9 +98,9 @@ test('2H-02 — Each role sees only the tiles it may open (Owner, Purchase, Stor
       expect(shown.includes(t.name), `${who}: tile “${t.name}” shown = server lets ${who} read ${t.probe} (${status})`).toBe(status === 200);
     }
     expect(shown, who).toEqual(EXPECTED[who]);
-    // A group with no tile for this person is not shown at all: Sales only for those who sell (4a1).
+    // A group with no tile for this person is not shown at all: Sales only for those who sell, and for Purchase the Vendor RFQ (4a2).
     const groups = await main(page).locator('.tile-group-title').allTextContents();
-    expect(groups.includes('Sales')).toBe(who === 'owner');
+    expect(groups.includes('Sales')).toBe(who === 'owner' || who === 'purchase');
     for (const g of groups) await expect(main(page).getByRole('region', { name: g }).locator('a.app-tile').first()).toBeVisible();
   }
 });
@@ -122,7 +126,7 @@ test('2H-04 — Every chip and every red badge is the number of items its list s
     wanted[label] = Number(await c.getAttribute('data-count'));
   }
   // 3b2 adds the reversals, the quality-check chips and the proposed requisitions (all an Owner's to act on).
-  expect(Object.keys(wanted)).toEqual(['Approvals waiting for you', 'Follow-ups due today', 'Low-margin quotations', 'Orders waiting for the Owner', 'Draft purchase orders', 'GRNs waiting for approval', 'GRN reversals to decide', 'Bars waiting for QC', 'Bars on QC hold', 'Rejected bars to return', 'Stock with rate pending', 'Pieces with MTC pending', 'Proposed requisitions', 'Requisitions to order']);
+  expect(Object.keys(wanted)).toEqual(['Approvals waiting for you', 'Follow-ups due today', 'Quiet customers', 'RFQ replies waiting', 'Low-margin quotations', 'Orders waiting for the Owner', 'Draft purchase orders', 'GRNs waiting for approval', 'GRN reversals to decide', 'Bars waiting for QC', 'Bars on QC hold', 'Rejected bars to return', 'Stock with rate pending', 'Pieces with MTC pending', 'Proposed requisitions', 'Requisitions to order']);
   // Each chip opens its list, and the list shows that many rows.
   for (const label of Object.keys(wanted)) {
     await page.goto('/');
