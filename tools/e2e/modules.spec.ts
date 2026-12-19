@@ -209,27 +209,29 @@ test('CRM — One customer on one page', async ({ page }, testInfo) => {
 
 test('M17 — A receipt under the wrong customer is moved, with its number', async ({ page }, testInfo) => {
   test.setTimeout(240_000);
-  const r = (await rows<{ id: number; number: string; customer: number }>(`SELECT id::int AS id, number, customer_id::int AS customer FROM erp.receipt WHERE status = 'posted' ORDER BY id LIMIT 1`))[0]!;
-  const other = (await rows<{ id: number; name: string }>(`SELECT id::int AS id, legal_name AS name FROM erp.customer WHERE id <> $1 AND status = 'active' ORDER BY id LIMIT 1`, [r.customer]))[0]!;
+  // Its own receipt, between two customers without invoices, cancelled at the end: the other flows never see it.
+  const [wrong, right] = await rows<{ id: number; name: string }>(`SELECT id::int AS id, legal_name AS name FROM erp.customer c WHERE status = 'active' AND NOT credit_hold
+     AND NOT EXISTS (SELECT 1 FROM erp.sales_invoice i JOIN erp.customer_site s ON s.id = i.customer_site_id WHERE s.customer_id = c.id) ORDER BY id LIMIT 2`) as [{ id: number; name: string }, { id: number; name: string }];
   page.setDefaultTimeout(20_000);
   await startRecording(page);
-  await actAs(page, 'head', `/receipts/${r.id}`);
-  await step(page, 'The Accounts head opens a receipt that was entered under the wrong customer');
+  await actAs(page, 'head', `/receipts/new?customer=${wrong.id}`);
+  await step(page, 'A receipt is entered, but the wrong customer was picked');
+  await page.locator('[name="amount"]').fill('1500.00');
+  await page.locator('[name="utr"]').fill('DEMOMOVE1');
+  await page.getByRole('button', { name: 'Save the receipt' }).click();
   await page.getByRole('button', { name: 'Move to the correct customer' }).click();
-  await page.locator('[name="customerId"]').selectOption({ value: String(other.id) });
+  await page.locator('[name="customerId"]').selectOption({ value: String(right.id) });
   await page.locator('[name="reason"]').fill('DEMO wrong name picked');
   await step(page, 'They choose the correct customer, type the reason and move it');
   await page.getByRole('button', { name: 'Move it' }).click();
   await step(page, 'The receipt keeps its number; both customers’ statements show the move');
-  await expect(page.getByText(other.name).first()).toBeVisible();
+  await expect(page.getByText(`Moved here from ${wrong.name}`)).toBeVisible();
   await snap(page, 'receipt-2-moved');
-  await page.getByRole('button', { name: 'Move to the correct customer' }).click();
-  await page.locator('[name="customerId"]').selectOption({ value: String(r.customer) });
-  await page.locator('[name="reason"]').fill('DEMO it was right before');
-  await page.getByRole('button', { name: 'Move it' }).click();
-  await step(page, 'A second mistake is put right the same way');
-  await expect(page.getByText('DEMO it was right before').first()).toBeVisible();
   await saveGif(page, testInfo, 'flow-6-receipt-move', OUT_MODULES);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByPlaceholder('Why?').fill('DEMO end of the flow');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).first().click();
+  await expect(page.getByText('DEMO end of the flow').first()).toBeVisible();
 });
 
 test('A05 — The Accounts head closes last month; the Owner opens it again', async ({ page }, testInfo) => {
@@ -245,6 +247,7 @@ test('A05 — The Accounts head closes last month; the Owner opens it again', as
   await page.getByRole('button', { name: 'Yes, close it' }).click();
   await step(page, 'The month is closed: nothing more is entered with a date in it');
   await expect(page.getByText('Closed', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/is closed\.$/)).toHaveCount(0, { timeout: 15_000 });   // the message is gone from the picture
   await snap(page, 'month-close-2-closed');
   await actAs(page, 'owner', '/months');
   await step(page, 'Only the Owner can open it again, with a reason');

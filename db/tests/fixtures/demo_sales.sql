@@ -87,6 +87,10 @@ SELECT pg_temp.prepare_quote('Q8'); SELECT pg_temp.send_quote('Q8', 'email');
 ALTER TABLE quotation DISABLE TRIGGER quotation_guard;
 UPDATE quotation SET quote_date = current_date - 10, valid_until = current_date - 3, sent_at = now() - interval '10 days' WHERE id = pg_temp.id('Q8');
 ALTER TABLE quotation ENABLE TRIGGER quotation_guard;
+-- Q9: a second accepted quotation, waiting for its sales order.
+SELECT pg_temp.quote('Q9', NULL, pg_temp.cust(1), NULL, 7, '[["EN31", "ROUND", {"dia": 50, "length": 300}, "pcs", 5, 1000, "per_piece", {}]]');
+SELECT pg_temp.prepare_quote('Q9'); SELECT pg_temp.send_quote('Q9', 'hand');
+UPDATE quotation SET status = 'accepted', accepted_on = today_ist(), accepted_by_name = 'DEMO Purchase manager', customer_po_ref = 'DEMO-PO-119' WHERE id = pg_temp.id('Q9');
 
 -- Calls: one due today, one late, one finished.
 INSERT INTO crm_activity (customer_id, prospect_id, enquiry_id, kind, note, follow_up_on, follow_up_by, created_by) VALUES

@@ -340,7 +340,7 @@ test('N04 — A GRN against a draft order without rates: the stock waits as “R
   await page.getByRole('button', { name: 'Post', exact: true }).click();
   await expect(page.locator('.view-head .tag').first()).toHaveText('Posted');
   await expect(page.locator('.view-head')).toContainText('Rate pending');
-  const bar = /\b\d{9}\b/.exec((await page.locator('.view').textContent()) ?? '')![0];   // the list may have many Ø50 bars by now
+  const bar = (await page.locator('.view code').filter({ hasText: /^\d{9}$/ }).first().textContent())!;   // the list may have many Ø50 bars by now
   await expect(page.locator('.notice').filter({ hasText: 'received — rate pending' }).first()).toBeVisible();
 
   await step(page, 'The bars are in stock and on the “Rate pending” report: the value is not known yet');

@@ -9,6 +9,7 @@ import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 describe('What Tally says back', () => {
   it('TL07 — A created voucher is taken; an error is Tally’s own words; an answer with neither is not trusted', () => {
     expect(parseImportResponse('<RESPONSE><CREATED>1</CREATED><ALTERED>0</ALTERED><ERRORS>0</ERRORS><LASTVCHID>77</LASTVCHID></RESPONSE>')).toEqual({ ok: true, error: null, ref: '77' });
+    expect(parseImportResponse('<RESPONSE><CREATED>0</CREATED><CANCELLED>1</CANCELLED><ERRORS>0</ERRORS><LASTVCHID>78</LASTVCHID></RESPONSE>')).toMatchObject({ ok: true });   // TL08
     const bad = parseImportResponse('<RESPONSE><CREATED>0</CREATED><ERRORS>1</ERRORS><LINEERROR>Ledger &quot;DEMO Purchase&quot; does not exist!</LINEERROR></RESPONSE>');
     expect(bad).toMatchObject({ ok: false, error: 'Ledger "DEMO Purchase" does not exist!' });
     expect(parseImportResponse('<RESPONSE></RESPONSE>').ok).toBe(false);

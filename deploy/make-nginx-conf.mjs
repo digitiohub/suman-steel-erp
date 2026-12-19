@@ -2,6 +2,7 @@
 // A page the browser opens (it asks for HTML, the address has no file ending) gets the app; everything else on an API
 // address goes to the server: the same rule as the development server.
 import { readFileSync, writeFileSync } from 'node:fs';
+/* global URL, console */
 
 const cfg = readFileSync(new URL('../web/vite.config.ts', import.meta.url), 'utf8');
 const list = /const apiPaths = \[(.*?)\];/s.exec(cfg)?.[1];
