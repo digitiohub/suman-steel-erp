@@ -8,7 +8,7 @@ import ExcelJS from 'exceljs';
 import { expect, test, type Page } from '@playwright/test';
 import { actAs, beat, OUT_2B2, saveGif, shot, startRecording, step } from './support.js';
 
-const ORIGIN = 'http://localhost:5180';
+const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`;
 const field = (page: Page, name: string) => page.locator(`[name="${name}"]`);
 const snap = (page: Page, name: string) => shot(page, name, OUT_2B2);
 const weight = (page: Page) => page.getByRole('status', { name: 'Weight' });

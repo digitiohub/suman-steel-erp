@@ -199,9 +199,9 @@ describe('P04 / P05 — Equivalent grades, approved by an Owner on the version r
 });
 
 describe('P06 / P08 — The twelve shapes and the weight (worked examples, exact)', () => {
-  it('P06 — Twelve shapes, each with its own size boxes and formula', async () => {
+  it('P06 — Fifteen shapes (the three structural sections since Phase 4a1), each with its own size boxes and formula', async () => {
     const shapes = (await get(viewer, '/shapes')).json().shapes;
-    expect(shapes.map((s: { code: string }) => s.code)).toEqual(['ROUND', 'FLAT', 'SQUARE', 'HEX', 'PLATE', 'BLOCK', 'RING', 'CIRCLE', 'ROUND_PIPE', 'SEAMLESS_TUBE', 'SQUARE_PIPE', 'RECT_PIPE']);
+    expect(shapes.map((s: { code: string }) => s.code)).toEqual(['ROUND', 'FLAT', 'SQUARE', 'HEX', 'PLATE', 'BLOCK', 'RING', 'CIRCLE', 'ROUND_PIPE', 'SEAMLESS_TUBE', 'SQUARE_PIPE', 'RECT_PIPE', 'CHANNEL', 'ANGLE', 'BEAM']);
     expect(shapes.find((s: { code: string }) => s.code === 'RING').dims.map((d: { letter: string }) => d.letter)).toEqual(['OD', 'ID', 'H']);
   });
 
@@ -218,6 +218,7 @@ describe('P06 / P08 — The twelve shapes and the weight (worked examples, exact
     ['Seamless tube OD 50 × 5 × 1 m at 7.90', 'SEAMLESS_TUBE', { od: '50', wall: '5' }, '7.9', '5.584', 'π × (50 − 5) × 5 × 1000 × 7.9 ÷ 1,000,000'],
     ['Square pipe 50 × 3 × 1 m', 'SQUARE_PIPE', { side: '50', wall: '3' }, null, '4.427', '(50² − (50 − 2 × 3)²) × 1000 × 7.85 ÷ 1,000,000'],
     ['Rectangle pipe 80 × 40 × 4 × 1 m', 'RECT_PIPE', { width: '80', height: '40', wall: '4' }, null, '7.034', '(80 × 40 − (80 − 2 × 4) × (40 − 2 × 4)) × 1000 × 7.85 ÷ 1,000,000'],
+    ['Channel 100 at a typed 9.56 kg/m (QM-STRUCT)', 'CHANNEL', { height: '100', kgm: '9.56' }, null, '9.560', '9.56 kg per metre × 1000 mm ÷ 1,000'],
   ];
   for (const [name, shapeCode, dims, density, kg, working] of examples) {
     it(`P06 / P08 — ${name} = ${kg} kg (live preview, exact, 3 decimals)`, async () => {

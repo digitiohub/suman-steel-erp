@@ -7,6 +7,7 @@ import { AddressFields, addressBody, addressErrors, AddressRows, addressText, Ch
 import { purposeWarnings } from '../masters/purposes';
 import { choices, idOrNull, useCountries, useLists, useSalesPeople, type Country, type ListsReply } from '../masters/lists';
 import { ActButton, Badge, Fields, FormField, gstinLooksRight, History, ListPage, ReasonAction, rupees, Section, StatusBadge, Tabs, useStates, when, type State , Fact, Facts } from '../masters/kit';
+import { SellingTerms } from './Sales';
 import { CorrectGstin, PartyPicker, ReplaceAction, ReplaceLinks, SimilarNames, useSimilarCustomers, type PartyRef } from '../masters/party';
 import { decimalText, isPositive, RUPEE_PLACES } from '../masters/decimal';
 import { navigate } from '../router';
@@ -730,6 +731,7 @@ export function CustomerViewScreen({ id }: { id: number }) {
           tabs={[
             { key: 'details', label: 'Details', content: <CustomerDetails c={c} may={may} me={me} onChanged={reload} setNotice={setNotice} /> },
             { key: 'plants', label: `Plants (${c.plants.length})`, content: <CustomerPlants c={c} may={may} onChanged={reload} setNotice={setNotice} /> },
+            { key: 'selling', label: 'Selling terms', content: <SellingTerms customerId={c.id} /> },
             ...(may.history ? [{ key: 'history', label: 'History', content: <History endpoint={`/customers/${c.id}/history`} /> }] : []),
           ]}
         />

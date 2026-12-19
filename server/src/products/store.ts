@@ -33,7 +33,7 @@ export async function insertProduct(db: Db, p: Product, ctx: WriteCtx): Promise<
   const values = DIM_KEYS.map((k) => p.dims[k] ?? null);
   const { rows } = await db.query<{ id: number; code: string }>(
     `INSERT INTO erp.product (grade_id, shape_code, ${cols.join(', ')}, density, hsn_id, buy_unit, sell_unit, stock_unit, reorder_basis, reorder_level, nesting, created_by, import_batch_id)
-     VALUES ($1, $2, ${cols.map((_, i) => `$${i + 3}::numeric`).join(', ')}, $13::numeric, $14, $15, $16, $17, $18, $19::numeric, $20, $21, $22)
+     VALUES ($1, $2, ${cols.map((_, i) => `$${i + 3}::numeric`).join(', ')}, $14::numeric, $15, $16, $17, $18, $19, $20::numeric, $21, $22, $23)
      RETURNING id::int, code`,
     [p.gradeId, p.shapeCode, ...values, p.density, p.hsnId, p.buyUnit, p.sellUnit, p.stockUnit, p.reorderBasis, p.reorderLevel, p.nesting, ctx.userId, ctx.batchId ?? null],
   );

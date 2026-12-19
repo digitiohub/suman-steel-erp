@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { gstinCheckDigit } from '../../server/src/parties/rules.js';
 import { actAs } from './support.js';
 
-const ORIGIN = 'http://localhost:5180';
+const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`;
 const gstin = (p14: string) => p14 + gstinCheckDigit(p14);
 const field = (page: Page, name: string) => page.locator(`[name="${name}"]`);
 

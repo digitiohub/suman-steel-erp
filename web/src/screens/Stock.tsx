@@ -260,6 +260,9 @@ const SHAPE_OPTIONS = [
     ['SEAMLESS_TUBE', 'Seamless tube'],
     ['SQUARE_PIPE', 'Square pipe'],
     ['RECT_PIPE', 'Rectangle pipe'],
+    ['CHANNEL', 'Channel (ISMC)'],
+    ['ANGLE', 'Angle (ISA)'],
+    ['BEAM', 'Beam (ISMB)'],
   ].map(([value, label]) => ({ value: value!, label: label! })),
 ];
 

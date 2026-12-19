@@ -14,7 +14,7 @@ export interface ListCount {
   /** The page it opens: "/purchase-orders?approval=pending". The count comes from the same list and filter. */
   open: string;
   /** Where the number comes from. */
-  source: { kind: 'list'; list: string; filter: string } | { kind: 'approvals' } | { kind: 'alerts' };
+  source: { kind: 'list'; list: string; filter: string } | { kind: 'approvals' } | { kind: 'alerts'; only?: string };
   note: string;
 }
 
@@ -30,6 +30,7 @@ const list = (key: string, label: string, path: string, filter: string, note: st
 export const COUNTS: Record<string, ListCount> = {
   approvals: { key: 'approvals', label: 'Approvals waiting for you', open: '/approvals', source: { kind: 'approvals' }, note: 'Approvals · waiting for your decision (not your own requests)' },
   alerts: { key: 'alerts', label: 'Alerts not yet seen', open: '/alerts', source: { kind: 'alerts' }, note: 'Alerts · not yet marked seen' },
+  'low-margin': { key: 'low-margin', label: 'Low-margin quotations', open: '/alerts?kind=low_margin', source: { kind: 'alerts', only: 'low_margin' }, note: 'Alerts · quotations sent with a low margin, not yet seen (E12)' },
   'po-pending': list('po-pending', 'Orders waiting for the Owner', '/purchase-orders', 'approval=pending', 'Purchase orders · Approval: waiting for the Owner'),
   'po-draft': list('po-draft', 'Draft purchase orders', '/purchase-orders', 'status=draft', 'Purchase orders · Status: draft'),
   'grn-waiting': list('grn-waiting', 'GRNs waiting for approval', '/grns', 'status=waiting', 'Goods receipts · Status: waiting for approval'),
@@ -47,16 +48,23 @@ export const COUNTS: Record<string, ListCount> = {
   'qc-rejected': list('qc-rejected', 'Rejected bars to return', '/qc', 'status=rejected', 'Quality check · Rejected — to return to the vendor', '/qc/bars'),
   'qc-samples': list('qc-samples', 'Samples', '/qc', 'status=sample', 'Quality check · Samples (not sellable)', '/qc/bars'),
   proposals: list('proposals', 'Proposed requisitions', '/requisitions/proposals', '', 'Products below their reorder level (P13)'),
+  // Phase 4a1: the salesperson's calls due, and the enquiries nobody has quoted yet.
+  'follow-ups': list('follow-ups', 'Follow-ups due today', '/follow-ups', '', 'My follow-ups · due today or late'),
+  'enquiry-new': list('enquiry-new', 'Enquiries to quote', '/enquiries', 'status=new', 'Enquiries · Status: new'),
   'grn-reversal': list('grn-reversal', 'GRN reversals to decide', '/grns', 'reversal=requested', 'Goods receipts · Reversal asked — waiting for an Owner'),
 };
 
 /** The counts this person may read: only lists their role opens (the server refuses the rest anyway). */
 export function mayCount(me: Me, key: string): boolean {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadSales } = permissions(me);
   switch (key) {
+    case 'follow-ups':
+    case 'enquiry-new':
+      return canReadSales;
     case 'approvals':
       return canApprove;
     case 'alerts':
+    case 'low-margin':
       return can('alerts.view');
     case 'po-pending':
     case 'po-draft':
@@ -96,7 +104,10 @@ export function mayCount(me: Me, key: string): boolean {
  */
 export async function readCount(me: Me, c: ListCount): Promise<number> {
   if (c.source.kind === 'list') return (await api<{ total: number }>('GET', `${c.source.list}?${c.source.filter ? `${c.source.filter}&` : ''}pageSize=5`)).total;
-  if (c.source.kind === 'alerts') return (await api<{ alerts: unknown[] }>('GET', '/alerts')).alerts.length;
+  if (c.source.kind === 'alerts') {
+    const only = c.source.only;
+    return (await api<{ alerts: { kind: string }[] }>('GET', '/alerts')).alerts.filter((a) => !only || a.kind === only).length;
+  }
   type Item = { requestedById?: number };
   const a = await api<{ me: number; customerRequests?: Item[]; vendorRequests?: Item[]; bankAccounts?: Item[] }>('GET', '/approvals');
   const others = (rows: Item[] = []) => rows.filter((r) => r.requestedById !== a.me).length;
@@ -158,9 +169,10 @@ export function waitsFor(me: Me, key: string): boolean {
  *   GRN             — may review weight differences (Owners): GRNs waiting for approval; else may receive: draft GRNs.
  *   Approvals       — what this person may decide, not their own requests.  Alerts — not yet seen.
  *   Quality check   — may mark QC (Stores, Owners): bars waiting for QC; else may release: bars on hold. (3b2)
+ *   Enquiries       — may quote: new enquiries nobody has quoted.  Follow-ups — this person's, due today or late. (4a1)
  *   Stock and the other tiles: no badge (rate pending and MTC pending are chips).
  */
-export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc'): string | undefined {
+export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc' | 'enquiries' | 'follow-ups'): string | undefined {
   const { can, canApprove } = permissions(me);
   switch (tile) {
     case 'purchase-orders':
@@ -173,6 +185,10 @@ export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn
       return canApprove ? 'approvals' : undefined;
     case 'alerts':
       return can('alerts.view') ? 'alerts' : undefined;
+    case 'enquiries':
+      return can('sales.quotation.create') ? 'enquiry-new' : undefined;
+    case 'follow-ups':
+      return can('sales.enquiry.create') ? 'follow-ups' : undefined;
     case 'qc':
       return can('qc.mark') ? 'qc-waiting' : can('qc.release') ? 'qc-hold' : undefined;
   }

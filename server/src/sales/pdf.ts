@@ -1,0 +1,118 @@
+// The quotation as the customer sees it (Quotation_Module_Design; E09, E11, E13). It is built from
+// erp.quotation_document, which holds no cost, margin, allowance working or internal note, so none can be printed.
+// Amounts are exact decimal text from the database and are only formatted here, on the text.
+
+import PDFDocument from 'pdfkit';
+import { readFileSync } from 'node:fs';
+import { UNIT_WORDS, VIA_WORDS } from '../purchase/lines.js';
+import { LOGO_FILE, LOGO_PT, rupeeText } from '../purchase/pdf.js';
+import type { QuoteLine, QuoteTotals } from './quotation.js';
+
+export interface QuoteDocument {
+  quotation: {
+    id: number; number: string | null; revision: number; status: string; quoteDate: string; validUntil: string; interState: boolean | null; isExport: boolean; paymentTerms: string | null; deliveryTerms: string | null;
+    freightTerms: string | null; otherTerms: string | null; printRoughSize: boolean; salesperson: string; sentAt: string | null; sentVia: keyof typeof VIA_WORDS | null; sentTo: string | null;
+  };
+  company: { name: string; gstin: string; state: string };
+  party: { name: string; code: string | null; gstin: string | null; state: string | null; address: string | null; contact?: string | null };
+  lines: QuoteLine[];
+  totals: QuoteTotals;
+}
+export const quotationTitle = (q: { number: string | null; revision: number }) => (q.number ? `${q.number}${q.revision ? `-R${q.revision}` : ''}` : 'Draft');
+const DATE = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+const day = (iso: string) => DATE.format(new Date(`${iso}T00:00:00Z`));
+const BASIS: Record<string, string> = { per_kg: 'per kg', per_piece: 'per piece', per_bar: 'per bar', per_metre: 'per metre' };
+/** The PDF's built-in fonts have no "Ø": the sizes are written with a plain letter. */
+const plain = (s: string) => s.replaceAll('Ø', 'Dia ').replaceAll('×', 'x').replaceAll('₹', 'Rs. ').replaceAll('–', '-').replaceAll('’', "'");
+let logo: Buffer | null = null;
+
+export function quotationPdf(d: QuoteDocument): Promise<Buffer> {
+  const q = d.quotation;
+  const isDraft = q.status === 'draft';
+  const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Quotation ${quotationTitle(q)}` } });
+  const chunks: Buffer[] = [];
+  doc.on('data', (c: Buffer) => chunks.push(c));
+  const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
+  const left = doc.page.margins.left;
+  const width = doc.page.width - left - doc.page.margins.right;
+  const stamp = () => {
+    if (!isDraft) return;
+    const at = { x: doc.x, y: doc.y };
+    doc.save().rotate(-45, { origin: [doc.page.width / 2, doc.page.height / 2] }).fillColor('#d0d0d0').opacity(0.45).font('Helvetica-Bold').fontSize(120)
+      .text('DRAFT', 0, doc.page.height / 2 - 60, { width: doc.page.width, align: 'center', lineBreak: false }).restore().fillColor('black').opacity(1);
+    doc.x = at.x;
+    doc.y = at.y;
+  };
+  stamp();
+  doc.on('pageAdded', stamp);
+
+  const top = 36;
+  doc.image((logo ??= readFileSync(LOGO_FILE)), left, top, { fit: [LOGO_PT, LOGO_PT] });
+  const beside = left + LOGO_PT + 12;
+  doc.font('Helvetica-Bold').fontSize(16).text(d.company.name, beside, top + 8);
+  doc.font('Helvetica').fontSize(9).text(`GSTIN ${d.company.gstin} · ${d.company.state}`, beside);
+  doc.x = left;
+  doc.y = Math.max(doc.y, top + LOGO_PT) + 6;
+  doc.font('Helvetica-Bold').fontSize(13).text('QUOTATION', { align: 'right' });
+  doc.font('Helvetica').fontSize(9).text(`${quotationTitle(q)} · ${day(q.quoteDate)}`, { align: 'right' });
+  doc.text(`Valid until ${day(q.validUntil)}`, { align: 'right' });
+  doc.moveDown(0.8);
+  doc.font('Helvetica-Bold').fontSize(10).text('To');
+  doc.font('Helvetica').fontSize(9).text(plain(d.party.name));
+  if (d.party.contact) doc.text(plain(d.party.contact));
+  if (d.party.address) doc.text(plain(d.party.address));
+  const ids = [d.party.gstin ? `GSTIN ${d.party.gstin}` : null, d.party.state].filter(Boolean).join(' · ');
+  if (ids) doc.text(ids);
+  doc.moveDown(0.8);
+
+  const cols = [{ label: '#', w: 22 }, { label: 'Item', w: 205 }, { label: 'Quantity', w: 62 }, { label: 'Approx. kg', w: 62 }, { label: 'Rate', w: 92 }, { label: 'Amount', w: width - 443 }];
+  const row = (cells: string[], bold = false) => {
+    doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(8.5);
+    const h = Math.max(...cells.map((t, i) => doc.heightOfString(t || ' ', { width: cols[i]!.w - 4 })));
+    if (doc.y + h > doc.page.height - doc.page.margins.bottom - 30) doc.addPage();
+    const y = doc.y;
+    let x = left;
+    cells.forEach((t, i) => {
+      doc.text(t, x, y, { width: cols[i]!.w - 4, align: i >= 2 ? 'right' : 'left' });
+      x += cols[i]!.w;
+    });
+    doc.x = left;
+    doc.y = y + h + 4;
+  };
+  row(cols.map((c) => c.label), true);
+  for (const l of d.lines) {
+    const unit = UNIT_WORDS[l.unit];
+    const item = [`${l.grade} ${l.shape} ${l.size}`, q.printRoughSize && l.roughSize ? `Rough size ${l.roughSize}` : null, l.make ? `Make: ${l.make}` : null, l.note].filter(Boolean).join('\n');
+    row([String(l.lineNo), plain(item), `${l.quantity} ${unit}`, l.weightKg ?? '-', l.rate ? `${rupeeText(l.rate)} ${BASIS[l.rateBasis]}` : '-', l.materialAmount ? rupeeText(l.materialAmount) : '-']);
+    if (l.mg && l.mgAmount) row(['', plain(`+ ${l.mgProcess}`), `${l.quantity} ${unit}`, '', `${rupeeText(l.mgPerPiece)} per piece`, rupeeText(l.mgAmount)]);
+    if (l.cutAmount) {
+      const how = l.cutBasis === 'per_cut' ? [`${l.cutCount} cuts`, `${rupeeText(l.cutRate)} per cut`] : l.cutBasis === 'per_piece' ? [`${l.quantity} ${unit}`, `${rupeeText(l.cutRate)} per piece`] : ['', 'lump sum'];
+      row(['', '+ Cutting', how[0]!, '', how[1]!, rupeeText(l.cutAmount)]);
+    }
+  }
+  doc.moveDown(0.5);
+  if (doc.y > doc.page.height - 260) doc.addPage();
+  const total = (label: string, v: string, bold = false) => {
+    doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(9);
+    const y = doc.y;
+    doc.text(label, left + width - 250, y, { width: 130, align: 'right' });
+    doc.text(rupeeText(v), left + width - 115, y, { width: 115, align: 'right' });
+    doc.moveDown(0.2);
+  };
+  total('Sub-total', d.totals.subTotal);
+  if (!q.isExport) total('GST', d.totals.gst); // E09: one figure, no HSN
+  if (!/^-?0+(\.0+)?$/.test(d.totals.roundOff)) total('Round-off', d.totals.roundOff);
+  total('Total', d.totals.grandTotal, true);
+  doc.moveDown(1);
+  // E11: only the terms chosen for this quotation.
+  const terms = [['Payment', q.paymentTerms], ['Delivery', q.deliveryTerms], ['Freight', q.freightTerms], ['', q.otherTerms]].filter(([, t]) => t);
+  if (terms.length) {
+    doc.font('Helvetica-Bold').fontSize(9).text('Terms', left);
+    doc.font('Helvetica').fontSize(9);
+    for (const [label, t] of terms) doc.text(plain(label ? `${label}: ${t}` : t!), left, undefined, { width });
+  }
+  doc.font('Helvetica').fontSize(9).text('Weights are approximate.', left);
+  doc.moveDown(1.5).text(`For ${d.company.name}`, { align: 'right' }).text(plain(q.salesperson), { align: 'right' });
+  doc.end();
+  return done;
+}

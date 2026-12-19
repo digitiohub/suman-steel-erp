@@ -35,6 +35,8 @@ export const OUT_3B1 = path.join(ROOT, 'docs/screens/phase3b1');
 export const OUT_3B2 = path.join(ROOT, 'docs/screens/phase3b2');
 /** Phase 3c: the purchase bill, the transporter's bill and debit notes. */
 export const OUT_3C = path.join(ROOT, 'docs/screens/phase3c');
+/** Phase 4a1: enquiries, follow-ups, quotations and the sales settings. */
+export const OUT_4A1 = path.join(ROOT, 'docs/screens/phase4a1');
 /** Phase 6, first slice: the Tally link. */
 export const OUT_TALLY = path.join(ROOT, 'docs/screens/tally');
 /** Step 2d: the prototype's look on every screen. */

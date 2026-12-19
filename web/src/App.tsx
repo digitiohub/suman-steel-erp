@@ -26,6 +26,8 @@ import { BillFormScreen, BillsScreen, BillViewScreen } from './screens/PurchaseB
 import { TransporterBillsScreen } from './screens/TransporterBills';
 import { TallyConnectionScreen, TallyReconciliationScreen, TallyVouchersScreen } from './screens/TallyLink';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
+import { QuotationFormScreen, QuotationsScreen, QuotationViewScreen } from './screens/Quotations';
+import { EnquiriesScreen, EnquiryFormScreen, EnquiryViewScreen, FollowUpsScreen, SalesSettingsScreen } from './screens/Sales';
 import { OpeningStockFormScreen, OpeningStockScreen, OpeningStockViewScreen, PieceViewScreen, RacksScreen, RatePendingScreen, StockScreen } from './screens/Stock';
 import { MtcFormScreen, MtcScreen, MtcViewScreen, ProposalsScreen, QcBarScreen, QcScreen, VendorReturnFormScreen, VendorReturnsScreen, VendorReturnViewScreen } from './screens/Quality';
 import { DemoBanner } from './DemoBanner';
@@ -120,7 +122,7 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canSalesSettings } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
@@ -173,6 +175,17 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/tally' && canTally) return { page: <TallyConnectionScreen isOwner={me.user.isOwner} />, title: 'Tally connection' };
     if (path === '/tally/vouchers' && canTally) return { page: <TallyVouchersScreen canAct={can('tally.export')} />, title: 'Tally voucher queue' };
     if (path === '/tally/reconciliation' && canTally) return { page: <TallyReconciliationScreen />, title: 'ERP against Tally' };
+    // Phase 4a1: enquiries, follow-ups, quotations and the sales settings.
+    if (path === '/enquiries' && canReadSales) return { page: <EnquiriesScreen canCreate={can('sales.enquiry.create')} /> };
+    if (path === '/enquiries/new' && can('sales.enquiry.create')) return { page: <EnquiryFormScreen key="enq-new" />, title: 'New enquiry' };
+    if ((m = match('/enquiries/:id/edit', path)) && can('sales.enquiry.create')) return { page: <EnquiryFormScreen key={`ee${m.id}`} id={Number(m.id)} />, title: 'Change the enquiry' };
+    if ((m = match('/enquiries/:id', path)) && canReadSales) return { page: <EnquiryViewScreen key={m.id} id={Number(m.id)} />, title: 'Enquiry' };
+    if (path === '/quotations' && can('sales.quotation.create')) return { page: <QuotationsScreen /> };
+    if (path === '/quotations/new' && can('sales.quotation.create')) return { page: <QuotationFormScreen key={`q-new${window.location.search}`} />, title: 'New quotation' };
+    if ((m = match('/quotations/:id/edit', path)) && can('sales.quotation.create')) return { page: <QuotationFormScreen key={`qe${m.id}`} id={Number(m.id)} />, title: 'Change the quotation' };
+    if ((m = match('/quotations/:id', path)) && can('sales.quotation.create')) return { page: <QuotationViewScreen key={m.id} id={Number(m.id)} canHistory={can('activity.log.view')} />, title: 'Quotation' };
+    if (path === '/follow-ups' && canReadSales) return { page: <FollowUpsScreen /> };
+    if (path === '/sales-settings' && canSalesSettings) return { page: <SalesSettingsScreen /> };
     // Phase 3c: the purchase bill, the transporter's bill and debit notes.
     if (path === '/purchase-bills' && canReadBills) return { page: <BillsScreen canCreate={can('purchase.bill.create')} /> };
     if (path === '/purchase-bills/new' && can('purchase.bill.create')) return { page: <BillFormScreen key="bill-new" />, title: 'Enter a purchase bill' };

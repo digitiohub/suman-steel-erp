@@ -431,7 +431,7 @@ test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attache
   await actAs(page, 'sales', '/vendors');
   const mills = await (await page.request.get('/vendors?q=Gujarat%20Steel')).json();
   const r = await page.request.post(`/vendors/${mills.vendors[0].id}/bank-accounts`, {
-    headers: { origin: 'http://localhost:5180' },
+    headers: { origin: `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}` },
     data: { ifsc: 'SBIN0009999', bankName: 'State Bank of India', branch: 'DEMO Sanand', accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000999000111' },
   });
   expect(r.status()).toBe(201);

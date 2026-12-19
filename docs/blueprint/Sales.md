@@ -73,6 +73,7 @@ Prototype today: Seven terms are chosen from lists and print correctly. But the 
 ### E12 — Low-margin quotations  
 Status: Agreed · Flag: decide  
 **Rule:** Every line’s margin is checked. Below a limit you set, the Owner must approve before the quotation can be sent or printed. A line with no cost entered counts as needing approval.  
+**Changed by the owner, 12 Oct 2026 (built so in Phase 4a1):** no approval. The quotation is sent, and the Owners get an alert naming each line below the limit (default 10 %) and each line with no known cost. Margins are shown to Owners only.  
 Prototype today: The margin check runs only when sending. The Owner role skips it, a line with no cost is never checked, the request covers only line 1, and printing is never blocked.  
 
 ### E13 — Confidential words in emails  

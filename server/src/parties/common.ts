@@ -139,6 +139,8 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   purchase_bill_invoice_uq: 'This vendor’s invoice number is already on another bill in the same financial year (B08).',
   purchase_bill_grn_held_uq: 'This GRN is already on another bill: one GRN is never split across two bills (B11).',
   transporter_bill_uq: 'This transporter’s bill number is already entered for the same financial year (F05).',
+  mg_process_name_uq: 'Another process already has this name.',
+  customer_mg_rate_uq: 'This customer already has a special rate for this process.',
   material_name_key: 'A material with this name is already in the list.',
 };
 

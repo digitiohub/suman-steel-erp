@@ -2,7 +2,7 @@
 //
 // Groups follow the prototype's order (Sales, Purchase, Inventory, Processing, Logistics, Masters, Quality,
 // Reports, Documents, …, Control centre, Accounts / Tax, Administration), but a group appears only when one of
-// its modules is built: today Purchase, Logistics, Masters, Control centre, Accounts / Tax and Administration.
+// its modules is built: today Sales, Purchase, Logistics, Masters, Control centre, Accounts / Tax and Administration.
 // Showing an item is only a convenience: the server checks the permission on every request.
 
 import type { Me } from '../api';
@@ -21,7 +21,7 @@ export interface MenuItem {
 }
 
 /** The prototype's group order; groups with no built module are simply absent. */
-export const GROUP_ORDER = ['Purchase', 'Inventory', 'Logistics', 'Masters', 'Finance', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
+export const GROUP_ORDER = ['Sales', 'Purchase', 'Inventory', 'Logistics', 'Masters', 'Finance', 'Control centre', 'Accounts / Tax & compliance', 'Administration'] as const;
 
 export function permissions(me: Me) {
   const can = (p: string) => me.user.isOwner || me.user.permissions.includes(p);
@@ -39,15 +39,23 @@ export function permissions(me: Me) {
   const canReadBills = can('purchase.bill.create') || can('purchase.bill.approve');
   // The Tally link: whoever may see what was sent to Tally, and the Owners (company settings).
   const canTally = can('tally.export') || can('company.settings');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally };
+  // Phase 4a1: enquiries and follow-ups; the sales settings are also read by the Accounts head.
+  const canReadSales = can('sales.enquiry.create') || can('sales.quotation.create');
+  const canSalesSettings = canReadSales || can('sales.settings.edit') || can('sales.invoice.correct.approve');
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canSalesSettings };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canSalesSettings } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
     { path: '/dashboard', label: 'Dashboard', show: true, icon: 'dashboard', tone: 'red', about: 'Your day at a glance: what is waiting and the main counts.' },
+
+    { path: '/enquiries', label: 'Enquiries', show: canReadSales, group: 'Sales', icon: 'list', tone: 'navy', about: 'Every enquiry with its source: new, quoted, in negotiation, won or lost.' },
+    { path: '/quotations', label: 'Quotations', show: can('sales.quotation.create'), group: 'Sales', icon: 'order', tone: 'red', about: 'Quotations to customers and prospects: kg, machining, cutting, GST and terms worked out; every sent version kept.' },
+    { path: '/follow-ups', label: 'My follow-ups', show: canReadSales, group: 'Sales', icon: 'activity', tone: 'green', about: 'Who to call today, and what was said last time.' },
+    { path: '/sales-settings', label: 'Sales settings', show: canSalesSettings, group: 'Sales', icon: 'settings', tone: 'gold', about: 'Validity, terms, rough-size allowance, margin limit, and the machining and grinding processes.' },
 
     { path: '/requisitions', label: 'Requisitions', show: canReadRequisitions, group: 'Purchase', icon: 'requisition', tone: 'red', about: 'Ask Purchase to buy for stock; each requisition is ordered on a purchase order.' },
     { path: '/purchase-orders', label: 'Purchase orders', show: canReadOrders, group: 'Purchase', icon: 'order', tone: 'navy', about: 'Orders to vendors: draft, the Owner’s approval above the limit, sent, received.' },
@@ -126,7 +134,7 @@ export interface ModuleTab {
  * Tab names never repeat a menu name ("Customer list", not "Customers"), so each name points to one place.
  */
 export function moduleTabs(me: Me, path: string): ModuleTab[] {
-  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening, canReadSales } = permissions(me);
   const imp = can('master.import');
   const mod = (base: string, list: [string, boolean], create: [string, boolean, string?], importPath: [string, boolean] | null) => ({
     base,
@@ -142,6 +150,8 @@ export function moduleTabs(me: Me, path: string): ModuleTab[] {
     mod('/transporters', ['Transporter list', can('vendor.view')], ['New transporter', can('vendor.create')], null),
     mod('/products', ['Product list', can('product.view')], ['New product', can('product.create')], ['/import/products', imp && can('product.create')]),
     mod('/grades', ['Grade list', can('product.view')], ['New grade', can('grade.manage')], ['/import/grades', imp && can('grade.manage')]),
+    mod('/enquiries', ['Enquiry list', canReadSales], ['New enquiry', can('sales.enquiry.create')], null),
+    mod('/quotations', ['Quotation list', can('sales.quotation.create')], ['New quotation', can('sales.quotation.create')], null),
     mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),
     mod('/purchase-orders', ['Order list', canReadOrders], ['New order', can('purchase.order.create')], null),
     mod('/grns', ['GRN list', canReadGrns], ['Receive goods', can('purchase.receive')], null),

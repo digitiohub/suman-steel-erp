@@ -22,6 +22,7 @@ interface Dim {
   key: string;
   label: string;
   letter: string;
+  unit: string;
 }
 export interface Shape {
   code: string;
@@ -72,7 +73,7 @@ function useStockItems(): StockItemChoice[] {
 
 const UNIT_OPTIONS = ['kg', 'pcs', 'bar', 'm'].map((u) => ({ value: u, label: u }));
 const STOCK_UNIT_OPTIONS = ['kg', 'pcs', 'nos', 'mtr', 'set'].map((u) => ({ value: u, label: u }));
-const ALL_DIMS = ['dia', 'width', 'thickness', 'side', 'af', 'od', 'id', 'height', 'wall', 'length'];
+const ALL_DIMS = ['dia', 'width', 'thickness', 'side', 'af', 'od', 'id', 'height', 'wall', 'length', 'kgm'];
 const UNIT_WORDS: Record<string, string> = { mm: 'mm', pcs: 'pieces', kg: 'kg' };
 
 /** "15.413 kg per metre". */
@@ -390,9 +391,9 @@ export function ProductFormScreen({ id }: { id?: number }) {
               <GradeBox value={f.value.grade} onChange={(v) => f.set('grade', v)} error={f.error('grade')} />
               <SelectIn f={f} path="shapeCode" label="Shape" required options={shapes.map((s) => ({ value: s.code, label: s.name }))} />
             </Fields>
-            {shape ? <p className="small muted">Formula: {shape.formula} (mm) × density ÷ 1,000,000 = kg.</p> : null}
+            {shape ? <p className="small muted">Formula: {shape.formula}{shape.dims.some((d) => d.key === 'kgm') ? '' : ' (mm) × density ÷ 1,000,000'} = kg.</p> : null}
             <Fields>
-              {shape?.dims.map((d) => <TextIn key={`${shape.code}-${d.key}`} f={f} path={`dims.${d.key}`} label={`${d.label} (mm)`} required inputMode="text" size="sm" />)}
+              {shape?.dims.map((d) => <TextIn key={`${shape.code}-${d.key}`} f={f} path={`dims.${d.key}`} label={`${d.label} (${d.unit})`} required inputMode="text" size="sm" hint={d.key === 'kgm' ? 'From the supplier’s or the IS 808 table, for example 9.560.' : undefined} />)}
             </Fields>
           </>
         ) : (
@@ -400,6 +401,9 @@ export function ProductFormScreen({ id }: { id?: number }) {
             <strong>{product!.grade}</strong> — {product!.size}
           </p>
         )}
+        {!isNew && shape?.dims.some((d) => d.key === 'kgm') ? (
+          <TextIn f={f} path="dims.kgm" label="Weight per metre (kg)" required size="sm" hint="Correct it here if it was typed wrongly; the change is logged and the Owners are told." />
+        ) : null}
         {shape && shape.pieceDims.length ? (
           <>
             <p className="small muted">
@@ -538,7 +542,7 @@ export function ProductViewScreen({ id }: { id: number }) {
           <Fact label={"Units"}>
             Buy in {p.buyUnit}, sell in {p.sellUnit}, stock (Tally) in {p.stockUnit}
           </Fact>
-          {p.millLengths || ['ROUND', 'FLAT', 'SQUARE', 'HEX', 'ROUND_PIPE', 'SEAMLESS_TUBE', 'SQUARE_PIPE', 'RECT_PIPE'].includes(p.shapeCode) ? (
+          {p.millLengths || ['ROUND', 'FLAT', 'SQUARE', 'HEX', 'ROUND_PIPE', 'SEAMLESS_TUBE', 'SQUARE_PIPE', 'RECT_PIPE', 'CHANNEL', 'ANGLE', 'BEAM'].includes(p.shapeCode) ? (
             <>
               <Fact label={"Mill lengths"}>{p.millLengths ? `${p.millLengths} mm (the first is the default)` : '—'}</Fact>
             </>

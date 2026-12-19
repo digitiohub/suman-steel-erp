@@ -463,7 +463,7 @@ test('2B1 — The remaining buttons: Import and Export on each list, Cancel on e
 });
 
 test('2B1-REVIEW — Confirm on a GST head changed after the screen was opened is refused in plain words; "Show the latest" shows the new ledger, which is then confirmed', async ({ page }) => {
-  const ORIGIN = 'http://localhost:5180';
+  const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`;
   await actAs(page, 'head', '/gst-ledgers');
   const ledgers = (await (await page.request.get('/tally-ledgers/choices')).json()).ledgers as { id: number; name: string }[];
   const idOf = (name: string) => ledgers.find((l) => l.name === name)!.id;

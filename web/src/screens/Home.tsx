@@ -22,8 +22,7 @@ export interface HomeTile {
   badge?: string;
 }
 
-/** The groups in the owner's order: Overview on top (the Dashboard; Reports joins it later, owner 16 Nov 2026). Sales
- *  has no built module yet, so it is hidden for everyone today. */
+/** The groups in the owner's order: Overview on top (the Dashboard; Reports joins it later, owner 16 Nov 2026). */
 export const HOME_GROUPS = ['Overview', 'Sales', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts'] as const;
 
 /** The pages "Import from Excel" offers this person: every import page their role may open (from the menu). */
@@ -32,10 +31,14 @@ export function importPages(me: Me) {
 }
 
 export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile[]> {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadSales } = permissions(me);
   return {
     Overview: [{ name: 'Dashboard', path: '/dashboard', icon: 'dashboard', show: true }],
-    Sales: [],
+    Sales: [
+      { name: 'Enquiries', path: '/enquiries', icon: 'customers', show: canReadSales, badge: badgeFor(me, 'enquiries') },
+      { name: 'Quotations', path: '/quotations', icon: 'quotation', show: can('sales.quotation.create') },
+      { name: 'My follow-ups', path: '/follow-ups', icon: 'activity', show: canReadSales, badge: badgeFor(me, 'follow-ups') },
+    ],
     Purchase: [
       { name: 'Requisitions', path: '/requisitions', icon: 'requisition', show: canReadRequisitions, badge: badgeFor(me, 'requisitions') },
       { name: 'Purchase orders', path: '/purchase-orders', icon: 'po', show: canReadOrders, badge: badgeFor(me, 'purchase-orders') },
@@ -67,7 +70,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
 }
 
 /** The chips at the top, in this order: what is waiting. Only those whose list this person may read. */
-export const HOME_CHIPS = ['approvals', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
+export const HOME_CHIPS = ['approvals', 'follow-ups', 'low-margin', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
 
 const IST = { timeZone: 'Asia/Kolkata' } as const;
 const TODAY = new Intl.DateTimeFormat('en-IN', { ...IST, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
