@@ -96,6 +96,11 @@ Prototype today: Quotation lines can carry machining and grinding (M&G) sell and
 Owner's earlier note: “Your note on the Quotation section: “Many customers we give quotation with machining and grinding rates… We can select all lines at once for M&G or selected lines also.””  
 
 
+### Vendor RFQ (added by the owner, 28 Nov 2026)  
+Status: Agreed  
+**Rule:** From an enquiry, 3 to 5 vendors or brokers are asked with one message that never names the customer, our rate or the other vendors. Their pasted replies are read into boxes a person checks. Rates are compared by landed ₹ per kg (rate + brokerage + freight from the delivery point). The chosen one is the cost on the quotation while the vendor holds it; choosing one that is not the lowest needs a reason. When the sales order is confirmed, Purchase makes the draft purchase order from it.  
+
+
 ## Sales order
 
 ### S01 — Ways to create an order  

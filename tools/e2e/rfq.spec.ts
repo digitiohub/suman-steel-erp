@@ -105,8 +105,7 @@ test('RFQ — From an enquiry, three vendors are asked; a reply is pasted, the t
   await expect(table.getByRole('row', { name: /DEMO Steel Brokers.*₹87\.35.*Lowest/ })).toBeVisible();
   await table.getByRole('row', { name: /DEMO Steel Brokers/ }).getByRole('button', { name: 'Choose' }).click();
   await expect(table.getByText('Chosen')).toBeVisible();
-  await page.locator('.card', { hasText: 'Compare: item 1' }).last().scrollIntoViewIfNeeded();
-  await shot(page, '06-compare', OUT_4A2);
+  await snap(page, '06-compare');
   await step(page, 'The quotation of this enquiry now shows the vendor’s cost beside the rate (the margin only to Owners)');
   await press(page, 'Back to the enquiry');
   await page.getByRole('link', { name: /^QT\// }).first().click();

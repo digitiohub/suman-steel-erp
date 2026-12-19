@@ -7,6 +7,7 @@ Points the program was built without an answer to. Each is marked `[PENDING …]
 | Ref | Question | Built so far |
 |---|---|---|
 | Q-4a1-1 | May the Accounts head and Purchase **read** enquiries and quotations? | No: Owners, Accounts and Sales only. |
+| Q-4a2-1 | Who is a **regular customer** for the list of quiet customers? | Every active customer with any earlier enquiry or quotation, and nothing for longer than the days in Sales settings. |
 
 ## For the CA
 

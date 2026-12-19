@@ -280,7 +280,7 @@ function VendorReply({ rfqId, v, lines, c, open, onDone }: { rfqId: number; v: A
   }
   const box = (key: keyof typeof f, label: string, hint?: string) => <FormField label={label} error={errors[key]} hint={hint}><input type={key === 'validUntil' ? 'date' : 'text'} name={key} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} /></FormField>;
   return (
-    <div className="card" aria-label={v.name}>
+    <div className="card card-wide" aria-label={v.name}>
       <div className="row">
         <strong>{v.name}</strong> {usual?.broker ? <Badge kind="info">Broker</Badge> : null} <Badge kind={v.status === 'replied' ? 'ok' : v.status === 'not_available' ? 'off' : 'warn'}>{v.statusLabel}</Badge>
         {v.vendorRef ? <span className="small muted">their number {v.vendorRef}</span> : null}
