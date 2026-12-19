@@ -52,7 +52,7 @@ describe('Demo data — loaded only where it belongs', () => {
     const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
     expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 8, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 9, products: 9, requisitions: 4, purchaseOrders: 7 });
     // Phase 4a1: a quotation in every status, and the Owner alert of the low margin.
-    const q = await clients.demo!.query(`SELECT (SELECT string_agg(DISTINCT status, ',' ORDER BY status) FROM erp.quotation) AS statuses, (SELECT count(*)::int FROM erp.enquiry) AS enquiries, (SELECT count(*)::int > 0 FROM erp.alert WHERE kind = 'low_margin') AS low_margin`);
+    const q = await clients.demo!.query(`SELECT (SELECT string_agg(DISTINCT status, ',' ORDER BY status) FROM erp.quotation) AS statuses, (SELECT count(*)::int FROM erp.enquiry) AS enquiries, (SELECT count(*)::int > 0 FROM erp.owner_alert WHERE kind = 'low_margin') AS low_margin`);
     expect(q.rows[0]).toEqual({ statuses: 'accepted,cancelled,draft,lost,prepared,sent', enquiries: 8, low_margin: true });
     const c = clients.demo!;
     const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
