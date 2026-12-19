@@ -213,7 +213,7 @@ describe('Purchase order (O01–O16)', () => {
     expect((await send('stores', 'GET', '/requisitions?status=ordered&pageSize=200')).json().requisitions.some((x: { id: number }) => x.id === req)).toBe(true);
   });
 
-  it('O05 / G13 — GST per line from the HSN: CGST + SGST within Maharashtra, IGST from Gujarat; round-off to the rupee; exact decimals throughout', async () => {
+  it('O05 / G13, G03 — GST per line from the HSN: CGST + SGST within Maharashtra, IGST from Gujarat; round-off to the rupee; exact decimals throughout', async () => {
     const lines = [{ productId: p['EN31 Round Ø50'], quantity: '10', unit: 'bar', rate: '95.50', rateBasis: 'per_kg' }];
     const intra = await send('purchase', 'POST', '/purchase-orders/preview', { vendorId: v['DEMO Mumbai Alloys'], lines });
     expect(intra.json().lines[0]).toMatchObject({ weightKg: '847.739', amount: '80959.07', gstRate: '18.00', cgst: '7286.32', sgst: '7286.32', igst: '0.00' });

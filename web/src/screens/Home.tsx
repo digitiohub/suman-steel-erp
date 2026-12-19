@@ -22,8 +22,7 @@ export interface HomeTile {
   badge?: string;
 }
 
-/** The groups in the owner's order: Overview on top (the Dashboard; Reports joins it later, owner 16 Nov 2026). Sales
- *  has no built module yet, so it is hidden for everyone today. */
+/** The groups in the owner's order: Overview on top (the Dashboard; Reports joins it later, owner 16 Nov 2026). */
 export const HOME_GROUPS = ['Overview', 'Sales', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts'] as const;
 
 /** The pages "Import from Excel" offers this person: every import page their role may open (from the menu). */
@@ -32,16 +31,34 @@ export function importPages(me: Me) {
 }
 
 export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile[]> {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadSales, canReadSalesOrders, canReadBills, canTally, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints } = permissions(me);
   return {
     Overview: [{ name: 'Dashboard', path: '/dashboard', icon: 'dashboard', show: true }],
-    Sales: [],
+    Sales: [
+      { name: 'Enquiries', path: '/enquiries', icon: 'customers', show: canReadSales, badge: badgeFor(me, 'enquiries') },
+      { name: 'Quotations', path: '/quotations', icon: 'quotation', show: can('sales.quotation.create') },
+      { name: 'Sales orders', path: '/sales-orders', icon: 'so', show: canReadSalesOrders, badge: badgeFor(me, 'sales-orders') },
+      { name: 'Challans', path: '/challans', icon: 'challan', show: canChallans },
+      { name: 'Invoices', path: '/invoices', icon: 'invoice', show: canInvoices },
+      { name: 'Outstanding', path: '/outstanding', icon: 'receivables', show: canReceipts },
+      { name: 'Complaints', path: '/complaints', icon: 'complaints', show: canComplaints },
+      { name: 'Pipeline', path: '/pipeline', icon: 'activity', show: canReadSales },
+      { name: 'Vendor RFQ', path: '/rfqs', icon: 'requisition', show: can('sales.rfq.create'), badge: badgeFor(me, 'rfqs') },
+      { name: 'Sales reports', path: '/sales-reports', icon: 'activity', show: canReadSales },
+      { name: 'My follow-ups', path: '/follow-ups', icon: 'activity', show: canReadSales, badge: badgeFor(me, 'follow-ups') },
+    ],
     Purchase: [
       { name: 'Requisitions', path: '/requisitions', icon: 'requisition', show: canReadRequisitions, badge: badgeFor(me, 'requisitions') },
       { name: 'Purchase orders', path: '/purchase-orders', icon: 'po', show: canReadOrders, badge: badgeFor(me, 'purchase-orders') },
       { name: 'GRN', path: '/grns', icon: 'grn', show: canReadGrns, badge: badgeFor(me, 'grn') },
+      // Phase 3c. The approved icon set has no drawing of their own for these three yet: each borrows the nearest one.
+      { name: 'Purchase bills', path: '/purchase-bills', icon: 'invoice', show: canReadBills },
+      { name: 'Transporter bills', path: '/transporter-bills', icon: 'challan', show: canReadBills },
+      { name: 'Debit notes', path: '/debit-notes', icon: 'payments', show: canReadBills },
     ],
     'Stock & Operations': [
+      { name: 'Cutting', path: '/cutting', icon: 'cutting', show: canCutting },
+      { name: 'Job work', path: '/job-work', icon: 'jobwork', show: canJobWork },
       { name: 'Stock', path: '/stock', icon: 'stock', show: can('stock.view') },
       // Phase 3b2: quality check per bar (with the return challans and MTCs in its module).
       { name: 'Quality check', path: '/qc', icon: 'qc', show: can('stock.view'), badge: badgeFor(me, 'qc') },
@@ -56,6 +73,9 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
     ],
     'Control & Accounts': [
       { name: 'Tax & HSN', path: '/hsn-codes', icon: 'tax', show: true },
+      { name: 'Vendor payments', path: '/payments', icon: 'payments', show: canPayments },
+      { name: 'Reports', path: '/reports', icon: 'reports', show: can('report.view') || can('report.profit.view') },
+      { name: 'Tally link', path: '/tally', icon: 'tally', show: canTally },
       { name: 'Import from Excel', path: '/import', icon: 'imports', show: importPages(me).length > 0 },
       { name: 'Approvals', path: '/approvals', icon: 'approvals', show: canApprove, badge: badgeFor(me, 'approvals') },
       { name: 'Alerts', path: '/alerts', icon: 'alerts', show: can('alerts.view'), badge: badgeFor(me, 'alerts') },
@@ -67,7 +87,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
 }
 
 /** The chips at the top, in this order: what is waiting. Only those whose list this person may read. */
-export const HOME_CHIPS = ['approvals', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
+export const HOME_CHIPS = ['approvals', 'follow-ups', 'silent', 'rfq-waiting', 'low-margin', 'credit-asked', 'so-to-buy', 'inv-submitted', 'pay-draft', 'so-draft', 'cut-open', 'ch-draft', 'inv-draft', 'pay-approved', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
 
 const IST = { timeZone: 'Asia/Kolkata' } as const;
 const TODAY = new Intl.DateTimeFormat('en-IN', { ...IST, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });

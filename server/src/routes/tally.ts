@@ -15,7 +15,7 @@ import { likePattern, paging, rethrowDb } from '../parties/common.js';
 import { clean } from '../parties/rules.js';
 import { idOf, needReason, notFound } from '../purchase/lines.js';
 import { newConnectorKey } from '../tally/connectorAuth.js';
-import { loadVoucher, voucherXml } from '../tally/voucherXml.js';
+import { loadVoucher, voucherXml, type Queued } from '../tally/voucherXml.js';
 
 export const READ_TALLY = 'any:tally.export|company.settings';
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
@@ -32,7 +32,7 @@ export function registerTallyRoutes(app: FastifyInstance): void {
     const [conn, keys, counts, seen, ledgers] = await Promise.all([
       app.db.query(
         `SELECT c.tally_company_name AS "tallyCompany", c.enabled, c.mode, c.proven_at IS NOT NULL AS proven, to_char(c.proven_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "provenOn",
-                pu.full_name AS "provenBy", c.proven_note AS "provenNote", c.purchase_ledger_id::int AS "purchaseLedgerId", c.purchase_return_ledger_id::int AS "purchaseReturnLedgerId"
+                pu.full_name AS "provenBy", c.proven_note AS "provenNote", c.purchase_ledger_id::int AS "purchaseLedgerId", c.purchase_return_ledger_id::int AS "purchaseReturnLedgerId", c.sales_ledger_id::int AS "salesLedgerId", c.sales_return_ledger_id::int AS "salesReturnLedgerId", c.bank_ledger_id::int AS "bankLedgerId", c.cash_ledger_id::int AS "cashLedgerId", c.tds_receivable_ledger_id::int AS "tdsReceivableLedgerId", c.writeoff_ledger_id::int AS "writeoffLedgerId"
            FROM erp.tally_connection c LEFT JOIN erp.app_user pu ON pu.id = c.proven_by ORDER BY c.company_id LIMIT 1`,
       ),
       app.db.query(
@@ -60,7 +60,7 @@ export function registerTallyRoutes(app: FastifyInstance): void {
     };
   });
 
-  app.put<{ Body: { tallyCompany?: unknown; enabled?: unknown; purchaseLedgerId?: unknown; purchaseReturnLedgerId?: unknown } }>(
+  app.put<{ Body: Record<string, unknown> & { tallyCompany?: unknown; enabled?: unknown; purchaseLedgerId?: unknown; purchaseReturnLedgerId?: unknown } }>(
     '/tally/connection',
     { config: { permission: 'owner' }, schema: { body: anyObject } },
     async (request) => {
@@ -70,8 +70,9 @@ export function registerTallyRoutes(app: FastifyInstance): void {
       if (b.enabled === true && !name) throw new FlowError(400, 'Type the exact name of the Tally company before switching the link on.');
       await withActor(app.db, actorOf(request), (db) =>
         db.query(
-          `UPDATE erp.tally_connection SET tally_company_name = $1, enabled = $2, purchase_ledger_id = $3, purchase_return_ledger_id = $4`,
-          [name, b.enabled === true, b.purchaseLedgerId ? idOf(b.purchaseLedgerId) : null, b.purchaseReturnLedgerId ? idOf(b.purchaseReturnLedgerId) : null],
+          `UPDATE erp.tally_connection SET tally_company_name = $1, enabled = $2, purchase_ledger_id = $3, purchase_return_ledger_id = $4, sales_ledger_id = $5, sales_return_ledger_id = $6,
+                  bank_ledger_id = $7, cash_ledger_id = $8, tds_receivable_ledger_id = $9, writeoff_ledger_id = $10`,
+          [name, b.enabled === true, ...['purchaseLedgerId', 'purchaseReturnLedgerId', 'salesLedgerId', 'salesReturnLedgerId', 'bankLedgerId', 'cashLedgerId', 'tdsReceivableLedgerId', 'writeoffLedgerId'].map((k) => (b[k] ? idOf(b[k]) : null))],
         ),
       ).catch(rethrowDb);
       return { ok: true };
@@ -211,8 +212,8 @@ export function registerTallyRoutes(app: FastifyInstance): void {
       const conn = c.rows[0]!;
       if (!conn.enabled || !conn.company) return { vouchers: [], note: 'The Tally link is switched off in the ERP.' };
       if (reported !== conn.company) throw new FlowError(409, `The connector is on the Tally company “${reported || 'unknown'}” but the ERP is set to “${conn.company}”. Nothing was handed over.`);
-      const due = await db.query<{ id: number; company_id: number; source_type: string; source_id: number }>(
-        `SELECT id::int AS id, company_id::int AS company_id, source_type, source_id::int AS source_id FROM erp.tally_voucher WHERE status = 'pending' AND company_id = $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`,
+      const due = await db.query<Queued & { id: number }>(
+        `SELECT id::int AS id, company_id::int AS company_id, source_type, source_id::int AS source_id, change_no, voucher_number, voucher_date::text AS voucher_date FROM erp.tally_voucher WHERE status = 'pending' AND company_id = $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`,
         [request.connector!.companyId, limit],
       );
       const out: { id: number; voucherNumber: string; voucherType: string; xml: string }[] = [];

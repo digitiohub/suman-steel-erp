@@ -41,7 +41,7 @@ describe('The voucher XML — TL02, TL10', () => {
   const data: VoucherData = {
     type: 'Purchase', number: 'PV/26-27/0001', date: '2026-11-26', party: 'DEMO Workshop & Sons', reference: 'INV<1>', referenceDate: '2026-11-20', narration: 'Purchase bill',
     entries: [
-      { ledger: 'DEMO Workshop & Sons', side: 'Cr', paise: 1180000n, bill: { name: 'PV/26-27/0001', type: 'New Ref' } },
+      { ledger: 'DEMO Workshop & Sons', side: 'Cr', paise: 1180000n, bills: [{ name: 'PV/26-27/0001', type: 'New Ref', paise: 1180000n }] },
       { ledger: 'DEMO Purchase', side: 'Dr', paise: 1000000n },
       { ledger: 'DEMO Input CGST', side: 'Dr', paise: 90000n },
       { ledger: 'DEMO Input SGST', side: 'Dr', paise: 90000n },
@@ -124,7 +124,7 @@ describe('Tally link — Phase 6, first slice', () => {
     expect((await queue())[0]!.status).toBe('pending');
   });
 
-  it('TL02 — A voucher that cannot be built yet is refused with the plain words of what to map, and can be retried after', async () => {
+  it('TL02, TL12 — A voucher that cannot be built yet is refused with the plain words of what to map, and can be retried after', async () => {
     const claim = await connector('/tally/connector/claim', { tallyCompany: COMPANY });
     expect(claim.json().vouchers).toEqual([]);
     const v = (await queue())[0]!;

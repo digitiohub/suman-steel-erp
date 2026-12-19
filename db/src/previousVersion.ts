@@ -7,6 +7,7 @@
 // (CLAUDE.md, AGENTS.md): tools/check-merged-migrations.sh fails CI if one changes.
 
 import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, '../..');
@@ -28,5 +29,10 @@ export function previousMigrations(before: string, ref: string = PREVIOUS_REF): 
     .map((f) => path.basename(f))
     .filter((f) => f.endsWith('.sql') && f < before)
     .sort();
-  return new Map(files.map((f) => [f, git(['show', `${ref}:db/schema/${f}`])]));
+  const merged = new Map(files.map((f) => [f, git(['show', `${ref}:db/schema/${f}`])]));
+  // A branch with several new migrations: those before `before` that main does not have yet belong to the previous
+  // version too (main's merged files above still come from git, never from the working tree).
+  const dir = path.join(REPO_ROOT, 'db/schema');
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.sql') && x < before && !merged.has(x)).sort()) merged.set(f, readFileSync(path.join(dir, f), 'utf8'));
+  return new Map([...merged].sort(([a], [b]) => a.localeCompare(b)));
 }

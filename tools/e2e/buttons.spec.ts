@@ -7,7 +7,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { gstinCheckDigit } from '../../server/src/parties/rules.js';
 import { actAs } from './support.js';
 
-const ORIGIN = 'http://localhost:5180';
+const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`;
 const gstin = (p14: string) => p14 + gstinCheckDigit(p14);
 const field = (page: Page, name: string) => page.locator(`[name="${name}"]`);
 
@@ -124,7 +124,7 @@ test('Buttons — the customer page: holds, inactive and active, plants, address
   await page.locator('section.plant-card', { hasText: 'Chakan' }).getByRole('button', { name: 'Change credit terms' }).click();
   await fill(page, { 'terms.creditDays': '90', 'terms.reason': 'DEMO: asks for 90 days' });
   await page.getByRole('button', { name: 'Ask for approval' }).click();
-  await expect(page.getByText('Sent for approval by an Owner or the Accounts head (C11).')).toBeVisible();
+  await expect(page.getByText('Sent for approval by an Owner or the Accounts head.')).toBeVisible();
   await actAs(page, 'owner', `/customers/${id}`);
   const request = page.getByRole('row', { name: /DEMO: asks for 90 days/ });
   await withReason(page, request, 'Reject', 'DEMO: 45 days stays');

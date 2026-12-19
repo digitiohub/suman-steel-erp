@@ -237,7 +237,7 @@ export function spellingTaken(key: string, l: ProductLookups): GradeRow | null {
 
 // ---------- products (P02, P06–P14, CT12) ----------
 
-export const DIM_KEYS = ['dia', 'width', 'thickness', 'side', 'af', 'od', 'id', 'height', 'wall', 'length'] as const;
+export const DIM_KEYS = ['dia', 'width', 'thickness', 'side', 'af', 'od', 'id', 'height', 'wall', 'length', 'kgm'] as const;
 export type DimKey = (typeof DIM_KEYS)[number];
 export const DIM_LABELS: Record<DimKey, string> = {
   dia: 'Diameter D',
@@ -250,12 +250,15 @@ export const DIM_LABELS: Record<DimKey, string> = {
   height: 'Height H',
   wall: 'Wall thickness t',
   length: 'Length L',
+  kgm: 'Weight per metre',
 };
-export const DIM_LETTERS: Record<DimKey, string> = { dia: 'D', width: 'W', thickness: 'T', side: 'S', af: 'AF', od: 'OD', id: 'ID', height: 'H', wall: 't', length: 'L' };
+export const DIM_LETTERS: Record<DimKey, string> = { dia: 'D', width: 'W', thickness: 'T', side: 'S', af: 'AF', od: 'OD', id: 'ID', height: 'H', wall: 't', length: 'L', kgm: 'kg/m' };
+/** The weight per metre of a structural section is in kg; every other size box is in mm. */
+export const dimUnit = (k: DimKey): string => (k === 'kgm' ? 'kg' : 'mm');
 /** The columns of erp.product, in size_key order. */
 export const DIM_COLUMNS: Record<DimKey, string> = {
   dia: 'dia_mm', width: 'width_mm', thickness: 'thickness_mm', side: 'side_mm', af: 'af_mm',
-  od: 'od_mm', id: 'id_mm', height: 'height_mm', wall: 'wall_mm', length: 'length_mm',
+  od: 'od_mm', id: 'id_mm', height: 'height_mm', wall: 'wall_mm', length: 'length_mm', kgm: 'kg_per_m',
 };
 
 export const TRADE_UNITS = ['kg', 'pcs', 'bar', 'm'] as const;
@@ -278,6 +281,17 @@ export function parseMm(input: unknown, label: string): { value: string } | { er
   if (!d.ok) return { error: d.reason === 'places' ? `${label}: at most 2 decimals (0.01 mm).` : `${label}: write the size in mm, for example 50 or 60.3.` };
   if (d.units === 0n) return { error: `${label} must be more than 0 mm.` };
   if (d.units >= 100_000_000n) return { error: `${label} is too large.` };
+  return { value: d.value };
+}
+
+/** One size box: mm to 2 decimals, or a section's weight per metre in kg to 3 decimals (below 100,000 kg). */
+export function parseDim(k: DimKey, input: unknown): { value: string } | { error: string } | null {
+  if (k !== 'kgm') return parseMm(input, DIM_LABELS[k]);
+  const d = parseDecimal(input, 3);
+  if (!d) return null;
+  if (!d.ok) return { error: d.reason === 'not-text' ? 'Weight per metre must be sent as text.' : d.reason === 'places' ? 'Weight per metre: at most 3 decimals, for example 9.560.' : 'Weight per metre: write the kg, for example 9.560.' };
+  if (d.units === 0n) return { error: 'Weight per metre must be more than 0 kg.' };
+  if (d.units >= 100_000_000n) return { error: 'Weight per metre is too large.' };
   return { value: d.value };
 }
 
@@ -381,8 +395,8 @@ export function checkProduct(
   const given = (input.dims && typeof input.dims === 'object' ? input.dims : {}) as Record<string, unknown>;
   if (shape) {
     for (const k of shape.dims as DimKey[]) {
-      const d = parseMm(given[k], DIM_LABELS[k]);
-      if (!d) errors[`dims.${k}`] = `Enter the ${DIM_LABELS[k].replace(/^./, (c) => c.toLowerCase())} in mm.`;
+      const d = parseDim(k, given[k]);
+      if (!d) errors[`dims.${k}`] = `Enter the ${DIM_LABELS[k].replace(/^./, (c) => c.toLowerCase())} in ${dimUnit(k)}.`;
       else if ('error' in d) errors[`dims.${k}`] = d.error;
       else dims[k] = d.value;
     }
@@ -506,9 +520,9 @@ export function linkProblem(item: StockItemRow, hsnId: number, stockUnit: string
   return null;
 }
 
-/** As erp.product.size_key: the shape and every size box in order, as numeric(8,2) text ("ROUND:50.00:::…"). */
+/** As erp.product.size_key: the shape and every size box in order, as numeric(8,2) text ("ROUND:50.00:::…"). A section's weight per metre is not part of its size (025). */
 export function sizeKey(shapeCode: string, dims: Partial<Record<DimKey, string>>): string {
-  return [shapeCode, ...DIM_KEYS.map((k) => dims[k] ?? '')].join(':');
+  return [shapeCode, ...DIM_KEYS.filter((k) => k !== 'kgm').map((k) => dims[k] ?? '')].join(':');
 }
 
 /**
@@ -536,6 +550,7 @@ const trimZeros = (s: string) => (s.includes('.') ? s.replace(/\.?0+$/, '') : s)
 export function workingText(shape: ShapeRow, dims: Record<string, string>, lengthMm: string | null, density: string): string {
   const v = (k: DimKey) => trimZeros(dims[k] ?? '?');
   const L = shape.per === 'length' ? trimZeros(lengthMm ?? '1000') : v('length');  // a block's length is per piece, like a bar's
+  if (shape.dims.includes('kgm')) return `${v('kgm')} kg per metre × ${L} mm ÷ ${groupThousands('1000')}`;
   const volume: Record<string, string> = {
     ROUND: `π/4 × ${v('dia')}² × ${L}`,
     FLAT: `${v('width')} × ${v('thickness')} × ${L}`,

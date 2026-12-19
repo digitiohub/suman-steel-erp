@@ -23,7 +23,7 @@ const num = (xml: string, name: string) => Number(tag(xml, name) || '0');
 
 /** Tally's answer to an import: taken, or refused with its own words. */
 export function parseImportResponse(xml: string): { ok: boolean; error: string | null; ref: string | null } {
-  const created = num(xml, 'CREATED') + num(xml, 'ALTERED');
+  const created = num(xml, 'CREATED') + num(xml, 'ALTERED') + num(xml, 'CANCELLED');
   const errors = num(xml, 'ERRORS');
   const lineErrors = [...xml.matchAll(/<LINEERROR>([\s\S]*?)<\/LINEERROR>/g)].map((m) => decode(m[1]!.trim()));
   if (created >= 1 && errors === 0) return { ok: true, error: null, ref: tag(xml, 'LASTVCHID') || null };

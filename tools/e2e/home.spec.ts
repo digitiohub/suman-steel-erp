@@ -19,9 +19,29 @@ const tileNames = async (page: Page) => main(page).locator('a.app-tile .app-tile
  */
 const TILES: { name: string; path: string; heading: string; probe: string | null }[] = [
   { name: 'Dashboard', path: '/dashboard', heading: 'Dashboard', probe: null },
+  // Phase 4a1.
+  { name: 'Enquiries', path: '/enquiries', heading: 'Enquiries', probe: '/enquiries' },
+  { name: 'Quotations', path: '/quotations', heading: 'Quotations', probe: '/quotations' },
+  // Phases 4–5: sales, dispatch and money.
+  { name: 'Sales orders', path: '/sales-orders', heading: 'Sales orders', probe: '/sales-orders' },
+  { name: 'Challans', path: '/challans', heading: 'Delivery challans', probe: '/challans' },
+  { name: 'Invoices', path: '/invoices', heading: 'Sales invoices', probe: '/invoices' },
+  { name: 'Outstanding', path: '/outstanding', heading: 'Outstanding', probe: '/receivables' },
+  { name: 'Complaints', path: '/complaints', heading: 'Complaints', probe: '/complaints' },
+  // Phase 4a2.
+  { name: 'Pipeline', path: '/pipeline', heading: 'Pipeline', probe: '/enquiries/pipeline' },
+  { name: 'Vendor RFQ', path: '/rfqs', heading: 'Vendor RFQ', probe: '/rfqs' },
+  { name: 'Sales reports', path: '/sales-reports', heading: 'Sales reports', probe: '/sales/reports/conversion' },
+  { name: 'My follow-ups', path: '/follow-ups', heading: 'My follow-ups', probe: '/follow-ups' },
   { name: 'Requisitions', path: '/requisitions', heading: 'Requisitions', probe: '/requisitions' },
   { name: 'Purchase orders', path: '/purchase-orders', heading: 'Purchase orders', probe: '/purchase-orders' },
   { name: 'GRN', path: '/grns', heading: 'Goods receipts', probe: '/grns' },
+  // Phase 3c: the bills and debit notes show money, so only whoever enters or approves them sees these tiles (RP10).
+  { name: 'Purchase bills', path: '/purchase-bills', heading: 'Purchase bills', probe: '/purchase-bills' },
+  { name: 'Transporter bills', path: '/transporter-bills', heading: 'Transporter bills', probe: '/transporter-bills' },
+  { name: 'Debit notes', path: '/debit-notes', heading: 'Debit notes', probe: '/debit-notes' },
+  { name: 'Cutting', path: '/cutting', heading: 'Cutting', probe: '/cutting' },
+  { name: 'Job work', path: '/job-work', heading: 'Job work', probe: '/job-work' },
   { name: 'Stock', path: '/stock', heading: 'Stock', probe: '/stock' },
   // Phase 3b2: quality check per bar (every role sees stock, so every role sees the tile).
   { name: 'Quality check', path: '/qc', heading: 'Quality check', probe: '/qc/bars' },
@@ -32,6 +52,9 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
   { name: 'Products & grades', path: '/products', heading: 'Products', probe: '/products' },
   { name: 'Transporters', path: '/transporters', heading: 'Transporters', probe: '/vendors?type=transporter' },
   { name: 'Tax & HSN', path: '/hsn-codes', heading: 'HSN / SAC codes', probe: '/hsn-codes' },
+  { name: 'Vendor payments', path: '/payments', heading: 'Vendor payments', probe: '/payments' },
+  { name: 'Reports', path: '/reports', heading: 'Reports', probe: '/reports' },
+  { name: 'Tally link', path: '/tally', heading: 'Tally connection', probe: '/tally/status' },
   { name: 'Import from Excel', path: '/import', heading: 'Import from Excel', probe: null },
   { name: 'Approvals', path: '/approvals', heading: 'Approvals', probe: '/approvals' },
   { name: 'Alerts', path: '/alerts', heading: 'Alerts', probe: '/alerts' },
@@ -43,10 +66,10 @@ const TILES: { name: string; path: string; heading: string; probe: string | null
 /** What each role sees today (owner's list, Step 2h). Written out so a change in a role is a visible change here. */
 const EXPECTED: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', string[]> = {
   owner: TILES.map((t) => t.name),
-  purchase: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
-  stores: ['Dashboard', 'Requisitions', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
-  head: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
-  viewer: ['Dashboard', 'Requisitions', 'Purchase orders', 'GRN', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Settings'],
+  purchase: ['Dashboard', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Vendor RFQ', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Reports', 'Tally link', 'Settings'],
+  stores: ['Dashboard', 'Sales orders', 'Complaints', 'Requisitions', 'GRN', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Import from Excel', 'Settings'],
+  head: ['Dashboard', 'Sales orders', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Purchase bills', 'Transporter bills', 'Debit notes', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Opening stock', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Vendor payments', 'Reports', 'Tally link', 'Import from Excel', 'Approvals', 'Activity log', 'Users & roles', 'Settings'],
+  viewer: ['Dashboard', 'Challans', 'Invoices', 'Outstanding', 'Complaints', 'Requisitions', 'Purchase orders', 'GRN', 'Cutting', 'Job work', 'Stock', 'Quality check', 'Racks', 'Customers', 'Vendors', 'Products & grades', 'Transporters', 'Tax & HSN', 'Reports', 'Settings'],
 };
 
 test.describe.configure({ mode: 'serial' });
@@ -57,8 +80,8 @@ test('2H-01 — The Owner logs in to Home: greeting, chips for what is waiting, 
   await actAs(page, 'owner', '/');
   await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
   await expect(main(page).getByRole('heading', { level: 2, name: /^Good (morning|afternoon|evening), Owner$/ })).toBeVisible();
-  await expect(main(page).locator('.tile-group-title')).toHaveText(['Overview', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts']);
-  await expect(page.getByRole('navigation', { name: 'What is waiting' }).locator('.chip')).toHaveCount(12);
+  await expect(main(page).locator('.tile-group-title')).toHaveText(['Overview', 'Sales', 'Purchase', 'Stock & Operations', 'Masters', 'Control & Accounts']);
+  await expect(page.getByRole('navigation', { name: 'What is waiting' }).locator('.chip')).toHaveCount(25);
   await expect(page.getByRole('navigation', { name: 'What is waiting' })).not.toContainText('…');
   await beat(page, 1500);
   await snap(page, '01-home-owner');
@@ -90,9 +113,9 @@ test('2H-02 — Each role sees only the tiles it may open (Owner, Purchase, Stor
       expect(shown.includes(t.name), `${who}: tile “${t.name}” shown = server lets ${who} read ${t.probe} (${status})`).toBe(status === 200);
     }
     expect(shown, who).toEqual(EXPECTED[who]);
-    // A group with no tile for this person is not shown at all; Sales has no built module yet.
+    // A group with no tile for this person is not shown at all (Stores sees only Complaints under Sales).
     const groups = await main(page).locator('.tile-group-title').allTextContents();
-    expect(groups).not.toContain('Sales');
+    expect(groups.includes('Sales')).toBe(true);
     for (const g of groups) await expect(main(page).getByRole('region', { name: g }).locator('a.app-tile').first()).toBeVisible();
   }
 });
@@ -118,7 +141,8 @@ test('2H-04 — Every chip and every red badge is the number of items its list s
     wanted[label] = Number(await c.getAttribute('data-count'));
   }
   // 3b2 adds the reversals, the quality-check chips and the proposed requisitions (all an Owner's to act on).
-  expect(Object.keys(wanted)).toEqual(['Approvals waiting for you', 'Orders waiting for the Owner', 'Draft purchase orders', 'GRNs waiting for approval', 'GRN reversals to decide', 'Bars waiting for QC', 'Bars on QC hold', 'Rejected bars to return', 'Stock with rate pending', 'Pieces with MTC pending', 'Proposed requisitions', 'Requisitions to order']);
+  // Phases 4–5 add what waits in sales, dispatch and money.
+  expect(Object.keys(wanted)).toEqual(['Approvals waiting for you', 'Follow-ups due today', 'Quiet customers', 'RFQ replies waiting', 'Low-margin quotations', 'Orders waiting for credit', 'Orders to buy for', 'Invoices waiting for approval', 'Payments waiting for the Owner', 'Draft sales orders', 'Cuts planned or on the floor', 'Draft challans', 'Invoices to check', 'Approved payments to pay', 'Orders waiting for the Owner', 'Draft purchase orders', 'GRNs waiting for approval', 'GRN reversals to decide', 'Bars waiting for QC', 'Bars on QC hold', 'Rejected bars to return', 'Stock with rate pending', 'Pieces with MTC pending', 'Proposed requisitions', 'Requisitions to order']);
   // Each chip opens its list, and the list shows that many rows.
   for (const label of Object.keys(wanted)) {
     await page.goto('/');
@@ -157,10 +181,10 @@ async function badge(page: Page, name: string): Promise<number> {
  * list and filter each badge counts; a tile not named has no badge for that role (Stock never has one).
  */
 const BADGES: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', Record<string, string>> = {
-  owner: { 'Purchase orders': '/purchase-orders?approval=pending', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=waiting', Approvals: 'approvals', Alerts: 'alerts', 'Quality check': '/qc/bars?status=waiting' },
-  purchase: { 'Purchase orders': '/purchase-orders?status=draft', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=draft' },
+  owner: { 'Purchase orders': '/purchase-orders?approval=pending', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=waiting', Approvals: 'approvals', Alerts: 'alerts', 'Quality check': '/qc/bars?status=waiting', Enquiries: '/enquiries?status=new', 'My follow-ups': '/follow-ups?whose=mine', 'Sales orders': '/sales-orders?credit=asked', 'Vendor RFQ': '/rfqs?status=waiting' },
+  purchase: { 'Purchase orders': '/purchase-orders?status=draft', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=draft', 'Sales orders': '/sales-orders?buy=yes', 'Vendor RFQ': '/rfqs?status=waiting' },
   stores: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft', 'Quality check': '/qc/bars?status=waiting' },
-  head: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft', Approvals: 'approvals' },
+  head: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft', Approvals: 'approvals', 'Sales orders': '/sales-orders?credit=asked' },
   viewer: {},
 };
 

@@ -46,6 +46,9 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 | `purchase.bill.approve` | Approve a purchase bill (never the person who entered it) | ✓ | ✓ |  |  |  |  |  |  |
 | **Sales** | | |  |  |  |  |  |  |  |
 | `sales.quotation.create` | Make and send a quotation (low margin only alerts the Owner) | ✓ |  | ✓ | ✓ |  |  |  |  |
+| `sales.enquiry.create` | Record enquiries, calls and follow-ups | ✓ |  | ✓ | ✓ |  |  |  |  |
+| `sales.settings.edit` | Change the sales settings: terms, rough-size allowance, M&G processes, margin limit | ✓ |  |  |  |  |  |  |  |
+| `sales.rfq.create` | Ask vendors for rates (RFQ), enter their replies and choose one | ✓ |  | ✓ | ✓ | ✓ |  |  |  |
 | `sales.order.create` | Make and confirm a sales order (no approval needed) | ✓ |  | ✓ | ✓ |  |  |  |  |
 | `sales.delivery.create` | Make a delivery challan | ✓ |  | ✓ | ✓ | ✓ |  |  |  |
 | `sales.invoice.create` | Post a sales invoice (same number as its challan) | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
@@ -92,6 +95,8 @@ Agreed by the owner on the *Role Permissions Review* page. Owners (three) always
 - `purchase.requisition.create` — You decided: no approval while Owners do the buying. Stores can raise it too, as in the blueprint.
 - `purchase.grn.reverse` — Added as you decided: Owner only.
 - `sales.quotation.create` — You decided: no approval for low margin, only an alert to the Owner.
+- `sales.enquiry.create`, `sales.settings.edit` — New, Phase 4a1 (Phase 4 plan, 24 Nov 2026): Owners, Accounts and Sales record enquiries and follow-ups; only Owners change the sales settings.
+- `sales.rfq.create` — New, Phase 4a2 (owner, 28 Nov 2026): Owners, Accounts, Sales and Purchase ask vendors or brokers for rates, enter the replies and choose one. The rates and the landed cost also need `cost.view`; margins stay with `margin.view`. Purchase does not see the customer on an RFQ (it may not read enquiries).
 - `sales.order.create` — You decided: Sales confirms orders themselves.
 - `sales.delivery.create` — Decided: Stores only weighs and dispatches; Accounts, Sales and Purchase make the challan.
 - `sales.invoice.create` — Decided: when a challan is posted and its sales order has rates, a draft invoice with the same number is made automatically; Accounts checks and posts it.

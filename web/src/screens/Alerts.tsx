@@ -28,7 +28,9 @@ export function AlertsScreen() {
   const reload = useCallback(async () => {
     try {
       const r = await api<{ alerts: Alert[] }>('GET', showAll ? '/alerts?all=true' : '/alerts');
-      setAlerts(r.alerts);
+      // The Home chip "Low-margin quotations" opens only those.
+      const kind = new URLSearchParams(window.location.search).get('kind');
+      setAlerts(kind ? r.alerts.filter((a) => a.kind === kind) : r.alerts);
       setProblem(null);
     } catch (err) {
       setProblem(err instanceof ApiError ? err.message : 'Something went wrong.');
@@ -50,14 +52,16 @@ export function AlertsScreen() {
 
   return (
     <Card title="Alerts" wide>
-      <p className="small muted">Things the Owners should know about: locked accounts, login attempts from outside the office, goods received with a weight difference (Q05), and later low margins and new products.</p>
+      <p className="small muted">Things the Owners should know about: locked accounts, login attempts from outside the office, goods received with a weight difference, quotations sent with a low margin (E12), and follow-ups two days late.</p>
       <Problem message={problem} />
       <label className="row small mb-3">
         <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Show alerts already seen
       </label>
       {alerts.length === 0 ? (
-        <p className="muted">Nothing to show.</p>
+        <p className="count muted">0 alerts: nothing to show.</p>
       ) : (
+        <>
+        <p className="count small muted">{alerts.length} {alerts.length === 1 ? 'alert' : 'alerts'}</p>
         <table>
           <thead>
             <tr>
@@ -88,6 +92,22 @@ export function AlertsScreen() {
                       </a>
                     </>
                   ) : null}
+                  {a.ref_table === 'quotation' && a.ref_id ? (
+                    <>
+                      {' '}
+                      <a href={`/quotations/${a.ref_id}`} onClick={(e) => (e.preventDefault(), navigate(`/quotations/${a.ref_id}`))}>
+                        Open the quotation
+                      </a>
+                    </>
+                  ) : null}
+                  {a.ref_table === 'crm_activity' ? (
+                    <>
+                      {' '}
+                      <a href="/follow-ups?whose=all" onClick={(e) => (e.preventDefault(), navigate('/follow-ups?whose=all'))}>
+                        Open the follow-ups
+                      </a>
+                    </>
+                  ) : null}
                   {a.seen_at ? <span className="muted small"> — seen {when(a.seen_at)}</span> : null}
                 </td>
                 <td>
@@ -101,6 +121,7 @@ export function AlertsScreen() {
             ))}
           </tbody>
         </table>
+        </>
       )}
     </Card>
   );

@@ -8,7 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { gstinCheckDigit } from '../../server/src/parties/rules.js';
 import { actAs, shot } from './support.js';
 
-const ORIGIN = 'http://localhost:5180';
+const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`;
 
 async function openFromList(page: Page, list: string, search: string, name: RegExp): Promise<void> {
   await page.goto(list);

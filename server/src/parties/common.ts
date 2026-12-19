@@ -93,6 +93,8 @@ export async function companyId(db: Db): Promise<number> {
 
 /** Friendly words for the database's own refusals (the server normally checks first), by constraint or index name. Every name here exists in the schema (tested). */
 export const CONSTRAINT_MESSAGES: Record<string, string> = {
+  delivery_point_name_uq: 'This delivery point is already in the list.',
+  rfq_vendor_uq: 'This vendor is already asked on this RFQ.',
   customer_code_key: 'Two customers were given the same code at the same moment. Please save again.',
   vendor_code_key: 'Two vendors were given the same code at the same moment. Please save again.',
   customer_site_customer_id_site_no_key: 'Another plant was added to this customer at the same moment. Please save again.',
@@ -139,6 +141,11 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   purchase_bill_invoice_uq: 'This vendor’s invoice number is already on another bill in the same financial year (B08).',
   purchase_bill_grn_held_uq: 'This GRN is already on another bill: one GRN is never split across two bills (B11).',
   transporter_bill_uq: 'This transporter’s bill number is already entered for the same financial year (F05).',
+  mg_process_name_uq: 'Another process already has this name.',
+  customer_mg_rate_uq: 'This customer already has a special rate for this process.',
+  sales_order_quotation_uq: 'This quotation is already an order (E14).',
+  stock_reservation_piece_uq: 'One of these bars is already kept for an order: release it there first (N10).',
+  sales_order_purchase_uq: 'A purchase order to this vendor is already made for this order.',
   material_name_key: 'A material with this name is already in the list.',
 };
 

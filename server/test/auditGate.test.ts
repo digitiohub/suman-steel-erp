@@ -1,14 +1,31 @@
 // [EXCEPTION D-PICOMATCH] — the CI audit step (tools/audit/auditGate.ts, docs/ops/dependency_updates.md).
 // Owner decision, option 2 (18 Nov 2026): one dated exception for GHSA-fc5q-39xc-vjpf (picomatch), valid until
 // 18 Dec 2026 and only while picomatch is reached through development tools; every other high or critical
-// advisory still fails the step.
+// advisory still fails the step. Removed on 19 Dec 2026: the advisory is no longer reported (the list is empty).
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AUDIT_EXCEPTIONS, judge, reachersOf, type Lockfile } from '../../tools/audit/auditGate.js';
+import { AUDIT_EXCEPTIONS, judge as judgeWith, reachersOf, type AuditException, type Lockfile } from '../../tools/audit/auditGate.js';
 
 const PICO = 'GHSA-fc5q-39xc-vjpf';
+// The exception as it was, kept here to show how a dated exception works. It is no longer in the list.
+const PAST: readonly AuditException[] = [
+  {
+    ref: 'EXCEPTION D-PICOMATCH',
+    ghsa: 'GHSA-fc5q-39xc-vjpf',
+    pkg: 'picomatch',
+    reason:
+      'picomatch ReDoS (a crafted file-name pattern can make it slow). No patched picomatch exists yet (4.0.7 is the ' +
+      'newest and is affected). picomatch is used only by development tools to find files while building, testing ' +
+      'and linting (Vite, Vitest, and the linter typescript-eslint through tinyglobby); the running server never ' +
+      'loads it. Owner decision, option 2 (18 Nov 2026). Remove when Dependabot brings a patched picomatch to main.',
+    added: '2026-11-18',
+    expires: '2026-12-18',
+    onlyVia: ['vite', 'vitest', '@vitejs/plugin-react', 'typescript-eslint'],
+  },
+];
+const judge = (report: unknown, lock: Lockfile, today: string) => judgeWith(report, lock, today, PAST);
 
 function advisory(name: string, ghsa: string, severity: string) {
   return { source: 1, name, dependency: name, title: `${name} problem`, url: `https://github.com/advisories/${ghsa}`, severity, range: '*' };
@@ -124,25 +141,23 @@ describe('EXCEPTION D-PICOMATCH — CI audit step', () => {
     expect(() => judge({ error: { code: 'ENOTFOUND' } }, lock(), '2026-11-18')).toThrow(/did not give a report/);
   });
 
-  it('D-PICOMATCH — There is exactly one exception: picomatch GHSA-fc5q-39xc-vjpf, added 18 Nov 2026, expiring 30 days later', () => {
-    expect(AUDIT_EXCEPTIONS).toHaveLength(1);
-    const ex = AUDIT_EXCEPTIONS[0]!;
-    expect([ex.ref, ex.ghsa, ex.pkg, ex.added, ex.expires]).toEqual(['EXCEPTION D-PICOMATCH', PICO, 'picomatch', '2026-11-18', '2026-12-18']);
-    const days = (Date.parse(`${ex.expires}T00:00:00Z`) - Date.parse(`${ex.added}T00:00:00Z`)) / 86_400_000;
-    expect(days).toBe(30);
-    expect(ex.reason.length).toBeGreaterThan(40);
+  it('D-PICOMATCH — Today no weakness is allowed: the list of exceptions is empty', () => {
+    expect(AUDIT_EXCEPTIONS).toEqual([]);
+    expect(judgeWith(report(advisory('picomatch', PICO, 'high')), lock(), '2026-12-19').ok).toBe(false);
   });
 
-  it('D-PICOMATCH — In our real package-lock.json, picomatch is development-only and reached only through Vite, Vitest and the linter', () => {
+  it('D-UNZIP — The Excel library uses the unzip library with the fix (GHSA-2756-j7rr-9464)', () => {
+    const real = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../package-lock.json'), 'utf8')) as { packages: Record<string, { version?: string }> };
+    const copies = Object.entries(real.packages).filter(([k]) => k.endsWith('node_modules/unzipper'));
+    expect(copies.length).toBeGreaterThan(0);
+    for (const [k, p] of copies) expect(p.version, k).toMatch(/^0\.(12\.([5-9]|\d\d)|1[3-9]|[2-9]\d)/);
+  });
+
+  it('D-PICOMATCH — In our real package-lock.json, picomatch is development-only; the running server never brings it in', () => {
     const real = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../../package-lock.json'), 'utf8')) as Lockfile;
-    const { production, development } = reachersOf(real, 'picomatch');
-    expect(production).toEqual([]);
-    const allowed = AUDIT_EXCEPTIONS[0]!.onlyVia;
-    for (const d of development) expect(allowed).toContain(d.replace(/ \(.*\)$/, ''));
+    expect(reachersOf(real, 'picomatch').production).toEqual([]);
     for (const [k, p] of Object.entries(real.packages)) {
       if (k.endsWith('node_modules/picomatch')) expect(p.dev, k).toBe(true);
     }
-    // The server's own libraries never bring picomatch in.
-    expect(reachersOf(real, 'picomatch').production.filter((d) => d.endsWith('(server)'))).toEqual([]);
   });
 });

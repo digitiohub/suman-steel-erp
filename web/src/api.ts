@@ -13,6 +13,14 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Plain business words on screen (owner's rule SC04). The server and the database name the rule behind a refusal, like
+ * "(O14)", for the tests and the log; the person reading it does not need the code.
+ */
+const RULE = '(?:Q-\\w+-\\d+|(?:TL|RP|RM|CT|JW|SK|BT|MC)\\d\\d|[CVTPGRONQBFADLXESKMIWU][01]\\d)';
+const RULES = new RegExp(`\\s?\\(${RULE}(?:(?:, | and |–)${RULE})*\\)`, 'g');
+export const plain = (text: string) => text.replace(RULES, '');
+
 export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -26,7 +34,7 @@ export async function api<T = unknown>(method: 'GET' | 'POST' | 'PUT', path: str
     throw new ApiError(0, 'The server is not answering. Check the connection and try again.');
   }
   const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string; fields?: Record<string, string> };
-  if (!res.ok) throw new ApiError(res.status, data.error ?? 'Something went wrong.', data.code, data.fields ?? {});
+  if (!res.ok) throw new ApiError(res.status, plain(data.error ?? 'Something went wrong.'), data.code, Object.fromEntries(Object.entries(data.fields ?? {}).map(([k, v]) => [k, plain(v)])));
   return data as T;
 }
 
@@ -40,7 +48,7 @@ export async function downloadPost(path: string, body: unknown, fallbackName: st
   }
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new ApiError(res.status, data.error ?? 'Something went wrong.');
+    throw new ApiError(res.status, plain(data.error ?? 'Something went wrong.'));
   }
   const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
   const url = URL.createObjectURL(await res.blob());

@@ -257,7 +257,7 @@ test('N08 — A wrong GRN: Stores asks for a reversal, the Owner reverses it on 
   await step(page, 'The GRN was entered against the wrong vendor. Stores opens it and presses “Ask to reverse” with the reason');
   await actAs(page, 'stores', `/grns/${r.grnId}`);
   await withReason(page, 'Ask to reverse', 'DEMO entered against the wrong vendor');
-  await expect(page.getByRole('status', { name: 'Reversal asked for (N08)' })).toContainText('Nothing stops it');
+  await expect(page.getByRole('status', { name: 'Reversal asked for' })).toContainText('Nothing stops it');
   await beat(page, 1200);
 
   await step(page, 'The Owner opens the GRN: the reason, and nothing stops it — no bar has gone out of stock. He presses “Reverse the GRN”');

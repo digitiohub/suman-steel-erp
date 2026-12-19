@@ -73,6 +73,7 @@ Prototype today: Seven terms are chosen from lists and print correctly. But the 
 ### E12 — Low-margin quotations  
 Status: Agreed · Flag: decide  
 **Rule:** Every line’s margin is checked. Below a limit you set, the Owner must approve before the quotation can be sent or printed. A line with no cost entered counts as needing approval.  
+**Changed by the owner, 12 Oct 2026 (built so in Phase 4a1):** no approval. The quotation is sent, and the Owners get an alert naming each line below the limit (default 10 %) and each line with no known cost. Margins are shown to Owners only.  
 Prototype today: The margin check runs only when sending. The Owner role skips it, a line with no cost is never checked, the request covers only line 1, and printing is never blocked.  
 
 ### E13 — Confidential words in emails  
@@ -93,6 +94,11 @@ Status: Agreed · Flag: decide
 Example: Pune Precision asks for 10 pieces P20, finish size 98×48×200, ground. You tick M&G on that line: the rough size (102×52×205) is worked out, the process “surface grinding, all sides” at ₹45/pc is added, and the quotation shows material plus M&G. Lines without M&G stay plain. You can tick all lines at once.  
 Prototype today: Quotation lines can carry machining and grinding (M&G) sell and buy rates, edited on the quotation card.  
 Owner's earlier note: “Your note on the Quotation section: “Many customers we give quotation with machining and grinding rates… We can select all lines at once for M&G or selected lines also.””  
+
+
+### Vendor RFQ (added by the owner, 28 Nov 2026)  
+Status: Agreed  
+**Rule:** From an enquiry, 3 to 5 vendors or brokers are asked with one message that never names the customer, our rate or the other vendors. Their pasted replies are read into boxes a person checks. Rates are compared by landed ₹ per kg (rate + brokerage + freight from the delivery point). The chosen one is the cost on the quotation while the vendor holds it; choosing one that is not the lowest needs a reason. When the sales order is confirmed, Purchase makes the draft purchase order from it.  
 
 
 ## Sales order

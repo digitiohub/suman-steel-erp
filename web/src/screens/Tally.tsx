@@ -30,7 +30,7 @@ export function TallyLedgersScreen({ canImport }: { canImport: boolean }) {
   }, []);
   return (
     <>
-      <p className="muted">Your ledger list from Tally (TL05). Each customer, vendor, GST head, round-off and charge is linked once to its exact Tally ledger, and every voucher will use only these names (TL04).</p>
+      <p className="muted">Your ledger list from Tally. Each customer, vendor, GST head, round-off and charge is linked once to its exact Tally ledger, and every voucher will use only these names.</p>
       <ListPage<LedgerRow>
         key={groups.length}
         endpoint="/tally-ledgers"
@@ -127,7 +127,7 @@ export function GstLedgersScreen() {
     <div className="view">
       {data.waiting ? (
         <p className="notice-warn" role="status">
-          {data.waiting === 1 ? '1 head is' : `${data.waiting} heads are`} not confirmed yet. From Phase 3, posting a purchase or sale is refused until every head it needs is confirmed by an Owner or the Accounts head (G12).
+          {data.waiting === 1 ? '1 head is' : `${data.waiting} heads are`} not confirmed yet. Posting a purchase or sale is refused until every head it needs is confirmed by an Owner or the Accounts head.
         </p>
       ) : (
         <Notice>Every head is linked and confirmed.</Notice>
@@ -154,7 +154,7 @@ export function GstLedgersScreen() {
             <tr aria-label="Round-off">
               <td>
                 <strong>Round-off</strong>
-                <div className="small muted">G13 — kept in Company settings</div>
+                <div className="small muted">Kept in Company settings</div>
               </td>
               <td>{data.roundOff ?? <span className="muted">not set</span>}</td>
               <td>{data.roundOff ? <Badge kind="ok">Set by an Owner</Badge> : <Badge kind="warn">Not set</Badge>}</td>
@@ -281,7 +281,7 @@ interface ItemRow {
 export function StockItemsScreen({ canEdit, canImport }: { canEdit: boolean; canImport: boolean }) {
   return (
     <>
-      <p className="muted">Tally keeps stock by HSN, in kg (TL06): many ERP products share one Tally stock item (products are linked to them in step 2b2). Each stock item carries a verified HSN code (P14).</p>
+      <p className="muted">Tally keeps stock by HSN, in kg: many ERP products share one Tally stock item. Each stock item carries a verified HSN code.</p>
       <ListPage<ItemRow>
         endpoint="/stock-items"
         dataKey="items"
@@ -293,7 +293,7 @@ export function StockItemsScreen({ canEdit, canImport }: { canEdit: boolean; can
           { key: 'hsn', label: 'HSN', render: (r) => <code>{r.hsnCode}</code> },
           { key: 'unit', label: 'Unit', render: (r) => r.unit },
           { key: 'rate', label: 'GST rate today', render: (r) => rateLabel(r.rateToday) },
-          { key: 'products', label: 'Products linked', render: (r) => r.products || '' },
+          { key: 'products', label: 'Products linked', as: 'num', render: (r) => r.products || '' },
           { key: 'status', label: 'Status', render: (r) => (r.isActive ? <Badge kind="ok">Active</Badge> : <Badge kind="off" title={r.statusReason ?? undefined}>Inactive</Badge>) },
         ]}
         open={(r) => `/stock-items/${r.id}`}
@@ -409,10 +409,10 @@ export function StockItemScreen({ id, canEdit, canHistory }: { id?: number; canE
           <Section title="Stock item">
             <TextIn f={f} path="name" label="Name (exactly as in Tally)" required wide />
             <Fields>
-              <SelectIn f={f} path="hsnId" label="HSN code" required options={hsnOptions} hint="Only verified HSN codes (P14)." />
+              <SelectIn f={f} path="hsnId" label="HSN code" required options={hsnOptions} hint="Only verified HSN codes." />
               <SelectIn f={f} path="unit" label="Unit" required options={UNIT_OPTIONS} />
             </Fields>
-            {item && item.products > 0 ? <p className="small muted">{item.products} products are linked: the HSN and unit stay as they are (P14).</p> : null}
+            {item && item.products > 0 ? <p className="small muted">{item.products} products are linked: the HSN and unit stay as they are.</p> : null}
           </Section>
           <Problem message={problem} />
           <div className="form-actions">

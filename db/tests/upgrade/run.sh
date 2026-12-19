@@ -20,6 +20,11 @@ for b in db/tests/upgrade/*_before.sql; do
   for f in $(git ls-tree --name-only "$REF" -- db/schema/ | grep '\.sql$' | sort); do
     if [[ "$(basename "$f")" < "$n" ]]; then git show "$REF:$f" | psql -X -q -v ON_ERROR_STOP=1 -d "$UP" >/dev/null; fi
   done
+  # A branch with several new migrations: the ones before NNN that main does not have yet are part of the version
+  # before NNN too (main's merged files above are still taken from git, never from the working tree).
+  for f in db/schema/*.sql; do
+    if [[ "$(basename "$f")" < "$n" ]] && ! git cat-file -e "$REF:$f" 2>/dev/null; then psql -X -q -v ON_ERROR_STOP=1 -d "$UP" -f "$f" >/dev/null; fi
+  done
   psql -X -q -v ON_ERROR_STOP=1 -d "$UP" -f "$b"
   for f in db/schema/*.sql; do
     if [[ ! "$(basename "$f")" < "$n" ]]; then psql -X -q -v ON_ERROR_STOP=1 -d "$UP" -f "$f" >/dev/null; fi

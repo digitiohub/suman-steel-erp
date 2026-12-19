@@ -183,7 +183,7 @@ describe('Purchase bill — Phase 3c', () => {
     expect(Number(l.landedTotal)).toBeCloseTo(Number(l.amount) + 1000, 2);
   });
 
-  it('B13 / D04 — Only posted bills are in payables; a posted debit note lowers the balance; the person who raised it cannot post it', async () => {
+  it('B13 / D04 / W09 — Only posted bills are in payables; a posted debit note lowers the balance; the person who raised it cannot post it', async () => {
     const before = (await send('owner', 'GET', '/payables/bills')).json().bills as { number: string; balance: string }[];
     expect(before.length).toBeGreaterThan(0);
     const bill = (await send('owner', 'GET', '/purchase-bills?status=posted')).json().bills[0] as { id: number; number: string };

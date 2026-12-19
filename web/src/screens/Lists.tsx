@@ -20,7 +20,7 @@ export function ListsScreen() {
   return (
     <>
       <p className="muted">
-        These lists fill the pickers on the customer, contact and vendor forms and the import. An entry is never deleted: deactivate it, and it is no longer offered — the records that already carry it keep it.
+        These lists fill the pickers on the customer, contact, vendor and enquiry forms and the import. An entry is never deleted: deactivate it, and it is no longer offered — the records that already carry it keep it.
         Every change is in the activity log.
       </p>
       {notice ? <Notice>{notice}</Notice> : null}

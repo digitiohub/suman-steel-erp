@@ -252,7 +252,7 @@ test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share
   await step(page, 'The same ledger for CGST output is refused in plain words: input, output and reverse-charge GST never share a ledger');
   // Output on the input ledger is refused in plain words (G12); Cancel, then the right ledger.
   await pick('CGST output', 'DEMO Input CGST — Duties & Taxes');
-  await expect(row('CGST output')).toContainText('Input, output and reverse-charge GST never share a ledger: “DEMO Input CGST” is already picked for CGST input (G12).');
+  await expect(row('CGST output')).toContainText('Input, output and reverse-charge GST never share a ledger: “DEMO Input CGST” is already picked for CGST input.');
   await step(page, 'Sales picks the right ledgers for CGST output and freight inward; they wait for confirmation');
   await row('CGST output').getByRole('button', { name: 'Cancel' }).click();
   await pick('CGST output', 'DEMO Output CGST — Duties & Taxes');
@@ -463,7 +463,7 @@ test('2B1 — The remaining buttons: Import and Export on each list, Cancel on e
 });
 
 test('2B1-REVIEW — Confirm on a GST head changed after the screen was opened is refused in plain words; "Show the latest" shows the new ledger, which is then confirmed', async ({ page }) => {
-  const ORIGIN = 'http://localhost:5180';
+  const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`;
   await actAs(page, 'head', '/gst-ledgers');
   const ledgers = (await (await page.request.get('/tally-ledgers/choices')).json()).ledgers as { id: number; name: string }[];
   const idOf = (name: string) => ledgers.find((l) => l.name === name)!.id;

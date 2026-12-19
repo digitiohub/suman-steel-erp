@@ -29,7 +29,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   reporter: [['list']],
   use: {
-    baseURL: 'http://localhost:5180',
+    baseURL: `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`,
     viewport: { width: 1440, height: 900 },
     launchOptions: { executablePath: localChromium, slowMo: record ? 120 : 0 },
     acceptDownloads: true,
@@ -40,5 +40,5 @@ export default defineConfig({
     screenshot: 'only-on-failure',
     video: process.env.CI ? 'retain-on-failure' : 'off',
   },
-  outputDir: '../../node_modules/.e2e-results',
+  outputDir: process.env.E2E_OUT ?? '../../node_modules/.e2e-results',
 });
