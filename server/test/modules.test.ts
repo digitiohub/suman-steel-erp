@@ -92,7 +92,7 @@ async function newOrder(line: Record<string, unknown>, grade: string): Promise<n
 }
 
 describe('Vendor payments — plan, TDS, advances', () => {
-  it('X01 — Bills due show the TDS to keep back: 194Q on the part of the year above ₹50 lakh, 194C for the transporter', async () => {
+  it('X01, G14 — Bills due show the TDS to keep back: 194Q on the part of the year above ₹50 lakh, 194C for the transporter', async () => {
     const d = await get('accounts', '/payments/due');
     expect(d.bills.map((b: Record<string, unknown>) => [b.number, b.tds, b.tdsSection])).toEqual(expect.arrayContaining([['PV/T/1', null, null], ['PV/T/2', '900.00', '194Q'], ['T1', '350.00', '194C']]));
   });
@@ -133,10 +133,11 @@ describe('Vendor payments — plan, TDS, advances', () => {
     c.release();
     const d = await get('accounts', `/payments/due?vendorId=${s.lorry}`);
     expect(d.advances).toMatchObject([{ id: p, free: '10000.00' }]);
-    const bill = d.bills[0].id;
+    const t2 = (x: { bills: { id: number; number: string; balance: string }[] }) => x.bills.find((b) => b.number === 'T2')!;
+    const bill = t2(d).id;
     expect((await send('accounts', 'POST', `/payments/${p}/apply-advance`, { transporterBillId: bill, amount: '10000.01' })).statusCode).toBe(409);
     await ok('accounts', 'POST', `/payments/${p}/apply-advance`, { transporterBillId: bill, amount: '10000.00' });
-    expect((await get('accounts', `/payments/due?vendorId=${s.lorry}`)).bills[0].balance).toBe('11000.00');
+    expect(t2(await get('accounts', `/payments/due?vendorId=${s.lorry}`)).balance).toBe('11000.00');
     const view = await get('accounts', `/payments/${p}`);
     expect(view.payment.advanceFree).toBe('0.00');
     await ok('accounts', 'POST', `/payments/${p}/take-back-advance`, { allocationId: view.bills[0].id, reason: 'DEMO wrong bill' });
@@ -151,7 +152,7 @@ describe('Vendor payments — plan, TDS, advances', () => {
     const c = await t.pool.connect();
     await c.query(`BEGIN; SET LOCAL session_replication_role = replica; UPDATE erp.transporter_bill SET bill_date = erp.today_ist() - 16 WHERE bill_no = 'T2'; COMMIT`);
     c.release();
-    expect((await get('head', '/reports/msme-dues')).rows).toMatchObject([{ number: 'T2', status: 'Late' }]);
+    expect((await get('head', '/reports/msme-dues')).rows).toMatchObject([{ number: 'T2', status: 'Late' }, { number: 'T1', status: 'In time' }]);   // T1: approved, not yet paid (W12)
     expect((await get('head', '/reports/morning-summary')).summary.msmeLate).toBe(1);
   });
   it('X01 — Only an Owner changes the TDS rates', async () => {

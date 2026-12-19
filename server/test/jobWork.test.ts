@@ -150,11 +150,11 @@ describe('Job work — Phase 5d', () => {
     expect((await send('head', 'GET', `/invoices/${inv}`)).json().lines[0].description).toBe('DEMO 1.2311 — P20 Round Ø50');
   });
 
-  it('I22 — Cancelling a posted invoice queues its reversal for Tally', async () => {
+  it('I22, TL08 — Cancelling a posted invoice queues its cancellation in Tally', async () => {
     const inv = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.sales_invoice WHERE status = 'posted' ORDER BY id DESC LIMIT 1`)).rows[0]!.id;
     await ok('head', 'POST', `/invoices/${inv}/cancel`, { reason: 'DEMO entered against the wrong customer' });
     const v = (await t.pool.query(`SELECT voucher_type, voucher_number FROM erp.tally_voucher WHERE source_type = 'sales_invoice_cancel' AND source_id = $1`, [inv])).rows[0];
-    expect(v.voucher_type).toBe('Journal');
+    expect(v).toMatchObject({ voucher_type: 'Sales', voucher_number: expect.stringMatching(/-CANCEL$/) });
   });
 
   it('RP05 — The sales register lists the period’s invoices with their status and exact totals; RP09 — it exports to Excel and PDF', async () => {
