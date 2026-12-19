@@ -11,6 +11,7 @@
 7. After cutting, type the **kg of every piece** and, if something is left, its **length and kg**.
 8. Press **Save the weights — stock goes down**. The bar leaves stock; each cut piece and the remnant (bar number with **-A**, **-B** …) come into stock with the bar’s heat, MTC and cost per kg.
 9. The cut pieces are now offered first on the customer’s challan.
+10. Plates are cut from a layout instead: see [Plate layout](nesting.md). A customer’s own steel is under [The customer’s own material](customer_material.md).
 
 ![A cut weighed: the pieces made and the remnant](img/cutting-1-job.png)
 

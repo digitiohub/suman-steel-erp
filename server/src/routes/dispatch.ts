@@ -47,7 +47,7 @@ export function outside(a: string, b: string, pct: string): boolean {
 }
 
 /** Who may read the customers and plants to send to, or to record a complaint for. */
-const READ_SITES = 'any:sales.order.create|sales.delivery.create|sales.invoice.create';
+const READ_SITES = 'any:sales.order.create|sales.delivery.create|sales.invoice.create|purchase.receive';
 
 export function registerDispatchRoutes(app: FastifyInstance): void {
   const me = (r: FastifyRequest) => r.user!.id;

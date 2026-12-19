@@ -109,8 +109,8 @@ export function CollectionsScreen() {
           <div className="row">
             <CustomerPick customers={customers} value={promise.customerId} onChange={(v) => setPromise({ ...promise, customerId: v })} />
             <input type="date" aria-label="Promised for" value={promise.promisedDate} onChange={(e) => setPromise({ ...promise, promisedDate: e.target.value })} />
-            <input aria-label="Promised amount" placeholder="₹" size={10} inputMode="decimal" value={promise.amount} onChange={(e) => setPromise({ ...promise, amount: e.target.value })} />
-            <input aria-label="Promise note" placeholder="Who promised, how" size={24} value={promise.note} onChange={(e) => setPromise({ ...promise, note: e.target.value })} />
+            <input type="text" aria-label="Promised amount" placeholder="₹" size={10} inputMode="decimal" value={promise.amount} onChange={(e) => setPromise({ ...promise, amount: e.target.value })} />
+            <input type="text" aria-label="Promise note" placeholder="Who promised, how" size={24} value={promise.note} onChange={(e) => setPromise({ ...promise, note: e.target.value })} />
             <ActButton label="Note the promise" run={() => act('POST', '/promises', promise).then(() => setPromise({ customerId: '', promisedDate: '', amount: '', note: '' }))} />
           </div>
         ) : null}
@@ -146,10 +146,10 @@ export function CollectionsScreen() {
         {d.may.work ? (
           <div className="row">
             <CustomerPick customers={customers} value={cheque.customerId} onChange={(v) => setCheque({ ...cheque, customerId: v })} />
-            <input aria-label="Cheque number" placeholder="Cheque no." size={8} inputMode="numeric" value={cheque.chequeNo} onChange={(e) => setCheque({ ...cheque, chequeNo: e.target.value })} />
-            <input aria-label="Bank" placeholder="Bank" size={14} value={cheque.bank} onChange={(e) => setCheque({ ...cheque, bank: e.target.value })} />
+            <input type="text" aria-label="Cheque number" placeholder="Cheque no." size={8} inputMode="numeric" value={cheque.chequeNo} onChange={(e) => setCheque({ ...cheque, chequeNo: e.target.value })} />
+            <input type="text" aria-label="Bank" placeholder="Bank" size={14} value={cheque.bank} onChange={(e) => setCheque({ ...cheque, bank: e.target.value })} />
             <input type="date" aria-label="Cheque date" value={cheque.chequeDate} onChange={(e) => setCheque({ ...cheque, chequeDate: e.target.value })} />
-            <input aria-label="Cheque amount" placeholder="₹" size={10} inputMode="decimal" value={cheque.amount} onChange={(e) => setCheque({ ...cheque, amount: e.target.value })} />
+            <input type="text" aria-label="Cheque amount" placeholder="₹" size={10} inputMode="decimal" value={cheque.amount} onChange={(e) => setCheque({ ...cheque, amount: e.target.value })} />
             <ActButton label="Add to the register" run={() => act('POST', '/pdc-cheques', cheque).then(() => setCheque({ customerId: '', chequeNo: '', bank: '', chequeDate: '', amount: '' }))} />
           </div>
         ) : null}
@@ -180,11 +180,11 @@ export function CollectionsScreen() {
           <div className="row">
             <CustomerPick customers={customers} value={wo.customerId} onChange={(v) => setWo({ ...wo, customerId: v, invoiceId: '' })} />
             <InvoicePick customerId={wo.customerId} value={wo.invoiceId} onChange={(v) => setWo({ ...wo, invoiceId: v })} />
-            <input aria-label="Write-off amount" placeholder="₹" size={8} inputMode="decimal" value={wo.amount} onChange={(e) => setWo({ ...wo, amount: e.target.value })} />
+            <input type="text" aria-label="Write-off amount" placeholder="₹" size={8} inputMode="decimal" value={wo.amount} onChange={(e) => setWo({ ...wo, amount: e.target.value })} />
             <select aria-label="Kind" value={wo.kind} onChange={(e) => setWo({ ...wo, kind: e.target.value })}>
               {Object.entries(KIND_WORDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
-            <input aria-label="Write-off reason" placeholder="Reason" size={24} value={wo.reason} onChange={(e) => setWo({ ...wo, reason: e.target.value })} />
+            <input type="text" aria-label="Write-off reason" placeholder="Reason" size={24} value={wo.reason} onChange={(e) => setWo({ ...wo, reason: e.target.value })} />
             <ActButton label="Write off" run={() => act('POST', '/writeoffs', wo).then(() => setWo({ customerId: '', invoiceId: '', amount: '', kind: 'bank_charges', reason: '' }))} />
           </div>
         ) : null}

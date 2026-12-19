@@ -122,13 +122,13 @@ function TransporterBillForm({ onSaved }: { onSaved: () => void }) {
             {transporters.map((t) => (<option key={t.id} value={t.id}>{t.name}</option>))}
           </select>
         </FormField>
-        <FormField label="Bill number" required error={errors.billNo}><input name="billNo" value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></FormField>
+        <FormField label="Bill number" required error={errors.billNo}><input type="text" name="billNo" value={f.billNo} onChange={(e) => set('billNo', e.target.value)} /></FormField>
         <FormField label="Bill date" required error={errors.billDate}><input type="date" name="billDate" value={f.billDate} onChange={(e) => set('billDate', e.target.value)} /></FormField>
-        <FormField label="LR number" required error={errors.lrNo}><input name="lrNo" value={f.lrNo} onChange={(e) => set('lrNo', e.target.value)} /></FormField>
-        <FormField label="Amount before GST" required error={errors.amount}><input name="amount" inputMode="decimal" value={f.amount} onChange={(e) => set('amount', e.target.value)} /></FormField>
-        <FormField label="GST %" error={errors.gstRate}><input name="gstRate" inputMode="decimal" value={f.gstRate} onChange={(e) => set('gstRate', e.target.value)} size={5} /></FormField>
-        <FormField label="From city (for the estimate)"><input name="fromCity" value={f.fromCity} onChange={(e) => set('fromCity', e.target.value)} /></FormField>
-        <FormField label="To city (for the estimate)"><input name="toCity" value={f.toCity} onChange={(e) => set('toCity', e.target.value)} /></FormField>
+        <FormField label="LR number" required error={errors.lrNo}><input type="text" name="lrNo" value={f.lrNo} onChange={(e) => set('lrNo', e.target.value)} /></FormField>
+        <FormField label="Amount before GST" required error={errors.amount}><input type="text" name="amount" inputMode="decimal" value={f.amount} onChange={(e) => set('amount', e.target.value)} /></FormField>
+        <FormField label="GST %" error={errors.gstRate}><input type="text" name="gstRate" inputMode="decimal" value={f.gstRate} onChange={(e) => set('gstRate', e.target.value)} size={5} /></FormField>
+        <FormField label="From city (for the estimate)"><input type="text" name="fromCity" value={f.fromCity} onChange={(e) => set('fromCity', e.target.value)} /></FormField>
+        <FormField label="To city (for the estimate)"><input type="text" name="toCity" value={f.toCity} onChange={(e) => set('toCity', e.target.value)} /></FormField>
         {estimate ? <p className="small">Estimate from the rate contract: <strong>{rupees(estimate)}</strong>. A bill above it by more than the Owner’s limit waits for an Owner.</p> : null}
       </Section>
       <Section title="GRNs this LR carried" aside="Rejected bars: choose whether their share of the freight is recovered from the vendor or kept in the cost">

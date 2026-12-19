@@ -45,6 +45,8 @@ export const OUT_4B = path.join(ROOT, 'docs/screens/phase4b');
 export const OUT_TALLY = path.join(ROOT, 'docs/screens/tally');
 /** Phases 4–5: quotation to receipt. */
 export const OUT_SALES = path.join(ROOT, 'docs/screens/phase4');
+/** Phases 4c to 6: branches, plate layouts, the customer's own material, scrap sale, GSTR-2B, customer 360, e-invoice, TDS. */
+export const OUT_MODULES = path.join(ROOT, 'docs/screens/phase6');
 /** Step 2d: the prototype's look on every screen. */
 export const OUT_2D = path.join(ROOT, 'docs/screens/step2d');
 /** Step 2h: Home with app tiles. */

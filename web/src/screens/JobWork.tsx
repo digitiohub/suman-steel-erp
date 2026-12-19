@@ -36,7 +36,7 @@ function MakeOrder({ line, vendors }: { line: ToOrder; vendors: { id: number; na
         <option value="">Vendor…</option>
         {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
       </select>
-      <label className="small">₹ <input aria-label="Agreed rate" size={7} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} /> {BASIS[line.basis]}</label>
+      <label className="small">₹ <input type="text" aria-label="Agreed rate" size={7} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} /> {BASIS[line.basis]}</label>
       <label className="small">Back by <input aria-label="Return by" type="date" value={returnBy} onChange={(e) => setReturnBy(e.target.value)} /></label>
       <button type="button" className="primary" onClick={() => void make()}>Make the job-work order</button>
       <Problem message={problem} />
@@ -169,7 +169,7 @@ export function JobWorkViewScreen({ id }: { id: number }) {
             ))}
           </div>
           <div className="row">
-            <input aria-label="Vehicle number" placeholder="Vehicle" value={vehicle} onChange={(e) => setVehicle(e.target.value)} />
+            <input type="text" aria-label="Vehicle number" placeholder="Vehicle" value={vehicle} onChange={(e) => setVehicle(e.target.value)} />
             <ActButton label="Make the job-work challan" kind="primary" run={() => api<{ number: string }>('POST', `/job-work/${id}/challan`, { pieceIds: picked, vehicleNo: vehicle || null }).then(async (x) => (toast.success(`Challan ${x.number}: the pieces are at the vendor.`), await load()))} />
           </div>
         </Card>
@@ -190,7 +190,7 @@ export function JobWorkViewScreen({ id }: { id: number }) {
                     {l.received ? 'Back in stock' : d.may.receive ? (
                       <span className="row">
                         {l.rejected ? <Badge kind="warn">Rejected: {l.rejectReason}</Badge> : null}
-                        <input aria-label={`${l.piece} kg back`} placeholder="kg back" size={7} inputMode="decimal" value={back[l.id] ?? ''} onChange={(e) => setBack({ ...back, [l.id]: e.target.value })} />
+                        <input type="text" aria-label={`${l.piece} kg back`} placeholder="kg back" size={7} inputMode="decimal" value={back[l.id] ?? ''} onChange={(e) => setBack({ ...back, [l.id]: e.target.value })} />
                         <ActButton label="Received" run={() => api('POST', `/job-work-lines/${l.id}/receive`, { backKg: back[l.id] ?? '' }).then(load)} />
                         {!l.rejected ? <ReasonAction label="Rejected" kind="danger" placeholder="Why?" onConfirm={(reason) => api('POST', `/job-work-lines/${l.id}/receive`, { rejected: true, reason }).then(load)} /> : null}
                       </span>

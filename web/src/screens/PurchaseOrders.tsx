@@ -1375,7 +1375,7 @@ function CloseBalanceBox({ orderId, version, line, onDone }: { orderId: number; 
         <input type="radio" name={`closeChoice${line.id}`} value="close" checked={choice === "close"} onChange={() => setChoice("close")} /> Close it — nothing more comes on this line
       </label>
       <FormField label="Reason" required>
-        <input name={`closeReason${line.id}`} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <input type="text" name={`closeReason${line.id}`} value={reason} onChange={(e) => setReason(e.target.value)} />
       </FormField>
       <div className="row">
         <ActButton

@@ -103,7 +103,7 @@ export function TallyConnectionScreen({ isOwner }: { isOwner: boolean }) {
         <Card title="Settings" wide>
           <Section title="Which Tally company and which ledgers" aside="A different company name starts again on TEST and needs a new proof">
             <FormField label="Exact name of the Tally company" required hint="As it appears in Tally’s Select Company list. The connector refuses to send into any other company.">
-              <input name="tallyCompany" value={form.tallyCompany} onChange={(e) => setForm({ ...form, tallyCompany: e.target.value })} />
+              <input type="text" name="tallyCompany" value={form.tallyCompany} onChange={(e) => setForm({ ...form, tallyCompany: e.target.value })} />
             </FormField>
             {LEDGER_KEYS.map(([k, label, hint]) => (
               <FormField key={k} label={label} hint={hint}>
@@ -158,7 +158,7 @@ export function TallyConnectionScreen({ isOwner }: { isOwner: boolean }) {
             </tbody>
           </table>
           <div className="row">
-            <input name="keyLabel" aria-label="Name of the computer" placeholder="Name of the computer, for example Office PC" value={label} onChange={(e) => setLabel(e.target.value)} />
+            <input type="text" name="keyLabel" aria-label="Name of the computer" placeholder="Name of the computer, for example Office PC" value={label} onChange={(e) => setLabel(e.target.value)} />
             <ActButton label="Issue a key" kind="primary" run={async () => {
               try {
                 const r = await api<{ key: string }>('POST', '/tally/keys', { label });

@@ -235,7 +235,7 @@ export function BillFormScreen({ id }: { id?: number }) {
           </select>
         </FormField>
         <FormField label="Vendor’s invoice number" required error={errors.vendorInvoiceNo}>
-          <input name="vendorInvoiceNo" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
+          <input type="text" name="vendorInvoiceNo" value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} />
         </FormField>
         <FormField label="Invoice date" required error={errors.invoiceDate}>
           <input type="date" name="invoiceDate" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
@@ -254,13 +254,13 @@ export function BillFormScreen({ id }: { id?: number }) {
           </select>
         </FormField>
         <FormField label="LR number" error={errors.lrNo}>
-          <input name="lrNo" value={lrNo} onChange={(e) => setLrNo(e.target.value)} />
+          <input type="text" name="lrNo" value={lrNo} onChange={(e) => setLrNo(e.target.value)} />
         </FormField>
         <FormField label="Vehicle number" error={errors.vehicleNo}>
-          <input name="vehicleNo" value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} />
+          <input type="text" name="vehicleNo" value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} />
         </FormField>
         <FormField label="Remarks" error={errors.remarks}>
-          <input name="remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+          <input type="text" name="remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
         </FormField>
       </Section>
 
@@ -297,16 +297,16 @@ export function BillFormScreen({ id }: { id?: number }) {
                 <tr key={i}>
                   <td>{i + 1}</td>
                   <td>
-                    {kind === 'material' ? l.label : <input name={`lines.${i}.description`} aria-label={`Line ${i + 1} description`} value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} />}
+                    {kind === 'material' ? l.label : <input type="text" name={`lines.${i}.description`} aria-label={`Line ${i + 1} description`} value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} />}
                     {err('description') ? <div className="field-error">{err('description')}</div> : null}
                   </td>
                   {kind === 'material' ? (
                     <td>
-                      <input name={`lines.${i}.weightKg`} aria-label={`Line ${i + 1} billed kg`} inputMode="decimal" value={l.weightKg} onChange={(e) => setLine(i, { weightKg: e.target.value })} size={10} />
+                      <input type="text" name={`lines.${i}.weightKg`} aria-label={`Line ${i + 1} billed kg`} inputMode="decimal" value={l.weightKg} onChange={(e) => setLine(i, { weightKg: e.target.value })} size={10} />
                       <label className="small">
                         <input type="checkbox" checked={l.weightSource === 'ours'} onChange={(e) => setLine(i, { weightSource: e.target.checked ? 'ours' : 'vendor' })} /> use our weight
                       </label>
-                      {l.weightSource === 'ours' ? <input name={`lines.${i}.weightReason`} aria-label={`Line ${i + 1} why our weight`} placeholder="Why?" value={l.weightReason} onChange={(e) => setLine(i, { weightReason: e.target.value })} /> : null}
+                      {l.weightSource === 'ours' ? <input type="text" name={`lines.${i}.weightReason`} aria-label={`Line ${i + 1} why our weight`} placeholder="Why?" value={l.weightReason} onChange={(e) => setLine(i, { weightReason: e.target.value })} /> : null}
                       {err('weightKg') ?? err('weightReason') ? <div className="field-error">{err('weightKg') ?? err('weightReason')}</div> : null}
                     </td>
                   ) : (
@@ -322,12 +322,12 @@ export function BillFormScreen({ id }: { id?: number }) {
                         </select>
                       </td>
                       <td>
-                        <input name={`lines.${i}.quantity`} aria-label={`Line ${i + 1} quantity`} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} size={6} />
+                        <input type="text" name={`lines.${i}.quantity`} aria-label={`Line ${i + 1} quantity`} inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} size={6} />
                       </td>
                     </>
                   )}
                   <td>
-                    <input name={`lines.${i}.rate`} aria-label={`Line ${i + 1} rate`} inputMode="decimal" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} size={9} />
+                    <input type="text" name={`lines.${i}.rate`} aria-label={`Line ${i + 1} rate`} inputMode="decimal" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} size={9} />
                     {err('rate') ? <div className="field-error">{err('rate')}</div> : null}
                   </td>
                   {kind === 'material' ? <td>{l.orderRate ? rupees(l.orderRate) : '—'}{l.orderRate && l.rate && Number(l.rate) > Number(l.orderRate) ? <Badge kind="warn">above the order</Badge> : null}</td> : null}
@@ -363,7 +363,7 @@ export function BillFormScreen({ id }: { id?: number }) {
                   </option>
                 ))}
               </select>
-              <input name={`charges.${i}.amount`} aria-label={`Charge ${i + 1} amount`} inputMode="decimal" value={c.amount} onChange={(e) => setCharges(charges.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} size={9} />
+              <input type="text" name={`charges.${i}.amount`} aria-label={`Charge ${i + 1} amount`} inputMode="decimal" value={c.amount} onChange={(e) => setCharges(charges.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} size={9} />
               <label className="small">
                 <input type="checkbox" disabled={kind !== 'material' || !!chosen?.itcBlocked} checked={c.addToLanded} onChange={(e) => setCharges(charges.map((x, j) => (j === i ? { ...x, addToLanded: e.target.checked } : x)))} /> add to stock cost
               </label>
@@ -590,10 +590,10 @@ export function BillViewScreen({ id }: { id: number }) {
           {data.may.amend ? (
             showFix ? (
               <div>
-                <FormField label="Invoice number"><input name="fixInvoiceNo" value={fix.invoiceNo} onChange={(e) => setFix({ ...fix, invoiceNo: e.target.value })} /></FormField>
-                <FormField label="LR number"><input name="fixLrNo" value={fix.lrNo} onChange={(e) => setFix({ ...fix, lrNo: e.target.value })} /></FormField>
-                <FormField label="Vehicle number"><input name="fixVehicleNo" value={fix.vehicleNo} onChange={(e) => setFix({ ...fix, vehicleNo: e.target.value })} /></FormField>
-                <FormField label="Why" required><input name="fixReason" value={fix.reason} onChange={(e) => setFix({ ...fix, reason: e.target.value })} /></FormField>
+                <FormField label="Invoice number"><input type="text" name="fixInvoiceNo" value={fix.invoiceNo} onChange={(e) => setFix({ ...fix, invoiceNo: e.target.value })} /></FormField>
+                <FormField label="LR number"><input type="text" name="fixLrNo" value={fix.lrNo} onChange={(e) => setFix({ ...fix, lrNo: e.target.value })} /></FormField>
+                <FormField label="Vehicle number"><input type="text" name="fixVehicleNo" value={fix.vehicleNo} onChange={(e) => setFix({ ...fix, vehicleNo: e.target.value })} /></FormField>
+                <FormField label="Why" required><input type="text" name="fixReason" value={fix.reason} onChange={(e) => setFix({ ...fix, reason: e.target.value })} /></FormField>
                 <ActButton label="Ask for the correction" kind="primary" run={() => api('POST', `/purchase-bills/${id}/amendments`, { ...fix }).then(async () => (setShowFix(false), setFix({ invoiceNo: '', lrNo: '', vehicleNo: '', reason: '' }), await load()))} />
               </div>
             ) : (

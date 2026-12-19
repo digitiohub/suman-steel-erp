@@ -11,6 +11,7 @@
 7. Type the **LR number**, **LR date** and, above the limit, the **e-way bill number**, then **Save**. These can be changed until the invoice is posted.
 8. Press **Print (PDF)** and **Dispatched**.
 9. When the customer signs, type what they said and press **Mark delivered**; tick **Short or damaged** if anything was wrong.
+10. One truck with many challans: make the **consolidated e-way bill** on the portal and type its number on each challan.
 
 ![A posted challan with its pieces and transport details](img/challan-1-view.png)
 

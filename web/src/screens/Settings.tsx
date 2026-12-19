@@ -53,7 +53,7 @@ function LimitsForm({ title, fields, values, url, choice, tick }: { tick?: { key
       <Section title={title}>
         {fields.map(([k, label, hint]) => (
           <FormField key={k} label={label} hint={hint} error={errors[k]}>
-            <input name={k} inputMode="decimal" value={String(v[k] ?? '')} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+            <input type="text" name={k} inputMode="decimal" value={String(v[k] ?? '')} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
           </FormField>
         ))}
         {choice ? (

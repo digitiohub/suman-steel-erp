@@ -1,7 +1,7 @@
 -- =============================================================================
 -- 045 — GSTR-2B: what the suppliers filed, against our purchase bills (Phase 6)
 --
--- Rule: docs/blueprint/Reports.md RP03 — Accounts imports the GSTR-2B file of a month; the ERP lists what matches, what
+-- Rule: docs/blueprint/Tally_Reports.md RP03 — Accounts imports the GSTR-2B file of a month; the ERP lists what matches, what
 -- differs, portal entries with no bill, and bills the portal does not show. Nothing is changed in the bills.
 -- [PENDING RP03-format] the columns are those of the portal's Excel file (sheet B2B) as known today; the owner confirms
 -- with a real file. Credit notes of suppliers are not matched yet.

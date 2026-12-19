@@ -1,4 +1,4 @@
--- Tests for db/schema/041 to 045: e-invoice and TDS, scrap and the customer's material, branch transfers, plate nesting, GSTR-2B. Invented demo data only; everything is rolled back.
+-- Tests for db/schema/041 to 046: e-invoice and TDS, scrap and the customer's material, branch transfers, plate nesting, GSTR-2B. Invented demo data only; everything is rolled back.
 \set ON_ERROR_STOP 1
 BEGIN;
 SET search_path = erp, public;
@@ -254,6 +254,10 @@ INSERT INTO gstr2b_row (import_id, gstin, supplier, invoice_no, invoice_date, ta
 SELECT i.id, v.gstin, 'DEMO MX Alloys', x.n, today_ist(), x.t, 0, x.g, x.g FROM gstr2b_import i, vendor v, (VALUES ('v 1', 4900000, 441000), ('NOBILL', 100, 9)) x(n, t, g) WHERE v.legal_name = 'DEMO MX Alloys';
 SELECT pg_temp.eq('RP03', 'Matched, with no bill, and not on the portal', (SELECT string_agg(result || ' ' || invoice_no, ', ' ORDER BY invoice_no) FROM gstr2b_check(date_trunc('month', today_ist())::date) WHERE gstin IS NOT NULL), 'no_bill NOBILL, matched v 1, not_on_portal V2');
 SELECT pg_temp.refused('RP03', 'An imported file is never changed', $q$UPDATE gstr2b_row SET taxable = 1$q$, 'never changed');
+
+-- ---------- the reasons of a purchase bill (046) ----------
+SELECT pg_temp.eq('B09', 'Every reason a bill cannot go forward is said in words', array_to_string(bill_problems(0, 'expense', (SELECT id FROM vendor WHERE legal_name = 'DEMO MX Alloys'), today_ist() + 2, today_ist(), '27', false), ' '),
+  'The invoice date is after the voucher date (B09). The invoice date is in the future (B09). The bill has no lines.');
 
 SELECT rule, name, CASE WHEN ok THEN 'PASS' ELSE 'FAIL' END AS result, CASE WHEN ok THEN '' ELSE detail END AS detail FROM t_result ORDER BY n;
 DO $$ BEGIN IF EXISTS (SELECT 1 FROM t_result WHERE NOT ok) THEN RAISE EXCEPTION '041 tests failed'; END IF; END $$;

@@ -29,7 +29,7 @@ function BarLookup({ onBar }: { onBar: (bar: Bar | null, racks: { id: number; co
   }
   return (
     <div className="row">
-      <input aria-label="Bar number" placeholder="Bar number (type or scan)" value={n} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void find()} />
+      <input type="text" aria-label="Bar number" placeholder="Bar number (type or scan)" value={n} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void find()} />
       <button type="button" className="secondary" onClick={() => void find()}>Find the bar</button>
       <Problem message={problem} />
     </div>
@@ -116,9 +116,9 @@ export function StockControlScreen({ canAdjust, canMove }: { canAdjust: boolean;
                   </select>
                 </FormField>
               ) : null}
-              {!whole ? <FormField label={kind === 'convert' ? 'Kg weighed now (leave empty if the same)' : kind === 'gain' ? 'Kg found' : 'Kg lost'}><input name="weightKg" inputMode="decimal" value={kg} onChange={(e) => setKg(e.target.value)} /></FormField> : null}
-              {kind === 'correction' ? <FormField label="Length measured (mm)"><input name="newLengthMm" inputMode="decimal" value={length} onChange={(e) => setLength(e.target.value)} /></FormField> : null}
-              <FormField label="Reason" required wide><input name="reason" value={reason} onChange={(e) => setReason(e.target.value)} /></FormField>
+              {!whole ? <FormField label={kind === 'convert' ? 'Kg weighed now (leave empty if the same)' : kind === 'gain' ? 'Kg found' : 'Kg lost'}><input type="text" name="weightKg" inputMode="decimal" value={kg} onChange={(e) => setKg(e.target.value)} /></FormField> : null}
+              {kind === 'correction' ? <FormField label="Length measured (mm)"><input type="text" name="newLengthMm" inputMode="decimal" value={length} onChange={(e) => setLength(e.target.value)} /></FormField> : null}
+              <FormField label="Reason" required wide><input type="text" name="reason" value={reason} onChange={(e) => setReason(e.target.value)} /></FormField>
               <button type="button" className="primary" onClick={() => void adjust()}>Save the adjustment</button>
             </Section>
           ) : null}
@@ -130,7 +130,7 @@ export function StockControlScreen({ canAdjust, canMove }: { canAdjust: boolean;
                   {racks.map((r) => <option key={r.id} value={r.id}>{r.code} {r.name}</option>)}
                 </select>
               </FormField>
-              <FormField label="Reason"><input name="moveReason" value={moveReason} onChange={(e) => setMoveReason(e.target.value)} /></FormField>
+              <FormField label="Reason"><input type="text" name="moveReason" value={moveReason} onChange={(e) => setMoveReason(e.target.value)} /></FormField>
               <button type="button" className="secondary" onClick={() => void move()}>Move the bar</button>
             </Section>
           ) : null}
@@ -198,7 +198,7 @@ function ScrapCard() {
               <td className="num">
                 {d.may.rates ? (
                   <span className="row">
-                    <input aria-label={`${r.name} rate per kg`} size={6} inputMode="decimal" value={rates[r.code] ?? ''} onChange={(e) => setRates({ ...rates, [r.code]: e.target.value })} />
+                    <input type="text" aria-label={`${r.name} rate per kg`} size={6} inputMode="decimal" value={rates[r.code] ?? ''} onChange={(e) => setRates({ ...rates, [r.code]: e.target.value })} />
                     <ActButton label="Save" run={() => api('PUT', `/scrap/families/${r.code}`, { rate: rates[r.code], hsnId: hsn[r.code] ? Number(hsn[r.code]) : null }).then(load)} />
                   </span>
                 ) : r.rate ? rupees(r.rate) : '—'}
@@ -217,8 +217,8 @@ function ScrapCard() {
             <option value="in">Weighed in</option>
             <option value="out">Taken out</option>
           </select>
-          <input aria-label="Scrap kg" placeholder="kg" size={8} inputMode="decimal" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} />
-          <input aria-label="Scrap note" placeholder="What it is" size={30} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
+          <input type="text" aria-label="Scrap kg" placeholder="kg" size={8} inputMode="decimal" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} />
+          <input type="text" aria-label="Scrap note" placeholder="What it is" size={30} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
           <ActButton label="Save" run={() => api('POST', '/scrap/movements', f).then(() => (setF({ ...f, kg: '', note: '' }), load()))} />
         </div>
       ) : null}
@@ -333,8 +333,8 @@ export function StockCountScreen({ id }: { id: number }) {
                       </span>
                     ) : r.found === null ? '—' : r.found ? 'Found' : <Badge kind="warn">Missing</Badge>}
                   </td>
-                  <td>{d.may.tick && r.found ? <input aria-label={`${l.bar} counted kg`} size={8} inputMode="decimal" value={r.countedKg} onChange={(e) => set(l.id, { countedKg: e.target.value })} /> : r.countedKg || '—'}{diff ? <Badge kind="warn">difference</Badge> : null}</td>
-                  <td>{d.may.tick ? <input aria-label={`${l.bar} note`} value={r.note} onChange={(e) => set(l.id, { note: e.target.value })} /> : r.note ?? ''}</td>
+                  <td>{d.may.tick && r.found ? <input type="text" aria-label={`${l.bar} counted kg`} size={8} inputMode="decimal" value={r.countedKg} onChange={(e) => set(l.id, { countedKg: e.target.value })} /> : r.countedKg || '—'}{diff ? <Badge kind="warn">difference</Badge> : null}</td>
+                  <td>{d.may.tick ? <input type="text" aria-label={`${l.bar} note`} value={r.note} onChange={(e) => set(l.id, { note: e.target.value })} /> : r.note ?? ''}</td>
                 </tr>
               );
             })}

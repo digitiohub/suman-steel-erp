@@ -77,7 +77,7 @@ function FindBar() {
       }}
     >
       <FormField label="Bar number" hint="The number painted on the bar end, e.g. 261117004 — or its old marking.">
-        <input name="barNumber" inputMode="numeric" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="261117004" />
+        <input type="text" name="barNumber" inputMode="numeric" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="261117004" />
       </FormField>
       <button type="submit" className="primary" disabled={!number.trim()}>
         Open the bar
@@ -474,13 +474,13 @@ export function VendorReturnFormScreen() {
       </Card>
       <Card title="Transport" wide>
         <FormField label="Vehicle number" required error={fields.vehicleNo}>
-          <input name="vehicleNo" value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} placeholder="MH01AB1234" />
+          <input type="text" name="vehicleNo" value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} placeholder="MH01AB1234" />
         </FormField>
         <FormField label="LR number" error={fields.lrNo}>
-          <input name="lrNo" value={lrNo} onChange={(e) => setLrNo(e.target.value)} />
+          <input type="text" name="lrNo" value={lrNo} onChange={(e) => setLrNo(e.target.value)} />
         </FormField>
         <FormField label="E-way bill number" error={fields.ewayBillNo} hint="12 digits, when an e-way bill is made.">
-          <input name="ewayBillNo" inputMode="numeric" value={ewayBillNo} onChange={(e) => setEwayBillNo(e.target.value)} />
+          <input type="text" name="ewayBillNo" inputMode="numeric" value={ewayBillNo} onChange={(e) => setEwayBillNo(e.target.value)} />
         </FormField>
         <FormField label="What the vendor does" required error={fields.settlement}>
           <select name="settlement" aria-label="What the vendor does" value={settlement} onChange={(e) => setSettlement(e.target.value)}>
@@ -490,7 +490,7 @@ export function VendorReturnFormScreen() {
           </select>
         </FormField>
         <FormField label="Note" error={fields.note}>
-          <input name="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input type="text" name="note" value={note} onChange={(e) => setNote(e.target.value)} />
         </FormField>
       </Card>
       {problem ? <Problem message={problem} /> : null}
@@ -743,13 +743,13 @@ export function MtcFormScreen() {
       </p>
       <Card title="The certificate" wide>
         <FormField label="Heat number" required error={fields.heatNo}>
-          <input name="heatNo" value={heat} onChange={(e) => setHeat(e.target.value)} placeholder="H 4471" />
+          <input type="text" name="heatNo" value={heat} onChange={(e) => setHeat(e.target.value)} placeholder="H 4471" />
         </FormField>
         <FormField label="MTC file" required error={fields.document} hint="PDF, JPG or PNG, at most 10 MB.">
           <input type="file" aria-label="MTC file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </FormField>
         <FormField label="Note" error={fields.note}>
-          <input name="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input type="text" name="note" value={note} onChange={(e) => setNote(e.target.value)} />
         </FormField>
       </Card>
       <Card title="Bars of this heat" wide>

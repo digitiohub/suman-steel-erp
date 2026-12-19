@@ -49,3 +49,9 @@ The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bol
 | Reports | [reports.md](reports.md) |
 | Collections | [collections.md](collections.md) |
 | Settings | [settings.md](settings.md) |
+| Branches and branch transfers | [branch_transfer.md](branch_transfer.md) |
+| Plate layout | [nesting.md](nesting.md) |
+| The customer’s own material | [customer_material.md](customer_material.md) |
+| Selling scrap | [scrap_sale.md](scrap_sale.md) |
+| GSTR-2B check | [gstr2b.md](gstr2b.md) |
+| Customer 360 | [customer_360.md](customer_360.md) |

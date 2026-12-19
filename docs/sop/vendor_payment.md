@@ -10,6 +10,21 @@
 6. Press **Save the draft**.
 7. The Owner opens it and presses **Approve the payment**. It gets its number **VP/26-27/0001**; the bills owe less.
 8. After paying from the bank, type the **UTR** (or cheque number) and press **Mark paid**.
+9. Print the **payment advice** for the vendor. Under **Send the advice**, type whom you sent it to and press **Advice sent**.
+
+## The week’s plan
+
+1. In **Bills due**, tick the bills to pay this week. A vendor on hold, or a bill already planned, cannot be ticked.
+2. Choose the day under **Pay on** and press **Make the week’s plan**. Each vendor gets one draft payment, with the TDS worked out.
+3. The Owner sees the drafts under **Waiting for your approval** and presses **Approve all**.
+
+![Bills due, ticked for the week’s plan](img/vendor-payment-2-plan.png)
+
+## Advances and TDS
+
+- A paid advance shows under **Advances not used yet**. Open it, choose the bill and the amount, and press **Use it**. **Take back** undoes this, with a reason.
+- **TDS to keep back** is only a suggestion, from the rates in **Settings › Money**. The person who enters the payment decides.
+- For a transporter with 10 trucks or fewer and a PAN, press **Save the declaration** once a year: then no TDS is suggested.
 
 ![A payment approved and paid](img/vendor-payment-1-view.png)
 

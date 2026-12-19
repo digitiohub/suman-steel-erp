@@ -98,10 +98,10 @@ function PlanCut({ line, choices, done }: { line: ToCut; choices: Choices; done:
   return (
     <div className="row">
       <label className="small">
-        Pieces <input aria-label="Pieces to cut" size={4} inputMode="numeric" value={pieces} onChange={(e) => setPieces(e.target.value)} />
+        Pieces <input type="text" aria-label="Pieces to cut" size={4} inputMode="numeric" value={pieces} onChange={(e) => setPieces(e.target.value)} />
       </label>
       <label className="small">
-        Length (mm) <input aria-label="Length to cut" size={6} inputMode="decimal" value={length} onChange={(e) => setLength(e.target.value)} />
+        Length (mm) <input type="text" aria-label="Length to cut" size={6} inputMode="decimal" value={length} onChange={(e) => setLength(e.target.value)} />
       </label>
       <select aria-label="Machine" value={machineId} onChange={(e) => setMachine(e.target.value)}>
         {choices.machines.map((m) => (
@@ -118,7 +118,7 @@ function PlanCut({ line, choices, done }: { line: ToCut; choices: Choices; done:
         ))}
         <option value="">Type a bar number…</option>
       </select>
-      {!pieceId ? <input aria-label="Bar number" placeholder="Bar number" size={12} value={barNumber} onChange={(e) => setBarNumber(e.target.value)} /> : null}
+      {!pieceId ? <input type="text" aria-label="Bar number" placeholder="Bar number" size={12} value={barNumber} onChange={(e) => setBarNumber(e.target.value)} /> : null}
       <select aria-label="Operator" value={operatorId} onChange={(e) => setOperator(e.target.value)}>
         <option value="">Operator…</option>
         {choices.operators.map((o) => (
@@ -266,10 +266,10 @@ export function CuttingJobScreen({ id }: { id: number }) {
           </div>
           <div className="row">
             <label className="small">
-              What is left: length (mm) <input aria-label="Remnant length" size={7} inputMode="decimal" value={remLen} onChange={(e) => setRemLen(e.target.value)} />
+              What is left: length (mm) <input type="text" aria-label="Remnant length" size={7} inputMode="decimal" value={remLen} onChange={(e) => setRemLen(e.target.value)} />
             </label>
             <label className="small">
-              kg <input aria-label="Remnant kg" size={8} inputMode="decimal" value={remKg} onChange={(e) => setRemKg(e.target.value)} />
+              kg <input type="text" aria-label="Remnant kg" size={8} inputMode="decimal" value={remKg} onChange={(e) => setRemKg(e.target.value)} />
             </label>
           </div>
           <p className="small muted">Above the shape’s minimum length what is left becomes a remnant with the bar’s number and a letter; below it, scrap.</p>
@@ -394,7 +394,7 @@ export function ChallanFormScreen() {
           </FormField>
         ) : null}
         <FormField label="Vehicle number">
-          <input name="vehicleNo" value={vehicleNo} onChange={(e) => setVehicle(e.target.value)} />
+          <input type="text" name="vehicleNo" value={vehicleNo} onChange={(e) => setVehicle(e.target.value)} />
         </FormField>
       </Section>
       <Section title="Pieces to send" aside="Pieces cut for a line come first; every line is a real piece from stock">
@@ -532,11 +532,11 @@ export function ChallanViewScreen({ id }: { id: number }) {
       {d.may.transport && t ? (
         <Card title="Transport and e-way bill" wide>
           <div className="row">
-            <input aria-label="Vehicle number" placeholder="Vehicle" value={t.vehicleNo} onChange={(e) => setT({ ...t, vehicleNo: e.target.value })} size={12} />
-            <input aria-label="LR number" placeholder="LR number" value={t.lrNo} onChange={(e) => setT({ ...t, lrNo: e.target.value })} size={12} />
+            <input type="text" aria-label="Vehicle number" placeholder="Vehicle" value={t.vehicleNo} onChange={(e) => setT({ ...t, vehicleNo: e.target.value })} size={12} />
+            <input type="text" aria-label="LR number" placeholder="LR number" value={t.lrNo} onChange={(e) => setT({ ...t, lrNo: e.target.value })} size={12} />
             <input aria-label="LR date" type="date" value={t.lrDate} onChange={(e) => setT({ ...t, lrDate: e.target.value })} />
-            <input aria-label="e-Way bill number" placeholder="e-Way bill (12 digits)" value={t.ewayBillNo} onChange={(e) => setT({ ...t, ewayBillNo: e.target.value })} size={14} />
-            <input aria-label="Consolidated e-way bill number" placeholder="Consolidated e-way bill (10 digits)" value={t.ewayConsolidatedNo} onChange={(e) => setT({ ...t, ewayConsolidatedNo: e.target.value })} size={16} />
+            <input type="text" aria-label="e-Way bill number" placeholder="e-Way bill (12 digits)" value={t.ewayBillNo} onChange={(e) => setT({ ...t, ewayBillNo: e.target.value })} size={14} />
+            <input type="text" aria-label="Consolidated e-way bill number" placeholder="Consolidated e-way bill (10 digits)" value={t.ewayConsolidatedNo} onChange={(e) => setT({ ...t, ewayConsolidatedNo: e.target.value })} size={16} />
             <ActButton label="Save" run={() => api('POST', `/challans/${id}/transport`, { transporterId: c.transporterId, vehicleNo: t.vehicleNo || null, lrNo: t.lrNo || null, lrDate: t.lrDate || null, ewayBillNo: t.ewayBillNo || null, ewayConsolidatedNo: t.ewayConsolidatedNo || null }).then(load)} />
           </div>
         </Card>
@@ -544,7 +544,7 @@ export function ChallanViewScreen({ id }: { id: number }) {
       {d.may.deliver || c.status === 'invoiced' ? (
         <Card title="Received by the customer" wide>
           <div className="row">
-            <input aria-label="What the customer said" placeholder="Signed, received in full…" value={note} onChange={(e) => setNote(e.target.value)} size={40} />
+            <input type="text" aria-label="What the customer said" placeholder="Signed, received in full…" value={note} onChange={(e) => setNote(e.target.value)} size={40} />
             <label className="small">
               <input type="checkbox" checked={shortage} onChange={(e) => setShortage(e.target.checked)} /> Short or damaged
             </label>
@@ -624,9 +624,9 @@ function CorrectWording({ id, lines, note, done }: { id: number; lines: { id: nu
     <Card title="Correct the wording" wide>
       <p className="small muted">Only words change here; anything that changes money goes through a credit note.</p>
       {lines.map((l) => (
-        <div key={l.id} className="row"><span className="small">Line {l.lineNo}</span><input aria-label={`Line ${l.lineNo} wording`} size={60} value={text[l.id] ?? ''} onChange={(e) => setText({ ...text, [l.id]: e.target.value })} /></div>
+        <div key={l.id} className="row"><span className="small">Line {l.lineNo}</span><input type="text" aria-label={`Line ${l.lineNo} wording`} size={60} value={text[l.id] ?? ''} onChange={(e) => setText({ ...text, [l.id]: e.target.value })} /></div>
       ))}
-      <div className="row"><span className="small">Note</span><input aria-label="Invoice note" size={60} value={n} onChange={(e) => setN(e.target.value)} /></div>
+      <div className="row"><span className="small">Note</span><input type="text" aria-label="Invoice note" size={60} value={n} onChange={(e) => setN(e.target.value)} /></div>
       <ReasonAction label="Save the correction" placeholder="Why is it corrected?" onConfirm={(reason) => api('POST', `/invoices/${id}/correct`, { reason, note: n || null, lines: lines.map((l) => ({ id: l.id, description: text[l.id] })) }).then(done)} />
     </Card>
   );
@@ -708,8 +708,8 @@ export function InvoiceViewScreen({ id }: { id: number }) {
                     <td className="num">
                       {e ? (
                         <>
-                          <input aria-label={`Line ${l.lineNo} billed kg`} size={8} inputMode="decimal" value={e.weightKg} onChange={(x) => setLine(l.id, { weightKg: x.target.value })} />
-                          {e.weightKg !== (l.challanKg ?? '') ? <input aria-label={`Line ${l.lineNo} weight reason`} placeholder="Why?" size={14} value={e.weightReason} onChange={(x) => setLine(l.id, { weightReason: x.target.value })} /> : null}
+                          <input type="text" aria-label={`Line ${l.lineNo} billed kg`} size={8} inputMode="decimal" value={e.weightKg} onChange={(x) => setLine(l.id, { weightKg: x.target.value })} />
+                          {e.weightKg !== (l.challanKg ?? '') ? <input type="text" aria-label={`Line ${l.lineNo} weight reason`} placeholder="Why?" size={14} value={e.weightReason} onChange={(x) => setLine(l.id, { weightReason: x.target.value })} /> : null}
                           <div className="small muted">challan {l.challanKg ?? '—'}</div>
                         </>
                       ) : (
@@ -719,8 +719,8 @@ export function InvoiceViewScreen({ id }: { id: number }) {
                     <td className="num">
                       {e ? (
                         <>
-                          <input aria-label={`Line ${l.lineNo} rate`} size={8} inputMode="decimal" value={e.rate} onChange={(x) => setLine(l.id, { rate: x.target.value })} />
-                          {l.orderRate && e.rate !== l.orderRate ? <input aria-label={`Line ${l.lineNo} rate reason`} placeholder="Why?" size={14} value={e.rateReason} onChange={(x) => setLine(l.id, { rateReason: x.target.value })} /> : null}
+                          <input type="text" aria-label={`Line ${l.lineNo} rate`} size={8} inputMode="decimal" value={e.rate} onChange={(x) => setLine(l.id, { rate: x.target.value })} />
+                          {l.orderRate && e.rate !== l.orderRate ? <input type="text" aria-label={`Line ${l.lineNo} rate reason`} placeholder="Why?" size={14} value={e.rateReason} onChange={(x) => setLine(l.id, { rateReason: x.target.value })} /> : null}
                           <div className="small muted">order {l.orderRate ? rupees(l.orderRate) : '—'}</div>
                         </>
                       ) : (
@@ -758,7 +758,7 @@ export function InvoiceViewScreen({ id }: { id: number }) {
                     </option>
                   ))}
                 </select>
-                <input aria-label={`Charge ${i + 1} amount`} size={8} inputMode="decimal" value={c.amount} onChange={(e) => setEdit({ ...edit, charges: edit.charges.map((x, k) => (k === i ? { ...x, amount: e.target.value } : x)) })} />
+                <input type="text" aria-label={`Charge ${i + 1} amount`} size={8} inputMode="decimal" value={c.amount} onChange={(e) => setEdit({ ...edit, charges: edit.charges.map((x, k) => (k === i ? { ...x, amount: e.target.value } : x)) })} />
               </span>
             ))}
             <button type="button" className="secondary" onClick={() => setEdit({ ...edit, charges: [...edit.charges, { chargeId: '', amount: '' }] })}>
@@ -854,7 +854,7 @@ export function CreditNoteFormScreen() {
           </select>
         </FormField>
         <FormField label="Reason" required error={errors.reason}>
-          <input name="reason" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <input type="text" name="reason" value={reason} onChange={(e) => setReason(e.target.value)} />
         </FormField>
       </Section>
       <Section title="Lines" aside="GST follows the invoice line">
@@ -868,8 +868,8 @@ export function CreditNoteFormScreen() {
               <tr key={l.id}>
                 <td>{l.lineNo}. {l.description}</td>
                 <td>{l.weightKg ?? l.quantity} at {rupees(l.rate)}</td>
-                <td><input aria-label={`Line ${l.lineNo} quantity`} size={8} inputMode="decimal" value={rows[l.id]?.quantity ?? ''} onChange={(e) => setRows({ ...rows, [l.id]: { quantity: e.target.value, rate: rows[l.id]?.rate ?? '' } })} /></td>
-                <td><input aria-label={`Line ${l.lineNo} rate`} size={8} inputMode="decimal" value={rows[l.id]?.rate ?? ''} onChange={(e) => setRows({ ...rows, [l.id]: { quantity: rows[l.id]?.quantity ?? '', rate: e.target.value } })} /></td>
+                <td><input type="text" aria-label={`Line ${l.lineNo} quantity`} size={8} inputMode="decimal" value={rows[l.id]?.quantity ?? ''} onChange={(e) => setRows({ ...rows, [l.id]: { quantity: e.target.value, rate: rows[l.id]?.rate ?? '' } })} /></td>
+                <td><input type="text" aria-label={`Line ${l.lineNo} rate`} size={8} inputMode="decimal" value={rows[l.id]?.rate ?? ''} onChange={(e) => setRows({ ...rows, [l.id]: { quantity: rows[l.id]?.quantity ?? '', rate: e.target.value } })} /></td>
               </tr>
             ))}
           </tbody>

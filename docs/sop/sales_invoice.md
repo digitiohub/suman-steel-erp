@@ -11,6 +11,7 @@
 7. Press **Print (PDF)** for the three copies: Original, Duplicate for transporter, Triplicate.
 8. For a later correction of money, press **Raise a credit note**. To correct only the wording (a grade name, the note), the Owner or Accounts head uses **Correct the wording** with a reason.
 9. A rate cut below the order's by more than the discount limit waits for the Owner's **Approve the discount** before it can be submitted.
+10. If the Owner has switched e-invoicing on in **Settings › Challans & invoices**: after posting, register the invoice on the portal, then type its **IRN**, acknowledgement number and time and press **Save the number**. A registered customer’s invoice is printed only after that.
 
 ![A posted invoice with its GST split and total](img/sales-invoice-1-view.png)
 

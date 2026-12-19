@@ -339,7 +339,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
             </select>
           </FormField>
           <FormField label="Vendor’s challan number" required error={err('challanNo')}>
-            <input name="challanNo" value={header.challanNo} onChange={(e) => setHeader({ ...header, challanNo: e.target.value })} />
+            <input type="text" name="challanNo" value={header.challanNo} onChange={(e) => setHeader({ ...header, challanNo: e.target.value })} />
           </FormField>
           <FormField label="Challan date" required error={err('challanDate')}>
             <input type="date" name="challanDate" value={header.challanDate} onChange={(e) => setHeader({ ...header, challanDate: e.target.value })} />
@@ -403,7 +403,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
           {header.withoutPo ? (
             <>
               <FormField label="Why without an order?" required error={err('noPoReason')}>
-                <input name="noPoReason" value={header.noPoReason} onChange={(e) => setHeader({ ...header, noPoReason: e.target.value })} />
+                <input type="text" name="noPoReason" value={header.noPoReason} onChange={(e) => setHeader({ ...header, noPoReason: e.target.value })} />
               </FormField>
               <button type="button" className="secondary" onClick={() => setLines([...lines, emptyFreeLine()])}>
                 Add a line without an order
@@ -453,7 +453,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
                 </select>
               </FormField>
               <FormField label="Heat number" error={err(`${at}.heatNo`)}>
-                <input name={`${at}.heatNo`} value={l.heatNo} onChange={(e) => setLine(i, { heatNo: e.target.value })} />
+                <input type="text" name={`${at}.heatNo`} value={l.heatNo} onChange={(e) => setLine(i, { heatNo: e.target.value })} />
               </FormField>
             </div>
             {canSeeRates ? (
@@ -461,18 +461,18 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
                 {l.poLineId ? (
                   <>
                     <FormField label="Rate on this GRN" error={err(`${at}.rate`)} hint={l.poRate ? `Empty = the order’s ₹${l.poRate} ${l.basisWord?.replace('₹ ', '') ?? ''}` : 'The order has no rate yet: the value fills in when the order is confirmed'}>
-                      <input name={`${at}.rate`} inputMode="decimal" size={10} value={l.rate} disabled={!l.poRate} onChange={(e) => setLine(i, { rate: e.target.value })} />
+                      <input type="text" name={`${at}.rate`} inputMode="decimal" size={10} value={l.rate} disabled={!l.poRate} onChange={(e) => setLine(i, { rate: e.target.value })} />
                     </FormField>
                     {l.rate && l.rate !== l.poRate ? (
                       <FormField label="Why a different rate?" required error={err(`${at}.rateReason`)}>
-                        <input name={`${at}.rateReason`} value={l.rateReason} onChange={(e) => setLine(i, { rateReason: e.target.value })} />
+                        <input type="text" name={`${at}.rateReason`} value={l.rateReason} onChange={(e) => setLine(i, { rateReason: e.target.value })} />
                       </FormField>
                     ) : null}
                   </>
                 ) : (
                   <>
                     <FormField label="Rate" required error={err(`${at}.rate`)}>
-                      <input name={`${at}.rate`} inputMode="decimal" size={10} value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} />
+                      <input type="text" name={`${at}.rate`} inputMode="decimal" size={10} value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} />
                     </FormField>
                     <FormField label="Rate basis" required error={err(`${at}.rateBasis`)}>
                       <select name={`${at}.rateBasis`} value={l.rateBasis} onChange={(e) => setLine(i, { rateBasis: e.target.value })}>
@@ -503,7 +503,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
 
       <Section title="Note">
         <FormField label="Note" error={err('note')}>
-          <input name="note" value={header.note} onChange={(e) => setHeader({ ...header, note: e.target.value })} />
+          <input type="text" name="note" value={header.note} onChange={(e) => setHeader({ ...header, note: e.target.value })} />
         </FormField>
       </Section>
       <Problem message={problem && Object.keys(errors).length ? 'Some details need correcting. They are marked next to each line.' : problem} />
@@ -697,17 +697,17 @@ function AddBar({ grnId, line, racks, onAdded }: { grnId: number; line: GrnLine;
       <div className="fields">
         {line.bundle ? (
           <FormField label="Pieces in the bundle" error={e('pieces')}>
-            <input name={`bar.${n}.pieces`} aria-label={`Line ${n} pieces in the bundle`} inputMode="numeric" size={4} value={bar.pieces} onChange={(x) => setBar({ ...bar, pieces: x.target.value })} />
+            <input type="text" name={`bar.${n}.pieces`} aria-label={`Line ${n} pieces in the bundle`} inputMode="numeric" size={4} value={bar.pieces} onChange={(x) => setBar({ ...bar, pieces: x.target.value })} />
           </FormField>
         ) : null}
         {kind === 'plate' ? (
           <FormField label="Width measured (mm)" required error={e('widthMm')}>
-            <input name={`bar.${n}.widthMm`} aria-label={`Line ${n} bar width`} inputMode="decimal" size={7} value={bar.widthMm} onChange={(x) => setBar({ ...bar, widthMm: x.target.value })} />
+            <input type="text" name={`bar.${n}.widthMm`} aria-label={`Line ${n} bar width`} inputMode="decimal" size={7} value={bar.widthMm} onChange={(x) => setBar({ ...bar, widthMm: x.target.value })} />
           </FormField>
         ) : null}
         {kind !== 'fixed' ? (
           <FormField label="Length measured (mm)" required error={e('lengthMm')}>
-            <input name={`bar.${n}.lengthMm`} aria-label={`Line ${n} bar length`} inputMode="decimal" size={7} value={bar.lengthMm} onChange={(x) => setBar({ ...bar, lengthMm: x.target.value })} />
+            <input type="text" name={`bar.${n}.lengthMm`} aria-label={`Line ${n} bar length`} inputMode="decimal" size={7} value={bar.lengthMm} onChange={(x) => setBar({ ...bar, lengthMm: x.target.value })} />
           </FormField>
         ) : null}
         {line.splitMode === 'weighed' ? (
@@ -719,7 +719,7 @@ function AddBar({ grnId, line, racks, onAdded }: { grnId: number; line: GrnLine;
           <RackSelect name={`bar.${n}.rackId`} label={`Line ${n} bar rack`} racks={racks} value={bar.rackId} onChange={(v) => setBar({ ...bar, rackId: v })} />
         </FormField>
         <FormField label="Heat number (if different)" error={e('heatNo')}>
-          <input name={`bar.${n}.heatNo`} aria-label={`Line ${n} bar heat number`} size={10} value={bar.heatNo} onChange={(x) => setBar({ ...bar, heatNo: x.target.value })} />
+          <input type="text" name={`bar.${n}.heatNo`} aria-label={`Line ${n} bar heat number`} size={10} value={bar.heatNo} onChange={(x) => setBar({ ...bar, heatNo: x.target.value })} />
         </FormField>
       </div>
       {line.sectionFields.length ? (
@@ -731,7 +731,7 @@ function AddBar({ grnId, line, racks, onAdded }: { grnId: number; line: GrnLine;
         <div className="fields">
           {line.sectionFields.map((f) => (
             <FormField key={f.key} label={`Actual ${f.label} (mm)`} hint={f.ordered ? `Ordered ${f.ordered}` : undefined} error={e(`section.${f.key}`)}>
-              <input name={`bar.${n}.section.${f.key}`} aria-label={`Line ${n} actual ${f.label}`} inputMode="decimal" size={7} value={section[f.key] ?? ''} onChange={(x) => setSection({ ...section, [f.key]: x.target.value })} />
+              <input type="text" name={`bar.${n}.section.${f.key}`} aria-label={`Line ${n} actual ${f.label}`} inputMode="decimal" size={7} value={section[f.key] ?? ''} onChange={(x) => setSection({ ...section, [f.key]: x.target.value })} />
             </FormField>
           ))}
         </div>
@@ -760,7 +760,7 @@ function WeightReview({ grnId, version, line, onDone }: { grnId: number; version
   const review = (decision: 'accepted' | 'claim') => api('POST', `/grns/${grnId}/lines/${line.id}/weight-review`, { decision, note, version }).then(onDone);
   return (
     <div className="row" aria-label={`Review the weight difference of line ${line.lineNo}`}>
-      <input aria-label={`Line ${line.lineNo} review note`} placeholder="Note (needed for a claim)" value={note} onChange={(e) => setNote(e.target.value)} />
+      <input type="text" aria-label={`Line ${line.lineNo} review note`} placeholder="Note (needed for a claim)" value={note} onChange={(e) => setNote(e.target.value)} />
       <ActButton label="Accepted" run={() => review('accepted')} />
       <ActButton label="Claim from vendor" kind="primary" run={() => review('claim')} />
     </div>
@@ -922,7 +922,7 @@ export function GrnViewScreen({ id }: { id: number }) {
           )}
           {data.may.post && (g.needsWeight === 'limit' || data.may.postWithDifference) ? (
             <FormField label="Reason for the difference" required={g.needsWeight === 'difference'}>
-              <input name="weightReason" value={weightReason} onChange={(e) => setWeightReason(e.target.value)} placeholder="e.g. weighbridge slip shows 515 kg" />
+              <input type="text" name="weightReason" value={weightReason} onChange={(e) => setWeightReason(e.target.value)} placeholder="e.g. weighbridge slip shows 515 kg" />
             </FormField>
           ) : null}
         </WarnPanel>
@@ -995,7 +995,7 @@ export function GrnViewScreen({ id }: { id: number }) {
                 <option value="accepted">Accepted</option>
                 <option value="claim">Claim from vendor</option>
               </select>
-              <input aria-label="Note with the weight approval" placeholder={decision === 'claim' ? 'What is claimed (needed)' : 'Note (optional)'} value={weightNote} onChange={(e) => setWeightNote(e.target.value)} />
+              <input type="text" aria-label="Note with the weight approval" placeholder={decision === 'claim' ? 'What is claimed (needed)' : 'Note (optional)'} value={weightNote} onChange={(e) => setWeightNote(e.target.value)} />
               <ActButton label="Approve the weight" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/approve-weight`, { version: g.version, decision, note: weightNote }).then(after)} />
             </div>
           ) : null}

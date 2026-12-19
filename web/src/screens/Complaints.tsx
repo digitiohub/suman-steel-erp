@@ -202,7 +202,7 @@ export function ComplaintViewScreen({ id }: { id: number }) {
               <option value="">Piece received…</option>
               {d.returnable.map((p) => <option key={p.pieceId} value={p.pieceId}>{p.piece} · {p.product} · {p.weightKg} kg</option>)}
             </select>
-            <input aria-label="Kg received" placeholder="kg" inputMode="decimal" size={8} value={recv.weightKg} onChange={(e) => setRecv({ ...recv, weightKg: e.target.value })} />
+            <input type="text" aria-label="Kg received" placeholder="kg" inputMode="decimal" size={8} value={recv.weightKg} onChange={(e) => setRecv({ ...recv, weightKg: e.target.value })} />
             <select aria-label="Rack" value={recv.rackId} onChange={(e) => setRecv({ ...recv, rackId: e.target.value })}>
               <option value="">Rack…</option>
               {d.racks.map((r) => <option key={r.id} value={r.id}>{r.code} {r.name}</option>)}
@@ -216,7 +216,7 @@ export function ComplaintViewScreen({ id }: { id: number }) {
           <div className="row">
             <label className="small"><input type="radio" name="decision" checked={insp.decision === 'accepted'} onChange={() => setInsp({ ...insp, decision: 'accepted' })} /> Accepted</label>
             <label className="small"><input type="radio" name="decision" checked={insp.decision === 'rejected'} onChange={() => setInsp({ ...insp, decision: 'rejected' })} /> Rejected</label>
-            <input aria-label="What the inspection found" placeholder="What the inspection found" size={50} value={insp.note} onChange={(e) => setInsp({ ...insp, note: e.target.value })} />
+            <input type="text" aria-label="What the inspection found" placeholder="What the inspection found" size={50} value={insp.note} onChange={(e) => setInsp({ ...insp, note: e.target.value })} />
             <ActButton label="Save the decision" kind="primary" run={() => api('POST', `/complaints/${id}/inspect`, insp).then(load)} />
           </div>
         </Card>
@@ -231,10 +231,10 @@ export function ComplaintViewScreen({ id }: { id: number }) {
           </FormField>
           {set.caseCode ? <p className="small muted">{d.cases.find((k) => k.code === set.caseCode)?.steps}</p> : null}
           <div className="row">
-            <FormField label="Extra cost (₹)"><input name="extraCost" inputMode="decimal" value={set.extraCost} onChange={(e) => setSet({ ...set, extraCost: e.target.value })} /></FormField>
-            <FormField label="Recovered from the vendor (₹)"><input name="vendorRecovery" inputMode="decimal" value={set.vendorRecovery} onChange={(e) => setSet({ ...set, vendorRecovery: e.target.value })} /></FormField>
+            <FormField label="Extra cost (₹)"><input type="text" name="extraCost" inputMode="decimal" value={set.extraCost} onChange={(e) => setSet({ ...set, extraCost: e.target.value })} /></FormField>
+            <FormField label="Recovered from the vendor (₹)"><input type="text" name="vendorRecovery" inputMode="decimal" value={set.vendorRecovery} onChange={(e) => setSet({ ...set, vendorRecovery: e.target.value })} /></FormField>
           </div>
-          <FormField label="Root cause" wide><input name="rootCause" value={set.rootCause} onChange={(e) => setSet({ ...set, rootCause: e.target.value })} /></FormField>
+          <FormField label="Root cause" wide><input type="text" name="rootCause" value={set.rootCause} onChange={(e) => setSet({ ...set, rootCause: e.target.value })} /></FormField>
           <ActButton label="Save" run={() => api('PUT', `/complaints/${id}`, set).then(async () => (toast.success('Saved.'), await load()))} />
         </Card>
       ) : null}

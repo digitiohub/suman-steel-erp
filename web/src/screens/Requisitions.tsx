@@ -199,7 +199,7 @@ export function RequisitionFormScreen({ id }: { id?: number }) {
                     {err('productId') ? <div className="field-error">{err('productId')}</div> : null}
                   </td>
                   <td>
-                    <input name={`lines.${i}.quantity`} aria-label={`Line ${i + 1} quantity`} inputMode="decimal" value={l.quantity} onChange={(e) => set(i, 'quantity', e.target.value)} size={9} />{' '}
+                    <input type="text" name={`lines.${i}.quantity`} aria-label={`Line ${i + 1} quantity`} inputMode="decimal" value={l.quantity} onChange={(e) => set(i, 'quantity', e.target.value)} size={9} />{' '}
                     <span className="muted">{prod?.unitWord ?? ''}</span>
                     {err('quantity') ? <div className="field-error">{err('quantity')}</div> : null}
                   </td>
@@ -216,7 +216,7 @@ export function RequisitionFormScreen({ id }: { id?: number }) {
                     </select>
                   </td>
                   <td>
-                    <input name={`lines.${i}.note`} aria-label={`Line ${i + 1} note`} value={l.note} onChange={(e) => set(i, 'note', e.target.value)} />
+                    <input type="text" name={`lines.${i}.note`} aria-label={`Line ${i + 1} note`} value={l.note} onChange={(e) => set(i, 'note', e.target.value)} />
                   </td>
                   <td>
                     {lines.length > 1 ? (
@@ -236,7 +236,7 @@ export function RequisitionFormScreen({ id }: { id?: number }) {
       </Section>
       <Section title="Note">
         <FormField label="Note for Purchase" error={errors.note}>
-          <input name="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input type="text" name="note" value={note} onChange={(e) => setNote(e.target.value)} />
         </FormField>
       </Section>
       <Problem message={problem && Object.keys(errors).length ? 'Some details need correcting. They are marked next to each line.' : problem} />

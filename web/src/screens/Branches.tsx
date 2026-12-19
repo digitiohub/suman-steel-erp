@@ -273,7 +273,7 @@ export function TransferViewScreen({ id }: { id: number }) {
           <tbody>
             {d.lines.map((l) => (
               <tr key={l.id}>
-                <td><code>{l.number}</code> {l.missing && !l.receivedBy ? <Badge kind="warn" title={l.missingNote ?? undefined}>Missing</Badge> : null}</td>
+                <td><code>{l.number}</code> {l.missing && !l.receivedBy ? <><Badge kind="warn">Missing</Badge> <span className="small muted">{l.missingNote}</span></> : null}</td>
                 <td>{l.product}</td><td>{l.heatNo ?? '—'}</td><td className="num">{l.lengthMm ?? '—'}</td><td className="num">{l.pieces}</td><td className="num">{l.weightKg}</td><td>{l.fromRack ?? '—'}</td>
                 <td>{l.receivedBy ? `${l.toRack} · ${l.receivedBy}` : d.may.receive ? <TakeIn line={l} racks={d.racks} url={url} done={load} /> : '—'}</td>
               </tr>

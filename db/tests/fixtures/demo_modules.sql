@@ -1,6 +1,6 @@
 -- DEMO DATA ONLY — loaded by `npm run demo:load` after demo_dispatch.sql, in the same transaction (see docs/ops/demo_data.md).
 -- The last modules: a second branch with a rack, an order to be laid out on a plate, a customer's own bar to cut, and scrap
--- that can be sold (its HSN chosen).
+-- that can be sold (its HSN chosen), and a posted vendor bill that waits to be paid.
 SET search_path = erp, public;
 SELECT set_config('erp.reason', 'Demo data loaded by npm run demo:load', true);
 
@@ -22,5 +22,21 @@ UPDATE scrap_family SET hsn_id = (SELECT id FROM hsn_code WHERE kind = 'HSN' AND
 
 -- CT11: a charge with its SAC for cutting, so the customer's own material can be invoiced.
 UPDATE sales_settings SET cut_charge_id = (SELECT c.id FROM charge c JOIN hsn_code h ON h.id = c.sac_id AND h.status = 'verified' WHERE c.is_active AND c.applies_to IN ('sales', 'both') ORDER BY c.name ILIKE '%cut%' DESC, c.id LIMIT 1) WHERE cut_charge_id IS NULL;
+
+-- W13: a posted expense bill, due now, so the week's payment plan has something to pay.
+INSERT INTO app_user (full_name, is_active, disabled_reason) VALUES ('DEMO Bill Checker', false, 'DEMO: stands for the second person on the demo bill; never logs in');
+DO $$
+DECLARE u bigint := pg_temp.loader(); v erp.vendor; b bigint; dn erp.document_number;
+BEGIN
+  SELECT * INTO v FROM erp.vendor WHERE NOT erp.vendor_is_transporter(id) AND status = 'active' AND gstin IS NOT NULL AND NOT payment_hold
+    ORDER BY EXISTS (SELECT 1 FROM erp.vendor_bank_account k WHERE k.vendor_id = vendor.id AND k.status = 'approved') DESC, id LIMIT 1;
+  INSERT INTO erp.purchase_bill (company_id, kind, vendor_id, vendor_invoice_no, invoice_date, bill_date, due_date, supply_state, created_by)
+  VALUES (1, 'expense', v.id, 'DEMO-PK-310', erp.today_ist(), erp.today_ist(), erp.today_ist(), v.state_code, u) RETURNING id INTO b;
+  INSERT INTO erp.purchase_bill_line (bill_id, line_no, description, hsn_id, unit, quantity, rate_basis, rate)
+  SELECT b, 1, 'DEMO Packing of outgoing bars', id, 'nos', 1, 'per_service', 18000.00 FROM erp.hsn_code WHERE code = '998540';
+  UPDATE erp.purchase_bill SET status = 'submitted', submitted_by = u, submitted_at = now() WHERE id = b;
+  dn := erp.next_document_number('purchase_bill', 'purchase_bill', erp.today_ist(), u);
+  UPDATE erp.purchase_bill SET status = 'posted', number = dn.formatted, document_number_id = dn.id, posted_by = (SELECT id FROM erp.app_user WHERE full_name = 'DEMO Bill Checker'), posted_at = now() WHERE id = b;
+END $$;
 
 SELECT set_config('erp.reason', '', true);

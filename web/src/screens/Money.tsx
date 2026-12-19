@@ -105,8 +105,8 @@ export function ReceiptFormScreen() {
           </select>
         </FormField>
         <FormField label="Date" required error={errors.receiptDate}><input type="date" name="receiptDate" value={f.receiptDate} onChange={(e) => set({ receiptDate: e.target.value })} /></FormField>
-        <FormField label="Amount received (₹)" required error={errors.amount}><input name="amount" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></FormField>
-        <FormField label="TDS deducted by the customer (₹)" error={errors.tdsAmount}><input name="tdsAmount" inputMode="decimal" value={f.tdsAmount} onChange={(e) => set({ tdsAmount: e.target.value })} /></FormField>
+        <FormField label="Amount received (₹)" required error={errors.amount}><input type="text" name="amount" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></FormField>
+        <FormField label="TDS deducted by the customer (₹)" error={errors.tdsAmount}><input type="text" name="tdsAmount" inputMode="decimal" value={f.tdsAmount} onChange={(e) => set({ tdsAmount: e.target.value })} /></FormField>
         <FormField label="Mode" required error={errors.mode}>
           <select name="mode" value={f.mode} onChange={(e) => set({ mode: e.target.value })}>
             {choices.modes.map((m) => (
@@ -116,14 +116,14 @@ export function ReceiptFormScreen() {
             ))}
           </select>
         </FormField>
-        <FormField label="Our bank" error={errors.bank}><input name="bank" value={f.bank} onChange={(e) => set({ bank: e.target.value })} /></FormField>
+        <FormField label="Our bank" error={errors.bank}><input type="text" name="bank" value={f.bank} onChange={(e) => set({ bank: e.target.value })} /></FormField>
         {f.mode === 'cheque' ? (
           <>
-            <FormField label="Cheque number" required error={errors.chequeNo}><input name="chequeNo" inputMode="numeric" value={f.chequeNo} onChange={(e) => set({ chequeNo: e.target.value })} /></FormField>
+            <FormField label="Cheque number" required error={errors.chequeNo}><input type="text" name="chequeNo" inputMode="numeric" value={f.chequeNo} onChange={(e) => set({ chequeNo: e.target.value })} /></FormField>
             <FormField label="Cheque date" error={errors.chequeDate}><input type="date" name="chequeDate" value={f.chequeDate} onChange={(e) => set({ chequeDate: e.target.value })} /></FormField>
           </>
         ) : f.mode !== 'cash' ? (
-          <FormField label="UTR / reference" error={errors.utr}><input name="utr" value={f.utr} onChange={(e) => set({ utr: e.target.value })} /></FormField>
+          <FormField label="UTR / reference" error={errors.utr}><input type="text" name="utr" value={f.utr} onChange={(e) => set({ utr: e.target.value })} /></FormField>
         ) : null}
         <FormField label="Advance against an order" hint="An advance stays on account and lets the order’s challan go." error={errors.advanceOrderId}>
           <select name="advanceOrderId" value={f.advanceOrderId} onChange={(e) => set({ advanceOrderId: e.target.value })}>
@@ -149,7 +149,7 @@ export function ReceiptFormScreen() {
                   <td>{i.number}</td>
                   <td>{day(i.dueDate)}{i.daysOverdue > 0 ? <Badge kind="warn">{i.daysOverdue} days late</Badge> : null}</td>
                   <td className="num">{rupees(i.balance)}</td>
-                  {manual ? <td><input aria-label={`Apply to ${i.number}`} size={10} inputMode="decimal" value={alloc[i.id] ?? ''} onChange={(e) => setAlloc({ ...alloc, [i.id]: e.target.value })} /></td> : null}
+                  {manual ? <td><input type="text" aria-label={`Apply to ${i.number}`} size={10} inputMode="decimal" value={alloc[i.id] ?? ''} onChange={(e) => setAlloc({ ...alloc, [i.id]: e.target.value })} /></td> : null}
                 </tr>
               ))}
             </tbody>
@@ -408,8 +408,8 @@ export function PaymentFormScreen() {
           </select>
         </FormField>
         <FormField label="Date" required error={errors.paymentDate}><input type="date" name="paymentDate" value={f.paymentDate} onChange={(e) => set({ paymentDate: e.target.value })} /></FormField>
-        <FormField label="Amount to pay (₹)" required error={errors.amount}><input name="amount" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></FormField>
-        <FormField label="TDS deducted (₹)" error={errors.tdsAmount}><input name="tdsAmount" inputMode="decimal" value={f.tdsAmount} onChange={(e) => set({ tdsAmount: e.target.value })} /></FormField>
+        <FormField label="Amount to pay (₹)" required error={errors.amount}><input type="text" name="amount" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></FormField>
+        <FormField label="TDS deducted (₹)" error={errors.tdsAmount}><input type="text" name="tdsAmount" inputMode="decimal" value={f.tdsAmount} onChange={(e) => set({ tdsAmount: e.target.value })} /></FormField>
         {f.tdsAmount ? (
           <FormField label="TDS section" error={errors.tdsSection}>
             <select name="tdsSection" value={f.tdsSection} onChange={(e) => set({ tdsSection: e.target.value })}>
@@ -432,7 +432,7 @@ export function PaymentFormScreen() {
           </FormField>
         ) : null}
         <p className="small"><label><input type="checkbox" checked={f.isAdvance} onChange={(e) => set({ isAdvance: e.target.checked })} /> Advance (not against a bill yet)</label></p>
-        <FormField label="Note" error={errors.note} wide><input name="note" value={f.note} onChange={(e) => set({ note: e.target.value })} /></FormField>
+        <FormField label="Note" error={errors.note} wide><input type="text" name="note" value={f.note} onChange={(e) => set({ note: e.target.value })} /></FormField>
       </Section>
       {!f.isAdvance ? (
         <Section title="Bills it pays" aside="The bills paid add up to the payment with its TDS">
@@ -448,7 +448,7 @@ export function PaymentFormScreen() {
                     <td>{day(b.dueDate)}</td>
                     <td className="num">{b.tds ? `${rupees(b.tds)} (${b.tdsSection})` : '—'}</td>
                     <td className="num">{rupees(b.balance)}</td>
-                    <td><input aria-label={`Pay ${b.number}`} size={10} inputMode="decimal" value={pay[key] ?? ''} onChange={(e) => setPay({ ...pay, [key]: e.target.value })} /></td>
+                    <td><input type="text" aria-label={`Pay ${b.number}`} size={10} inputMode="decimal" value={pay[key] ?? ''} onChange={(e) => setPay({ ...pay, [key]: e.target.value })} /></td>
                   </tr>
                 );
               })}
@@ -547,7 +547,7 @@ export function PaymentViewScreen({ id }: { id: number }) {
       {d.may.paid ? (
         <Card title="Paid" wide>
           <div className="row">
-            {p.mode !== 'cash' ? <input aria-label={p.mode === 'cheque' ? 'Cheque number' : 'UTR'} placeholder={p.mode === 'cheque' ? 'Cheque number' : 'UTR'} value={utr} onChange={(e) => setUtr(e.target.value)} /> : null}
+            {p.mode !== 'cash' ? <input type="text" aria-label={p.mode === 'cheque' ? 'Cheque number' : 'UTR'} placeholder={p.mode === 'cheque' ? 'Cheque number' : 'UTR'} value={utr} onChange={(e) => setUtr(e.target.value)} /> : null}
             <ActButton label="Mark paid" kind="primary" run={() => api('POST', `/payments/${id}/paid`, p.mode === 'cheque' ? { chequeNo: utr || null } : { utr: utr || null }).then(load)} />
           </div>
         </Card>

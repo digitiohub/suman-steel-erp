@@ -223,7 +223,7 @@ const READS: Record<string, string> = {
   '/stock-items/export.xlsx': EVERYONE_SIGNED_IN,
   '/stock-items/choices': EVERYONE_SIGNED_IN,
   '/stock-items/:id': EVERYONE_SIGNED_IN,
-  '/sales/sites': 'any:sales.order.create|sales.delivery.create|sales.invoice.create',
+  '/sales/sites': 'any:sales.order.create|sales.delivery.create|sales.invoice.create|purchase.receive',
   // Cutting (Phase 5a), challans and invoices (4b), receipts and payments (4c).
   '/cutting': 'any:stock.cut|stock.view|sales.order.create',
   '/cutting/export.xlsx': 'any:stock.cut|stock.view|sales.order.create',
