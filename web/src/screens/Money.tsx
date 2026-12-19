@@ -180,7 +180,7 @@ export function ReceiptFormScreen() {
 }
 
 export function ReceiptViewScreen({ id }: { id: number }) {
-  const [d, setD] = useState<{ receipt: { number: string; status: string; statusLabel: string; customerId: number; customer: string; receiptDate: string; amount: string; modeLabel: string; bank: string | null; chequeNo: string | null; utr: string | null; tdsAmount: string; tdsSection: string | null; tdsSeenOn: string | null; advanceOrder: string | null; note: string | null; statusReason: string | null; madeBy: string; onAccount: string }; allocations: { id: number; invoiceId: number; invoice: string; amount: string; undone: boolean; undoReason: string | null }[]; may: { allocate: boolean; undo: boolean; bounce: boolean; cancel: boolean; move: boolean; tdsSeen: boolean } } | null>(null);
+  const [d, setD] = useState<{ moves: { id: number; from: string; reason: string; by: string; on: string }[]; receipt: { number: string; status: string; statusLabel: string; customerId: number; customer: string; receiptDate: string; amount: string; modeLabel: string; bank: string | null; chequeNo: string | null; utr: string | null; tdsAmount: string; tdsSection: string | null; tdsSeenOn: string | null; advanceOrder: string | null; note: string | null; statusReason: string | null; madeBy: string; onAccount: string }; allocations: { id: number; invoiceId: number; invoice: string; amount: string; undone: boolean; undoReason: string | null }[]; may: { allocate: boolean; undo: boolean; bounce: boolean; cancel: boolean; move: boolean; tdsSeen: boolean } } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const load = () => api<NonNullable<typeof d>>('GET', `/receipts/${id}`).then(setD).catch((e) => setProblem(message(e)));
   useEffect(() => {
@@ -229,6 +229,7 @@ export function ReceiptViewScreen({ id }: { id: number }) {
           </tbody>
         </table>
       </Card>
+      {d.moves.length ? <p className="small muted">{d.moves.map((m) => <span key={m.id}>Moved here from {m.from} on {day(m.on)} by {m.by}: {m.reason}<br /></span>)}</p> : null}
       {d.may.move && choices?.customers.length ? (
         <Card title="Entered under the wrong customer?" wide>
           <p className="muted">The receipt keeps its number. It comes off this customer’s invoices and goes to the right customer; both statements show the move.</p>
@@ -317,8 +318,8 @@ export function OutstandingScreen() {
 const PAY_TONE: Record<string, 'plain' | 'ok' | 'off' | 'warn' | 'info'> = { draft: 'plain', approved: 'info', paid: 'ok', cancelled: 'off' };
 
 export function PaymentsScreen({ canCreate, isOwner }: { canCreate: boolean; isOwner: boolean }) {
-  interface DueBill { kind: string; id: number; number: string; vendor: string; dueDate: string; balance: string; msme: boolean; msmeLate: boolean; planned: boolean; onHold: boolean; overdue: boolean; tds: string | null; tdsSection: string | null }
-  const [d, setD] = useState<{ bills: DueBill[]; advances: { id: number; number: string; vendor: string; free: string }[]; may: { plan: boolean } }>({ bills: [], advances: [], may: { plan: false } });
+  interface DueBill { kind: string; id: number; number: string; vendor: string; dueDate: string; balance: string; msme: boolean; msmeLate: boolean; planned: boolean; held: string | null; onHold: boolean; overdue: boolean; tds: string | null; tdsSection: string | null }
+  const [d, setD] = useState<{ bills: DueBill[]; advances: { id: number; number: string; vendor: string; free: string }[]; may: { plan: boolean; hold: boolean; releaseHold: boolean } }>({ bills: [], advances: [], may: { plan: false, hold: false, releaseHold: false } });
   const [drafts, setDrafts] = useState<{ id: number; vendor: string; amount: string; paymentDate: string }[]>([]);
   const [ticked, setTicked] = useState<string[]>([]);
   const [planDate, setPlanDate] = useState(today());
@@ -343,16 +344,22 @@ export function PaymentsScreen({ canCreate, isOwner }: { canCreate: boolean; isO
       <Card title="Bills due" wide>
         {due.length === 0 ? <p className="muted">No bill is waiting to be paid.</p> : null}
         <table className="list">
-          <thead><tr>{d.may.plan ? <th aria-label="Pay this week" /> : null}<th>Bill</th><th>Vendor</th><th>Due</th><th className="num">TDS to keep back</th><th className="num">Still owed</th></tr></thead>
+          <thead><tr>{d.may.plan ? <th aria-label="Pay this week" /> : null}<th>Bill</th><th>Vendor</th><th>Due</th><th className="num">TDS to keep back</th><th className="num">Still owed</th>{d.may.hold || d.may.releaseHold ? <th /> : null}</tr></thead>
           <tbody>
             {due.map((b) => (
               <tr key={keyOf(b)}>
-                {d.may.plan ? <td><input type="checkbox" aria-label={`Pay ${b.number}`} disabled={b.onHold || b.planned} checked={ticked.includes(keyOf(b))} onChange={(e) => setTicked(e.target.checked ? [...ticked, keyOf(b)] : ticked.filter((k) => k !== keyOf(b)))} /></td> : null}
+                {d.may.plan ? <td><input type="checkbox" aria-label={`Pay ${b.number}`} disabled={b.onHold || b.planned || b.held !== null} checked={ticked.includes(keyOf(b))} onChange={(e) => setTicked(e.target.checked ? [...ticked, keyOf(b)] : ticked.filter((k) => k !== keyOf(b)))} /></td> : null}
                 <td>{b.kind === 'bill' ? go(`/purchase-bills/${b.id}`, b.number) : `Transporter bill ${b.number}`}</td>
-                <td>{b.vendor} {b.msmeLate ? <Badge kind="warn">MSME — past its days</Badge> : b.msme ? <Badge kind="info">MSME</Badge> : null} {b.planned ? <Badge>On a draft payment</Badge> : null} {b.onHold ? <Badge kind="warn">Payment hold</Badge> : null}</td>
+                <td>{b.vendor} {b.msmeLate ? <Badge kind="warn">MSME — past its days</Badge> : b.msme ? <Badge kind="info">MSME</Badge> : null} {b.planned ? <Badge>On a payment not paid yet</Badge> : null} {b.onHold ? <Badge kind="warn">Payment hold</Badge> : null} {b.held ? <><Badge kind="warn">Bill kept back</Badge> <span className="small muted">{b.held}</span></> : null}</td>
                 <td>{day(b.dueDate)} {b.overdue ? <Badge kind="warn">late</Badge> : null}</td>
                 <td className="num">{b.tds ? `${rupees(b.tds)} (${b.tdsSection})` : '—'}</td>
                 <td className="num">{rupees(b.balance)}</td>
+                {d.may.hold || d.may.releaseHold ? (
+                  <td>
+                    {b.held === null && d.may.hold ? <ReasonAction label="Keep back" placeholder="Why is it not to be paid yet?" onConfirm={(reason) => api('POST', `/payments/due/${b.kind}/${b.id}/hold`, { reason }).then(load)} /> : null}
+                    {b.held !== null && d.may.releaseHold ? <ReasonAction label="Release" placeholder="Why may it be paid now?" onConfirm={(reason) => api('POST', `/payments/due/${b.kind}/${b.id}/release`, { reason }).then(load)} /> : null}
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>

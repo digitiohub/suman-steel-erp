@@ -38,6 +38,7 @@ The in-app reader shows headings (`#`, `##`), numbered and bulleted lists, **bol
 | Delivery challan | [challan.md](challan.md) |
 | Sales invoice | [sales_invoice.md](sales_invoice.md) |
 | Credit note | [credit_note.md](credit_note.md) |
+| Closing a month | [month_close.md](month_close.md) |
 | Receipt | [receipt.md](receipt.md) |
 | Outstanding | [outstanding.md](outstanding.md) |
 | Vendor payment | [vendor_payment.md](vendor_payment.md) |

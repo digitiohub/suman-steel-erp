@@ -8,6 +8,7 @@
 4. **What they buy** lists their steel, how often they bought it, and the last rate.
 5. **Complaints** and **People** tell you what went wrong before and whom to call.
 6. If this customer wants a separate challan for every purchase order, tick **One challan for each purchase order** at the bottom.
+7. **Grace days**: the Owner can give this customer more or fewer days after the due date before an invoice counts as late.
 
 ![One customer on one page](img/customer-360-1.png)
 

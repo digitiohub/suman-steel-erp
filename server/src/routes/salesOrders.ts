@@ -59,16 +59,18 @@ export function registerSalesOrderRoutes(app: FastifyInstance): void {
 
   // The customer's plants with their addresses and credit; what stands against a new order is said before it is typed (H01–H03).
   app.get<{ Params: { id: number } }>('/sales-orders/customers/:id', { config: { permission: MAKE }, schema: { params: idParams } }, async (request) => {
-    const [c, sites, terms] = await Promise.all([
+    const [c, sites, terms, late] = await Promise.all([
       app.db.query(`SELECT id::int AS id, legal_name AS name, status, credit_hold AS "onHold", credit_hold_reason AS "holdReason" FROM erp.customer WHERE id = $1`, [request.params.id]),
       app.db.query(
         `SELECT s.id::int AS id, s.plant_name AS name, s.credit_basis AS "creditBasis", s.credit_days::int AS "creditDays", s.credit_limit::text AS "creditLimit", s.no_limit AS "noLimit", e.total::text AS exposure,
                 (SELECT jsonb_agg(jsonb_build_object('id', a.id, 'kind', a.kind, 'text', erp.address_text(a.id), 'isDefault', a.is_default) ORDER BY a.is_default DESC, a.id) FROM erp.address a WHERE a.customer_site_id = s.id AND a.is_active) AS addresses
            FROM erp.customer_site s CROSS JOIN LATERAL erp.site_exposure(s.id) e WHERE s.customer_id = $1 AND s.is_active ORDER BY s.site_no`, [request.params.id]),
       app.db.query(`SELECT coalesce(c.payment_terms, s.payment_terms) AS "paymentTerms", coalesce(c.other_terms, s.other_terms) AS "otherTerms" FROM erp.sales_settings s LEFT JOIN erp.customer_sales_terms c ON c.customer_id = $1 ORDER BY s.company_id LIMIT 1`, [request.params.id]),
+      // H02: overdue invoices are shown for information; only the credit limit stops an order.
+      app.db.query(`SELECT count(*)::int AS invoices, sum(balance)::text AS amount, max(days_overdue)::int AS days, (array_agg(number ORDER BY due_date))[1:5] AS numbers FROM erp.receivable WHERE customer_id = $1 AND balance > 0 AND days_overdue > 0`, [request.params.id]),
     ]);
     if (!c.rows[0]) throw notFound('customer');
-    return { customer: c.rows[0], plants: sites.rows.map((s) => ({ ...s, addresses: s.addresses ?? [] })), terms: terms.rows[0] };
+    return { overdue: late.rows[0].invoices ? late.rows[0] : null, customer: c.rows[0], plants: sites.rows.map((s) => ({ ...s, addresses: s.addresses ?? [] })), terms: terms.rows[0] };
   });
 
   // S02: the products of a grade, to choose what a size is cut from, with what is in stock.

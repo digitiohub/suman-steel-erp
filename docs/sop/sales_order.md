@@ -21,6 +21,7 @@
 
 ## What the colours and warnings mean
 
+- If the customer has **overdue invoices**, the order form says how many and how much. They do not stop the order.
 - **Draft** has no number and plans nothing. **Confirmed** (green) is checked and numbered. **On hold** (amber) waits, with a reason. **Closed**: the rest is not sent. **Cancelled** (grey): only an Owner cancels a confirmed order.
 - **On credit hold**: the customer is stopped. No order is saved until an Owner or the Accounts head releases the customer.
 - **Advance**: nothing goes out before the advance is received, unless an Owner lets it go and writes why.

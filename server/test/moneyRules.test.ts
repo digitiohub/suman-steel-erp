@@ -4,6 +4,7 @@
 
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadVoucher, voucherXml, type Queued } from '../src/tally/voucherXml.js';
 import { customerBody, gstin, plant } from './partyFixtures.js';
 import { makeTestApp, type DemoUser, type TestApp } from './helpers.js';
 
@@ -113,7 +114,9 @@ describe('Money from customers', () => {
     await no('accounts', `/receipts/${r.id}/move`, { customerId: c.B.id }, /reason/, 400);
     await no('accounts', `/receipts/${r.id}/move`, { customerId: c.A.id, reason: 'DEMO' }, /another customer/);
     await ok('accounts', 'POST', `/receipts/${r.id}/move`, { customerId: c.B.id, reason: 'DEMO wrong party selected' });
-    expect((await get('accounts', `/receipts/${r.id}`)).receipt).toMatchObject({ number: r.number, customerId: c.B.id });
+    const moved = await get('accounts', `/receipts/${r.id}`);
+    expect(moved.receipt).toMatchObject({ number: r.number, customerId: c.B.id });
+    expect(moved.moves).toMatchObject([{ from: 'DEMO Pune Tools', reason: 'DEMO wrong party selected', by: 'DEMO accounts' }]);
     expect(await owed(inv.b1!)).toBe('18.00');
     const a = (await statement('A')).filter((x) => x[2] === r.number);
     expect(a.map((x) => [x[1], x[3], x[4]])).toEqual([['Receipt', '', '100.00'], ['Removed (not this customer’s)', '100.00', '']]);
@@ -188,6 +191,33 @@ describe('Vendor payments, closing a month, sending an invoice', () => {
     expect((await pay('500.00')).warning).toBeNull();
     expect((await pay('1000.00')).warning).toMatch(/same amount was already entered for the same bill/);
   });
+  it('W12, W14, W15 — A transporter’s bill is payable like any other, and owes less only when the payment is marked paid, never when it is approved', async () => {
+    await raw(`INSERT INTO erp.transporter_bill (company_id, transporter_id, bill_no, bill_date, lr_no, amount, gst_rate, status, approval, created_by) VALUES (1, $1, 'T20', $2, 'LR20', 900, 0, 'posted', 'not_needed', 1)`, [vendor, on()]);
+    const bill = (await q<{ id: number }>(`SELECT id::int AS id FROM erp.transporter_bill WHERE bill_no = 'T20'`))[0]!.id;
+    const due = async () => (await get('accounts', '/payments/due')).bills.find((b: { kind: string; id: number }) => b.kind === 'transporter' && b.id === bill);
+    const pay = (amount: string) => ok('accounts', 'POST', '/payments', { vendorId: vendor, paymentDate: on(), amount, mode: 'cash', bills: [{ transporterBillId: bill, amount }] });
+    const first = await pay('600.00');
+    await ok('owner', 'POST', `/payments/${first.id}/approve`);
+    expect(await due()).toMatchObject({ balance: '900.00', planned: true });
+    const second = await pay('400.00');
+    await no('owner', `/payments/${second.id}/approve`, {}, /counting what is already approved/);
+    await ok('accounts', 'POST', `/payments/${first.id}/paid`);
+    expect((await due()).balance).toBe('300.00');
+  });
+
+  it('W11 — Anyone who enters bills may keep one bill back from payment; only the Accounts head or an Owner releases it', async () => {
+    const bill = (await q<{ id: number }>(`SELECT id::int AS id FROM erp.transporter_bill WHERE bill_no = 'T20'`))[0]!.id;
+    const url = `/payments/due/transporter/${bill}`;
+    await no('accounts', `${url}/hold`, {}, /./, 400);
+    await ok('accounts', 'POST', `${url}/hold`, { reason: 'DEMO one bundle was short' });
+    await no('accounts', `${url}/hold`, { reason: 'DEMO again' }, /already kept back/);
+    const p = await ok('accounts', 'POST', '/payments', { vendorId: vendor, paymentDate: on(), amount: '300.00', mode: 'cash', bills: [{ transporterBillId: bill, amount: '300.00' }] });
+    await no('owner', `/payments/${p.id}/approve`, {}, /kept back from payment: DEMO one bundle was short/);
+    expect((await send('accounts', 'POST', `${url}/release`, { reason: 'DEMO' })).statusCode).toBe(403);
+    await ok('head', 'POST', `${url}/release`, { reason: 'DEMO credit received' });
+    await ok('owner', 'POST', `/payments/${p.id}/approve`);
+  });
+
   it('A05, M03, I06 — The Accounts head closes a month that is over: nothing is entered or posted with a date in it; only an Owner opens it again', async () => {
     const month = lastMonth().slice(0, 7);
     expect((await send('accounts', 'POST', '/month-close', { month })).statusCode).toBe(403);
@@ -199,6 +229,7 @@ describe('Vendor payments, closing a month, sending an invoice', () => {
     await raw(`INSERT INTO erp.purchase_bill (company_id, kind, vendor_id, number, document_number_id, vendor_invoice_no, invoice_date, bill_date, due_date, status, supply_state, inter_state, created_by, submitted_by, submitted_at, posted_by, posted_at)
                VALUES (1, 'material', $1, 'PV/T/9', 0, 'V9', $2, $2, $2, 'posted', '27', false, 1, 1, now(), 2, now())`, [vendor, lastMonth()]);
     await expect(q(`UPDATE erp.purchase_bill SET status = 'cancelled' WHERE number = 'PV/T/9'`)).rejects.toThrow(/is closed in accounts/);
+    await expect(q(`INSERT INTO erp.transporter_bill (company_id, transporter_id, bill_no, bill_date, lr_no, amount, gst_rate, created_by) VALUES (1, $1, 'T12', $2, 'LR12', 10, 0, 1)`, [vendor, lastMonth()])).rejects.toThrow(/is closed in accounts/);
     await receipt('A', '5.00', { mode: 'cash' });   // today is still open
     expect((await send('head', 'POST', `/month-close/${id}/reopen`, { reason: 'DEMO' })).statusCode).toBe(403);
     await ok('owner', 'POST', `/month-close/${id}/reopen`, { reason: 'DEMO a late bank entry' });
@@ -210,5 +241,81 @@ describe('Vendor payments, closing a month, sending an invoice', () => {
     expect(await q(`SELECT s.via, s.sent_to AS "to", u.full_name AS who FROM erp.invoice_sent s JOIN erp.app_user u ON u.id = s.sent_by`)).toEqual([{ via: 'whatsapp', to: 'DEMO Mr Rao', who: 'DEMO accounts' }]);
     const draft = (await q<{ id: number }>(`SELECT id::int AS id FROM erp.sales_invoice WHERE status = 'draft'`))[0]!.id;
     await no('accounts', `/invoices/${draft}/sent`, { via: 'email', to: 'x@example.test' }, /Only a posted invoice/);
+  });
+
+  // ---------- What Tally is told (TL02, TL07–TL10) ----------
+  const voucher = async (source: string, id: number) => {
+    const row = (await q<Queued & { status: string }>(`SELECT company_id, source_type, source_id::int AS source_id, change_no, voucher_number, voucher_date::text AS voucher_date, status FROM erp.tally_voucher
+       WHERE source_type = $1 AND source_id = $2 ORDER BY change_no DESC LIMIT 1`, [source, id]))[0]!;
+    const out = await loadVoucher(t.pool, row);
+    if ('problems' in out) throw new Error(out.problems.join(' '));
+    return { ...row, data: out.data, xml: voucherXml('DEMO Books', out.data) };
+  };
+  /** The connector takes the waiting voucher and Tally accepts it. */
+  const taken = async (source: string, id: number) => {
+    await q(`UPDATE erp.tally_voucher SET status = 'claimed', claimed_at = now() WHERE source_type = $1 AND source_id = $2 AND status = 'pending'`, [source, id]);
+    await q(`UPDATE erp.tally_voucher SET status = 'sent', sent_at = now(), sent_mode = 'test' WHERE source_type = $1 AND source_id = $2 AND status = 'claimed'`, [source, id]);
+  };
+
+  it('TL10, J01 — A receipt goes to Tally split over every invoice it settles, the rest on account', async () => {
+    await q(`INSERT INTO erp.tally_ledger (company_id, name, tally_group) VALUES (1, 'DEMO A Debtor', 'Sundry Debtors'), (1, 'DEMO B Debtor', 'Sundry Debtors'), (1, 'DEMO Bank', 'Bank Accounts'), (1, 'DEMO Cash', 'Cash-in-hand'),
+       (1, 'DEMO Transport', 'Sundry Creditors'), (1, 'DEMO Freight', 'Direct Expenses'), (1, 'DEMO In IGST', 'Duties & Taxes'), (1, 'DEMO In CGST', 'Duties & Taxes'), (1, 'DEMO In SGST', 'Duties & Taxes')`);
+    const led = async (n: string) => (await q<{ id: number }>(`SELECT id::int AS id FROM erp.tally_ledger WHERE name = $1`, [n]))[0]!.id;
+    await q(`INSERT INTO erp.customer_ledger (company_id, customer_id, ledger_id) VALUES (1, $1, $2), (1, $3, $4)`, [c.A.id, await led('DEMO A Debtor'), c.B.id, await led('DEMO B Debtor')]);
+    await q(`INSERT INTO erp.vendor_ledger (company_id, vendor_id, ledger_id) VALUES (1, $1, $2)`, [vendor, await led('DEMO Transport')]);
+    await q(`UPDATE erp.tally_connection SET bank_ledger_id = $1, cash_ledger_id = $2`, [await led('DEMO Bank'), await led('DEMO Cash')]);
+    await q(`INSERT INTO erp.tax_ledger_map (company_id, tax_head, ledger_id, confirmed_by, confirmed_at) VALUES (1, 'FREIGHT_INWARD', $1, 1, now()), (1, 'IGST_INPUT', $2, 1, now()), (1, 'CGST_INPUT', $3, 1, now()), (1, 'SGST_INPUT', $4, 1, now())`,
+      [await led('DEMO Freight'), await led('DEMO In IGST'), await led('DEMO In CGST'), await led('DEMO In SGST')]);
+    const [x, y] = [await invoice('A', 'DEMO/T1', '100.00', 400), await invoice('A', 'DEMO/T2', '200.00', 399)];
+    const r = await receipt('A', '400.00', { utr: 'DEMOTALLY1', allocations: [{ invoiceId: x, amount: '118.00' }, { invoiceId: y, amount: '236.00' }] });
+    inv.tallyReceipt = r.id;
+    expect((await voucher('receipt', r.id)).data.entries[0]!.bills).toEqual([
+      { name: 'DEMO/T1', type: 'Agst Ref', paise: 11800n }, { name: 'DEMO/T2', type: 'Agst Ref', paise: 23600n }, { name: r.number, type: 'On Account', paise: 4600n }]);
+  });
+
+  it('TL07 — A receipt Tally already has, moved to its real customer, goes again as one alteration of the same voucher; one still waiting does not', async () => {
+    const id = inv.tallyReceipt!;
+    const count = async () => (await q<{ n: number }>(`SELECT count(*)::int AS n FROM erp.tally_voucher WHERE source_type = 'receipt' AND source_id = $1`, [id]))[0]!.n;
+    await ok('accounts', 'POST', `/receipts/${id}/move`, { customerId: c.B.id, reason: 'DEMO wrong party' });
+    expect(await count()).toBe(1);
+    await taken('receipt', id);
+    await ok('accounts', 'POST', `/receipts/${id}/move`, { customerId: c.A.id, reason: 'DEMO it was theirs after all' });
+    expect(await count()).toBe(2);
+    const v = await voucher('receipt', id);
+    expect(v).toMatchObject({ change_no: 1, status: 'pending' });
+    expect(v.xml).toContain(`TAGNAME="Voucher Number" TAGVALUE="${v.voucher_number}" VCHTYPE="Receipt" ACTION="Alter"`);
+    expect(v.xml).toContain('<LEDGERNAME>DEMO A Debtor</LEDGERNAME>');
+  });
+
+  it('TL08 — A cancelled receipt is cancelled in Tally; a bounced cheque is turned round by a journal against the same invoices', async () => {
+    await ok('accounts', 'POST', `/receipts/${inv.tallyReceipt}/cancel`, { reason: 'DEMO entered twice' });
+    expect((await voucher('receipt_cancel', inv.tallyReceipt!)).xml).toContain('VCHTYPE="Receipt" ACTION="Cancel"');
+    const x = await invoice('A', 'DEMO/T3', '300.00', 500);
+    const r = await receipt('A', '354.00', { mode: 'cheque', utr: undefined, bank: 'DEMO Bank', chequeNo: '778899', chequeDate: on(), allocations: [{ invoiceId: x, amount: '354.00' }] });
+    await ok('accounts', 'POST', `/receipts/${r.id}/bounce`, { reason: 'DEMO funds insufficient' });
+    const v = await voucher('receipt_cancel', r.id);
+    expect(v.data).toMatchObject({ type: 'Journal', number: `${r.number}-BOUNCED` });
+    expect(v.data.entries[0]).toMatchObject({ side: 'Dr', bills: [{ name: 'DEMO/T3', type: 'Agst Ref', paise: 35400n }] });
+  });
+
+  it('TL02, J02 — A transporter’s bill goes to Tally once it is payable, the payment names it, and cancelling it cancels it there', async () => {
+    await raw(`INSERT INTO erp.transporter_bill (company_id, transporter_id, bill_no, bill_date, lr_no, amount, gst_rate, status, approval, created_by) VALUES (1, $1, 'T10', $2, 'LR10', 1000.10, 5, 'posted', 'pending', 1)`, [vendor, on()]);
+    const id = (await q<{ id: number }>(`SELECT id::int AS id FROM erp.transporter_bill WHERE bill_no = 'T10'`))[0]!.id;
+    const queued = async () => (await q<{ source_type: string }>(`SELECT source_type FROM erp.tally_voucher WHERE source_type LIKE 'transporter%' AND source_id = $1 ORDER BY id`, [id])).map((r) => r.source_type);
+    expect(await queued()).toEqual([]);
+    await ok('owner', 'POST', `/transporter-bills/${id}/approve`);
+    expect(await queued()).toEqual(['transporter_bill']);
+    const v = await voucher('transporter_bill', id);
+    expect(v.data.entries[0]).toMatchObject({ ledger: 'DEMO Transport', side: 'Cr', paise: 105011n });   // 1000.10 + 5% = 1050.11, as it is owed
+    expect(v.data.entries[1]).toMatchObject({ ledger: 'DEMO Freight', side: 'Dr', paise: 100010n });
+    const pay = await ok('accounts', 'POST', '/payments', { vendorId: vendor, paymentDate: on(), amount: '50.00', mode: 'cash', bills: [{ transporterBillId: id, amount: '50.00' }] });
+    await ok('owner', 'POST', `/payments/${pay.id}/approve`);
+    await ok('accounts', 'POST', `/payments/${pay.id}/paid`);
+    expect((await voucher('vendor_payment', pay.id)).data.entries[0]!.bills).toEqual([{ name: `TB-${id}`, type: 'Agst Ref', paise: 5000n }]);
+    await raw(`INSERT INTO erp.transporter_bill (company_id, transporter_id, bill_no, bill_date, lr_no, amount, gst_rate, status, approval, created_by) VALUES (1, $1, 'T11', $2, 'LR11', 10, 0, 'posted', 'pending', 1)`, [vendor, on()]);
+    const other = (await q<{ id: number }>(`SELECT id::int AS id FROM erp.transporter_bill WHERE bill_no = 'T11'`))[0]!.id;
+    await ok('owner', 'POST', `/transporter-bills/${other}/approve`);
+    await ok('head', 'POST', `/transporter-bills/${other}/cancel`, { reason: 'DEMO' });
+    expect((await voucher('transporter_bill_cancel', other)).xml).toContain('VCHTYPE="Purchase" ACTION="Cancel"');
   });
 });

@@ -206,3 +206,52 @@ test('CRM — One customer on one page', async ({ page }, testInfo) => {
   await snap(page, 'customer360-1');
   await saveGif(page, testInfo, 'flow-6-customer-360', OUT_MODULES);
 });
+
+test('M17 — A receipt under the wrong customer is moved, with its number', async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
+  const r = (await rows<{ id: number; number: string; customer: number }>(`SELECT id::int AS id, number, customer_id::int AS customer FROM erp.receipt WHERE status = 'posted' ORDER BY id LIMIT 1`))[0]!;
+  const other = (await rows<{ id: number; name: string }>(`SELECT id::int AS id, legal_name AS name FROM erp.customer WHERE id <> $1 AND status = 'active' ORDER BY id LIMIT 1`, [r.customer]))[0]!;
+  page.setDefaultTimeout(20_000);
+  await startRecording(page);
+  await actAs(page, 'head', `/receipts/${r.id}`);
+  await step(page, 'The Accounts head opens a receipt that was entered under the wrong customer');
+  await page.getByRole('button', { name: 'Move to the correct customer' }).click();
+  await page.locator('[name="customerId"]').selectOption({ value: String(other.id) });
+  await page.locator('[name="reason"]').fill('DEMO wrong name picked');
+  await step(page, 'They choose the correct customer, type the reason and move it');
+  await page.getByRole('button', { name: 'Move it' }).click();
+  await step(page, 'The receipt keeps its number; both customers’ statements show the move');
+  await expect(page.getByText(other.name).first()).toBeVisible();
+  await snap(page, 'receipt-2-moved');
+  await page.getByRole('button', { name: 'Move to the correct customer' }).click();
+  await page.locator('[name="customerId"]').selectOption({ value: String(r.customer) });
+  await page.locator('[name="reason"]').fill('DEMO it was right before');
+  await page.getByRole('button', { name: 'Move it' }).click();
+  await step(page, 'A second mistake is put right the same way');
+  await expect(page.getByText('DEMO it was right before').first()).toBeVisible();
+  await saveGif(page, testInfo, 'flow-6-receipt-move', OUT_MODULES);
+});
+
+test('A05 — The Accounts head closes last month; the Owner opens it again', async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(20_000);
+  await startRecording(page);
+  await actAs(page, 'head', '/months');
+  await step(page, 'The Accounts head sees each month and what is still to be posted in it');
+  await expect(page.getByRole('button', { name: 'Close', exact: true }).first()).toBeVisible();
+  await snap(page, 'month-close-1-list');
+  await page.getByRole('button', { name: 'Close', exact: true }).first().click();
+  await step(page, 'The question says what closing means; they confirm');
+  await page.getByRole('button', { name: 'Yes, close it' }).click();
+  await step(page, 'The month is closed: nothing more is entered with a date in it');
+  await expect(page.getByText('Closed', { exact: true }).first()).toBeVisible();
+  await snap(page, 'month-close-2-closed');
+  await actAs(page, 'owner', '/months');
+  await step(page, 'Only the Owner can open it again, with a reason');
+  await page.getByRole('button', { name: 'Open again' }).first().click();
+  await page.getByPlaceholder('Why?').fill('DEMO a late bank entry');
+  await page.getByRole('button', { name: 'Open again' }).first().click();
+  await step(page, 'The month is open again, and the reason stays on record');
+  await expect(page.getByText('Closed', { exact: true })).toHaveCount(0);
+  await saveGif(page, testInfo, 'flow-6-month-close', OUT_MODULES);
+});

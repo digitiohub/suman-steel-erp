@@ -101,7 +101,7 @@ describe('The quotation', () => {
     expect(r.totals).toMatchObject({ subTotal: '2000.00', gst: '360.00', cgst: '180.00', sgst: '180.00', igst: '0.00', grandTotal: '2360' });
     expect(r.lines[0]).toMatchObject({ materialAmount: '2000.00', problem: null });
   });
-  it('E15, S03 — finish 98 × 48 × 200 is cut 102 × 52 × 205; kg on the rough size; ₹45 × 10; light cut keeps the finish size', async () => {
+  it('E15, S03, CT06 — finish 98 × 48 × 200 is cut 102 × 52 × 205; kg on the rough size; ₹45 × 10; light cut keeps the finish size', async () => {
     const r = (await send('sales', 'POST', '/quotations/preview', body([flat({ mg: true, mgProcessId: process_.Mill }), flat({ mg: true, mgProcessId: process_.Mill, lightCut: true }), flat({ mg: true, mgProcessId: process_.Unset })]))).json();
     expect(r.lines[0]).toMatchObject({ roughSize: expect.stringContaining('102 × 52'), weightKg: '85.355', mgPerPiece: '45.00', mgAmount: '450.00', problem: null });
     expect(r.lines[1].weightKg).toBe('73.853');

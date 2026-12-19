@@ -94,7 +94,7 @@ describe('Sales order', () => {
     await ok('sales', 'POST', `/sales-orders/${id}/confirm`);
     expect((await get(id)).lines[0].lightCut).toBe(true);
   });
-  it('S04 — One series, given at confirmation and never used again', async () => {
+  it('S01, S04 — One save path and one series whatever the order came from, its number given at confirmation and never used again', async () => {
     const [a, b] = [await confirmed(), await confirmed()];
     const [x, y] = [(await get(a)).order.number, (await get(b)).order.number];
     expect(Number(y.slice(-4))).toBe(Number(x.slice(-4)) + 1);

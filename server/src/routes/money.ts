@@ -30,8 +30,11 @@ const PAYMENT_WORDS: Record<string, string> = { draft: 'Draft', approved: 'Appro
 export const READ_MONTHS = 'any:purchase.bill.create|money.receipt.create|sales.invoice.create';
 const TDS_SECTIONS = ['194Q', '194C', '194J', '194H'] as const;
 const money = (v?: string | null) => rupeeText(v ?? null);
-/** A bill of the due list (alias d) that already stands on a draft payment. */
-const PLANNED = `EXISTS (SELECT 1 FROM erp.vendor_payment_allocation a JOIN erp.vendor_payment p ON p.id = a.payment_id WHERE p.status = 'draft' AND (d.kind = 'bill' AND a.bill_id = d.id OR d.kind = 'transporter' AND a.transporter_bill_id = d.id))`;
+/** A bill of the due list (alias d) that already stands on a payment not marked paid yet (W12). */
+const PLANNED = `EXISTS (SELECT 1 FROM erp.vendor_payment_allocation a JOIN erp.vendor_payment p ON p.id = a.payment_id WHERE p.status IN ('draft', 'approved') AND (d.kind = 'bill' AND a.bill_id = d.id OR d.kind = 'transporter' AND a.transporter_bill_id = d.id))`;
+const dueParams = { type: 'object', properties: { kind: { type: 'string', enum: ['bill', 'transporter'] }, id: { type: 'integer', minimum: 1 } } };
+/** W11: the reason one bill is kept back from payment, or nothing. */
+const HELD = `(SELECT h.reason || ' (' || hu.full_name || ')' FROM erp.payable_hold h JOIN erp.app_user hu ON hu.id = h.held_by WHERE h.released_at IS NULL AND (d.kind = 'bill' AND h.bill_id = d.id OR d.kind = 'transporter' AND h.transporter_bill_id = d.id))`;
 
 export function registerMoneyRoutes(app: FastifyInstance): void {
   const me = (r: FastifyRequest) => r.user!.id;
@@ -88,9 +91,12 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     const allocations = (await app.db.query(
       `SELECT a.id::int AS id, a.invoice_id::int AS "invoiceId", i.number AS invoice, a.amount::text AS amount, mu.full_name AS "madeBy", a.undone_at IS NOT NULL AS undone, a.undo_reason AS "undoReason"
          FROM erp.receipt_allocation a JOIN erp.sales_invoice i ON i.id = a.invoice_id LEFT JOIN erp.app_user mu ON mu.id = a.made_by WHERE a.receipt_id = $1 ORDER BY a.id`, [id])).rows;
+    const moves = (await app.db.query(
+      `SELECT m.id::int AS id, c.legal_name AS "from", m.reason, u.full_name AS "by", m.moved_on::text AS "on" FROM erp.receipt_move m JOIN erp.customer c ON c.id = m.from_customer_id JOIN erp.app_user u ON u.id = m.moved_by
+        WHERE m.receipt_id = $1 ORDER BY m.id`, [id])).rows;
     const make = may(request, 'money.receipt.create');
     const posted = head.status === 'posted';
-    return { receipt: { ...head, statusLabel: RECEIPT_WORDS[head.status], modeLabel: MODE_WORDS[head.mode] }, allocations,
+    return { receipt: { ...head, statusLabel: RECEIPT_WORDS[head.status], modeLabel: MODE_WORDS[head.mode] }, allocations, moves,
       may: { allocate: posted && make && paise(head.onAccount) > 0n, undo: posted && make, bounce: posted && make && head.mode === 'cheque', cancel: posted && make, move: posted && make,
         tdsSeen: posted && make && head.tdsAmount !== '0.00' && !head.tdsSeenOn } };
   }
@@ -269,7 +275,7 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { vendorId?: string } }>('/payments/due', { config: { permission: READ_PAYMENTS } }, async (request) => {
     const { rows } = await app.db.query(
       `SELECT d.kind, d.id::int AS id, d.number, d.vendor_id::int AS "vendorId", v.legal_name AS vendor, to_char(d.due_date, 'YYYY-MM-DD') AS "dueDate", d.total::text AS total, d.balance::text AS balance,
-              d.msme, d.msme_late AS "msmeLate", v.payment_hold AS "onHold", d.due_date < erp.today_ist() AS overdue, ${PLANNED} AS planned,
+              d.msme, d.msme_late AS "msmeLate", v.payment_hold AS "onHold", d.due_date < erp.today_ist() AS overdue, ${PLANNED} AS planned, ${HELD} AS held,
               CASE WHEN NOT x.deducted AND x.tds > 0 THEN x.tds::text END AS tds, CASE WHEN NOT x.deducted AND x.tds > 0 THEN x.section END AS "tdsSection"
          FROM erp.payable_due d JOIN erp.vendor v ON v.id = d.vendor_id LEFT JOIN erp.payable_tds x ON x.kind = d.kind AND x.id = d.id
         WHERE d.balance > 0 AND ($1::bigint IS NULL OR d.vendor_id = $1) ORDER BY d.due_date, d.id`, [idOf(request.query.vendorId)]);
@@ -277,8 +283,30 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     const advances = (await app.db.query(
       `SELECT p.id::int AS id, p.number, v.legal_name AS vendor, p.vendor_id::int AS "vendorId", f.free::text AS free FROM erp.vendor_payment p JOIN erp.vendor v ON v.id = p.vendor_id
          CROSS JOIN LATERAL (SELECT erp.vendor_advance_free(p.id) AS free) f WHERE p.is_advance AND p.status = 'paid' AND f.free > 0 AND ($1::bigint IS NULL OR p.vendor_id = $1) ORDER BY p.id`, [idOf(request.query.vendorId)])).rows;
-    return { bills: rows, advances, may: { plan: may(request, 'money.payment.create') } };
+    return { bills: rows, advances, may: { plan: may(request, 'money.payment.create'), hold: may(request, 'money.payment.create') || may(request, 'purchase.bill.create'), releaseHold: may(request, 'purchase.bill.approve') } };
   });
+
+  // W11: one bill is kept back from payment, and released again, each with its reason.
+  app.post<{ Params: { kind: string; id: number }; Body: Body }>(
+    '/payments/due/:kind/:id/hold', { config: { permission: 'any:money.payment.create|purchase.bill.create' }, schema: { params: dueParams, body: anyObject } }, async (request) => {
+      const errors: Errors = {};
+      const reason = textField(request.body.reason, 300, 'reason', errors, 'reason', true);
+      throwIfAny(errors);
+      const bill = request.params.kind === 'bill' ? request.params.id : null;
+      await withActor(app.db, actorOf(request, reason!), (db) =>
+        must(db, `INSERT INTO erp.payable_hold (bill_id, transporter_bill_id, reason, held_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [bill, bill ? null : request.params.id, reason, me(request)], 'This bill is already kept back from payment.')).catch(rethrowDb);
+      return { ok: true };
+    });
+  app.post<{ Params: { kind: string; id: number }; Body: Body }>(
+    '/payments/due/:kind/:id/release', { config: { permission: 'purchase.bill.approve' }, schema: { params: dueParams, body: anyObject } }, async (request) => {
+      const errors: Errors = {};
+      const reason = textField(request.body.reason, 300, 'reason', errors, 'reason', true);
+      throwIfAny(errors);
+      await withActor(app.db, actorOf(request, reason!), (db) =>
+        must(db, `UPDATE erp.payable_hold SET released_by = $2, released_at = now(), release_reason = $3 WHERE released_at IS NULL AND ${request.params.kind === 'bill' ? 'bill_id' : 'transporter_bill_id'} = $1`,
+          [request.params.id, me(request), reason], 'This bill is not kept back from payment.')).catch(rethrowDb);
+      return { ok: true };
+    });
 
   // W16: the weekly plan — the bills ticked on the due list become one draft payment per vendor (and per TDS section).
   app.post<{ Body: Body }>('/payments/plan', { config: { permission: 'money.payment.create' }, schema: { body: anyObject } }, async (request, reply) => {
@@ -288,8 +316,8 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     if (picked.length === 0) errors.bills = 'Tick the bills to pay (W16).';
     throwIfAny(errors);
     const ids = await withActor(app.db, actorOf(request), async (db) => {
-      const { rows } = await db.query<{ kind: string; id: number; number: string; vendor_id: number; vendor: string; balance: string; section: string | null; tds: string | null; account: number | null; hold: boolean; planned: boolean }>(
-        `SELECT d.kind, d.id::int, d.number, d.vendor_id::int, v.legal_name AS vendor, d.balance::text, v.payment_hold AS hold, ${PLANNED} AS planned,
+      const { rows } = await db.query<{ kind: string; id: number; number: string; vendor_id: number; vendor: string; balance: string; section: string | null; tds: string | null; account: number | null; hold: boolean; planned: boolean; held: string | null }>(
+        `SELECT d.kind, d.id::int, d.number, d.vendor_id::int, v.legal_name AS vendor, d.balance::text, v.payment_hold AS hold, ${PLANNED} AS planned, ${HELD} AS held,
                 CASE WHEN NOT x.deducted AND x.tds > 0 AND x.tds < d.balance THEN x.section END AS section, x.tds::text,
                 (SELECT b.id::int FROM erp.vendor_bank_account b WHERE b.vendor_id = v.id AND erp.bank_account_usable_for_payment(b.id) ORDER BY b.is_default DESC, b.id LIMIT 1) AS account
            FROM jsonb_to_recordset($1::jsonb) AS k(kind text, id bigint) JOIN erp.payable_due d ON d.kind = k.kind AND d.id = k.id AND d.balance > 0 JOIN erp.vendor v ON v.id = d.vendor_id
@@ -297,7 +325,8 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
       if (rows.length !== picked.length) throw new FlowError(409, 'A bill you ticked is already paid or no longer owed. Open the page again and tick the bills once more.');
       const bad = [...new Set(rows.flatMap((r) => [
         ...(r.hold ? [`${r.vendor} is on payment hold (W15).`] : []), ...(r.account ? [] : [`${r.vendor} has no approved bank account (W05).`]),
-        ...(r.planned ? [`Bill ${r.number} of ${r.vendor} is already on a draft payment.`] : [])]))];
+        ...(r.planned ? [`Bill ${r.number} of ${r.vendor} is already on a payment that is not paid yet.`] : []),
+        ...(r.held ? [`Bill ${r.number} of ${r.vendor} is kept back from payment: ${r.held} (W11).`] : [])]))];
       if (bad.length) throw new FlowError(409, `The plan is not made: ${bad.join(' ')}`);
       const groups = new Map<string, typeof rows>();
       for (const r of rows) groups.set(`${r.vendor_id}|${r.section ?? ''}`, [...(groups.get(`${r.vendor_id}|${r.section ?? ''}`) ?? []), r]);

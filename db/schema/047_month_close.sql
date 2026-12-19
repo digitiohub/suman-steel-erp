@@ -47,6 +47,7 @@ CREATE TRIGGER zz_month_close_row_version BEFORE UPDATE ON month_close FOR EACH 
 CREATE FUNCTION month_open_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE d date;
 BEGIN
+  IF NOT to_jsonb(NEW) ? TG_ARGV[0] THEN RAISE EXCEPTION '% has no date called %', TG_TABLE_NAME, TG_ARGV[0]; END IF;
   FOR d IN SELECT DISTINCT x::date FROM unnest(ARRAY[to_jsonb(NEW) ->> TG_ARGV[0], CASE WHEN TG_OP = 'UPDATE' THEN to_jsonb(OLD) ->> TG_ARGV[0] END]) x WHERE x IS NOT NULL LOOP
     -- FOR SHARE: a month being closed at this moment waits for this document, or the other way round.
     PERFORM 1 FROM erp.company WHERE id = NEW.company_id FOR KEY SHARE;
@@ -61,8 +62,9 @@ CREATE TRIGGER aa_month_open_change BEFORE UPDATE ON receipt FOR EACH ROW WHEN (
 CREATE TRIGGER aa_month_open BEFORE UPDATE OF status ON sales_invoice FOR EACH ROW WHEN (NEW.status = 'posted' OR OLD.status = 'posted') EXECUTE FUNCTION month_open_guard('invoice_date');
 CREATE TRIGGER aa_month_open BEFORE UPDATE OF status ON sales_credit_note FOR EACH ROW WHEN (NEW.status = 'posted' OR OLD.status = 'posted') EXECUTE FUNCTION month_open_guard('note_date');
 CREATE TRIGGER aa_month_open BEFORE UPDATE ON purchase_bill FOR EACH ROW WHEN (NEW.status = 'posted' OR OLD.status = 'posted') EXECUTE FUNCTION month_open_guard('bill_date');
-CREATE TRIGGER aa_month_open BEFORE UPDATE OF status ON purchase_debit_note FOR EACH ROW WHEN (NEW.status = 'posted' OR OLD.status = 'posted') EXECUTE FUNCTION month_open_guard('note_date');
-CREATE TRIGGER aa_month_open BEFORE UPDATE OF status ON vendor_payment FOR EACH ROW WHEN (NEW.status = 'approved') EXECUTE FUNCTION month_open_guard('payment_date');
+CREATE TRIGGER aa_month_open BEFORE UPDATE OF status ON purchase_debit_note FOR EACH ROW WHEN (NEW.status = 'posted' OR OLD.status = 'posted') EXECUTE FUNCTION month_open_guard('dn_date');
+CREATE TRIGGER aa_month_open BEFORE INSERT OR UPDATE OF status, approval ON transporter_bill FOR EACH ROW EXECUTE FUNCTION month_open_guard('bill_date');
+CREATE TRIGGER aa_month_open BEFORE UPDATE OF status ON vendor_payment FOR EACH ROW WHEN (NEW.status IN ('approved', 'paid')) EXECUTE FUNCTION month_open_guard('payment_date');
 
 -- I23: each time an invoice was sent to the customer. Nothing is changed or removed here.
 CREATE TABLE invoice_sent (

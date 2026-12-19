@@ -8,8 +8,8 @@
 4. Choose the **mode**. For a bank payment choose the vendor’s **approved bank account** — no other account can be paid.
 5. Type what is paid against each **bill**; the bills add up to the payment with its TDS. Or tick **Advance**.
 6. Press **Save the draft**.
-7. The Owner opens it and presses **Approve the payment**. It gets its number **VP/26-27/0001**; the bills owe less.
-8. After paying from the bank, type the **UTR** (or cheque number) and press **Mark paid**.
+7. The Owner opens it and presses **Approve the payment**. It gets its number **VP/26-27/0001**.
+8. After paying from the bank, type the **UTR** (or cheque number) and press **Mark paid**. Only now do the bills owe less.
 9. Print the **payment advice** for the vendor. Under **Send the advice**, type whom you sent it to and press **Advice sent**.
 
 ## The week’s plan
@@ -31,5 +31,6 @@
 ## What the colours and warnings mean
 
 - **Draft** → **Approved — to pay** → **Paid**. The person who entered a payment cannot approve it.
-- A vendor on **payment hold** cannot be paid. The same UTR is never used twice.
+- A vendor on **payment hold** cannot be paid. To stop one bill only, press **Keep back** beside it in **Bills due** and type why; the Accounts head or Owner presses **Release**. The same UTR is never used twice.
+- **The same amount was already entered for the same bill** is a warning: check that it is really a second part payment.
 - Cash above ₹10,000 (₹35,000 to a transporter) shows a warning: pay by bank if you can.

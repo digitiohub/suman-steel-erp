@@ -50,14 +50,14 @@ async function ok(who: string, method: 'POST' | 'PUT', url: string, payload: unk
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(t.clock.now());
 
 /** One bar of EN31 Ø50 × 5500 mm, 84.774 kg at ₹95.50/kg, received on a posted GRN (setup, as the stock screens do it). */
-async function postedBar(): Promise<{ id: number; number: string }> {
+async function postedBar(challanNo = 'CH-1'): Promise<{ id: number; number: string }> {
   const c = await t.pool.connect();
   try {
     const as = (n: string) => c.query(`SELECT set_config('erp.user_id', $1, false)`, [String(users[n]!.id)]);
     await c.query('BEGIN');
     await as('stores');
     const g = (await c.query<{ id: number }>(`INSERT INTO erp.grn (company_id, grn_date, vendor_id, challan_no, challan_date, without_po, no_po_reason, note, created_by)
-       VALUES (1, current_date, $1, 'CH-1', current_date, true, 'DEMO urgent', 'G1', $2) RETURNING id::int AS id`, [vendor, users.stores!.id])).rows[0]!.id;
+       VALUES (1, current_date, $1, '${challanNo}', current_date, true, 'DEMO urgent', 'G1', $2) RETURNING id::int AS id`, [vendor, users.stores!.id])).rows[0]!.id;
     const line = (await c.query<{ id: number }>(`INSERT INTO erp.grn_line (grn_id, line_no, product_id, unit, rate_basis, rate, location, split_mode, actual_weight_kg, vendor_weight_kg, heat_no)
        VALUES ($1, 1, $2, 'kg', 'per_kg', 95.50, 'main', 'length', 84.774, 84.774, 'H 4471') RETURNING id::int AS id`, [g, product])).rows[0]!.id;
     const rack = (await c.query<{ id: number }>(`SELECT id::int AS id FROM erp.rack`)).rows[0]!.id;
@@ -167,7 +167,7 @@ describe('Challan and invoice — Phase 4b', () => {
     expect(r.statusCode).toBe(409);
   });
 
-  it('I05 — The invoice is made with the challan before it is dispatched (I02), carries the same number, covers the whole challan (I03, I04), with the order’s rate on the scale weight (I07, I08, L13) and the HSN’s GST (I12, I13)', async () => {
+  it('I05 — The invoice is made with the challan before it is dispatched (I02), carries the same number, covers the whole challan (I03, I04), without a separate QC step (L09), with CGST + SGST for goods delivered in Maharashtra (I14, G02), with the order’s rate on the scale weight (I07, I08, L13) and the HSN’s GST (I12, I13)', async () => {
     const list = (await send('accounts', 'GET', '/invoices')).json().invoices;
     expect(list[0]).toMatchObject({ number: challanNo, status: 'draft' });
     s.invoice = list[0].id;
@@ -185,7 +185,7 @@ describe('Challan and invoice — Phase 4b', () => {
     expect(r.json().error).toMatch(/needs its reason/);
   });
 
-  it('M10 — Money received before the invoice is kept on account (M04: saved without sending anything)', async () => {
+  it('M10, I18 — Money received before the invoice is kept on account (M04: saved without sending anything)', async () => {
     const r = await ok('accounts', 'POST', '/receipts', { customerId: customer, receiptDate: today(), amount: '1,010.00', mode: 'cash' });   // M02: Indian commas
     s.advance = r.id;
     expect((await send('accounts', 'GET', `/receipts/${r.id}`)).json().receipt.onAccount).toBe('1010.00');
@@ -379,6 +379,9 @@ describe('Tally — sales and money vouchers', () => {
     await t.pool.query(`UPDATE erp.tally_connection SET sales_ledger_id = (SELECT id FROM erp.tally_ledger WHERE name = 'DEMO Sales')`);
     await t.pool.query(`INSERT INTO erp.tax_ledger_map (company_id, tax_head, ledger_id, confirmed_by, confirmed_at) SELECT 1, h, l.id, 1, now() FROM (VALUES ('CGST_OUTPUT', 'DEMO Output CGST'), ('SGST_OUTPUT', 'DEMO Output SGST')) x(h, n) JOIN erp.tally_ledger l ON l.name = x.n`);
     await t.pool.query(`UPDATE erp.company SET round_off_ledger_id = (SELECT id FROM erp.tally_ledger WHERE name = 'DEMO Round off')`);
+    const unlinked = await loadVoucher(t.pool, (await t.pool.query(`SELECT company_id, source_type, source_id::int AS source_id FROM erp.tally_voucher WHERE voucher_type = 'Sales'`)).rows[0]!);
+    expect('problems' in unlinked && unlinked.problems.join(' ')).toMatch(/Link .*EN31.* to its Tally stock item/);   // TL06, P14
+    await t.pool.query(`INSERT INTO erp.tally_stock_item (company_id, name, hsn_id, unit) SELECT 1, 'DEMO Alloy Steel 7228', id, 'kg' FROM erp.hsn_code WHERE code = '7228'`);
     const v = (await t.pool.query<{ company_id: number; source_type: string; source_id: number }>(`SELECT company_id, source_type, source_id::int AS source_id FROM erp.tally_voucher WHERE voucher_type = 'Sales'`)).rows[0]!;
     const out = await loadVoucher(t.pool, v);
     expect('data' in out, 'problems' in out ? out.problems.join(' ') : '').toBe(true);
@@ -386,8 +389,9 @@ describe('Tally — sales and money vouchers', () => {
     const xml = voucherXml('DEMO Books', out.data);
     expect(xml).toContain('<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>');
     expect(xml).toContain('<BILLTYPE>New Ref</BILLTYPE><AMOUNT>-5226.00</AMOUNT>');
-    expect(xml).toContain(gstin('27', 'AAPCP9001K'));
-    expect(xml).toContain('7228');
+    expect(xml).toContain(`<PARTYGSTIN>${gstin('27', 'AAPCP9001K')}</PARTYGSTIN><PLACEOFSUPPLY>Maharashtra</PLACEOFSUPPLY>`);
+    expect(xml).toContain('<GSTHSNNAME>7228</GSTHSNNAME><RATEDETAILS.LIST><GSTRATEDUTYHEAD>CGST</GSTRATEDUTYHEAD><GSTRATEVALUATIONTYPE>Based on Value</GSTRATEVALUATIONTYPE><GSTRATE>9</GSTRATE>');
+    expect(xml).toContain('<INVENTORYALLOCATIONS.LIST><STOCKITEMNAME>DEMO Alloy Steel 7228</STOCKITEMNAME><ISDEEMEDPOSITIVE>No</ISDEEMEDPOSITIVE><AMOUNT>4428.90</AMOUNT><ACTUALQTY>24.605 kg</ACTUALQTY>');   // TL06
   });
 });
 
@@ -464,7 +468,7 @@ describe('A second order — the rest of the cutting, challan and invoice rules,
   }
 
   it('CT04 — The smallest piece that fits is offered: the remnant first, then the full bar', async () => {
-    bar2 = await postedBar();
+    bar2 = await postedBar('CH-2');
     one = await newOrder({ shapeCode: 'ROUND', dims: { dia: '50', length: '400' }, quantity: '1', rate: '180.00' });
     await ok('sales', 'POST', `/sales-orders/${one}/confirm`);
     line = await lineOf(one);
@@ -475,7 +479,7 @@ describe('A second order — the rest of the cutting, challan and invoice rules,
   it('RM03 — A hold on one bar of the heat holds every remnant cut from that heat', async () => {
     const hold = async (action: string) => {
       const b = (await send('owner', 'GET', `/qc/bars/${bar2.id}`)).json();
-      await ok('owner', 'POST', `/qc/bars/${bar2.id}`, { action, reason: 'DEMO mill reports a faulty heat', version: b.version ?? b.bar.version });
+      await ok('owner', 'POST', `/qc/bars/${bar2.id}/mark`, { action, reason: 'DEMO mill reports a faulty heat', version: b.bar.version });
     };
     await hold('hold');
     expect(await suggest('400')).toEqual([]);
@@ -567,6 +571,38 @@ describe('A second order — the rest of the cutting, challan and invoice rules,
     expect((await send('accounts', 'POST', '/credit-notes', { invoiceId: s.invoice2, kind: 'short_supply', reason: 'DEMO', lines: [{ invoiceLineId: other, quantity: '1.000', rate: '1.00' }] })).statusCode).toBeGreaterThanOrEqual(400);
     const cn = (await ok('accounts', 'POST', '/credit-notes', { invoiceId: s.invoice2, kind: 'short_supply', reason: 'DEMO 1 kg short', lines: [{ invoiceLineId: d.lines[0].id, quantity: '1.000', rate: '90.00' }] })).id;
     expect((await send('accounts', 'GET', `/credit-notes/${cn}`)).json().totals).toMatchObject({ taxable: '90.00', cgst: '8.10', sgst: '8.10', igst: '0.00' });
+  });
+
+  it('K05 — A return is linked to its invoice and lowers that invoice’s balance', async () => {
+    const d = (await send('accounts', 'GET', `/invoices/${s.invoice2}`)).json();
+    const before = d.invoice.balance as string;
+    const cn = (await ok('accounts', 'POST', '/credit-notes', { invoiceId: s.invoice2, kind: 'return', reason: 'DEMO 1 kg came back', lines: [{ invoiceLineId: d.lines[0].id, quantity: '1.000', rate: '90.00' }] })).id;
+    await ok('head', 'POST', `/credit-notes/${cn}/post`);
+    const after = (await t.pool.query<{ ok: boolean }>(`SELECT erp.invoice_balance($1) = $2::numeric - 106 AS ok`, [s.invoice2, before])).rows[0]!.ok;   // 90.00 + 18% = 106.20, rounded
+    expect(after).toBe(true);
+  });
+
+  it('RP01 — The GSTR-1 cross-check lists the posted invoices and credit notes, with the HSN summary', async () => {
+    const report = async (key: string) => (await send('head', 'GET', `/reports/${key}`)).json().rows as Record<string, string>[];
+    expect((await report('gstr1-b2b')).map((r) => r.number)).toEqual(expect.arrayContaining([(await send('accounts', 'GET', `/invoices/${s.invoice}`)).json().invoice.number]));
+    expect((await report('gstr1-cdn')).length).toBeGreaterThanOrEqual(2);
+    expect((await report('gstr1-hsn')).some((r) => r.hsn === '7228')).toBe(true);
+  });
+
+  it('H02 — Overdue invoices do not stop an order; they are shown while it is made', async () => {
+    expect((await send('sales', 'GET', `/sales-orders/customers/${customer}`)).json().overdue).toBeNull();
+    const c = await t.pool.connect();
+    try {
+      await c.query(`SET session_replication_role = replica`);
+      await c.query(`UPDATE erp.sales_invoice SET invoice_date = invoice_date - 200, due_date = due_date - 200 WHERE id = $1`, [s.invoice2]);
+    } finally {
+      await c.query(`SET session_replication_role = DEFAULT`);
+      c.release();
+    }
+    const late = (await send('sales', 'GET', `/sales-orders/customers/${customer}`)).json().overdue;
+    expect(late).toMatchObject({ invoices: 1 });
+    const order = await newOrder({ shapeCode: 'ROUND', dims: { dia: '50', length: '400' }, quantity: '1', rate: '180.00' });
+    await ok('sales', 'POST', `/sales-orders/${order}/confirm`);
   });
 
   it('RP06 — The ageing report counts from the due date, or from the bill date when asked', async () => {

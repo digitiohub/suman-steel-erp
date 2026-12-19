@@ -15,7 +15,7 @@ import { likePattern, paging, rethrowDb } from '../parties/common.js';
 import { clean } from '../parties/rules.js';
 import { idOf, needReason, notFound } from '../purchase/lines.js';
 import { newConnectorKey } from '../tally/connectorAuth.js';
-import { loadVoucher, voucherXml } from '../tally/voucherXml.js';
+import { loadVoucher, voucherXml, type Queued } from '../tally/voucherXml.js';
 
 export const READ_TALLY = 'any:tally.export|company.settings';
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
@@ -212,8 +212,8 @@ export function registerTallyRoutes(app: FastifyInstance): void {
       const conn = c.rows[0]!;
       if (!conn.enabled || !conn.company) return { vouchers: [], note: 'The Tally link is switched off in the ERP.' };
       if (reported !== conn.company) throw new FlowError(409, `The connector is on the Tally company “${reported || 'unknown'}” but the ERP is set to “${conn.company}”. Nothing was handed over.`);
-      const due = await db.query<{ id: number; company_id: number; source_type: string; source_id: number }>(
-        `SELECT id::int AS id, company_id::int AS company_id, source_type, source_id::int AS source_id FROM erp.tally_voucher WHERE status = 'pending' AND company_id = $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`,
+      const due = await db.query<Queued & { id: number }>(
+        `SELECT id::int AS id, company_id::int AS company_id, source_type, source_id::int AS source_id, change_no, voucher_number, voucher_date::text AS voucher_date FROM erp.tally_voucher WHERE status = 'pending' AND company_id = $1 ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`,
         [request.connector!.companyId, limit],
       );
       const out: { id: number; voucherNumber: string; voucherType: string; xml: string }[] = [];

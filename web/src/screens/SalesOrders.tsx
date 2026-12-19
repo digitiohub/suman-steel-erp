@@ -30,7 +30,7 @@ interface Detail {
   kept: { id: number; lineNo: number; barNumber: string; product: string; weightKg: string | null; keptBy: string | null; keptAt: string }[]; purchases: { id: number; number: string; vendor: string; status: string }[]; may: May;
 }
 interface Plant { id: number; name: string; creditBasis: string; creditDays: number | null; creditLimit: string | null; noLimit: boolean; exposure: string; addresses: { id: number; kind: string; text: string; isDefault: boolean }[] }
-interface CustomerInfo { customer: { id: number; name: string; status: string; onHold: boolean; holdReason: string | null }; plants: Plant[]; terms: { paymentTerms: string | null; otherTerms: string | null } }
+interface CustomerInfo { overdue: { invoices: number; amount: string; days: number; numbers: string[] } | null; customer: { id: number; name: string; status: string; onHold: boolean; holdReason: string | null }; plants: Plant[]; terms: { paymentTerms: string | null; otherTerms: string | null } }
 interface Choices { today: string; usualDelivery: string; me: number; mgShapes: string[]; salespeople: { id: number; name: string }[]; freight: { key: string; name: string }[]; processes: { id: number; name: string; rateBasis: string; sellRate: string | null; faceRule: string | null }[] }
 
 // ---------- the list ----------
@@ -187,6 +187,7 @@ export function SalesOrderFormScreen({ id }: { id?: number }) {
         {confirmed ? <div className="field"><span className="field-label">Customer</span><div className="picked">{customer?.legalName}</div></div> : <PartyPicker kind="customer" label="Customer" value={customer} onChange={(c) => void choose(c).catch((e) => setProblem(message(e)))} />}
         {errors.customerId ? <span className="field-error" role="alert">{errors.customerId}</span> : null}
         {info?.customer.onHold ? <div className="notice notice-warn" role="note"><strong>{info.customer.name} is on credit hold:</strong> {info.customer.holdReason}. No order is saved until an Owner or the Accounts head releases it.</div> : null}
+        {info?.overdue ? <p className="small muted" aria-label="Overdue invoices">{info.overdue.invoices === 1 ? '1 invoice is' : `${info.overdue.invoices} invoices are`} overdue, {rupees(info.overdue.amount)}, up to {info.overdue.days} days late ({info.overdue.numbers.join(', ')}{info.overdue.invoices > info.overdue.numbers.length ? ' …' : ''}). The order can still be made.</p> : null}
         {info ? (
           <Fields>
             <FormField label="Plant" error={errors.siteId}><select name="siteId" value={h.siteId} onChange={(e) => setH({ ...h, ...forPlant(info.plants.find((p) => String(p.id) === e.target.value)) })}><option value="">Choose…</option>{info.plants.map((p) => (<option key={p.id} value={p.id}>{p.name}</option>))}</select></FormField>

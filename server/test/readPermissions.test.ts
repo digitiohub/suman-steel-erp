@@ -252,6 +252,8 @@ const READS: Record<string, string> = {
   '/receivables': 'any:money.receipt.create|sales.invoice.create|report.view',
   '/receivables/export.xlsx': 'any:money.receipt.create|sales.invoice.create|report.view',
   '/customers/:id/statement.pdf': 'any:money.receipt.create|sales.invoice.create|report.view',
+  '/customers/:id/statement.xlsx': 'any:money.receipt.create|sales.invoice.create|report.view',
+  '/month-close': 'any:purchase.bill.create|money.receipt.create|sales.invoice.create',
   '/money/choices': 'any:money.receipt.create|money.payment.create|money.payment.approve',
   '/payments': 'any:money.payment.create|money.payment.approve|purchase.bill.approve',
   '/payments/export.xlsx': 'any:money.payment.create|money.payment.approve|purchase.bill.approve',

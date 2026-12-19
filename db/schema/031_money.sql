@@ -306,18 +306,58 @@ CREATE TABLE vendor_payment_allocation (
   CONSTRAINT vendor_payment_allocation_one CHECK ((bill_id IS NULL) <> (transporter_bill_id IS NULL))
 );
 
--- B13, W15: what a bill still owes after debit notes and payments that are approved or paid.
+-- B13, W12, W15: what a bill still owes after posted debit notes and payments marked Paid.
 CREATE OR REPLACE FUNCTION bill_balance(p_bill bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
   SELECT (SELECT grand_total FROM erp.bill_totals(b.id))
          - coalesce((SELECT sum((erp.debit_note_totals(n.id)).grand_total) FROM erp.purchase_debit_note n WHERE n.bill_id = b.id AND n.status = 'posted'), 0.00)
-         - coalesce((SELECT sum(a.amount) FROM erp.vendor_payment_allocation a JOIN erp.vendor_payment p ON p.id = a.payment_id WHERE a.bill_id = b.id AND p.status IN ('approved', 'paid')), 0.00)
+         - coalesce((SELECT sum(a.amount) FROM erp.vendor_payment_allocation a JOIN erp.vendor_payment p ON p.id = a.payment_id WHERE a.bill_id = b.id AND p.status = 'paid'), 0.00)
     FROM erp.purchase_bill b WHERE b.id = p_bill AND b.status = 'posted'
 $$;
 CREATE FUNCTION transporter_bill_balance(p_bill bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
   SELECT t.total - coalesce((SELECT sum(a.amount) FROM erp.vendor_payment_allocation a JOIN erp.vendor_payment p ON p.id = a.payment_id
-                              WHERE a.transporter_bill_id = t.transporter_bill_id AND p.status IN ('approved', 'paid')), 0.00)
+                              WHERE a.transporter_bill_id = t.transporter_bill_id AND p.status = 'paid'), 0.00)
     FROM erp.payable_transporter_bill t WHERE t.transporter_bill_id = p_bill
 $$;
+-- W07: what another payment may still be approved for: the balance, less what is approved and not yet paid.
+CREATE FUNCTION bill_open_to_pay(p_bill bigint, p_transporter_bill bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT coalesce(erp.bill_balance(p_bill), erp.transporter_bill_balance(p_transporter_bill), 0)
+         - coalesce((SELECT sum(a.amount) FROM erp.vendor_payment_allocation a JOIN erp.vendor_payment p ON p.id = a.payment_id
+                      WHERE (a.bill_id = p_bill OR a.transporter_bill_id = p_transporter_bill) AND p.status = 'approved'), 0.00)
+$$;
+
+-- W11: one bill kept back from payment. Whoever enters bills or payments may hold it; the Accounts head or an Owner releases it.
+CREATE TABLE payable_hold (
+  id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  bill_id              bigint REFERENCES purchase_bill,
+  transporter_bill_id  bigint REFERENCES transporter_bill,
+  reason               text NOT NULL CONSTRAINT payable_hold_reason_check CHECK (btrim(reason) <> '' AND length(reason) <= 300),
+  held_by              bigint NOT NULL REFERENCES app_user,
+  held_at              timestamptz NOT NULL DEFAULT now(),
+  released_by          bigint REFERENCES app_user,
+  released_at          timestamptz,
+  release_reason       text CONSTRAINT payable_hold_release_check CHECK (length(release_reason) <= 300),
+  row_version          bigint NOT NULL DEFAULT 1,
+  CONSTRAINT payable_hold_one_bill CHECK (num_nonnulls(bill_id, transporter_bill_id) = 1),
+  CONSTRAINT payable_hold_released CHECK ((released_at IS NULL) = (released_by IS NULL) AND (released_at IS NULL OR btrim(coalesce(release_reason, '')) <> ''))
+);
+CREATE UNIQUE INDEX payable_hold_bill_uq ON payable_hold (bill_id) WHERE released_at IS NULL;
+CREATE UNIQUE INDEX payable_hold_transporter_uq ON payable_hold (transporter_bill_id) WHERE released_at IS NULL;
+CREATE FUNCTION payable_hold_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'A payment hold is released with a reason, never deleted (W11)' USING ERRCODE = 'restrict_violation'; END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF erp.actor_id() IS NOT NULL AND NOT erp.user_may(erp.actor_id(), 'purchase.bill.create') THEN PERFORM erp.require_actor('money.payment.create', 'hold a bill'); END IF;
+    IF NEW.released_at IS NOT NULL THEN RAISE EXCEPTION 'A bill is held first' USING ERRCODE = 'restrict_violation'; END IF;
+    RETURN NEW;
+  END IF;
+  PERFORM erp.require_actor('purchase.bill.approve', 'release a bill for payment');
+  IF OLD.released_at IS NOT NULL OR (to_jsonb(NEW) - 'released_by' - 'released_at' - 'release_reason' - 'row_version') <> (to_jsonb(OLD) - 'released_by' - 'released_at' - 'release_reason' - 'row_version') THEN
+    RAISE EXCEPTION 'A payment hold only changes by being released, once (W11)' USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER payable_hold_guard BEFORE INSERT OR UPDATE OR DELETE ON payable_hold FOR EACH ROW EXECUTE FUNCTION payable_hold_guard();
+CREATE TRIGGER zz_payable_hold_row_version BEFORE UPDATE ON payable_hold FOR EACH ROW EXECUTE FUNCTION bump_row_version();
 
 -- W08: what of a paid advance is not yet put against a bill.
 CREATE FUNCTION vendor_advance_free(p_payment bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
@@ -326,7 +366,7 @@ CREATE FUNCTION vendor_advance_free(p_payment bigint) RETURNS numeric LANGUAGE s
 $$;
 
 CREATE FUNCTION vendor_payment_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE a bigint := erp.actor_id(); v erp.vendor; alloc numeric;
+DECLARE a bigint := erp.actor_id(); v erp.vendor; alloc numeric; held text;
 BEGIN
   IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'A payment is never deleted: cancel it with a reason' USING ERRCODE = 'restrict_violation'; END IF;
   SELECT * INTO v FROM erp.vendor WHERE id = NEW.vendor_id;
@@ -349,6 +389,15 @@ BEGIN
     IF NOT ((OLD.status = 'draft' AND NEW.status IN ('approved', 'cancelled')) OR (OLD.status = 'approved' AND NEW.status IN ('paid', 'cancelled'))) THEN
       RAISE EXCEPTION 'A % payment cannot become %', OLD.status, NEW.status USING ERRCODE = 'restrict_violation';
     END IF;
+    IF NEW.status IN ('approved', 'paid') THEN
+      -- Two approvals for one bill wait for each other.
+      PERFORM 1 FROM erp.purchase_bill WHERE id IN (SELECT bill_id FROM erp.vendor_payment_allocation WHERE payment_id = OLD.id) ORDER BY id FOR NO KEY UPDATE;
+      PERFORM 1 FROM erp.transporter_bill WHERE id IN (SELECT transporter_bill_id FROM erp.vendor_payment_allocation WHERE payment_id = OLD.id) ORDER BY id FOR NO KEY UPDATE;
+      SELECT format('Bill %s is kept back from payment: %s (W11)', coalesce(b.number, t.bill_no), h.reason) INTO held FROM erp.vendor_payment_allocation x
+        JOIN erp.payable_hold h ON (h.bill_id = x.bill_id OR h.transporter_bill_id = x.transporter_bill_id) AND h.released_at IS NULL
+        LEFT JOIN erp.purchase_bill b ON b.id = x.bill_id LEFT JOIN erp.transporter_bill t ON t.id = x.transporter_bill_id WHERE x.payment_id = OLD.id LIMIT 1;
+      IF held IS NOT NULL THEN RAISE EXCEPTION '%', held USING ERRCODE = 'restrict_violation'; END IF;
+    END IF;
     IF NEW.status = 'approved' THEN
       PERFORM erp.require_actor('owner', 'approve a payment');   -- W: only the Owner approves, for now
       IF a IS NOT NULL AND a = OLD.created_by THEN RAISE EXCEPTION 'The person who entered a payment cannot approve it (W02)' USING ERRCODE = 'restrict_violation'; END IF;
@@ -362,8 +411,8 @@ BEGIN
         RAISE EXCEPTION 'The bills paid (₹%) do not add up to the payment with its TDS (₹%): mark it an advance or match the bills (W07)', alloc, NEW.amount + NEW.tds_amount USING ERRCODE = 'restrict_violation';
       END IF;
       IF EXISTS (SELECT 1 FROM erp.vendor_payment_allocation x WHERE x.payment_id = OLD.id
-                  AND x.amount > coalesce(erp.bill_balance(x.bill_id), erp.transporter_bill_balance(x.transporter_bill_id), 0)) THEN
-        RAISE EXCEPTION 'A bill is paid more than it still owes (W07)' USING ERRCODE = 'restrict_violation';
+                  AND x.amount > erp.bill_open_to_pay(x.bill_id, x.transporter_bill_id)) THEN
+        RAISE EXCEPTION 'A bill is paid more than it still owes, counting what is already approved (W07)' USING ERRCODE = 'restrict_violation';
       END IF;
       NEW.approved_by := a;
     ELSIF NEW.status = 'paid' THEN
@@ -389,8 +438,8 @@ BEGIN
     PERFORM erp.require_actor('money.payment.create', 'use an advance for a bill');
     IF TG_OP = 'INSERT' THEN
       IF NEW.amount > erp.vendor_advance_free(p.id) THEN RAISE EXCEPTION 'Only ₹% of this advance is still free (W08)', erp.vendor_advance_free(p.id) USING ERRCODE = 'restrict_violation'; END IF;
-      IF NEW.amount > coalesce(erp.bill_balance(NEW.bill_id), erp.transporter_bill_balance(NEW.transporter_bill_id), 0) THEN
-        RAISE EXCEPTION 'The bill owes only ₹% (W08)', coalesce(erp.bill_balance(NEW.bill_id), erp.transporter_bill_balance(NEW.transporter_bill_id), 0) USING ERRCODE = 'restrict_violation';
+      IF NEW.amount > erp.bill_open_to_pay(NEW.bill_id, NEW.transporter_bill_id) THEN
+        RAISE EXCEPTION 'The bill owes only ₹%, counting what is already approved (W08)', erp.bill_open_to_pay(NEW.bill_id, NEW.transporter_bill_id) USING ERRCODE = 'restrict_violation';
       END IF;
     END IF;
   ELSIF p.status <> 'draft' THEN RAISE EXCEPTION 'The bills of an approved payment do not change' USING ERRCODE = 'restrict_violation'; END IF;
@@ -419,10 +468,12 @@ SELECT erp.enable_audit('receipt');
 SELECT erp.enable_audit('receipt_move');
 SELECT erp.enable_audit('receipt_allocation');
 SELECT erp.enable_audit('vendor_payment');
+SELECT erp.enable_audit('payable_hold');
 SELECT erp.enable_audit('vendor_payment_allocation');
 GRANT SELECT, UPDATE ON money_settings TO erp_app;
 GRANT SELECT, INSERT, UPDATE ON receipt, receipt_allocation, vendor_payment TO erp_app;
 GRANT SELECT, INSERT ON receipt_move TO erp_app;
+GRANT SELECT, INSERT, UPDATE ON payable_hold TO erp_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON vendor_payment_allocation TO erp_app;
 GRANT SELECT ON receivable, payable_due TO erp_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA erp TO erp_app;

@@ -67,7 +67,7 @@ BEGIN
   RETURN out;
 END $$;
 
--- I22, M: reversals to Tally, queued in the same step as the cancellation or the bounce.
+-- I22, M, TL08: a cancelled invoice or receipt is cancelled in Tally, a bounced cheque turned round by a journal; queued in the same step.
 ALTER TABLE tally_voucher DROP CONSTRAINT tally_voucher_source_check, DROP CONSTRAINT tally_voucher_type_check;
 ALTER TABLE tally_voucher
   ADD CONSTRAINT tally_voucher_source_check CHECK (source_type IN ('purchase_bill', 'purchase_debit_note', 'sales_invoice', 'sales_credit_note', 'receipt', 'vendor_payment',
@@ -79,11 +79,11 @@ BEGIN
   PERFORM set_config('erp.tally_queueing', 'on', true);
   IF TG_TABLE_NAME = 'sales_invoice' AND NEW.status = 'cancelled' AND OLD.status = 'posted' THEN
     INSERT INTO erp.tally_voucher (company_id, source_type, source_id, voucher_type, voucher_number, voucher_date, party, amount)
-    SELECT NEW.company_id, 'sales_invoice_cancel', NEW.id, 'Journal', NEW.number || '-CANCEL', erp.today_ist(), c.legal_name, (erp.invoice_totals(NEW.id)).grand_total
+    SELECT NEW.company_id, 'sales_invoice_cancel', NEW.id, 'Sales', NEW.number || '-CANCEL', erp.today_ist(), c.legal_name, (erp.invoice_totals(NEW.id)).grand_total
       FROM erp.customer_site s JOIN erp.customer c ON c.id = s.customer_id WHERE s.id = NEW.customer_site_id ON CONFLICT DO NOTHING;
   ELSIF TG_TABLE_NAME = 'receipt' AND NEW.status IN ('bounced', 'cancelled') AND OLD.status = 'posted' THEN
     INSERT INTO erp.tally_voucher (company_id, source_type, source_id, voucher_type, voucher_number, voucher_date, party, amount)
-    SELECT NEW.company_id, 'receipt_cancel', NEW.id, 'Journal', NEW.number || '-' || upper(NEW.status), erp.today_ist(), c.legal_name, NEW.amount + NEW.tds_amount
+    SELECT NEW.company_id, 'receipt_cancel', NEW.id, CASE NEW.status WHEN 'bounced' THEN 'Journal' ELSE 'Receipt' END, NEW.number || '-' || upper(NEW.status), erp.today_ist(), c.legal_name, NEW.amount + NEW.tds_amount
       FROM erp.customer c WHERE c.id = NEW.customer_id ON CONFLICT DO NOTHING;
   END IF;
   PERFORM set_config('erp.tally_queueing', '', true);

@@ -13,6 +13,9 @@ Points the program was built without an answer to. Each is marked `[PENDING …]
 | Q-4c-1 | A receipt larger than the invoice it is put against: may the rest stay on account? | Yes, on account; never more than its balance against one invoice. |
 | CT05-machines | Which cutting machines do you have, and how wide is each blade's cut? | One bandsaw with a 3 mm cut; change it in the list of machines. |
 | M10-limit | Up to what amount may a small difference be written off without you? | ₹100 (Settings › Money). |
+| A05-who | Who closes a month in accounts, and who opens it again? | The Accounts head or you close it; only you open it again, with a reason. |
+| TL03 | Every kind of voucher must be tried on a TEST copy of your Tally company before it goes Live. When can the copy be made? | Ready to send; it stays on TEST until you say it matched. |
+| TL06-cut | Tally keeps stock by HSN in kg. Saw loss and scrap leave the bars but no bill: should a monthly stock journal go to Tally? | Not sent; purchases, sales and returns carry their kg. |
 | U05-rate, U05-basis | Interest on late invoices: what rate, and worked out how? | 18% a year, simple interest for each day late (Settings › Money). |
 | SK01-limit | Up to what value may Stores and Accounts correct stock without your approval? | ₹5,000 (Settings › Stock). |
 | SK06-days | After how many days is a bar slow-moving? | 180 days (Settings › Stock). |
@@ -45,6 +48,7 @@ Points the program was built without an answer to. Each is marked `[PENDING …]
 | CA-11 (CT13) | Cutting a customer's own steel: GST treatment and SAC code? And the SAC of machining and cutting charges on normal invoices? | The charge chosen in Settings, with its SAC. |
 | CA-12 | Blank or reserved challan numbers are not possible in the ERP. Is that acceptable? | Numbers follow one another without gaps. |
 | I15 | SEZ supplies, and supplies to merchant exporters at 0.1% GST: which documents and which words on the invoice? | Not built: such an invoice cannot be made yet. |
+| U05-GST | Interest charged to a customer for late payment: is GST due on it, at which rate and SAC, and on which document? | The interest is worked out and shown; no debit note can be made yet. |
 | I16-CA | Does our turnover make e-invoices compulsory? Since when? | A switch in Settings, off. |
 | RM06-CA | Selling scrap: HSN code of each kind, GST, reverse charge, TCS or TDS? | No scrap is sold before its HSN is chosen; normal GST. |
 | BT02-CA | Goods sent to our own branch with **another GSTIN**: how is the tax invoice numbered, valued and sent to Tally? | Refused until answered. Branches with the same GSTIN work. |

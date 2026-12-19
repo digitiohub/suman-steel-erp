@@ -109,10 +109,10 @@ describe('Vendor payments — plan, TDS, advances', () => {
     expect(ids).toHaveLength(3);
     const rows = await q(`SELECT v.pan, p.amount::text, p.tds_amount::text AS tds, p.tds_section AS section FROM erp.vendor_payment p JOIN erp.vendor v ON v.id = p.vendor_id ORDER BY p.amount`);
     expect(rows).toEqual([{ pan: 'AAPPT9001K', amount: '36750.00', tds: '0.00', section: null }, { pan: 'AAKCM9106F', amount: '1179100.00', tds: '900.00', section: '194Q' }, { pan: 'AAKCM9106F', amount: '5782000.00', tds: '0.00', section: null }]);
-    await no('accounts', '/payments/plan', { planDate: today(), bills: [bills[0]] }, /already on a draft payment/);
+    await no('accounts', '/payments/plan', { planDate: today(), bills: [bills[0]] }, /already on a payment that is not paid yet/);
     expect((await send('accounts', 'POST', '/payments/plan/approve', { ids })).statusCode).toBe(403);
     await ok('owner', 'POST', '/payments/plan/approve', { ids });
-    expect((await get('accounts', '/payments/due')).bills).toEqual([]);
+    expect((await get('accounts', '/payments/due')).bills.every((b: { planned: boolean }) => b.planned)).toBe(true);   // W12: still owed until the payment is marked paid
     s.paid = ids[0];
   });
   it('W17 — A paid payment has its advice, and it is noted where it was sent', async () => {
@@ -221,7 +221,7 @@ describe('Branches — Phase 5', () => {
     s.main = await id(`SELECT erp.main_branch()::int AS id`);
     s.vrack = (await ok('owner', 'POST', '/racks', { code: 'V/R1', name: 'DEMO Vasai rack', area: 'DEMO Vasai', branchId: s.vasai })).id;
   });
-  it('BT04, BT05, BT06 — Bars are kept on the draft, leave with a number, arrive one by one; a missing one tells the Owner', async () => {
+  it('BT04, BT05, BT06, BT08 — Bars are kept on the draft, leave with a number, arrive one by one; a missing one tells the Owner; the list shows what is on the way and short', async () => {
     const bars = (await get('sales', `/branch-transfers/bars?branchId=${s.main}&q=EN31`)).bars;
     expect(bars).toHaveLength(2);
     const tid = (await ok('sales', 'POST', '/branch-transfers', { fromBranchId: s.main, toBranchId: s.vasai, pieceIds: bars.map((b: { id: number }) => b.id), ewayBillNo: '123456789012' })).id;
@@ -234,6 +234,8 @@ describe('Branches — Phase 5', () => {
     await ok('stores', 'POST', `/branch-transfers/${tid}/receive`, { lineId: d.lines[0].id, rackId: s.vrack });
     await ok('stores', 'POST', `/branch-transfers/${tid}/missing`, { lineId: d.lines[1].id, note: 'DEMO not on the lorry' });
     expect((await get('stores', '/branch-transfers?status=short')).total).toBe(1);
+    expect((await get('stores', '/branch-transfers?status=in_transit')).total).toBe(1);
+    expect((await get('stores', '/branch-transfers?status=delayed')).total).toBe(0);
     expect((await q(`SELECT kind FROM erp.owner_alert WHERE kind IN ('branch_transfer', 'transfer_short')`)).length).toBe(2);
     await ok('stores', 'POST', `/branch-transfers/${tid}/receive`, { lineId: d.lines[1].id, rackId: s.vrack });
     expect((await get('stores', `/branch-transfers/${tid}`)).transfer.status).toBe('received');
