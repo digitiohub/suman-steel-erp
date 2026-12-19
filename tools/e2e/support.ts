@@ -257,7 +257,7 @@ export async function saveGif(page: Page, testInfo: TestInfo, name: string, out 
   await writeStrip(page, rec, testInfo.title, path.join(out, `${name}-steps.png`), dir);
 
   const target = path.join(out, `${name}.gif`);
-  for (const [fps, width, colours] of [[6, 1200, 128], [5, 1100, 128], [4, 1000, 96], [3, 960, 64], [2, 900, 64], [2, 800, 48]] as const) {
+  for (const [fps, width, colours] of [[6, 1200, 128], [5, 1100, 128], [4, 1000, 96], [3, 960, 64], [2, 900, 64], [2, 800, 48], [1, 800, 48], [1, 720, 32]] as const) {
     execFileSync('ffmpeg', [
       ...input,
       '-vf', `fps=${fps},scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${colours}:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`,
