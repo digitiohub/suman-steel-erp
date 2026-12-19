@@ -50,12 +50,15 @@ export function permissions(me: Me) {
   const canReceipts = can('money.receipt.create') || can('sales.invoice.create') || can('report.view');
   const canPayments = can('money.payment.create') || can('money.payment.approve') || can('purchase.bill.approve');
   const canJobWork = can('purchase.order.create') || can('purchase.receive') || can('sales.order.create') || can('report.view');
+  const canReadBranches = can('stock.view') || can('sales.delivery.create') || can('purchase.receive') || can('stock.rack.manage') || can('company.settings');
+  const canReadTransfers = can('sales.delivery.create') || can('stock.view') || can('report.view');
+  const canOwnMaterial = can('sales.delivery.create') || can('stock.cut') || can('sales.invoice.create') || can('report.view');
   const canComplaints = can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('qc.mark') || can('report.view');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints };
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
@@ -84,6 +87,8 @@ export function menuItems(me: Me): MenuItem[] {
 
     { path: '/grns', label: 'Goods receipts', show: canReadGrns, group: 'Inventory', icon: 'receive', tone: 'green', about: 'Goods received against the vendor’s challan: each piece numbered, weighed and put on its rack.' },
     { path: '/cutting', label: 'Cutting', show: canCutting, group: 'Inventory', icon: 'shapes', tone: 'red', about: 'Confirmed order lines to cut: plan on a bar, release, weigh every piece — stock goes down at weighing.' },
+    { path: '/nests', label: 'Plate layouts', show: canCutting, group: 'Inventory', icon: 'shapes', tone: 'teal', about: 'Parts of several orders laid out on one plate, cut and weighed together.' },
+    { path: '/customer-material', label: 'Customer’s material', show: canOwnMaterial, group: 'Inventory', icon: 'receive', tone: 'violet', about: 'A customer’s own steel: received, cut for a charge and sent back; never part of our stock.' },
     { path: '/stock', label: 'Stock', show: can('stock.view'), group: 'Inventory', icon: 'boxes', tone: 'navy', about: 'What is in stock now, piece by piece: length, kg, location and rack.' },
     { path: '/qc', label: 'Quality check', show: can('stock.view'), group: 'Inventory', icon: 'approvals', tone: 'green', about: 'Check each bar by its number: Accepted, QC hold, Rejected or Sample; release a held bar with a reason.' },
     { path: '/vendor-returns', label: 'Return challans', show: canReadGrns, group: 'Inventory', icon: 'truck', tone: 'red', about: 'Rejected bars sent back to their vendor, and the bars waiting for a debit note.' },
@@ -97,6 +102,8 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/opening-stock', label: 'Opening stock', show: canOpening, group: 'Inventory', icon: 'requisition', tone: 'gold', about: 'The stock already in the godown when the ERP starts: counted and approved by Stores, valued by the Accounts head.' },
     { path: '/import/opening-stock', label: 'Import opening stock', show: can('opening_stock.approve'), group: 'Inventory', icon: 'import', tone: 'green', about: `Load opening stock from an Excel file. ${fromExcel}` },
 
+    { path: '/branch-transfers', label: 'Branch transfers', show: canReadTransfers, group: 'Logistics', icon: 'truck', tone: 'navy', about: 'Bars sent between our branches: kept, sent, on the way, taken in bar by bar.' },
+    { path: '/branches', label: 'Branches', show: canReadBranches, group: 'Logistics', icon: 'company', tone: 'teal', about: 'Our godowns, with their address and GSTIN.' },
     { path: '/transporters', label: 'Transporters', show: can('vendor.view'), group: 'Logistics', icon: 'truck', tone: 'orange', about: 'Transport companies with their vehicles and freight contracts.' },
 
     { path: '/products', label: 'Products', show: can('product.view'), group: 'Masters', icon: 'product', tone: 'violet', about: 'Every product we buy and sell: grade, shape, size and weight.' },
@@ -121,6 +128,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/tally/reconciliation', label: 'ERP against Tally', show: canTally, group: 'Finance', icon: 'approvals', tone: 'green', about: 'What the ERP says you owe each vendor beside what Tally says on its ledger.' },
     { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Control centre', icon: 'activity', tone: 'navy', about: 'Every change to a record: who, when and what changed. Nobody can edit it.' },
 
+    { path: '/gst-check', label: 'GSTR-2B check', show: canReadBills, group: 'Accounts / Tax & compliance', icon: 'approvals', tone: 'green', about: 'What vendors filed on the GST portal beside the bills entered here.' },
     { path: '/hsn-codes', label: 'HSN / SAC codes', show: true, group: 'Accounts / Tax & compliance', icon: 'tax', tone: 'red', about: 'HSN and SAC codes with their GST rate from each date.' },
     { path: '/charges', label: 'Charges', show: true, group: 'Accounts / Tax & compliance', icon: 'rupee', tone: 'gold', about: 'Freight, packing and other charges, with their GST and Tally ledger.' },
     { path: '/tally-ledgers', label: 'Tally ledgers', show: true, group: 'Accounts / Tax & compliance', icon: 'ledger', tone: 'navy', about: 'Your ledger list from TallyPrime, and what is linked to each ledger.' },
@@ -162,7 +170,7 @@ export interface ModuleTab {
  * Tab names never repeat a menu name ("Customer list", not "Customers"), so each name points to one place.
  */
 export function moduleTabs(me: Me, path: string): ModuleTab[] {
-  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening, canReadSales, canReadSalesOrders, canChallans, canReceipts, canPayments } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening, canReadSales, canReadSalesOrders, canChallans, canReceipts, canPayments, canCutting, canReadTransfers, canOwnMaterial } = permissions(me);
   const imp = can('master.import');
   const mod = (base: string, list: [string, boolean], create: [string, boolean, string?], importPath: [string, boolean] | null) => ({
     base,
@@ -182,6 +190,9 @@ export function moduleTabs(me: Me, path: string): ModuleTab[] {
     mod('/quotations', ['Quotation list', can('sales.quotation.create')], ['New quotation', can('sales.quotation.create')], null),
     mod('/sales-orders', ['Order list', canReadSalesOrders], ['New order', can('sales.order.create')], null),
     mod('/challans', ['Challan list', canChallans], ['New challan', can('sales.delivery.create')], null),
+    mod('/nests', ['Layout list', canCutting], ['Lay out a plate', can('stock.cut')], null),
+    mod('/customer-material', ['Material list', canOwnMaterial], ['Receive material', can('purchase.receive')], null),
+    mod('/branch-transfers', ['Transfer list', canReadTransfers], ['New transfer', can('sales.delivery.create')], null),
     mod('/receipts', ['Receipt list', canReceipts], ['New receipt', can('money.receipt.create')], null),
     mod('/payments', ['Payment list', canPayments], ['New payment', can('money.payment.create')], null),
     mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),

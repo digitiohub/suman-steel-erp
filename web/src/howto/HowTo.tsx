@@ -57,6 +57,12 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   reports: { title: 'Reports', file: 'reports.md' },
   collections: { title: 'Collections', file: 'collections.md' },
   settings: { title: 'Settings', file: 'settings.md' },
+  'branch-transfer': { title: 'Branch transfer', file: 'branch_transfer.md' },
+  nesting: { title: 'Plate layout', file: 'nesting.md' },
+  'customer-material': { title: 'Customer’s own material', file: 'customer_material.md' },
+  'scrap-sale': { title: 'Selling scrap', file: 'scrap_sale.md' },
+  'gstr-2b': { title: 'GSTR-2B check', file: 'gstr2b.md' },
+  'customer-360': { title: 'Customer 360', file: 'customer_360.md' },
 };
 
 export function howToText(slug: string): string | null {

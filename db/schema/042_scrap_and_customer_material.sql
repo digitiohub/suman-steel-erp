@@ -86,14 +86,14 @@ CREATE FUNCTION customer_material_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'Material received from a customer is never deleted' USING ERRCODE = 'restrict_violation'; END IF;
   IF TG_TABLE_NAME = 'customer_material' THEN
-    PERFORM erp.require_actor('sales.delivery.create', 'receive a customer''s material');
+    PERFORM erp.require_actor('purchase.receive', 'receive a customer''s material');
     IF TG_OP = 'INSERT' AND NEW.received_on > erp.today_ist() THEN RAISE EXCEPTION 'The day received is in the future' USING ERRCODE = 'restrict_violation'; END IF;
     IF TG_OP = 'UPDATE' AND (to_jsonb(NEW) - 'note' - 'row_version') IS DISTINCT FROM (to_jsonb(OLD) - 'note' - 'row_version') THEN
       RAISE EXCEPTION 'What was received from a customer does not change' USING ERRCODE = 'restrict_violation';
     END IF;
     RETURN NEW;
   END IF;
-  IF TG_OP = 'INSERT' THEN PERFORM erp.require_actor('sales.delivery.create', 'receive a customer''s material'); RETURN NEW; END IF;
+  IF TG_OP = 'INSERT' THEN PERFORM erp.require_actor('purchase.receive', 'receive a customer''s material'); RETURN NEW; END IF;
   IF (NEW.receipt_id, NEW.line_no, NEW.grade, NEW.size, NEW.pieces, NEW.weight_kg) IS DISTINCT FROM (OLD.receipt_id, OLD.line_no, OLD.grade, OLD.size, OLD.pieces, OLD.weight_kg) THEN
     RAISE EXCEPTION 'What was received from a customer does not change' USING ERRCODE = 'restrict_violation';
   END IF;

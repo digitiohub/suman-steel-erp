@@ -268,8 +268,8 @@ BEGIN
     IF NEW.status <> 'draft' OR NEW.number IS NOT NULL THEN RAISE EXCEPTION 'A payment starts as a draft (W03)' USING ERRCODE = 'restrict_violation'; END IF;
     RETURN NEW;
   END IF;
-  -- W17: on a paid payment only the sending of its advice is noted.
-  IF OLD.status = 'paid' AND NEW.advice_sent_at IS NOT NULL AND (to_jsonb(NEW) - 'advice_sent_at' - 'advice_sent_to' - 'row_version') = (to_jsonb(OLD) - 'advice_sent_at' - 'advice_sent_to' - 'row_version') THEN
+  -- W17: on a paid payment only the sending of its advice is noted (utr_key is worked out after this trigger).
+  IF OLD.status = 'paid' AND NEW.advice_sent_at IS NOT NULL AND (to_jsonb(NEW) - 'advice_sent_at' - 'advice_sent_to' - 'utr_key' - 'row_version') = (to_jsonb(OLD) - 'advice_sent_at' - 'advice_sent_to' - 'utr_key' - 'row_version') THEN
     PERFORM erp.require_actor('money.payment.create', 'note that the advice was sent');
     RETURN NEW;
   END IF;

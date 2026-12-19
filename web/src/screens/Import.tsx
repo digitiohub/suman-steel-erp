@@ -87,7 +87,7 @@ const STATUS: Record<RowResult['status'], { label: string; kind: 'ok' | 'off' | 
 };
 const MAX_BYTES = 5 * 1024 * 1024;
 
-function toBase64(file: File): Promise<string> {
+export function readBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
@@ -142,7 +142,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
     if (f.size > MAX_BYTES) return setProblem('The file is larger than 5 MB. Split it into smaller files.');
     setBusy(true);
     try {
-      const base64 = await toBase64(f);
+      const base64 = await readBase64(f);
       setFile({ name: f.name, base64 });
       const r = await api<ReadResult>('POST', `/imports/${kind}/read`, { fileName: f.name, fileBase64: base64 });
       setRead(r);

@@ -15,7 +15,7 @@ import { FlowError } from '../auth/flows.js';
 import { nextDocumentNumber } from '../numbering.js';
 import { companyId, rethrowDb } from '../parties/common.js';
 import { clean } from '../parties/rules.js';
-import { idOf, notFound } from '../purchase/lines.js';
+import { idOf, isoDate, notFound } from '../purchase/lines.js';
 import { rupeeText } from '../purchase/pdf.js';
 import { alertOwner, anyObject, dateField, FREIGHT, FREIGHT_LABELS, idField, idParams, kgField, must, oneOf, registerList, rupeesField, stepsOf, textField, throwIfAny, type Body, type Errors } from '../sales/common.js';
 import { documentPdf, pdfDay, sendPdf } from '../sales/documentPdf.js';
@@ -74,7 +74,7 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     const { rows } = await app.db.query(
       `SELECT l.id::int AS "orderLineId", o.id::int AS "orderId", o.number AS "order", l.line_no AS "lineNo", c.legal_name || ' · ' || s.plant_name AS customer,
               erp.product_label(l.product_id) AS product, l.unit, l.quantity::text AS quantity, trim_scale(w.length_mm)::text AS "lengthMm", trim_scale(w.width_mm)::text AS "widthMm",
-              w.finish_size AS "finishSize", w.rough_size AS "roughSize", l.light_cut AS "lightCut", to_char(coalesce(l.delivery_date, o.delivery_date), 'YYYY-MM-DD') AS "deliveryDate",
+              w.finish_size AS "finishSize", w.rough_size AS "roughSize", l.light_cut AS "lightCut", coalesce((SELECT nesting FROM erp.product WHERE id = l.product_id), false) AS nesting, to_char(coalesce(l.delivery_date, o.delivery_date), 'YYYY-MM-DD') AS "deliveryDate",
               coalesce((SELECT sum(j.pieces) FROM erp.cutting_job j WHERE j.order_line_id = l.id AND j.status = 'weighed'), 0)::int AS cut,
               coalesce((SELECT sum(j.pieces) FROM erp.cutting_job j WHERE j.order_line_id = l.id AND j.status IN ('planned', 'released')), 0)::int AS planned
          FROM erp.sales_order_line l JOIN erp.sales_order_line_work w ON w.id = l.id JOIN erp.sales_order o ON o.id = l.order_id JOIN erp.customer_site s ON s.id = o.site_id JOIN erp.customer c ON c.id = s.customer_id
@@ -145,15 +145,16 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     const typed = clean(b.barNumber);
     if (!pieceId && !typed) errors.pieceId = 'Choose the bar to cut, or type its number (CT03).';
     const note = textField(b.note, 300, 'note', errors, 'note');
+    const skipNest = textField(b.skipNestReason, 300, 'reason for cutting without a nest', errors, 'skipNestReason');
     throwIfAny(errors);
     const id = await withActor(app.db, actorOf(request), async (db) => {
       // CT03: a typed or scanned number goes through the same checks as a chosen bar.
       const piece = pieceId ?? (await db.query<{ id: number }>('SELECT id::int AS id FROM erp.stock_piece WHERE number = $1', [typed])).rows[0]?.id;
       if (!piece) throw new FlowError(409, `There is no bar numbered ${typed} (CT10).`);
       return (await db.query<{ id: number }>(
-        `INSERT INTO erp.cutting_job (company_id, order_line_id, piece_id, machine_id, operator_id, cut_length_mm, cut_width_mm, pieces, kerf_mm, note, planned_by)
-         VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::int, 0, $9, $10) RETURNING id::int AS id`,
-        [await companyId(db), orderLineId, piece, machineId, operatorId, cutLength, cutWidth, pieces, note, me(request)],
+        `INSERT INTO erp.cutting_job (company_id, order_line_id, piece_id, machine_id, operator_id, cut_length_mm, cut_width_mm, pieces, kerf_mm, note, planned_by, nest_skip_reason, nest_skipped_by)
+         VALUES ($1, $2, $3, $4, $5, $6::numeric, $7::numeric, $8::int, 0, $9, $10, $11, CASE WHEN $11::text IS NOT NULL THEN $10::bigint END) RETURNING id::int AS id`,
+        [await companyId(db), orderLineId, piece, machineId, operatorId, cutLength, cutWidth, pieces, note, me(request), skipNest],
       )).rows[0]!.id;
     }).catch(rethrowDb);
     return reply.code(201).send({ id });
@@ -196,7 +197,7 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     from: `erp.delivery_challan d JOIN erp.customer_site s ON s.id = d.customer_site_id JOIN erp.customer c ON c.id = s.customer_id LEFT JOIN erp.sales_invoice i ON i.challan_id = d.id`,
     columns: `d.id::int AS id, d.number, d.kind, d.status, c.legal_name || ' · ' || s.plant_name AS customer, to_char(d.challan_date, 'YYYY-MM-DD') AS "challanDate",
               d.vehicle_no AS "vehicleNo", d.lr_no AS "lrNo", (SELECT count(*)::int FROM erp.delivery_challan_line WHERE challan_id = d.id) AS pieces,
-              (SELECT sum(weight_kg)::text FROM erp.delivery_challan_line WHERE challan_id = d.id) AS "weightKg", erp.challan_value(d.id)::text AS value, i.id::int AS "invoiceId", i.status AS "invoiceStatus"`,
+              coalesce((SELECT sum(weight_kg) FROM erp.delivery_challan_line WHERE challan_id = d.id), (SELECT sum(kg) FROM erp.challan_scrap_line WHERE challan_id = d.id), (SELECT sum(coalesce(m.cut_kg + m.left_kg, m.weight_kg)) FROM erp.challan_own_line x JOIN erp.customer_material_line m ON m.id = x.material_id WHERE x.challan_id = d.id))::text AS "weightKg", erp.challan_value(d.id)::text AS value, i.id::int AS "invoiceId", i.status AS "invoiceStatus"`,
     search: ['d.number', 'c.legal_name', 's.plant_name', 'd.vehicle_no', 'd.lr_no'],
     statuses: { draft: `d.status = 'draft'`, ready: `d.status = 'ready'`, dispatched: `d.status = 'dispatched'`, delivered: `d.status = 'delivered'`, invoiced: `d.status = 'invoiced'`, cancelled: `d.status = 'cancelled'`, open: `d.status IN ('ready', 'dispatched', 'delivered')` },
     ids: { siteId: 'd.customer_site_id' }, date: 'd.challan_date',
@@ -321,7 +322,7 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
       `SELECT d.id::int AS id, d.number, d.kind, d.status, d.customer_site_id::int AS "customerSiteId", c.legal_name AS customer, s.plant_name AS plant, c.gstin,
               d.delivery_address_id::int AS "deliveryAddressId", ${ADDRESS('d.delivery_address_id')} AS "deliveryAddress", to_char(d.challan_date, 'YYYY-MM-DD') AS "challanDate",
               d.freight_terms AS "freightTerms", d.transporter_id::int AS "transporterId", t.legal_name AS transporter, d.vehicle_no AS "vehicleNo", d.lr_no AS "lrNo",
-              to_char(d.lr_date, 'YYYY-MM-DD') AS "lrDate", d.eway_bill_no AS "ewayBillNo", d.received_note AS "receivedNote", d.status_reason AS "statusReason",
+              to_char(d.lr_date, 'YYYY-MM-DD') AS "lrDate", d.eway_bill_no AS "ewayBillNo", d.eway_consolidated_no AS "ewayConsolidatedNo", d.received_note AS "receivedNote", d.status_reason AS "statusReason",
               cu.full_name AS "madeBy", pu.full_name AS "postedBy", ca.full_name AS "creditApprovedBy", oa.full_name AS "overSendApprovedBy", ow.full_name AS "ownerApprovedBy",
               erp.challan_value(d.id)::text AS value, erp.sales_inter_state(d.customer_site_id, d.delivery_address_id) AS "interState",
               CASE WHEN d.status = 'draft' THEN erp.challan_problems(d.id) ELSE '{}' END AS problems,
@@ -339,18 +340,23 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
               ol.rate::text AS rate, ol.rate_basis AS "rateBasis"
          FROM erp.delivery_challan_line_calc k JOIN erp.stock_piece sp ON sp.id = k.piece_id LEFT JOIN erp.sales_order_line ol ON ol.id = k.order_line_id
          LEFT JOIN erp.sales_order o ON o.id = ol.order_id WHERE k.challan_id = $1 ORDER BY k.line_no`, [id])).rows;
+    // RM06 and CT13: scrap by the kilogram, or the customer's own material going back.
+    const scrapLines = (await app.db.query(`SELECT s.id::int AS id, f.name AS family, h.code AS hsn, s.kg::text AS kg, s.rate::text AS rate, round(s.kg * s.rate, 2)::text AS amount
+       FROM erp.challan_scrap_line s JOIN erp.scrap_family f ON f.code = s.family LEFT JOIN erp.hsn_code h ON h.id = f.hsn_id WHERE s.challan_id = $1 ORDER BY f.sort_order`, [id])).rows;
+    const ownLines = (await app.db.query(`SELECT l.id::int AS id, m.their_challan_no AS "theirChallanNo", l.grade, l.size, l.pieces, l.cut_size AS "cutSize", l.cut_pieces AS "cutPieces", l.cut_kg::text AS "cutKg", l.left_kg::text AS "leftKg", l.weight_kg::text AS "weightKg", l.charge::text AS charge
+       FROM erp.challan_own_line x JOIN erp.customer_material_line l ON l.id = x.material_id JOIN erp.customer_material m ON m.id = l.receipt_id WHERE x.challan_id = $1 ORDER BY l.id`, [id])).rows;
     const make = may(request, 'sales.delivery.create');
     const owner = request.user!.isOwner;
     const st = head.status as string;
     const live = ['ready', 'dispatched', 'delivered'].includes(st);
     const problems = (head.problems as string[]) ?? [];
     return {
-      challan: { ...head, statusLabel: CHALLAN_WORDS[st] }, lines,
+      challan: { ...head, statusLabel: CHALLAN_WORDS[st] }, lines, scrapLines, ownLines,
       may: {
-        edit: st === 'draft' && make, post: st === 'draft' && make,
+        edit: st === 'draft' && make && !scrapLines.length && !ownLines.length, post: st === 'draft' && make,
         approveCredit: st === 'draft' && problems.some((p) => p.includes('(H01)') || p.includes('(C09)')) && may(request, 'customer.credit.override'),
         approveOverSend: st === 'draft' && problems.some((p) => p.includes('(L04)')) && owner,
-        approveKind: st === 'draft' && head.kind !== 'sale' && !head.ownerApprovedBy && owner,
+        approveKind: st === 'draft' && ['replacement', 'scrap'].includes(head.kind) && !head.ownerApprovedBy && owner,
         transport: (st === 'draft' || live) && make, dispatch: st === 'ready' && make, deliver: (st === 'ready' || st === 'dispatched') && make,
         cancel: (st === 'draft' || live) && make && head.invoiceStatus !== 'submitted',
         print: st !== 'draft' && st !== 'cancelled' && (!head.ewayNeeded || !!head.ewayBillNo),
@@ -383,17 +389,19 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     await must(db, `UPDATE erp.delivery_challan SET over_send_approved_by = $2 WHERE id = $1 AND status = 'draft'`, [id, me(request)], 'Only a draft challan is approved.');
   }, 'approving more than ordered');
   dstep('approve', 'owner', async (db, id, request) => {
-    await must(db, `UPDATE erp.delivery_challan SET owner_approved_by = $2 WHERE id = $1 AND status = 'draft' AND kind <> 'sale'`, [id, me(request)], 'Only a draft replacement or scrap challan is approved here.');
+    await must(db, `UPDATE erp.delivery_challan SET owner_approved_by = $2 WHERE id = $1 AND status = 'draft' AND kind IN ('replacement', 'scrap')`, [id, me(request)], 'Only a draft replacement or scrap challan is approved here.');
   }, 'the approval');
   // L07, L19: transport details and the e-way bill, until invoiced.
   dstep('transport', 'sales.delivery.create', async (db, id, request) => {
     const b = request.body ?? {};
     const errors: Errors = {};
     const values = [idField(b.transporterId, 'transporter', errors, 'transporterId'), textField(b.vehicleNo, 20, 'vehicle number', errors, 'vehicleNo'), textField(b.lrNo, 40, 'LR number', errors, 'lrNo'),
-      dateField(b.lrDate, 'LR date', errors, 'lrDate'), textField(b.ewayBillNo, 12, 'e-way bill number', errors, 'ewayBillNo')];
+      dateField(b.lrDate, 'LR date', errors, 'lrDate'), textField(b.ewayBillNo, 12, 'e-way bill number', errors, 'ewayBillNo'),
+      textField(b.ewayConsolidatedNo, 10, 'consolidated e-way bill number', errors, 'ewayConsolidatedNo')];
+    if (values[5] && !/^\d{10}$/.test(values[5] as string)) errors.ewayConsolidatedNo = 'The consolidated e-way bill number has 10 digits (L19).';
     if (values[4] && !/^\d{12}$/.test(values[4] as string)) errors.ewayBillNo = 'The e-way bill number has 12 digits.';
     throwIfAny(errors);
-    await must(db, `UPDATE erp.delivery_challan SET transporter_id = $2, vehicle_no = $3, lr_no = $4, lr_date = $5::date, eway_bill_no = $6 WHERE id = $1 AND status NOT IN ('invoiced', 'cancelled')`,
+    await must(db, `UPDATE erp.delivery_challan SET transporter_id = $2, vehicle_no = $3, lr_no = $4, lr_date = $5::date, eway_bill_no = $6, eway_consolidated_no = $7 WHERE id = $1 AND status NOT IN ('invoiced', 'cancelled')`,
       [id, ...values], 'An invoiced or cancelled challan does not change (L18).');
   });
   dstep('dispatched', 'sales.delivery.create', async (db, id) => {
@@ -427,12 +435,18 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     if (c.ewayNeeded && !c.ewayBillNo) throw new FlowError(409, 'This challan is above the e-way bill limit: enter the e-way bill number before printing (L19).');
     if (!d.may.print) throw new FlowError(409, 'Only a posted challan is printed.');
     const pdf = await documentPdf(app.db, {
-      title: c.kind === 'sale' ? 'Delivery challan' : c.kind === 'scrap' ? 'Scrap challan' : 'Replacement challan', number: c.number, date: c.challanDate,
+      title: ({ sale: 'Delivery challan', scrap: 'Scrap challan', replacement: 'Replacement challan', labour: 'Return challan — your own material, cut' } as Record<string, string>)[c.kind]!, number: c.number, date: c.challanDate,
       party: [`${c.customer} · ${c.plant}`, c.gstin ? `GSTIN ${c.gstin}` : ''], deliverTo: c.deliveryAddress ? [c.deliveryAddress] : [],
-      facts: [['Freight', c.freightTerms ? FREIGHT_LABELS[c.freightTerms] ?? null : null], ['Transporter', c.transporter], ['Vehicle', c.vehicleNo], ['LR', c.lrNo ? `${c.lrNo}${c.lrDate ? ` of ${pdfDay(c.lrDate)}` : ''}` : null], ['e-Way bill', c.ewayBillNo]],
+      facts: [['Freight', c.freightTerms ? FREIGHT_LABELS[c.freightTerms] ?? null : null], ['Transporter', c.transporter], ['Vehicle', c.vehicleNo], ['LR', c.lrNo ? `${c.lrNo}${c.lrDate ? ` of ${pdfDay(c.lrDate)}` : ''}` : null], ['e-Way bill', c.ewayBillNo], ['Consolidated e-way bill', c.ewayConsolidatedNo]],
       columns: [{ label: '#', w: 22 }, { label: 'Item', w: 215 }, { label: 'Piece no.', w: 95 }, { label: 'Heat', w: 60 }, { label: 'Pcs', w: 40, right: true }, { label: 'Kg', w: 83, right: true }],
-      rows: (d.lines as Record<string, string | null>[]).map((l) => [String(l.lineNo), `${l.printGrade ?? l.product}${l.lengthMm ? ` × ${l.lengthMm} mm` : ''}${l.order ? `\nOrder ${l.order}` : ''}`, l.piece ?? '', l.heatNo ?? '', String(l.pieces), l.weightKg ?? '']),
-      totals: [['Total kg', sumKg(d.lines as { weightKg: string }[])]],
+      rows: [
+        ...(d.lines as Record<string, string | null>[]).map((l) => [String(l.lineNo), `${l.printGrade ?? l.product}${l.lengthMm ? ` × ${l.lengthMm} mm` : ''}${l.order ? `\nOrder ${l.order}` : ''}`, l.piece ?? '', l.heatNo ?? '', String(l.pieces), l.weightKg ?? '']),
+        ...(d.scrapLines as Record<string, string>[]).map((l, i) => [String(i + 1), `${l.family} scrap`, '', '', '', l.kg!]),
+        ...(d.ownLines as Record<string, string | null>[]).flatMap((l, i) => [
+          [String(i + 1), `Your ${l.grade} ${l.size}${l.cutSize ? ` cut to ${l.cutSize}` : ', not cut'}\nYour challan ${l.theirChallanNo}`, '', '', String(l.cutPieces ?? l.pieces), l.cutKg ?? l.weightKg ?? ''],
+          ...(l.leftKg && units(l.leftKg, 3) > 0n ? [['', 'What was left of it', '', '', '', l.leftKg]] : [])]),
+      ],
+      totals: [['Total kg', sumKg([...(d.lines as { weightKg: string }[]), ...(d.scrapLines as { kg: string }[]).map((l) => ({ weightKg: l.kg })), ...(d.ownLines as { cutKg: string | null; leftKg: string | null; weightKg: string }[]).flatMap((l) => (l.cutKg ? [{ weightKg: l.cutKg }, { weightKg: l.leftKg ?? '0.000' }] : [{ weightKg: l.weightKg }]))])]],
       notes: ['Received the above material in good condition.', '', 'Receiver’s signature and stamp'],
     });
     return sendPdf(reply, c.number, pdf);
@@ -461,7 +475,9 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
               d.vehicle_no AS "vehicleNo", d.lr_no AS "lrNo", d.eway_bill_no AS "ewayBillNo", d.freight_terms AS "freightTerms", s.credit_days AS "creditDays", s.credit_basis AS "creditBasis",
               i.note, i.return_note AS "returnNote", i.status_reason AS "statusReason", i.created_by::int AS "createdById", i.submitted_by::int AS "submittedById",
               su.full_name AS "submittedBy", pu.full_name AS "postedBy", CASE WHEN i.status IN ('draft', 'submitted') THEN erp.invoice_problems(i.id) ELSE '{}' END AS problems,
-              CASE WHEN i.status = 'posted' THEN erp.invoice_balance(i.id)::text END AS balance
+              CASE WHEN i.status = 'posted' THEN erp.invoice_balance(i.id)::text END AS balance,
+              i.irn, i.irn_ack_no AS "irnAckNo", to_char(i.irn_ack_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS "irnAckAt",
+              (SELECT einvoice_on FROM erp.sales_settings WHERE company_id = i.company_id) AND c.gstin IS NOT NULL AND i.status = 'posted' AND i.irn IS NULL AS "irnNeeded"
          FROM erp.sales_invoice i JOIN erp.delivery_challan d ON d.id = i.challan_id JOIN erp.customer_site s ON s.id = i.customer_site_id JOIN erp.customer c ON c.id = s.customer_id
          LEFT JOIN erp.app_user su ON su.id = i.submitted_by LEFT JOIN erp.app_user pu ON pu.id = i.posted_by WHERE i.id = $1`,
       [id],
@@ -486,7 +502,8 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
         return: st === 'submitted' && (may(request, 'sales.invoice.create') || may(request, 'sales.invoice.correct.approve')),
         post: st === 'submitted' && may(request, 'sales.invoice.correct.approve') && meId !== head.createdById && meId !== head.submittedById,
         cancel: st === 'posted' && may(request, 'sales.invoice.cancel'), correct: st === 'posted' && may(request, 'sales.invoice.correct.approve'),
-        creditNote: st === 'posted' && may(request, 'sales.invoice.create'), print: st !== 'cancelled',
+        creditNote: st === 'posted' && may(request, 'sales.invoice.create'), print: st !== 'cancelled' && !head.irnNeeded,
+        irn: st === 'posted' && !head.irn && !!head.gstin && may(request, 'sales.invoice.create'),
         approveDiscount: st === 'draft' && request.user!.isOwner && (head.problems as string[]).some((p) => p.includes('(I10)')),
       },
     };
@@ -574,16 +591,33 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     await db.query(`SELECT set_config('erp.invoice_correct', '', true)`);
   }, 'the correction');
 
+  // I16: the e-invoice number, its acknowledgement number and time, as the government portal gave them; once.
+  istep('irn', 'sales.invoice.create', async (db, id, request) => {
+    const b = request.body ?? {};
+    const errors: Errors = {};
+    const irn = clean(b.irn).toLowerCase();
+    const ack = clean(b.ackNo);
+    const at = clean(b.ackAt).replace('T', ' ');
+    if (!/^[0-9a-f]{64}$/.test(irn)) errors.irn = 'The e-invoice number (IRN) has 64 letters and digits: copy it from the portal (I16).';
+    if (!/^\d{10,20}$/.test(ack)) errors.ackNo = 'The acknowledgement number has only digits, usually 15 (I16).';
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(at) || !isoDate(at.slice(0, 10)) || Number(at.slice(11, 13)) > 23 || Number(at.slice(14, 16)) > 59) errors.ackAt = 'Enter the day and time the portal shows (I16).';
+    throwIfAny(errors);
+    await db.query(`SELECT set_config('erp.invoice_irn', $1, true)`, [String(id)]);
+    await must(db, `UPDATE erp.sales_invoice SET irn = $2, irn_ack_no = $3, irn_ack_at = $4::timestamp AT TIME ZONE 'Asia/Kolkata' WHERE id = $1 AND status = 'posted'`, [id, irn, ack, at], 'The e-invoice number is entered on a posted invoice (I16).');
+    await db.query(`SELECT set_config('erp.invoice_irn', '', true)`);
+  });
+
   // I23: three copies, a draft printed as DRAFT.
   app.get<{ Params: { id: number } }>('/invoices/:id/invoice.pdf', { config: { permission: READ_INVOICES }, schema: { params: idParams } }, async (request, reply) => {
     const d = await invoiceBody(request.params.id, request);
     const v = d.invoice;
     const t = d.totals!;
+    if (v.irnNeeded) throw new FlowError(409, 'Enter the e-invoice number first: this customer’s invoice is an e-invoice (I16).');
     const draft = v.status !== 'posted';
     const pdf = await documentPdf(app.db, {
       title: 'Tax invoice', number: v.number, date: v.invoiceDate, watermark: draft ? 'DRAFT' : null,
       party: [`${v.customer} · ${v.plant}`, v.billingAddress ?? '', v.gstin ? `GSTIN ${v.gstin}` : 'Unregistered'], deliverTo: v.deliveryAddress ? [v.deliveryAddress] : [],
-      facts: [['Challan', `${v.number} of ${pdfDay(v.challanDate)}`], ['Due date', v.dueDate ? pdfDay(v.dueDate) : null], ['Vehicle', v.vehicleNo], ['LR', v.lrNo], ['e-Way bill', v.ewayBillNo],
+      facts: [['Challan', `${v.number} of ${pdfDay(v.challanDate)}`], ['Due date', v.dueDate ? pdfDay(v.dueDate) : null], ['Vehicle', v.vehicleNo], ['LR', v.lrNo], ['e-Way bill', v.ewayBillNo], ['IRN', v.irn], ['Ack. no.', v.irn ? `${v.irnAckNo} of ${v.irnAckAt}` : null],
         ['Place of supply', v.interState ? 'Outside Maharashtra (IGST)' : 'Maharashtra (CGST + SGST)']],
       columns: [{ label: '#', w: 20 }, { label: 'Item', w: 185 }, { label: 'HSN', w: 45 }, { label: 'Quantity', w: 70, right: true }, { label: 'Rate', w: 70, right: true }, { label: 'GST', w: 35, right: true }, { label: 'Value', w: 90, right: true }],
       rows: [

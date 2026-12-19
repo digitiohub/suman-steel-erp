@@ -11,7 +11,7 @@ import { navigate } from '../router';
 import { Card, Problem } from '../ui';
 
 interface Bar { id: number; number: string; product: string; lengthMm: string | null; convertTo?: { id: number; label: string }[]; places: { location: string; pieces: number; weightKg: string; rack: string }[] }
-const PLACE: Record<string, string> = { main: 'Main stock', qc_hold: 'QC hold', samples: 'Samples', rejected: 'Rejected' };
+const PLACE: Record<string, string> = { main: 'Main stock', qc_hold: 'QC hold', samples: 'Samples', rejected: 'Rejected', returned_qc: 'Returned — QC', in_transit: 'On the way to a branch' };
 
 /** Look a bar up by its number (typed or scanned). */
 function BarLookup({ onBar }: { onBar: (bar: Bar | null, racks: { id: number; code: string; name: string }[]) => void }) {
@@ -168,11 +168,12 @@ export function StockControlScreen({ canAdjust, canMove }: { canAdjust: boolean;
 
 /** RM05: scrap stock by family — weigh scrap in or out; the Owner sets each family's ₹/kg. */
 function ScrapCard() {
-  const [d, setD] = useState<{ families: { code: string; name: string; rate: string | null; kg: string; value: string | null }[]; movements: { id: number; family: string; kg: string; onDate: string; note: string | null; by: string | null }[]; may: { weigh: boolean; rates: boolean } } | null>(null);
+  const [d, setD] = useState<{ families: { code: string; name: string; rate: string | null; kg: string; value: string | null; hsnId: number | null; hsn: string | null }[]; hsnCodes: { id: number; code: string }[]; movements: { id: number; family: string; kg: string; onDate: string; note: string | null; by: string | null }[]; may: { weigh: boolean; rates: boolean; sell: boolean } } | null>(null);
   const [f, setF] = useState({ family: 'ALLOY', kg: '', direction: 'in', note: '' });
   const [rates, setRates] = useState<Record<string, string>>({});
+  const [hsn, setHsn] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
-  const load = () => api<NonNullable<typeof d>>('GET', '/scrap').then((x) => (setD(x), setRates(Object.fromEntries(x.families.map((r) => [r.code, r.rate ?? '']))))).catch((e) => setProblem(message(e)));
+  const load = () => api<NonNullable<typeof d>>('GET', '/scrap').then((x) => (setD(x), setRates(Object.fromEntries(x.families.map((r) => [r.code, r.rate ?? '']))), setHsn(Object.fromEntries(x.families.map((r) => [r.code, r.hsnId ? String(r.hsnId) : '']))))).catch((e) => setProblem(message(e)));
   useEffect(() => {
     void load();
   }, []);
@@ -180,17 +181,25 @@ function ScrapCard() {
   return (
     <Card title="Scrap stock" wide>
       <table className="list">
-        <thead><tr><th>Family</th><th className="num">Kg</th><th className="num">₹ per kg</th><th className="num">Value</th></tr></thead>
+        <thead><tr><th>Family</th><th>HSN</th><th className="num">Kg</th><th className="num">₹ per kg</th><th className="num">Value</th></tr></thead>
         <tbody>
           {d.families.map((r) => (
             <tr key={r.code}>
               <td>{r.name}</td>
+              <td>
+                {d.may.rates ? (
+                  <select aria-label={`${r.name} HSN code`} value={hsn[r.code] ?? ''} onChange={(e) => setHsn({ ...hsn, [r.code]: e.target.value })}>
+                    <option value="">Not chosen</option>
+                    {d.hsnCodes.map((h) => <option key={h.id} value={h.id}>{h.code}</option>)}
+                  </select>
+                ) : r.hsn ?? '—'}
+              </td>
               <td className="num">{r.kg}</td>
               <td className="num">
                 {d.may.rates ? (
                   <span className="row">
                     <input aria-label={`${r.name} rate per kg`} size={6} inputMode="decimal" value={rates[r.code] ?? ''} onChange={(e) => setRates({ ...rates, [r.code]: e.target.value })} />
-                    <ActButton label="Save" run={() => api('PUT', `/scrap/families/${r.code}`, { rate: rates[r.code] }).then(load)} />
+                    <ActButton label="Save" run={() => api('PUT', `/scrap/families/${r.code}`, { rate: rates[r.code], hsnId: hsn[r.code] ? Number(hsn[r.code]) : null }).then(load)} />
                   </span>
                 ) : r.rate ? rupees(r.rate) : '—'}
               </td>
@@ -213,6 +222,7 @@ function ScrapCard() {
           <ActButton label="Save" run={() => api('POST', '/scrap/movements', f).then(() => (setF({ ...f, kg: '', note: '' }), load()))} />
         </div>
       ) : null}
+      {d.may.sell ? <p><button type="button" className="secondary" onClick={() => navigate('/scrap-sale')}>Sell scrap</button> <span className="small muted">It goes out on a challan the Owner approves; the HSN code of the family is needed first.</span></p> : null}
       <p className="small muted">Scrap from cuts and from complaints comes in by itself. Last movements: {d.movements.slice(0, 5).map((m) => `${m.onDate} ${m.family} ${m.kg} kg${m.note ? ` (${m.note})` : ''}`).join(' · ') || 'none yet'}.</p>
     </Card>
   );

@@ -2561,3 +2561,27 @@ summary.menu-heading::-webkit-details-marker {
     white-space: normal;
   }
 }
+
+/* ---------- plate layout (CT12): the plate to scale, each part number in its own colour ---------- */
+.nest-plate {
+  width: 100%;
+  max-height: 420px;
+  background: var(--grey-wash);
+  border: 1px solid var(--line);
+}
+.nest-part rect,
+.nest-part circle {
+  fill: currentColor;
+  fill-opacity: 0.2;
+  stroke: currentColor;
+}
+.nest-part text {
+  fill: var(--navy-deep);
+}
+.nest-part-0 { color: var(--icon-navy); }
+.nest-part-1 { color: var(--icon-green); }
+.nest-part-2 { color: var(--icon-orange); }
+.nest-part-3 { color: var(--icon-violet); }
+.nest-part-4 { color: var(--icon-teal); }
+.nest-part-5 { color: var(--icon-red); }
+.nest-part-6 { color: var(--icon-gold); }

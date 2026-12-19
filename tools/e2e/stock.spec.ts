@@ -458,7 +458,7 @@ test('Every other new button: racks, filters and export, remove a bar, take back
   await page.getByRole('button', { name: 'Add the rack' }).click();
   await expect(page.locator('.notice').first()).toContainText('Rack W-C/R09/C1 added.');
   const row = page.getByRole('row').filter({ hasText: 'W-C/R09/C1' });
-  await row.getByRole('button', { name: 'Rename' }).click();
+  await row.getByRole('button', { name: 'Change' }).click();
   await page.getByRole('textbox', { name: 'New name of W-C/R09/C1' }).fill('DEMO Rack 9, column 1 (pipes)');
   await row.getByRole('button', { name: 'Save' }).click();
   await expect(row).toContainText('(pipes)');

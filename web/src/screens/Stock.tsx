@@ -37,6 +37,8 @@ export interface Rack {
   code: string;
   name: string;
   area: string;
+  branchId?: number;
+  branch?: string;
   isActive?: boolean;
 }
 
@@ -97,12 +99,31 @@ export function ProductSearch({ name, label, value, onChange, error }: { name: s
   );
 }
 
+// ---------- branches (Phase 5) ----------
+interface BranchChoice { id: number; name: string; isMain: boolean; isActive: boolean }
+/** The active branches; empty while loading or when this person may not read them. */
+function useBranches(): BranchChoice[] {
+  const [b, setB] = useState<BranchChoice[]>([]);
+  useEffect(() => {
+    api<{ branches: BranchChoice[] }>('GET', '/branches').then((r) => setB(r.branches.filter((x) => x.isActive))).catch(() => setB([]));
+  }, []);
+  return b;
+}
+function BranchSelect({ label, branches, value, onChange }: { label: string; branches: BranchChoice[]; value: string; onChange: (id: string) => void }) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+    </select>
+  );
+}
+
 // ---------- racks (Q11) ----------
 
 export function RacksScreen() {
   const [data, setData] = useState<{ racks: (Rack & { statusReason: string | null; pieces: number })[]; may: { manage: boolean; history: boolean } } | null>(null);
-  const [form, setForm] = useState({ code: '', name: '', area: '' });
-  const [editing, setEditing] = useState<{ id: number; name: string; area: string } | null>(null);
+  const [form, setForm] = useState({ code: '', name: '', area: '', branchId: '' });
+  const [editing, setEditing] = useState<{ id: number; name: string; area: string; branchId: string } | null>(null);
+  const branches = useBranches();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -145,8 +166,13 @@ export function RacksScreen() {
             <FormField label="Warehouse or area" required error={errors.area}>
               <input name="area" value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} />
             </FormField>
+            {branches.length > 1 ? (
+              <FormField label="Branch">
+                <BranchSelect label="Branch" branches={branches} value={form.branchId || String(branches.find((b) => b.isMain)?.id ?? '')} onChange={(branchId) => setForm({ ...form, branchId })} />
+              </FormField>
+            ) : null}
           </div>
-          <ActButton label="Add the rack" kind="primary" run={() => run(() => api('POST', '/racks', form).then(() => setForm({ code: '', name: '', area: '' })), `Rack ${form.code} added.`)} />
+          <ActButton label="Add the rack" kind="primary" run={() => run(() => api('POST', '/racks', form).then(() => setForm({ code: '', name: '', area: '', branchId: '' })), `Rack ${form.code} added.`)} />
         </Card>
       ) : null}
       <Card title="Racks" wide>
@@ -156,6 +182,7 @@ export function RacksScreen() {
               <th>Code</th>
               <th>Name</th>
               <th>Warehouse or area</th>
+              <th>Branch</th>
               <th>Pieces on it</th>
               <th>State</th>
               {data.may.manage ? <th /> : null}
@@ -176,6 +203,7 @@ export function RacksScreen() {
                   {errors.name && editing?.id === r.id ? <div className="field-error">{errors.name}</div> : null}
                 </td>
                 <td>{editing?.id === r.id ? <input aria-label={`New area of ${r.code}`} value={editing.area} onChange={(e) => setEditing({ ...editing, area: e.target.value })} /> : r.area}</td>
+                <td>{editing?.id === r.id && branches.length > 1 ? <BranchSelect label={`New branch of ${r.code}`} branches={branches} value={editing.branchId} onChange={(branchId) => setEditing({ ...editing, branchId })} /> : r.branch ?? '—'}</td>
                 <td>{r.pieces || '—'}</td>
                 <td>{r.isActive ? <Badge kind="ok">In use</Badge> : <Badge kind="off" title={r.statusReason ?? undefined}>Deactivated: {r.statusReason}</Badge>}</td>
                 {data.may.manage ? (
@@ -188,8 +216,8 @@ export function RacksScreen() {
                         </button>
                       </>
                     ) : (
-                      <button type="button" className="link-button" onClick={() => setEditing({ id: r.id, name: r.name, area: r.area })}>
-                        Rename
+                      <button type="button" className="link-button" onClick={() => setEditing({ id: r.id, name: r.name, area: r.area, branchId: String(r.branchId ?? '') })}>
+                        Change
                       </button>
                     )}
                     {r.isActive ? (
@@ -203,7 +231,7 @@ export function RacksScreen() {
             ))}
             {data.racks.length === 0 ? (
               <tr>
-                <td colSpan={6} className="muted">
+                <td colSpan={7} className="muted">
                   No racks yet.
                 </td>
               </tr>
@@ -277,6 +305,7 @@ export function metres(mm: string | null): string {
 
 export function StockScreen() {
   const [racks, setRacks] = useState<Rack[]>([]);
+  const branches = useBranches();
   useEffect(() => {
     api<{ racks: Rack[] }>('GET', '/racks')
       .then((r) => setRacks(r.racks))
@@ -296,6 +325,7 @@ export function StockScreen() {
           { key: 'shape', label: 'Shape', options: SHAPE_OPTIONS },
           { key: 'location', label: 'Location', options: [{ value: '', label: 'All' }, ...LOCATION_OPTIONS] },
           { key: 'rackId', label: 'Rack', options: [{ value: '', label: 'All' }, ...racks.map((r) => ({ value: String(r.id), label: r.code }))] },
+          ...(branches.length > 1 ? [{ key: 'branchId', label: 'Branch', options: [{ value: '', label: 'All' }, ...branches.map((b) => ({ value: String(b.id), label: b.name }))] }] : []),
           {
             key: 'status',
             label: 'Status',

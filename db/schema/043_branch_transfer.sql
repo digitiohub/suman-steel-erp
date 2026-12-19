@@ -186,6 +186,7 @@ BEGIN
   END IF;
   IF TG_OP = 'UPDATE' AND st = 'in_transit' AND OLD.received_at IS NULL
      AND (NEW.transfer_id, NEW.piece_id, NEW.pieces, NEW.weight_kg, NEW.value, NEW.from_rack) IS NOT DISTINCT FROM (OLD.transfer_id, OLD.piece_id, OLD.pieces, OLD.weight_kg, OLD.value, OLD.from_rack) THEN
+    PERFORM erp.require_actor('purchase.receive', 'receive a branch transfer');
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'The bars of a transfer that has left do not change (BT06)' USING ERRCODE = 'restrict_violation';
@@ -219,7 +220,7 @@ DECLARE l erp.branch_transfer_line; t erp.branch_transfer;
 BEGIN
   SELECT * INTO l FROM erp.branch_transfer_line WHERE id = p_line FOR UPDATE;
   SELECT * INTO t FROM erp.branch_transfer WHERE id = l.transfer_id FOR UPDATE;
-  PERFORM erp.require_actor('sales.delivery.create', 'receive a branch transfer');
+  PERFORM erp.require_actor('purchase.receive', 'receive a branch transfer');
   IF t.status <> 'in_transit' OR l.received_at IS NOT NULL THEN RAISE EXCEPTION 'This bar is not on its way any more' USING ERRCODE = 'restrict_violation'; END IF;
   IF NOT EXISTS (SELECT 1 FROM erp.rack WHERE id = p_rack AND branch_id = t.to_branch AND is_active) THEN RAISE EXCEPTION 'Choose a rack of the branch that receives the bar (BT06)' USING ERRCODE = 'restrict_violation'; END IF;
   UPDATE erp.branch_transfer_line SET to_rack = p_rack, received_by = p_user, received_at = now(), missing = false WHERE id = p_line;

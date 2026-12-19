@@ -5,13 +5,13 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, message } from '../api';
 import { toast } from '../components/ui/sonner';
 import { HowToButton } from '../howto/HowTo';
-import { FormField, Section } from '../masters/kit';
+import { ActButton, FormField, Section } from '../masters/kit';
 import { Problem } from '../ui';
 import { PurchaseSettingsScreen } from './PurchaseOrders';
 import { SalesSettingsScreen } from './Sales';
 import { CompanyScreen } from './Tax';
 
-type Values = Record<string, string>;
+type Values = Record<string, string | boolean>;
 const MONEY: [string, string, string][] = [
   ['writeoffLimit', 'Write-off limit (₹)', 'Up to this Accounts writes off a small difference; above it the Owner approves.'],
   ['graceDays', 'Grace days', 'Days after the due date before an invoice counts as overdue.'],
@@ -33,9 +33,9 @@ const DISPATCH: [string, string, string][] = [
   ['ewayIntraLimit', 'E-way bill needed above, within Maharashtra (₹)', 'The invoice waits for the e-way bill number above this value.'],
 ];
 
-function LimitsForm({ title, fields, values, url, choice }: { title: string; fields: [string, string, string][]; values: Values; url: string; choice?: { key: string; label: string; hint: string; options: { id: number; name: string }[] } }) {
+function LimitsForm({ title, fields, values, url, choice, tick }: { tick?: { key: string; label: string }; title: string; fields: [string, string, string][]; values: Values; url: string; choice?: { key: string; label: string; hint: string; options: { id: number; name: string }[] } }) {
   const [v, setV] = useState(values);
-  const [errors, setErrors] = useState<Values>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   async function save() {
     setErrors({});
@@ -53,12 +53,12 @@ function LimitsForm({ title, fields, values, url, choice }: { title: string; fie
       <Section title={title}>
         {fields.map(([k, label, hint]) => (
           <FormField key={k} label={label} hint={hint} error={errors[k]}>
-            <input name={k} inputMode="decimal" value={v[k] ?? ''} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+            <input name={k} inputMode="decimal" value={String(v[k] ?? '')} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
           </FormField>
         ))}
         {choice ? (
           <FormField label={choice.label} hint={choice.hint} error={errors[choice.key]}>
-            <select name={choice.key} value={v[choice.key] ?? ''} onChange={(e) => setV({ ...v, [choice.key]: e.target.value })}>
+            <select name={choice.key} value={String(v[choice.key] ?? '')} onChange={(e) => setV({ ...v, [choice.key]: e.target.value })}>
               <option value="">Not chosen</option>
               {choice.options.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -69,6 +69,7 @@ function LimitsForm({ title, fields, values, url, choice }: { title: string; fie
           </FormField>
         ) : null}
       </Section>
+      {tick ? <p><label><input type="checkbox" checked={v[tick.key] === true} onChange={(e) => setV({ ...v, [tick.key]: e.target.checked })} /> {tick.label}</label></p> : null}
       <Problem message={problem} />
       <button type="button" className="primary" onClick={() => void save()}>
         Save
@@ -77,11 +78,39 @@ function LimitsForm({ title, fields, values, url, choice }: { title: string; fie
   );
 }
 
-const PARTS = ['Company', 'Sales', 'Purchase', 'Challans & invoices', 'Money', 'Stock'] as const;
+interface TdsRule { section: string; what: string; ratePct: string; personRatePct: string; noPanRatePct: string; billLimit: string | null; yearLimit: string }
+const TDS_FIELDS: [keyof TdsRule, string][] = [['ratePct', 'Company or firm %'], ['personRatePct', 'Individual %'], ['noPanRatePct', 'No PAN %'], ['billLimit', 'One bill above ₹'], ['yearLimit', 'Year above ₹']];
+
+/** X01, X02: the rates and limits the ERP suggests TDS from; a person decides at each payment. */
+function TdsForm({ rules }: { rules: TdsRule[] }) {
+  const [v, setV] = useState(rules);
+  return (
+    <section className="card card-wide">
+      <Section title="TDS on vendor bills" aside="Your CA confirms these">
+        <table className="list">
+          <thead><tr><th>Section</th>{TDS_FIELDS.map(([k, l]) => <th key={k}>{l}</th>)}<th /></tr></thead>
+          <tbody>
+            {v.map((r, i) => (
+              <tr key={r.section}>
+                <td><strong>{r.section}</strong><div className="small muted">{r.what}</div></td>
+                {TDS_FIELDS.map(([k, l]) => (
+                  <td key={k}><input type="text" aria-label={`${r.section} ${l}`} size={9} inputMode="decimal" value={r[k] ?? ''} onChange={(e) => setV(v.map((x, n) => (n === i ? { ...x, [k]: e.target.value } : x)))} /></td>
+                ))}
+                <td><ActButton label="Save" run={() => api('PUT', `/settings/tds/${r.section}`, { ...r, billLimit: r.billLimit || null }).then(() => void toast.success(`${r.section} saved.`))} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+    </section>
+  );
+}
+
+const PARTS = ['Company', 'Sales', 'Purchase', 'Challans & invoices', 'Money', 'Stock', 'All data'] as const;
 
 export function SettingsScreen() {
   const [part, setPart] = useState<(typeof PARTS)[number]>('Company');
-  const [ms, setMs] = useState<{ money: Values; stock: Values; dispatch: Values; charges: { id: number; name: string }[] } | null>(null);
+  const [ms, setMs] = useState<{ money: Values; stock: Values; dispatch: Values; charges: { id: number; name: string }[]; tds: TdsRule[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     api<NonNullable<typeof ms>>('GET', '/settings/money-stock').then(setMs).catch((e) => setProblem(message(e)));
@@ -103,11 +132,25 @@ export function SettingsScreen() {
       {part === 'Sales' ? <SalesSettingsScreen /> : null}
       {part === 'Purchase' ? <PurchaseSettingsScreen /> : null}
       {part === 'Challans & invoices' && ms ? (
-        <LimitsForm title="Challan and invoice settings" fields={DISPATCH} values={ms.dispatch} url="/settings/dispatch"
+        <LimitsForm title="Challan and invoice settings" fields={DISPATCH} values={ms.dispatch} url="/settings/dispatch" tick={{ key: 'einvoiceOn', label: 'We must register every invoice on the e-invoice portal (your CA tells you when): a posted invoice then prints only with its e-invoice number.' }}
           choice={{ key: 'cutChargeId', label: 'Charge used for cutting', hint: 'An order’s cutting charge goes on the invoice under this charge, with its SAC.', options: ms.charges }} />
       ) : null}
-      {part === 'Money' && ms ? <LimitsForm title="Money settings" fields={MONEY} values={ms.money} url="/settings/money" /> : null}
+      {part === 'Money' && ms ? (
+        <>
+          <LimitsForm title="Money settings" fields={MONEY} values={ms.money} url="/settings/money" />
+          <TdsForm rules={ms.tds} />
+        </>
+      ) : null}
       {part === 'Stock' && ms ? <LimitsForm title="Stock settings" fields={STOCK} values={ms.stock} url="/settings/stock" /> : null}
+      {part === 'All data' ? (
+        <section className="card card-wide">
+          <Section title="Download all data">
+            <p>One Excel file with every record of the ERP, one sheet for each kind. Passwords and login secrets are never in it; attached bills and certificates stay in the ERP.</p>
+            <p>Keep the file safe: it holds every customer, price and bank account. Each download is written in the activity log.</p>
+            <a className="button-link" href="/settings/all-data.xlsx">Download all data (Excel)</a>
+          </Section>
+        </section>
+      ) : null}
     </>
   );
 }

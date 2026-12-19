@@ -42,6 +42,12 @@ import { registerJobWorkRoutes } from './routes/jobWork.js';
 import { registerReportRoutes } from './routes/reports.js';
 import { registerCollectionRoutes } from './routes/collections.js';
 import { registerSettingsRoutes } from './routes/settings.js';
+import { registerBranchRoutes } from './routes/branches.js';
+import { registerCustomer360Routes } from './routes/customer360.js';
+import { registerDataExportRoutes } from './routes/dataExport.js';
+import { registerGstr2bRoutes } from './routes/gstr2b.js';
+import { registerNestingRoutes } from './routes/nesting.js';
+import { registerOwnMaterialRoutes } from './routes/ownMaterial.js';
 import { registerTaxRoutes } from './routes/tax.js';
 import { registerUserRoutes } from './routes/users.js';
 
@@ -210,6 +216,12 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerReportRoutes(app);
   registerCollectionRoutes(app);
   registerSettingsRoutes(app);
+  registerDataExportRoutes(app);
+  registerGstr2bRoutes(app);
+  registerBranchRoutes(app);
+  registerOwnMaterialRoutes(app);
+  registerNestingRoutes(app);
+  registerCustomer360Routes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

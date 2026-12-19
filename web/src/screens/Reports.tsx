@@ -9,7 +9,7 @@ import { Card, Problem } from '../ui';
 
 interface ReportInfo { name: string; title: string; about: string; option: { key: string; label: string; choices: [string, string][] } | null }
 interface ReportData { title: string; about: string; from: string; to: string; columns: [string, string, string?][]; rows: Record<string, string | null>[]; totals: Record<string, string> | null }
-type Summary = Record<string, string | number>;
+type Summary = Record<string, string | number | boolean>;
 
 const show = (v: string | null | undefined, kind?: string) => (v == null || v === '' ? '—' : kind === 'money' ? rupees(v) : v);
 
@@ -29,6 +29,11 @@ function MorningSummary() {
       <p className="small muted">
         Stock alerts: {s.heldBars} bars held or returned for checking; {s.jobWorkOver300} pieces at a job-work vendor for 300 days or more. Approvals waiting: {s.approvalsWaiting}.
       </p>
+      {Number(s.msmeLate) > 0 ? (
+        <p className={s.march ? 'field-error' : 'small'}>
+          {s.msmeLate} MSME {s.msmeLate === 1 ? 'bill is' : 'bills are'} past the days to pay{s.march ? ' — pay before 31 March: what is still unpaid then is added to the income of the year' : ''}. See the report “MSME dues”.
+        </p>
+      ) : null}
     </Card>
   );
 }

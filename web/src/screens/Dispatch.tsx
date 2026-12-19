@@ -11,16 +11,16 @@ import { navigate } from '../router';
 import { Card, Problem } from '../ui';
 import { siteLabel, useSites } from '../sales/sites';
 
-const day = (iso: string | null) => (iso ? new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${iso}T00:00:00Z`)) : '—');
-const go = (to: string, text: ReactNode) => (
+export const day = (iso: string | null) => (iso ? new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${iso}T00:00:00Z`)) : '—');
+export const go = (to: string, text: ReactNode) => (
   <a href={to} onClick={(e) => (e.preventDefault(), navigate(to))}>
     {text}
   </a>
 );
-type Tone = 'plain' | 'ok' | 'off' | 'warn' | 'info';
+export type Tone = 'plain' | 'ok' | 'off' | 'warn' | 'info';
 
 /** Loads a document and reloads it after each step. */
-function useDoc<T>(url: string): [T | null, string | null, () => Promise<void>] {
+export function useDoc<T>(url: string): [T | null, string | null, () => Promise<void>] {
   const [d, setD] = useState<T | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const load = () => api<T>('GET', url).then(setD).catch((e) => setProblem(message(e)));
@@ -30,7 +30,7 @@ function useDoc<T>(url: string): [T | null, string | null, () => Promise<void>] 
   return [d, problem, load];
 }
 
-function Head({ back, title, badge, tone, sub, slug, children }: { back: [string, string]; title: ReactNode; badge: string; tone: Tone; sub?: ReactNode; slug: 'cutting' | 'challan' | 'sales-invoice' | 'credit-note'; children?: ReactNode }) {
+export function Head({ back, title, badge, tone, sub, slug, children }: { back: [string, string]; title: ReactNode; badge: string; tone: Tone; sub?: ReactNode; slug: string; children?: ReactNode }) {
   return (
     <div className="view-head card card-wide">
       <div>
@@ -48,7 +48,7 @@ function Head({ back, title, badge, tone, sub, slug, children }: { back: [string
   );
 }
 
-function Waiting({ title, items }: { title: string; items: string[] }) {
+export function Waiting({ title, items }: { title: string; items: string[] }) {
   if (!items.length) return null;
   return (
     <Card title={title} wide>
@@ -64,7 +64,7 @@ function Waiting({ title, items }: { title: string; items: string[] }) {
 // =================================================================================================================
 // Cutting
 // =================================================================================================================
-interface ToCut { orderLineId: number; order: string; lineNo: number; customer: string; product: string; quantity: string; lengthMm: string; widthMm: string | null; finishSize: string | null; roughSize: string | null; lightCut: boolean; deliveryDate: string | null; cut: number; planned: number }
+interface ToCut { orderLineId: number; order: string; lineNo: number; customer: string; product: string; quantity: string; lengthMm: string; widthMm: string | null; finishSize: string | null; roughSize: string | null; lightCut: boolean; nesting: boolean; deliveryDate: string | null; cut: number; planned: number }
 interface Choices { machines: { id: number; name: string; kerfMm: string }[]; operators: { id: number; name: string }[] }
 
 function PlanCut({ line, choices, done }: { line: ToCut; choices: Choices; done: () => void }) {
@@ -76,6 +76,7 @@ function PlanCut({ line, choices, done }: { line: ToCut; choices: Choices; done:
   const [bars, setBars] = useState<{ pieceId: number; number: string; product: string; lengthMm: string | null; weightKg: string; remnant: boolean }[]>([]);
   const [pieceId, setPiece] = useState('');
   const [barNumber, setBarNumber] = useState('');
+  const [skipNest, setSkipNest] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     api<{ bars: typeof bars }>('GET', `/cutting/suggest?lineId=${line.orderLineId}&lengthMm=${length}&pieces=${pieces || 1}&machineId=${machineId}`)
@@ -85,7 +86,7 @@ function PlanCut({ line, choices, done }: { line: ToCut; choices: Choices; done:
   async function plan() {
     setProblem(null);
     try {
-      const body = { orderLineId: line.orderLineId, pieceId: pieceId ? Number(pieceId) : null, barNumber: pieceId ? null : barNumber, machineId: Number(machineId), operatorId: operatorId ? Number(operatorId) : null, cutLengthMm: length, cutWidthMm: line.widthMm, pieces };
+      const body = { orderLineId: line.orderLineId, pieceId: pieceId ? Number(pieceId) : null, barNumber: pieceId ? null : barNumber, machineId: Number(machineId), operatorId: operatorId ? Number(operatorId) : null, cutLengthMm: length, cutWidthMm: line.widthMm, pieces, skipNestReason: line.nesting ? skipNest || null : null };
       const r = await api<{ id: number }>('POST', '/cutting', body);
       toast.success('The cut is planned.');
       navigate(`/cutting/${r.id}`);
@@ -126,6 +127,7 @@ function PlanCut({ line, choices, done }: { line: ToCut; choices: Choices; done:
           </option>
         ))}
       </select>
+      {line.nesting ? <input type="text" aria-label="Why no plate layout" placeholder="Why without a plate layout?" size={26} value={skipNest} onChange={(e) => setSkipNest(e.target.value)} /> : null}
       <button type="button" className="primary" onClick={() => void plan()}>
         Plan the cut
       </button>
@@ -134,7 +136,7 @@ function PlanCut({ line, choices, done }: { line: ToCut; choices: Choices; done:
   );
 }
 
-export function CuttingScreen({ canPlan }: { canPlan: boolean }) {
+export function CuttingScreen({ canPlan, isOwner }: { canPlan: boolean; isOwner: boolean }) {
   const [lines, setLines] = useState<ToCut[] | null>(null);
   const [choices, setChoices] = useState<Choices | null>(null);
   const [open, setOpen] = useState<number | null>(null);
@@ -158,6 +160,11 @@ export function CuttingScreen({ canPlan }: { canPlan: boolean }) {
               {canPlan && choices ? (
                 open === l.orderLineId ? (
                   <PlanCut line={l} choices={choices} done={() => (setOpen(null), void load())} />
+                ) : l.nesting ? (
+                  <>
+                    <button type="button" className="secondary" onClick={() => navigate('/nests/new')}>Lay it out on a plate</button>
+                    {isOwner ? <button type="button" className="link-button" onClick={() => setOpen(l.orderLineId)}>Cut it without a layout</button> : null}
+                  </>
                 ) : (
                   <button type="button" className="secondary" onClick={() => setOpen(l.orderLineId)}>
                     Plan a cut
@@ -434,18 +441,20 @@ export function ChallanFormScreen() {
 }
 
 interface ChallanDetail {
-  challan: { id: number; number: string | null; kind: string; status: string; statusLabel: string; customer: string; plant: string; deliveryAddress: string | null; challanDate: string; freightTerms: string | null; transporter: string | null; transporterId: number | null; vehicleNo: string | null; lrNo: string | null; lrDate: string | null; ewayBillNo: string | null; ewayNeeded: boolean; receivedNote: string | null; statusReason: string | null; madeBy: string; postedBy: string | null; value: string; problems: string[]; invoiceId: number | null; invoiceStatus: string | null; creditApprovedBy: string | null; overSendApprovedBy: string | null };
+  challan: { id: number; number: string | null; kind: string; status: string; statusLabel: string; customer: string; plant: string; deliveryAddress: string | null; challanDate: string; freightTerms: string | null; transporter: string | null; transporterId: number | null; vehicleNo: string | null; lrNo: string | null; lrDate: string | null; ewayBillNo: string | null; ewayConsolidatedNo: string | null; ewayNeeded: boolean; receivedNote: string | null; statusReason: string | null; madeBy: string; postedBy: string | null; value: string; problems: string[]; invoiceId: number | null; invoiceStatus: string | null; creditApprovedBy: string | null; overSendApprovedBy: string | null };
   lines: { id: number; lineNo: number; order: string | null; piece: string; product: string; printGrade: string | null; pieces: number; weightKg: string; lengthMm: string | null; heatNo: string | null; amount: string | null; rate: string | null }[];
+  scrapLines: { id: number; family: string; hsn: string | null; kg: string; rate: string; amount: string }[];
+  ownLines: { id: number; theirChallanNo: string; grade: string; size: string; pieces: number; cutSize: string | null; cutPieces: number | null; cutKg: string | null; leftKg: string | null; weightKg: string; charge: string | null }[];
   may: { edit: boolean; post: boolean; approveCredit: boolean; approveOverSend: boolean; approveKind: boolean; transport: boolean; dispatch: boolean; deliver: boolean; cancel: boolean; print: boolean };
 }
 
 export function ChallanViewScreen({ id }: { id: number }) {
   const [d, problem, load] = useDoc<ChallanDetail>(`/challans/${id}`);
-  const [t, setT] = useState<{ vehicleNo: string; lrNo: string; lrDate: string; ewayBillNo: string } | null>(null);
+  const [t, setT] = useState<{ vehicleNo: string; lrNo: string; lrDate: string; ewayBillNo: string; ewayConsolidatedNo: string } | null>(null);
   const [note, setNote] = useState('');
   const [shortage, setShortage] = useState(false);
   useEffect(() => {
-    if (d) setT({ vehicleNo: d.challan.vehicleNo ?? '', lrNo: d.challan.lrNo ?? '', lrDate: d.challan.lrDate ?? '', ewayBillNo: d.challan.ewayBillNo ?? '' });
+    if (d) setT({ vehicleNo: d.challan.vehicleNo ?? '', lrNo: d.challan.lrNo ?? '', lrDate: d.challan.lrDate ?? '', ewayBillNo: d.challan.ewayBillNo ?? '', ewayConsolidatedNo: d.challan.ewayConsolidatedNo ?? '' });
   }, [d?.challan.id, d?.challan.status]);
   if (!d) return <Problem message={problem ?? 'Loading…'} />;
   const c = d.challan;
@@ -476,7 +485,7 @@ export function ChallanViewScreen({ id }: { id: number }) {
           <Fact label="Delivered to">{c.deliveryAddress ?? 'The billing address'}</Fact>
           <Fact label="Date">{day(c.challanDate)}</Fact>
           <Fact label="Value with GST">{rupees(c.value)}</Fact>
-          <Fact label="Transport">{[c.transporter, c.vehicleNo, c.lrNo ? `LR ${c.lrNo}` : null, c.ewayBillNo ? `e-way ${c.ewayBillNo}` : null].filter(Boolean).join(' · ') || '—'}</Fact>
+          <Fact label="Transport">{[c.transporter, c.vehicleNo, c.lrNo ? `LR ${c.lrNo}` : null, c.ewayBillNo ? `e-way ${c.ewayBillNo}` : null, c.ewayConsolidatedNo ? `consolidated ${c.ewayConsolidatedNo}` : null].filter(Boolean).join(' · ') || '—'}</Fact>
           {c.receivedNote ? <Fact label="At the customer">{c.receivedNote}</Fact> : null}
           {c.statusReason ? <Fact label="Reason">{c.statusReason}</Fact> : null}
         </Facts>
@@ -497,6 +506,26 @@ export function ChallanViewScreen({ id }: { id: number }) {
                 <td className="num">{l.amount ? rupees(l.amount) : '—'}</td>
               </tr>
             ))}
+            {d.scrapLines.map((l, i) => (
+              <tr key={`s${l.id}`}>
+                <td>{i + 1}</td>
+                <td>{l.family} scrap {l.hsn ? <span className="small muted">HSN {l.hsn}</span> : <Badge kind="warn">No HSN code yet</Badge>}</td>
+                <td colSpan={3}>at {rupees(l.rate)} per kg</td>
+                <td />
+                <td className="num">{l.kg}</td>
+                <td className="num">{rupees(l.amount)}</td>
+              </tr>
+            ))}
+            {d.ownLines.map((l, i) => (
+              <tr key={`o${l.id}`}>
+                <td>{i + 1}</td>
+                <td>Customer’s own {l.grade} {l.size}{l.cutSize ? ` cut to ${l.cutSize}` : ', not cut'}</td>
+                <td colSpan={3}>their challan {l.theirChallanNo}</td>
+                <td className="num">{l.cutPieces ?? l.pieces}</td>
+                <td className="num">{l.cutKg ? `${l.cutKg}${l.leftKg && l.leftKg !== '0.000' ? ` + ${l.leftKg} left` : ''}` : l.weightKg}</td>
+                <td className="num">{l.charge ? `${rupees(l.charge)} cutting` : '—'}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </Card>
@@ -507,7 +536,8 @@ export function ChallanViewScreen({ id }: { id: number }) {
             <input aria-label="LR number" placeholder="LR number" value={t.lrNo} onChange={(e) => setT({ ...t, lrNo: e.target.value })} size={12} />
             <input aria-label="LR date" type="date" value={t.lrDate} onChange={(e) => setT({ ...t, lrDate: e.target.value })} />
             <input aria-label="e-Way bill number" placeholder="e-Way bill (12 digits)" value={t.ewayBillNo} onChange={(e) => setT({ ...t, ewayBillNo: e.target.value })} size={14} />
-            <ActButton label="Save" run={() => api('POST', `/challans/${id}/transport`, { transporterId: c.transporterId, vehicleNo: t.vehicleNo || null, lrNo: t.lrNo || null, lrDate: t.lrDate || null, ewayBillNo: t.ewayBillNo || null }).then(load)} />
+            <input aria-label="Consolidated e-way bill number" placeholder="Consolidated e-way bill (10 digits)" value={t.ewayConsolidatedNo} onChange={(e) => setT({ ...t, ewayConsolidatedNo: e.target.value })} size={16} />
+            <ActButton label="Save" run={() => api('POST', `/challans/${id}/transport`, { transporterId: c.transporterId, vehicleNo: t.vehicleNo || null, lrNo: t.lrNo || null, lrDate: t.lrDate || null, ewayBillNo: t.ewayBillNo || null, ewayConsolidatedNo: t.ewayConsolidatedNo || null }).then(load)} />
           </div>
         </Card>
       ) : null}
@@ -562,12 +592,28 @@ export function InvoicesScreen() {
 }
 
 interface InvoiceDetail {
-  invoice: { id: number; number: string; status: string; statusLabel: string; challanId: number; customer: string; plant: string; gstin: string | null; billingAddress: string | null; deliveryAddress: string | null; interState: boolean; invoiceDate: string; dueDate: string | null; challanDate: string; ewayBillNo: string | null; note: string | null; returnNote: string | null; statusReason: string | null; submittedBy: string | null; postedBy: string | null; problems: string[]; balance: string | null };
+  invoice: { id: number; number: string; status: string; statusLabel: string; challanId: number; customer: string; plant: string; gstin: string | null; billingAddress: string | null; deliveryAddress: string | null; interState: boolean; invoiceDate: string; dueDate: string | null; challanDate: string; ewayBillNo: string | null; note: string | null; returnNote: string | null; statusReason: string | null; submittedBy: string | null; postedBy: string | null; problems: string[]; balance: string | null; irn: string | null; irnAckNo: string | null; irnAckAt: string | null; irnNeeded: boolean };
   lines: { id: number; lineNo: number; description: string; hsn: string; unit: string; quantity: string; challanKg: string | null; weightKg: string | null; weightReason: string | null; rateBasis: string; orderRate: string | null; rate: string; rateReason: string | null; gstRate: string | null; amount: string | null }[];
   charges: { id: number; chargeId: number; name: string; amount: string; gstRate: string | null }[];
   totals: { taxable: string; cgst: string; sgst: string; igst: string; roundOff: string; grandTotal: string };
   creditNotes: { id: number; number: string | null; status: string; total: string }[];
-  may: { edit: boolean; submit: boolean; return: boolean; post: boolean; cancel: boolean; correct: boolean; creditNote: boolean; print: boolean; approveDiscount?: boolean };
+  may: { edit: boolean; submit: boolean; return: boolean; post: boolean; cancel: boolean; correct: boolean; creditNote: boolean; print: boolean; approveDiscount?: boolean; irn?: boolean };
+}
+
+/** I16: the number the government portal gave the invoice, typed from the portal. */
+function EInvoiceNumber({ id, done }: { id: number; done: () => void }) {
+  const [f, setF] = useState({ irn: '', ackNo: '', ackAt: '' });
+  return (
+    <Card title="e-Invoice number" wide>
+      <p>Register this invoice on the government’s e-invoice portal, then copy the number here. It prints only after that.</p>
+      <div className="row">
+        <input type="text" aria-label="IRN" placeholder="IRN (64 characters)" size={50} value={f.irn} onChange={(e) => setF({ ...f, irn: e.target.value })} />
+        <input type="text" aria-label="Acknowledgement number" placeholder="Acknowledgement no." size={16} value={f.ackNo} onChange={(e) => setF({ ...f, ackNo: e.target.value })} />
+        <input type="datetime-local" aria-label="Acknowledgement day and time" value={f.ackAt} onChange={(e) => setF({ ...f, ackAt: e.target.value })} />
+        <ActButton label="Save the number" kind="primary" run={() => api('POST', `/invoices/${id}/irn`, f).then(done)} />
+      </div>
+    </Card>
+  );
 }
 
 /** I21: the wording of a posted invoice — line descriptions and the note — corrected with a reason. */
@@ -629,6 +675,7 @@ export function InvoiceViewScreen({ id }: { id: number }) {
         {d.may.cancel ? <ReasonAction label="Cancel the invoice" kind="danger" placeholder="Why is it cancelled?" onConfirm={(reason) => api('POST', `/invoices/${id}/cancel`, { reason }).then(load)} /> : null}
       </Head>
       {v.status === 'draft' || v.status === 'submitted' ? <Waiting title="Before it can be posted" items={v.problems} /> : null}
+      {d.may.irn ? <EInvoiceNumber id={id} done={() => void load()} /> : null}
       {v.returnNote ? <Card title="Returned for correction" wide><p>{v.returnNote}</p></Card> : null}
       <Card title="The invoice" wide>
         <Facts>
@@ -641,6 +688,7 @@ export function InvoiceViewScreen({ id }: { id: number }) {
           </Fact>
           <Fact label="Due">{v.dueDate ? day(v.dueDate) : 'Fixed when posted'}</Fact>
           <Fact label="GST">{v.interState ? 'IGST' : 'CGST + SGST'}</Fact>
+          {v.irn ? <Fact label="e-Invoice"><code>{v.irn}</code>{v.irnAckNo ? ` · acknowledgement ${v.irnAckNo}` : ''}{v.irnAckAt ? ` of ${v.irnAckAt}` : ''}</Fact> : null}
           {v.balance !== null ? <Fact label="Still owed">{rupees(v.balance)}</Fact> : null}
           {v.statusReason ? <Fact label="Reason">{v.statusReason}</Fact> : null}
         </Facts>

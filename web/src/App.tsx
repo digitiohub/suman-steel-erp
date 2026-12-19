@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError, whoAmI, type Me } from './api';
 import { match, navigate, usePath } from './router';
+import { BranchesScreen, TransferFormScreen, TransfersScreen, TransferViewScreen } from './screens/Branches';
+import { Customer360Screen } from './screens/Customer360';
+import { Gstr2bScreen } from './screens/Gstr2b';
+import { NestFormScreen, NestsScreen, NestViewScreen } from './screens/Nesting';
+import { CustomerMaterialFormScreen, CustomerMaterialScreen, ScrapSaleScreen } from './screens/OwnMaterial';
 import { LoginScreen } from './screens/Login';
 import { ChangePasswordScreen, SetPasswordScreen } from './screens/Password';
 import { EnterCodeScreen, TotpSetupScreen } from './screens/TwoStep';
@@ -133,7 +138,7 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
@@ -141,7 +146,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     // Every screen of one record is keyed by that record (and each "new" or import screen by its own key), so
     // opening another record never reuses the form state of the one before: a form starts from its own record.
     // Phase 4a: quotations, sales orders and the sales settings.
-    if (path === '/cutting' && canCutting) return { page: <CuttingScreen canPlan={can('stock.cut')} /> };
+    if (path === '/cutting' && canCutting) return { page: <CuttingScreen canPlan={can('stock.cut')} isOwner={me.user.isOwner} /> };
     if ((m = match('/cutting/:id', path)) && canCutting) return { page: <CuttingJobScreen key={m.id} id={Number(m.id)} />, title: 'Cutting job' };
     if (path === '/challans' && canChallans) return { page: <ChallansScreen canCreate={can('sales.delivery.create')} /> };
     if (path === '/challans/new' && can('sales.delivery.create')) return { page: <ChallanFormScreen key={`ch-new${window.location.search}`} />, title: 'Make a challan' };
@@ -155,7 +160,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/receipts/new' && can('money.receipt.create')) return { page: <ReceiptFormScreen key={`r-new${window.location.search}`} />, title: 'Enter a receipt' };
     if ((m = match('/receipts/:id', path)) && canReceipts) return { page: <ReceiptViewScreen key={m.id} id={Number(m.id)} />, title: 'Receipt' };
     if (path === '/outstanding' && canReceipts) return { page: <OutstandingScreen key={window.location.search} /> };
-    if (path === '/payments' && canPayments) return { page: <PaymentsScreen canCreate={can('money.payment.create')} /> };
+    if (path === '/payments' && canPayments) return { page: <PaymentsScreen canCreate={can('money.payment.create')} isOwner={me.user.isOwner} /> };
     if (path === '/payments/new' && can('money.payment.create')) return { page: <PaymentFormScreen key="p-new" />, title: 'Enter a payment' };
     if ((m = match('/payments/:id', path)) && canPayments) return { page: <PaymentViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor payment' };
     if (path === '/settings' && can('company.settings')) return { page: <SettingsScreen /> };
@@ -264,6 +269,20 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/mtc/new' && can('mtc.attach')) return { page: <MtcFormScreen key="mtc-new" />, title: 'Attach an MTC' };
     if ((m = match('/mtc/:id', path)) && can('stock.view')) return { page: <MtcViewScreen key={m.id} id={Number(m.id)} />, title: 'MTC' };
     if (path === '/rate-pending' && can('stock.view')) return { page: <RatePendingScreen /> };
+    // Branches and transfers, plate layouts, the customer's own material, scrap sales, GSTR-2B.
+    if (path === '/branches' && canReadBranches) return { page: <BranchesScreen /> };
+    if (path === '/branch-transfers' && canReadTransfers) return { page: <TransfersScreen canCreate={can('sales.delivery.create')} /> };
+    if (path === '/branch-transfers/new' && can('sales.delivery.create')) return { page: <TransferFormScreen key="transfer-new" />, title: 'Send bars to a branch' };
+    if ((m = match('/branch-transfers/:id/edit', path)) && can('sales.delivery.create')) return { page: <TransferFormScreen key={`te${m.id}`} id={Number(m.id)} />, title: 'Change the bars' };
+    if ((m = match('/branch-transfers/:id', path)) && canReadTransfers) return { page: <TransferViewScreen key={m.id} id={Number(m.id)} />, title: 'Branch transfer' };
+    if (path === '/nests' && canCutting) return { page: <NestsScreen canCreate={can('stock.cut')} /> };
+    if (path === '/nests/new' && can('stock.cut')) return { page: <NestFormScreen key="nest-new" />, title: 'Lay out a plate' };
+    if ((m = match('/nests/:id', path)) && canCutting) return { page: <NestViewScreen key={m.id} id={Number(m.id)} />, title: 'Plate layout' };
+    if (path === '/customer-material' && canOwnMaterial) return { page: <CustomerMaterialScreen key="own-material" /> };
+    if (path === '/customer-material/new' && can('purchase.receive')) return { page: <CustomerMaterialFormScreen key="own-new" />, title: 'Receive a customer’s material' };
+    if (path === '/scrap-sale' && can('sales.delivery.create') && can('stock.view')) return { page: <ScrapSaleScreen key="scrap-sale" />, title: 'Sell scrap' };
+    if (path === '/gst-check' && canReadBills) return { page: <Gstr2bScreen /> };
+    if ((m = match('/customers/:id/360', path)) && can('customer.view')) return { page: <Customer360Screen key={`c360-${m.id}`} id={Number(m.id)} />, title: 'Customer 360' };
     if (path === '/racks' && canReadRacks) return { page: <RacksScreen /> };
     if (path === '/opening-stock' && canOpening) return { page: <OpeningStockScreen canCreate={can('opening_stock.approve')} canImport={can('opening_stock.approve')} /> };
     if (path === '/opening-stock/new' && can('opening_stock.approve')) return { page: <OpeningStockFormScreen key="opening-new" />, title: 'Enter opening stock' };

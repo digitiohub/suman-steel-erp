@@ -170,13 +170,15 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
   // ---------- scrap stock by family (RM05) ----------
   app.get('/scrap', { config: { permission: READ } }, async (request) => {
     const money = may(request, 'cost.view');
-    const [families, moves] = await Promise.all([
-      app.db.query(`SELECT code, name, CASE WHEN $1 THEN rate_per_kg::text END AS rate, kg::text AS kg, CASE WHEN $1 THEN value::text END AS value FROM erp.scrap_stock ORDER BY sort_order`, [money]),
+    const [families, moves, hsn] = await Promise.all([
+      app.db.query(`SELECT s.code, s.name, CASE WHEN $1 THEN s.rate_per_kg::text END AS rate, s.kg::text AS kg, CASE WHEN $1 THEN s.value::text END AS value, f.hsn_id::int AS "hsnId", h.code AS hsn
+                      FROM erp.scrap_stock s JOIN erp.scrap_family f ON f.code = s.code LEFT JOIN erp.hsn_code h ON h.id = f.hsn_id ORDER BY s.sort_order`, [money]),
       app.db.query(`SELECT m.id::int AS id, f.name AS family, m.kg::text AS kg, to_char(m.on_date, 'YYYY-MM-DD') AS "onDate", coalesce(m.note, CASE WHEN m.cutting_job_id IS NOT NULL THEN 'From cut ' || m.cutting_job_id
                              WHEN m.complaint_return_id IS NOT NULL THEN 'Scrapped after a complaint' END) AS note, u.full_name AS "by"
                       FROM erp.scrap_movement m JOIN erp.scrap_family f ON f.code = m.family LEFT JOIN erp.app_user u ON u.id = m.recorded_by ORDER BY m.id DESC LIMIT 100`),
+      app.db.query(`SELECT id::int AS id, code FROM erp.hsn_code WHERE kind = 'HSN' AND status = 'verified' ORDER BY code`),
     ]);
-    return { families: families.rows, movements: moves.rows, may: { weigh: may(request, 'stock.rack.manage') || may(request, 'stock.adjust.enter'), rates: may(request, 'company.settings') } };
+    return { families: families.rows, movements: moves.rows, hsnCodes: hsn.rows, may: { sell: may(request, 'sales.delivery.create'), weigh: may(request, 'stock.rack.manage') || may(request, 'stock.adjust.enter'), rates: may(request, 'company.settings') } };
   });
   app.post<{ Body: Body }>('/scrap/movements', { config: { permission: 'any:stock.rack.manage|stock.adjust.enter' }, schema: { body: anyObject } }, async (request, reply) => {
     const errors: Errors = {};
@@ -193,8 +195,9 @@ export function registerStockControlRoutes(app: FastifyInstance): void {
   app.put<{ Params: { code: string }; Body: Body }>('/scrap/families/:code', { config: { permission: 'company.settings' }, schema: { body: anyObject } }, async (request) => {
     const errors: Errors = {};
     const rate = rupeesField(request.body.rate, 'rate per kg', errors, 'rate', true);
+    const hsn = idField(request.body.hsnId, 'HSN code', errors, 'hsnId');   // [PENDING RM06-CA]: without it no scrap of this family is sold
     throwIfAny(errors);
-    await withActor(app.db, actorOf(request), (db) => must(db, `UPDATE erp.scrap_family SET rate_per_kg = $2::numeric WHERE code = $1`, [request.params.code, rate], 'No such scrap family.')).catch(rethrowDb);
+    await withActor(app.db, actorOf(request), (db) => must(db, `UPDATE erp.scrap_family SET rate_per_kg = $2::numeric, hsn_id = $3 WHERE code = $1`, [request.params.code, rate, hsn], 'No such scrap family.')).catch(rethrowDb);
     return { ok: true };
   });
 

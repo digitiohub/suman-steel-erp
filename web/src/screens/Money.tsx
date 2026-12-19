@@ -278,11 +278,25 @@ export function OutstandingScreen() {
 // =================================================================================================================
 const PAY_TONE: Record<string, 'plain' | 'ok' | 'off' | 'warn' | 'info'> = { draft: 'plain', approved: 'info', paid: 'ok', cancelled: 'off' };
 
-export function PaymentsScreen({ canCreate }: { canCreate: boolean }) {
-  const [due, setDue] = useState<{ kind: string; id: number; number: string; vendor: string; dueDate: string; balance: string; msme: boolean; onHold: boolean; overdue: boolean }[]>([]);
+export function PaymentsScreen({ canCreate, isOwner }: { canCreate: boolean; isOwner: boolean }) {
+  interface DueBill { kind: string; id: number; number: string; vendor: string; dueDate: string; balance: string; msme: boolean; msmeLate: boolean; planned: boolean; onHold: boolean; overdue: boolean; tds: string | null; tdsSection: string | null }
+  const [d, setD] = useState<{ bills: DueBill[]; advances: { id: number; number: string; vendor: string; free: string }[]; may: { plan: boolean } }>({ bills: [], advances: [], may: { plan: false } });
+  const [drafts, setDrafts] = useState<{ id: number; vendor: string; amount: string; paymentDate: string }[]>([]);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [planDate, setPlanDate] = useState(today());
+  const [round, setRound] = useState(0);   // the list below is read again after a plan is made or approved
+  const load = async () => {
+    const [a, b] = await Promise.all([api<typeof d>('GET', '/payments/due'), isOwner ? api<{ payments: typeof drafts }>('GET', '/payments?status=draft&pageSize=100') : { payments: [] }]);
+    setD(a);
+    setDrafts(b.payments);
+    setTicked([]);
+    setRound((n) => n + 1);
+  };
   useEffect(() => {
-    api<{ bills: typeof due }>('GET', '/payments/due').then((r) => setDue(r.bills)).catch(() => setDue([]));
+    void load().catch(() => undefined);
   }, []);
+  const due = d.bills;
+  const keyOf = (b: DueBill) => `${b.kind === 'bill' ? 'b' : 't'}${b.id}`;
   return (
     <>
       <p className="muted">
@@ -291,20 +305,42 @@ export function PaymentsScreen({ canCreate }: { canCreate: boolean }) {
       <Card title="Bills due" wide>
         {due.length === 0 ? <p className="muted">No bill is waiting to be paid.</p> : null}
         <table className="list">
-          <thead><tr><th>Bill</th><th>Vendor</th><th>Due</th><th className="num">Still owed</th></tr></thead>
+          <thead><tr>{d.may.plan ? <th aria-label="Pay this week" /> : null}<th>Bill</th><th>Vendor</th><th>Due</th><th className="num">TDS to keep back</th><th className="num">Still owed</th></tr></thead>
           <tbody>
-            {due.slice(0, 50).map((b) => (
-              <tr key={`${b.kind}${b.id}`}>
+            {due.map((b) => (
+              <tr key={keyOf(b)}>
+                {d.may.plan ? <td><input type="checkbox" aria-label={`Pay ${b.number}`} disabled={b.onHold || b.planned} checked={ticked.includes(keyOf(b))} onChange={(e) => setTicked(e.target.checked ? [...ticked, keyOf(b)] : ticked.filter((k) => k !== keyOf(b)))} /></td> : null}
                 <td>{b.kind === 'bill' ? go(`/purchase-bills/${b.id}`, b.number) : `Transporter bill ${b.number}`}</td>
-                <td>{b.vendor} {b.msme ? <Badge kind="info">MSME</Badge> : null} {b.onHold ? <Badge kind="warn">Payment hold</Badge> : null}</td>
+                <td>{b.vendor} {b.msmeLate ? <Badge kind="warn">MSME — past its days</Badge> : b.msme ? <Badge kind="info">MSME</Badge> : null} {b.planned ? <Badge>On a draft payment</Badge> : null} {b.onHold ? <Badge kind="warn">Payment hold</Badge> : null}</td>
                 <td>{day(b.dueDate)} {b.overdue ? <Badge kind="warn">late</Badge> : null}</td>
+                <td className="num">{b.tds ? `${rupees(b.tds)} (${b.tdsSection})` : '—'}</td>
                 <td className="num">{rupees(b.balance)}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        {d.may.plan && due.length ? (
+          <div className="row">
+            <label className="small">Pay on <input type="date" aria-label="Day of the plan" value={planDate} onChange={(e) => setPlanDate(e.target.value)} /></label>
+            <ActButton label={`Make the week’s plan${ticked.length ? ` (${ticked.length})` : ''}`} kind="primary"
+              run={() => api<{ ids: number[] }>('POST', '/payments/plan', { planDate, bills: ticked.map((k) => (k.startsWith('t') ? { transporterBillId: Number(k.slice(1)) } : { billId: Number(k.slice(1)) })) }).then(async (r) => (toast.success(`${r.ids.length} draft ${r.ids.length === 1 ? 'payment' : 'payments'} made, one per vendor.`), await load()))} />
+          </div>
+        ) : null}
       </Card>
+      {isOwner && drafts.length ? (
+        <Card title="Waiting for your approval" wide>
+          <ul>{drafts.map((p) => <li key={p.id}>{go(`/payments/${p.id}`, p.vendor)} · {day(p.paymentDate)} · {rupees(p.amount)}</li>)}</ul>
+          <ConfirmAction label={`Approve all ${drafts.length}`} title="Approve all these payments?" description="Each gets its number and the bills it pays owe less. If one of them cannot be approved, none is." confirmLabel="Yes, approve all"
+            onConfirm={() => api('POST', '/payments/plan/approve', { ids: drafts.map((p) => p.id) }).then(async () => (toast.success('Approved.'), await load()))} />
+        </Card>
+      ) : null}
+      {d.advances.length ? (
+        <Card title="Advances not used yet" wide>
+          <ul>{d.advances.map((a) => <li key={a.id}>{go(`/payments/${a.id}`, a.number)} · {a.vendor} · {rupees(a.free)} free</li>)}</ul>
+        </Card>
+      ) : null}
       <ListPage<{ id: number; number: string | null; status: string; statusLabel: string; vendor: string; paymentDate: string; amount: string; reference: string | null; msme: boolean }>
+        key={round}
         endpoint="/payments"
         dataKey="payments"
         noun={['payment', 'payments']}
@@ -330,14 +366,16 @@ export function PaymentsScreen({ canCreate }: { canCreate: boolean }) {
 export function PaymentFormScreen() {
   const choices = useMoneyChoices();
   const [f, setF] = useState({ vendorId: '', paymentDate: today(), amount: '', tdsAmount: '', tdsSection: '', mode: 'neft', bankAccountId: '', isAdvance: false, note: '' });
-  const [due, setDue] = useState<{ kind: string; id: number; number: string; dueDate: string; balance: string }[]>([]);
+  const [due, setDue] = useState<{ kind: string; id: number; number: string; dueDate: string; balance: string; tds: string | null; tdsSection: string | null }[]>([]);
+  const [declaredOn, setDeclaredOn] = useState(today());
   const [pay, setPay] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
+  const loadDue = () => api<{ bills: typeof due }>('GET', `/payments/due?vendorId=${f.vendorId}`).then((r) => setDue(r.bills)).catch(() => setDue([]));
   useEffect(() => {
     setPay({});
     if (!f.vendorId) return setDue([]);
-    api<{ bills: typeof due }>('GET', `/payments/due?vendorId=${f.vendorId}`).then((r) => setDue(r.bills)).catch(() => setDue([]));
+    void loadDue();
   }, [f.vendorId]);
   if (!choices) return <Problem message="Loading…" />;
   const vendor = choices.vendors.find((v) => String(v.id) === f.vendorId);
@@ -400,7 +438,7 @@ export function PaymentFormScreen() {
         <Section title="Bills it pays" aside="The bills paid add up to the payment with its TDS">
           {errors.bills ? <p className="field-error">{errors.bills}</p> : null}
           <table className="list">
-            <thead><tr><th>Bill</th><th>Due</th><th className="num">Still owed</th><th>Pay (₹)</th></tr></thead>
+            <thead><tr><th>Bill</th><th>Due</th><th className="num">TDS to keep back</th><th className="num">Still owed</th><th>Pay (₹)</th></tr></thead>
             <tbody>
               {due.map((b) => {
                 const key = `${b.kind === 'bill' ? 'b' : 't'}${b.id}`;
@@ -408,6 +446,7 @@ export function PaymentFormScreen() {
                   <tr key={key}>
                     <td>{b.kind === 'bill' ? b.number : `Transporter bill ${b.number}`}</td>
                     <td>{day(b.dueDate)}</td>
+                    <td className="num">{b.tds ? `${rupees(b.tds)} (${b.tdsSection})` : '—'}</td>
                     <td className="num">{rupees(b.balance)}</td>
                     <td><input aria-label={`Pay ${b.number}`} size={10} inputMode="decimal" value={pay[key] ?? ''} onChange={(e) => setPay({ ...pay, [key]: e.target.value })} /></td>
                   </tr>
@@ -415,6 +454,15 @@ export function PaymentFormScreen() {
               })}
             </tbody>
           </table>
+          <p className="small muted">“Pay” is the part of the bill this payment settles: the money paid plus the TDS kept back.</p>
+        </Section>
+      ) : null}
+      {vendor?.transporter ? (
+        <Section title="Transporter’s declaration" aside="10 trucks or fewer, with PAN: no TDS">
+          <div className="row">
+            <label className="small">Declared on <input type="date" aria-label="Declared on" value={declaredOn} onChange={(e) => setDeclaredOn(e.target.value)} /></label>
+            <ActButton label="Save the declaration" run={() => api('POST', '/payments/tds-declaration', { vendorId: vendor.id, declaredOn }).then(async () => (toast.success('Saved: no TDS for this year.'), await loadDue()))} />
+          </div>
         </Section>
       ) : null}
       <Problem message={problem} />
@@ -427,13 +475,19 @@ export function PaymentFormScreen() {
 }
 
 export function PaymentViewScreen({ id }: { id: number }) {
-  const [d, setD] = useState<{ payment: { number: string | null; status: string; statusLabel: string; vendor: string; msme: boolean; paymentDate: string; amount: string; tdsAmount: string; tdsSection: string | null; modeLabel: string; utr: string | null; chequeNo: string | null; isAdvance: boolean; note: string | null; statusReason: string | null; bankAccount: string | null; madeBy: string; approvedBy: string | null; paidBy: string | null; mode: string }; bills: { id: number; bill: string; amount: string }[]; may: { approve: boolean; paid: boolean; cancel: boolean } } | null>(null);
+  const [d, setD] = useState<{ payment: { number: string | null; status: string; statusLabel: string; vendor: string; msme: boolean; paymentDate: string; amount: string; tdsAmount: string; tdsSection: string | null; modeLabel: string; utr: string | null; chequeNo: string | null; isAdvance: boolean; note: string | null; statusReason: string | null; bankAccount: string | null; madeBy: string; approvedBy: string | null; paidBy: string | null; mode: string; vendorId: number; advanceFree: string | null; adviceSentOn: string | null; adviceSentTo: string | null }; bills: { id: number; bill: string; amount: string }[]; may: { approve: boolean; paid: boolean; cancel: boolean; useAdvance: boolean; advice: boolean; adviceSent: boolean } } | null>(null);
+  const [open, setOpen] = useState<{ kind: string; id: number; number: string; balance: string }[]>([]);
+  const [use, setUse] = useState({ key: '', amount: '' });
+  const [sentTo, setSentTo] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [utr, setUtr] = useState('');
   const load = () => api<NonNullable<typeof d>>('GET', `/payments/${id}`).then(setD).catch((e) => setProblem(message(e)));
   useEffect(() => {
     void load();
   }, [id]);
+  useEffect(() => {
+    if (d?.may.useAdvance) api<{ bills: typeof open }>('GET', `/payments/due?vendorId=${d.payment.vendorId}`).then((r) => setOpen(r.bills)).catch(() => setOpen([]));
+  }, [d]);
   if (!d) return <Problem message={problem ?? 'Loading…'} />;
   const p = d.payment;
   return (
@@ -450,6 +504,7 @@ export function PaymentViewScreen({ id }: { id: number }) {
             <ConfirmAction label="Approve the payment" title="Approve this payment?" description="It gets its number and the bills it pays owe less. Then it is paid by bank and marked paid with its UTR." confirmLabel="Yes, approve"
               onConfirm={() => api('POST', `/payments/${id}/approve`, {}).then(async () => (toast.success('Approved.'), await load()))} />
           ) : null}
+          {d.may.advice ? <a className="button-link secondary" href={`/payments/${id}/advice.pdf`} target="_blank" rel="noreferrer">Payment advice (PDF)</a> : null}
           {d.may.cancel ? <ReasonAction label="Cancel" kind="danger" placeholder="Why?" onConfirm={(reason) => api('POST', `/payments/${id}/cancel`, { reason }).then(load)} /> : null}
         </div>
       </div>
@@ -459,14 +514,36 @@ export function PaymentViewScreen({ id }: { id: number }) {
           <Fact label="Date">{day(p.paymentDate)}</Fact>
           <Fact label="Amount">{rupees(p.amount)}{p.tdsAmount !== '0.00' ? ` + TDS ${rupees(p.tdsAmount)} (${p.tdsSection})` : ''}</Fact>
           <Fact label="Mode">{p.modeLabel}{p.bankAccount ? ` to ${p.bankAccount}` : ''}{p.utr ? ` · UTR ${p.utr}` : ''}{p.chequeNo ? ` · cheque ${p.chequeNo}` : ''}</Fact>
-          {p.isAdvance ? <Fact label="Advance">Yes</Fact> : null}
+          {p.isAdvance ? <Fact label="Advance">{p.status === 'paid' ? `${rupees(p.advanceFree ?? '0.00')} not used yet` : 'Yes'}</Fact> : null}
+          {p.adviceSentOn ? <Fact label="Advice sent">{day(p.adviceSentOn)} to {p.adviceSentTo}</Fact> : null}
           {p.note ? <Fact label="Note">{p.note}</Fact> : null}
           {p.statusReason ? <Fact label="Reason">{p.statusReason}</Fact> : null}
         </Facts>
         <ul>
-          {d.bills.map((b) => <li key={b.id}>{b.bill}: {rupees(b.amount)}</li>)}
+          {d.bills.map((b) => <li key={b.id}>{b.bill}: {rupees(b.amount)} {d.may.useAdvance ? <ReasonAction label="Take back" placeholder="Why?" onConfirm={(reason) => api('POST', `/payments/${id}/take-back-advance`, { allocationId: b.id, reason }).then(load)} /> : null}</li>)}
         </ul>
       </Card>
+      {d.may.useAdvance && p.advanceFree !== '0.00' ? (
+        <Card title="Use the advance for a bill" wide>
+          <div className="row">
+            <select aria-label="Bill to pay from the advance" value={use.key} onChange={(e) => setUse({ ...use, key: e.target.value })}>
+              <option value="">Choose the bill…</option>
+              {open.map((b) => <option key={`${b.kind}${b.id}`} value={`${b.kind === 'bill' ? 'b' : 't'}${b.id}`}>{b.number} · owed {rupees(b.balance)}</option>)}
+            </select>
+            <input type="text" aria-label="Amount from the advance" placeholder="₹" size={10} inputMode="decimal" value={use.amount} onChange={(e) => setUse({ ...use, amount: e.target.value })} />
+            <ActButton label="Use it" kind="primary" run={() => api('POST', `/payments/${id}/apply-advance`, { [use.key.startsWith('t') ? 'transporterBillId' : 'billId']: Number(use.key.slice(1)) || null, amount: use.amount }).then(() => (setUse({ key: '', amount: '' }), load()))} />
+          </div>
+        </Card>
+      ) : null}
+      {d.may.adviceSent && !p.adviceSentOn ? (
+        <Card title="Send the advice" wide>
+          <p className="small muted">Send the PDF to the vendor yourself, then note here where it went.</p>
+          <div className="row">
+            <input type="text" aria-label="Advice sent to" placeholder="E-mail or phone" size={28} value={sentTo} onChange={(e) => setSentTo(e.target.value)} />
+            <ActButton label="Advice sent" run={() => api('POST', `/payments/${id}/advice-sent`, { to: sentTo }).then(load)} />
+          </div>
+        </Card>
+      ) : null}
       {d.may.paid ? (
         <Card title="Paid" wide>
           <div className="row">

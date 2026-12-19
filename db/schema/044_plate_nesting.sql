@@ -56,7 +56,7 @@ CREATE INDEX plate_nest_part_line_ix ON plate_nest_part (order_line_id);
 
 -- What part of its rectangle a form really is, for the weight it should have. A custom form has no worked-out weight.
 CREATE FUNCTION nest_form_share(p_form text, p_outer numeric, p_inner numeric) RETURNS numeric LANGUAGE sql IMMUTABLE AS $$
-  SELECT CASE p_form WHEN 'circle' THEN pi()::numeric / 4 WHEN 'ring' THEN pi()::numeric / 4 * (1 - (p_inner * p_inner) / (p_outer * p_outer)) WHEN 'custom' THEN NULL ELSE 1 END
+  SELECT CASE p_form WHEN 'circle' THEN erp.exact_pi() / 4 WHEN 'ring' THEN erp.exact_pi() / 4 * (1 - (p_inner * p_inner) / (p_outer * p_outer)) WHEN 'custom' THEN NULL ELSE 1 END
 $$;
 CREATE FUNCTION nest_part_kg(p_part bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
   SELECT round(erp.piece_calc_weight_kg(sp.product_id, 1, p.length_mm, p.width_mm) * erp.nest_form_share(p.form, p.length_mm, p.inner_mm), 3)

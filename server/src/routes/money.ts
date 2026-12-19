@@ -9,7 +9,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
-import { paise } from '../decimal.js';
+import { fromPaise, paise } from '../decimal.js';
 import { nextDocumentNumber } from '../numbering.js';
 import { companyId, rethrowDb } from '../parties/common.js';
 import { sendWorkbook } from '../parties/excel.js';
@@ -28,6 +28,8 @@ const MODE_WORDS: Record<string, string> = { neft: 'NEFT', rtgs: 'RTGS', upi: 'U
 const RECEIPT_WORDS: Record<string, string> = { posted: 'Received', bounced: 'Bounced', cancelled: 'Cancelled' };
 const PAYMENT_WORDS: Record<string, string> = { draft: 'Draft', approved: 'Approved — to pay', paid: 'Paid', cancelled: 'Cancelled' };
 const money = (v?: string | null) => rupeeText(v ?? null);
+/** A bill of the due list (alias d) that already stands on a draft payment. */
+const PLANNED = `EXISTS (SELECT 1 FROM erp.vendor_payment_allocation a JOIN erp.vendor_payment p ON p.id = a.payment_id WHERE p.status = 'draft' AND (d.kind = 'bill' AND a.bill_id = d.id OR d.kind = 'transporter' AND a.transporter_bill_id = d.id))`;
 
 export function registerMoneyRoutes(app: FastifyInstance): void {
   const me = (r: FastifyRequest) => r.user!.id;
@@ -240,16 +242,79 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
   app.get<{ Querystring: { vendorId?: string } }>('/payments/due', { config: { permission: READ_PAYMENTS } }, async (request) => {
     const { rows } = await app.db.query(
       `SELECT d.kind, d.id::int AS id, d.number, d.vendor_id::int AS "vendorId", v.legal_name AS vendor, to_char(d.due_date, 'YYYY-MM-DD') AS "dueDate", d.total::text AS total, d.balance::text AS balance,
-              d.msme, v.payment_hold AS "onHold", d.due_date < erp.today_ist() AS overdue
-         FROM erp.payable_due d JOIN erp.vendor v ON v.id = d.vendor_id WHERE d.balance > 0 AND ($1::bigint IS NULL OR d.vendor_id = $1) ORDER BY d.due_date, d.id`, [idOf(request.query.vendorId)]);
-    return { bills: rows };
+              d.msme, d.msme_late AS "msmeLate", v.payment_hold AS "onHold", d.due_date < erp.today_ist() AS overdue, ${PLANNED} AS planned,
+              CASE WHEN NOT x.deducted AND x.tds > 0 THEN x.tds::text END AS tds, CASE WHEN NOT x.deducted AND x.tds > 0 THEN x.section END AS "tdsSection"
+         FROM erp.payable_due d JOIN erp.vendor v ON v.id = d.vendor_id LEFT JOIN erp.payable_tds x ON x.kind = d.kind AND x.id = d.id
+        WHERE d.balance > 0 AND ($1::bigint IS NULL OR d.vendor_id = $1) ORDER BY d.due_date, d.id`, [idOf(request.query.vendorId)]);
+    // W08: advances already paid and not yet used for a bill.
+    const advances = (await app.db.query(
+      `SELECT p.id::int AS id, p.number, v.legal_name AS vendor, p.vendor_id::int AS "vendorId", f.free::text AS free FROM erp.vendor_payment p JOIN erp.vendor v ON v.id = p.vendor_id
+         CROSS JOIN LATERAL (SELECT erp.vendor_advance_free(p.id) AS free) f WHERE p.is_advance AND p.status = 'paid' AND f.free > 0 AND ($1::bigint IS NULL OR p.vendor_id = $1) ORDER BY p.id`, [idOf(request.query.vendorId)])).rows;
+    return { bills: rows, advances, may: { plan: may(request, 'money.payment.create') } };
+  });
+
+  // W16: the weekly plan — the bills ticked on the due list become one draft payment per vendor (and per TDS section).
+  app.post<{ Body: Body }>('/payments/plan', { config: { permission: 'money.payment.create' }, schema: { body: anyObject } }, async (request, reply) => {
+    const errors: Errors = {};
+    const planDate = dateField(request.body.planDate, 'day of the plan', errors, 'planDate', true);
+    const picked = (Array.isArray(request.body.bills) ? (request.body.bills as Body[]) : []).slice(0, 200).map((b) => ({ kind: idOf(b.billId) ? 'bill' : 'transporter', id: idOf(b.billId) ?? idOf(b.transporterBillId) ?? 0 }));
+    if (picked.length === 0) errors.bills = 'Tick the bills to pay (W16).';
+    throwIfAny(errors);
+    const ids = await withActor(app.db, actorOf(request), async (db) => {
+      const { rows } = await db.query<{ kind: string; id: number; number: string; vendor_id: number; vendor: string; balance: string; section: string | null; tds: string | null; account: number | null; hold: boolean; planned: boolean }>(
+        `SELECT d.kind, d.id::int, d.number, d.vendor_id::int, v.legal_name AS vendor, d.balance::text, v.payment_hold AS hold, ${PLANNED} AS planned,
+                CASE WHEN NOT x.deducted AND x.tds > 0 AND x.tds < d.balance THEN x.section END AS section, x.tds::text,
+                (SELECT b.id::int FROM erp.vendor_bank_account b WHERE b.vendor_id = v.id AND erp.bank_account_usable_for_payment(b.id) ORDER BY b.is_default DESC, b.id LIMIT 1) AS account
+           FROM jsonb_to_recordset($1::jsonb) AS k(kind text, id bigint) JOIN erp.payable_due d ON d.kind = k.kind AND d.id = k.id AND d.balance > 0 JOIN erp.vendor v ON v.id = d.vendor_id
+           LEFT JOIN erp.payable_tds x ON x.kind = d.kind AND x.id = d.id ORDER BY v.legal_name, d.due_date, d.id`, [JSON.stringify(picked)]);
+      if (rows.length !== picked.length) throw new FlowError(409, 'A bill you ticked is already paid or no longer owed. Open the page again and tick the bills once more.');
+      const bad = [...new Set(rows.flatMap((r) => [
+        ...(r.hold ? [`${r.vendor} is on payment hold (W15).`] : []), ...(r.account ? [] : [`${r.vendor} has no approved bank account (W05).`]),
+        ...(r.planned ? [`Bill ${r.number} of ${r.vendor} is already on a draft payment.`] : [])]))];
+      if (bad.length) throw new FlowError(409, `The plan is not made: ${bad.join(' ')}`);
+      const groups = new Map<string, typeof rows>();
+      for (const r of rows) groups.set(`${r.vendor_id}|${r.section ?? ''}`, [...(groups.get(`${r.vendor_id}|${r.section ?? ''}`) ?? []), r]);
+      const made: number[] = [];
+      for (const g of groups.values()) {
+        const owed = g.reduce((a, r) => a + paise(r.balance), 0n);
+        const tds = g.reduce((a, r) => a + (r.section ? paise(r.tds!) : 0n), 0n);
+        const id = (await db.query<{ id: number }>(
+          `INSERT INTO erp.vendor_payment (company_id, vendor_id, payment_date, plan_date, amount, tds_amount, tds_section, mode, bank_account_id, is_advance, note, created_by)
+           VALUES ($1, $2, $3::date, $3::date, $4::numeric, $5::numeric, $6, 'neft', $7, false, 'Weekly plan', $8) RETURNING id::int AS id`,
+          [await companyId(db), g[0]!.vendor_id, planDate, fromPaise(owed - tds), fromPaise(tds), g[0]!.section, g[0]!.account, me(request)])).rows[0]!.id;
+        for (const r of g) await db.query(`INSERT INTO erp.vendor_payment_allocation (payment_id, bill_id, transporter_bill_id, amount) VALUES ($1, $2, $3, $4::numeric)`,
+          [id, r.kind === 'bill' ? r.id : null, r.kind === 'bill' ? null : r.id, r.balance]);
+        made.push(id);
+      }
+      return made;
+    }).catch(rethrowDb);
+    return reply.code(201).send({ ids });
+  });
+  // W16: the Owner approves the plan's drafts in one go; all or none.
+  app.post<{ Body: Body }>('/payments/plan/approve', { config: { permission: 'owner' }, schema: { body: anyObject } }, async (request) => {
+    const ids = (Array.isArray(request.body.ids) ? request.body.ids : []).slice(0, 200).map(idOf);
+    if (!ids.length || ids.includes(null)) throw new FlowError(400, 'Tick the draft payments to approve.');
+    await withActor(app.db, actorOf(request), async (db) => {
+      for (const id of ids) await approvePayment(db, id!, me(request));
+    }).catch(rethrowDb);
+    return { ok: true, approved: ids.length };
+  });
+  // X02: a transporter with 10 trucks or fewer declares it once a year; from then no TDS is suggested.
+  app.post<{ Body: Body }>('/payments/tds-declaration', { config: { permission: 'money.payment.create' }, schema: { body: anyObject } }, async (request, reply) => {
+    const errors: Errors = {};
+    const vendorId = idField(request.body.vendorId, 'transporter', errors, 'vendorId', true);
+    const on = dateField(request.body.declaredOn, 'date of the declaration', errors, 'declaredOn', true);
+    throwIfAny(errors);
+    await withActor(app.db, actorOf(request), (db) => db.query('INSERT INTO erp.transporter_declaration (vendor_id, declared_on, created_by) VALUES ($1, $2::date, $3)', [vendorId, on, me(request)])).catch(rethrowDb);
+    return reply.code(201).send({ ok: true });
   });
 
   async function paymentBody(id: number, request: FastifyRequest) {
     const head = (await app.db.query(
       `SELECT p.id::int AS id, p.number, p.status, p.vendor_id::int AS "vendorId", v.legal_name AS vendor, v.msme_udyam IS NOT NULL AS msme, to_char(p.payment_date, 'YYYY-MM-DD') AS "paymentDate",
               p.amount::text AS amount, p.tds_amount::text AS "tdsAmount", p.tds_section AS "tdsSection", p.mode, p.utr, p.cheque_no AS "chequeNo", p.is_advance AS "isAdvance", p.note,
-              p.status_reason AS "statusReason", b.bank_name || ' ' || right(b.account_number, 4) AS "bankAccount", p.created_by::int AS "createdById",
+              p.status_reason AS "statusReason", erp.vendor_advance_free(p.id)::text AS "advanceFree", to_char(p.plan_date, 'YYYY-MM-DD') AS "planDate",
+              to_char(p.advice_sent_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "adviceSentOn", p.advice_sent_to AS "adviceSentTo", b.bank_name || ' ' || right(b.account_number, 4) AS "bankAccount", p.created_by::int AS "createdById",
               cu.full_name AS "madeBy", au.full_name AS "approvedBy", pu.full_name AS "paidBy"
          FROM erp.vendor_payment p JOIN erp.vendor v ON v.id = p.vendor_id LEFT JOIN erp.vendor_bank_account b ON b.id = p.bank_account_id JOIN erp.app_user cu ON cu.id = p.created_by
          LEFT JOIN erp.app_user au ON au.id = p.approved_by LEFT JOIN erp.app_user pu ON pu.id = p.paid_by WHERE p.id = $1`, [id])).rows[0];
@@ -260,7 +325,8 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     const st = head.status as string;
     return { payment: { ...head, statusLabel: PAYMENT_WORDS[st], modeLabel: MODE_WORDS[head.mode] }, bills,
       may: { approve: st === 'draft' && request.user!.isOwner && head.createdById !== me(request), paid: st === 'approved' && may(request, 'money.payment.create'),
-             cancel: (st === 'draft' || st === 'approved') && may(request, 'money.payment.create') } };
+             cancel: (st === 'draft' || st === 'approved') && may(request, 'money.payment.create'),
+             useAdvance: st === 'paid' && head.isAdvance && may(request, 'money.payment.create'), advice: st === 'paid', adviceSent: st === 'paid' && may(request, 'money.payment.create') } };
   }
   app.get<{ Params: { id: number } }>('/payments/:id', { config: { permission: READ_PAYMENTS }, schema: { params: idParams } }, async (request) => paymentBody(request.params.id, request));
 
@@ -291,7 +357,8 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
       let warning: string | null = null;
       if (mode === 'cash') {
         const lim = (await db.query<{ lim: string }>(`SELECT CASE WHEN erp.vendor_is_transporter($1) THEN cash_transporter_limit ELSE cash_payment_limit END::text AS lim FROM erp.money_settings ORDER BY company_id LIMIT 1`, [vendorId])).rows[0]!.lim;
-        if (paise(amount!) > paise(lim)) warning = `Cash above ₹${lim} to one party in a day is not allowed as an expense under income tax (X04). Pay by bank if you can.`;
+        const day = (await db.query<{ sum: string }>(`SELECT sum(amount)::text FROM erp.vendor_payment WHERE vendor_id = $1 AND payment_date = $2::date AND mode = 'cash' AND status <> 'cancelled'`, [vendorId, paymentDate])).rows[0]!.sum;
+        if (paise(day) > paise(lim)) warning = `Cash above ₹${lim} to one vendor in a day (₹${day} on this day): income tax does not allow it as an expense (X04). Pay by bank if you can.`;
       }
       return { id, warning };
     }).catch(rethrowDb);
@@ -299,10 +366,38 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
   });
 
   const pstep = stepsOf(app, '/payments');
-  pstep('approve', 'owner', async (db, id, request) => {
-    const number = (await nextDocumentNumber(db, 'vendor_payment', 'vendor_payment', todayIn(app), me(request))).formatted;
+  async function approvePayment(db: pg.PoolClient, id: number, userId: number): Promise<{ number: string }> {
+    const number = (await nextDocumentNumber(db, 'vendor_payment', 'vendor_payment', todayIn(app), userId)).formatted;
     await must(db, `UPDATE erp.vendor_payment SET status = 'approved', number = $2 WHERE id = $1 AND status = 'draft'`, [id, number], 'Only a draft payment is approved.');
     return { number };
+  }
+  pstep('approve', 'owner', async (db, id, request) => approvePayment(db, id, me(request)));
+  // W08: a paid advance is used for a bill that came later, or taken back off it.
+  const onAdvance = async (db: pg.PoolClient, id: number, work: () => Promise<unknown>) => {
+    await db.query(`SELECT set_config('erp.advance_apply', $1, true)`, [String(id)]);
+    await work();
+    await db.query(`SELECT set_config('erp.advance_apply', '', true)`);
+  };
+  pstep('apply-advance', 'money.payment.create', async (db, id, request) => {
+    const b = request.body ?? {};
+    const errors: Errors = {};
+    const amount = rupeesField(b.amount, 'amount', errors, 'amount', true);
+    const bill = idOf(b.billId);
+    const transporterBill = idOf(b.transporterBillId);
+    if (!bill === !transporterBill) errors.billId = 'Choose the bill the advance pays (W08).';
+    throwIfAny(errors);
+    await onAdvance(db, id, () => db.query('INSERT INTO erp.vendor_payment_allocation (payment_id, bill_id, transporter_bill_id, amount) VALUES ($1, $2, $3, $4::numeric)', [id, bill, transporterBill, amount]));
+  });
+  pstep('take-back-advance', 'money.payment.create', async (db, id, request) => {
+    await onAdvance(db, id, () => must(db, `DELETE FROM erp.vendor_payment_allocation WHERE id = $1 AND payment_id = $2 AND EXISTS (SELECT 1 FROM erp.vendor_payment WHERE id = $2 AND is_advance AND status = 'paid')`,
+      [idOf(request.body?.allocationId), id], 'This amount is not on the advance any more.'));
+  }, 'taking the advance back');
+  // W17: the advice is printed and sent from the office; here only that it went, and to whom.
+  pstep('advice-sent', 'money.payment.create', async (db, id, request) => {
+    const errors: Errors = {};
+    const to = textField(request.body?.to, 120, 'e-mail or phone it was sent to', errors, 'to', true);
+    throwIfAny(errors);
+    await must(db, `UPDATE erp.vendor_payment SET advice_sent_at = now(), advice_sent_to = $2 WHERE id = $1 AND status = 'paid'`, [id, to], 'An advice goes out for a paid payment.');
   });
   pstep('paid', 'money.payment.create', async (db, id, request) => {
     const errors: Errors = {};
@@ -314,6 +409,25 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
   pstep('cancel', 'money.payment.create', async (db, id, _r, reason) => {
     await must(db, `UPDATE erp.vendor_payment SET status = 'cancelled', status_reason = $2 WHERE id = $1 AND status IN ('draft', 'approved')`, [id, reason], 'A paid payment is not cancelled.');
   }, 'cancelling');
+
+  // W17: what was paid, the TDS kept back, and the bills with their debit notes.
+  app.get<{ Params: { id: number } }>('/payments/:id/advice.pdf', { config: { permission: READ_PAYMENTS }, schema: { params: idParams } }, async (request, reply) => {
+    const { payment: p } = await paymentBody(request.params.id, request);
+    if (p.status !== 'paid') throw new FlowError(409, 'A payment advice is printed for a paid payment (W17).');
+    const bills = (await app.db.query<{ ours: string; theirs: string | null; on: string | null; total: string; dn: string; amount: string }>(
+      `SELECT coalesce(b.number, '') AS ours, coalesce(b.vendor_invoice_no, t.bill_no) AS theirs, to_char(coalesce(b.invoice_date, t.bill_date), 'YYYY-MM-DD') AS on,
+              coalesce((SELECT grand_total FROM erp.bill_totals(b.id)), (SELECT x.total FROM erp.payable_transporter_bill x WHERE x.transporter_bill_id = t.id))::text AS total,
+              coalesce((SELECT sum((erp.debit_note_totals(n.id)).grand_total) FROM erp.purchase_debit_note n WHERE n.bill_id = b.id AND n.status = 'posted'), 0)::text AS dn, a.amount::text AS amount
+         FROM erp.vendor_payment_allocation a LEFT JOIN erp.purchase_bill b ON b.id = a.bill_id LEFT JOIN erp.transporter_bill t ON t.id = a.transporter_bill_id WHERE a.payment_id = $1 ORDER BY a.id`, [request.params.id])).rows;
+    const pdf = await documentPdf(app.db, {
+      title: 'Payment advice', number: p.number, date: p.paymentDate, party: [p.vendor],
+      facts: [['Paid by', `${p.modeLabel}${p.utr ? ` · UTR ${p.utr}` : ''}${p.chequeNo ? ` · cheque ${p.chequeNo}` : ''}`], ['To account', p.bankAccount], ['Our remark', p.isAdvance ? 'Advance' : null]],
+      columns: [{ label: 'Your invoice', w: 130 }, { label: 'Date', w: 75 }, { label: 'Invoice total', w: 100, right: true }, { label: 'Debit notes', w: 95, right: true }, { label: 'Settled now', w: 115, right: true }],
+      rows: bills.map((b) => [`${b.theirs ?? ''}${b.ours ? `\nOur ref. ${b.ours}` : ''}`, pdfDay(b.on), money(b.total), money(b.dn), money(b.amount)]),
+      totals: [['Paid to you', money(p.amount)], [`TDS deducted${p.tdsSection ? ` (${p.tdsSection})` : ''}`, money(p.tdsAmount)], ['Settled in all', money(fromPaise(paise(p.amount) + paise(p.tdsAmount)))]], sign: false,
+    });
+    return sendPdf(reply, `advice-${p.number}`, pdf);
+  });
 
   app.get<{ Params: { id: number } }>('/receipts/:id/receipt.pdf', { config: { permission: READ_RECEIPTS }, schema: { params: idParams } }, async (request, reply) => {
     const d = await receiptBody(request.params.id, request);

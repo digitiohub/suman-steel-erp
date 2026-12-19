@@ -3,7 +3,7 @@
 //
 //   report.view          registers, ageing, GST cross-checks, HSN stock, the morning summary
 //   report.profit.view   profit (Owners only, RP07, RP10)
-// Not here: RP03 (matching the GSTR-2B file from the portal) — it needs the portal's file format, to be agreed with the CA.
+// RP03 (the GSTR-2B file against our bills) has its own page: gstr2b.ts.
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { FlowError } from '../auth/flows.js';
@@ -145,6 +145,25 @@ export const REPORTS: Record<string, Report> = {
             FROM erp.receivable r JOIN erp.customer cu ON cu.id = r.customer_id JOIN erp.customer_site s ON s.id = r.customer_site_id
            WHERE r.balance > 0 AND r.invoice_date <= $2 AND $1::date IS NOT NULL ORDER BY cu.legal_name, r.due_date`,
   },
+  'tds-payable': {
+    title: 'TDS on vendor bills', about: 'Each bill on which TDS is due: the section, the year’s total of that PAN, and what was deducted when it was paid (X01). Your CA confirms the rates in Settings.', permission: 'report.view',
+    columns: [['Section', 'section', 'text'], ['Vendor', 'vendor', 'text'], ['PAN', 'pan', 'text'], ['Document', 'number', 'text'], ['Date', 'date', 'text'], ['Value', 'base', 'money'], ['Year so far', 'running', 'money'],
+              ['TDS on', 'onAmount', 'money'], ['Rate %', 'rate', 'text'], ['TDS due', 'tds', 'money'], ['Deducted', 'deducted', 'text']],
+    totals: ['base', 'onAmount', 'tds'],
+    sql: `SELECT x.section, x.vendor, x.pan, x.number, to_char(x.bill_date, 'YYYY-MM-DD') AS date, x.base::text, x.running::text, x.on_amount::text AS "onAmount", trim_scale(x.rate)::text AS rate, x.tds::text, CASE WHEN x.deducted THEN 'Yes' ELSE 'Not yet' END AS deducted
+            FROM erp.payable_tds x WHERE x.tds > 0 AND x.bill_date BETWEEN $1 AND $2
+          UNION ALL
+          SELECT p.tds_section, v.legal_name, v.pan, 'Payment ' || p.number, to_char(p.payment_date, 'YYYY-MM-DD'), (p.amount + p.tds_amount)::text, NULL, NULL, NULL, p.tds_amount::text, 'Yes'
+            FROM erp.vendor_payment p JOIN erp.vendor v ON v.id = p.vendor_id WHERE p.status IN ('approved', 'paid') AND p.tds_section IN ('194J', '194H') AND p.payment_date BETWEEN $1 AND $2
+          ORDER BY 1, 2, 5`,
+  },
+  'msme-dues': {
+    title: 'MSME dues', about: 'Unpaid bills of MSME vendors with the last day to pay: 15 days from the bill, or the days agreed (X03). A bill still unpaid after it on 31 March is added to the income of the year.', permission: 'report.view',
+    columns: [['Vendor', 'vendor', 'text'], ['Udyam no.', 'udyam', 'text'], ['Bill', 'number', 'text'], ['Bill date', 'date', 'text'], ['Pay by', 'payBy', 'text'], ['Status', 'status', 'text'], ['Still owed', 'balance', 'money']],
+    totals: ['balance'],
+    sql: `SELECT v.legal_name AS vendor, v.msme_udyam AS udyam, d.number, to_char(d.bill_date, 'YYYY-MM-DD') AS date, to_char(d.bill_date + coalesce(nullif(v.credit_days, 0), 15), 'YYYY-MM-DD') AS "payBy", CASE WHEN d.msme_late THEN 'Late' ELSE 'In time' END AS status, d.balance::text
+            FROM erp.payable_due d JOIN erp.vendor v ON v.id = d.vendor_id WHERE d.msme AND d.balance > 0 AND d.bill_date <= $2 AND $1::date IS NOT NULL ORDER BY 5, 1`,
+  },
   profit: {
     title: 'Profit by invoice line', about: 'Sales value less the cost of the bars sent (₹/kg of each bar) and its job-work cost (RP07, JW11). Owners only.', permission: 'report.profit.view',
     columns: [['Invoice', 'number', 'text'], ['Date', 'date', 'text'], ['Customer', 'customer', 'text'], ['Item', 'item', 'text'], ['Kg', 'kg', 'kg'], ['Sales value', 'sales', 'money'], ['Cost', 'cost', 'money'],
@@ -227,7 +246,8 @@ export function registerReportRoutes(app: FastifyInstance): void {
               (SELECT count(*)::int FROM erp.stock_balance WHERE location IN ('qc_hold', 'returned_qc') AND pieces > 0) AS "heldBars",
               (SELECT count(*)::int FROM erp.job_work_at_vendor WHERE over_300) AS "jobWorkOver300",
               (SELECT count(*)::int FROM erp.sales_invoice WHERE status = 'submitted') + (SELECT count(*)::int FROM erp.vendor_payment WHERE status = 'draft')
-                + (SELECT count(*)::int FROM erp.stock_adjustment WHERE status = 'pending') AS "approvalsWaiting"`)).rows[0];
+                + (SELECT count(*)::int FROM erp.stock_adjustment WHERE status = 'pending') AS "approvalsWaiting",
+              (SELECT count(*)::int FROM erp.payable_due WHERE msme_late AND balance > 0) AS "msmeLate", extract(month FROM erp.today_ist()) = 3 AS "march"`)).rows[0];
     return { summary: r };
   });
 }

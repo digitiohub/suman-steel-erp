@@ -17,7 +17,7 @@ import { sendWorkbook } from '../parties/excel.js';
 import { clean, type FieldErrors } from '../parties/rules.js';
 import { BASIS_WORDS, idOf, needReason, notFound, type RateBasis } from '../purchase/lines.js';
 import { requireReviewed } from '../review.js';
-import { placeWord, activeRacks, checkOpeningRow, loadStockProducts, LOCATION_WORDS, LOCATIONS, openingMissing, openingProblems, parseRateValue, saveOpeningRows, type Location, type OpeningRowInput } from '../stock/rules.js';
+import { activeRacks, checkOpeningRow, loadStockProducts, LOCATIONS, openingMissing, openingProblems, parseRateValue, PASSING_WORDS, placeWord, saveOpeningRows, type Location, type OpeningRowInput } from '../stock/rules.js';
 import { may } from './customers.js';
 
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
@@ -37,9 +37,9 @@ export function registerStockRoutes(app: FastifyInstance): void {
     { config: { permission: READ_RACKS }, schema: { querystring: { type: 'object', properties: { all: { type: 'string', maxLength: 5 } } } } },
     async (request) => {
       const { rows } = await app.db.query(
-        `SELECT r.id::int AS id, r.code, r.name, r.area, r.is_active AS "isActive", r.status_reason AS "statusReason", u.full_name AS "createdBy",
+        `SELECT r.id::int AS id, r.code, r.name, r.area, r.is_active AS "isActive", r.status_reason AS "statusReason", u.full_name AS "createdBy", r.branch_id::int AS "branchId", h.name AS branch,
                 (SELECT count(*)::int FROM erp.stock_balance b WHERE b.rack_id = r.id) AS pieces
-           FROM erp.rack r LEFT JOIN erp.app_user u ON u.id = r.created_by
+           FROM erp.rack r JOIN erp.branch h ON h.id = r.branch_id LEFT JOIN erp.app_user u ON u.id = r.created_by
           WHERE $1 OR r.is_active ORDER BY r.is_active DESC, r.code`,
         [request.query.all === 'yes'],
       );
@@ -47,7 +47,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
     },
   );
 
-  function checkRack(body: Record<string, unknown>, isNew: boolean): { code: string; name: string; area: string } {
+  function checkRack(body: Record<string, unknown>, isNew: boolean): { code: string; name: string; area: string; branchId: number | null } {
     const errors: FieldErrors = {};
     const code = clean(body.code).toUpperCase().replace(/\s+/g, '');
     if (isNew) {
@@ -60,8 +60,9 @@ export function registerStockRoutes(app: FastifyInstance): void {
     const area = clean(body.area);
     if (!area) errors.area = 'Enter the warehouse or area, for example “Warehouse A”.';
     else if (area.length > 60) errors.area = 'The area is longer than 60 characters.';
+    const branchId = idOf(body.branchId);   // BT01: left empty, the main godown
     if (Object.keys(errors).length) throw new FieldsError(errors);
-    return { code, name, area };
+    return { code, name, area, branchId };
   }
 
   app.post<{ Body: Record<string, unknown> }>('/racks', { config: { permission: 'stock.rack.manage' }, schema: { body: anyObject } }, async (request, reply) => {
@@ -70,7 +71,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
     const exists = await app.db.query('SELECT 1 FROM erp.rack WHERE company_id = $1 AND code = $2', [company, r.code]);
     if (exists.rowCount) throw new FieldsError({ code: `Rack ${r.code} is already in the rack list.` });
     const newId = await withActor(app.db, actorOf(request), async (db) =>
-      (await db.query<{ id: number }>('INSERT INTO erp.rack (company_id, code, name, area, created_by) VALUES ($1, $2, $3, $4, $5) RETURNING id::int AS id', [company, r.code, r.name, r.area, request.user!.id])).rows[0]!.id,
+      (await db.query<{ id: number }>('INSERT INTO erp.rack (company_id, code, name, area, created_by, branch_id) VALUES ($1, $2, $3, $4, $5, coalesce($6, erp.main_branch())) RETURNING id::int AS id', [company, r.code, r.name, r.area, request.user!.id, r.branchId])).rows[0]!.id,
     ).catch(rethrowDb);
     return reply.code(201).send({ id: newId });
   });
@@ -78,7 +79,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
   app.put<{ Params: { id: number }; Body: Record<string, unknown> }>('/racks/:id', { config: { permission: 'stock.rack.manage' }, schema: { params: idParams, body: anyObject } }, async (request) => {
     const r = checkRack(request.body, false);
     await withActor(app.db, actorOf(request), async (db) => {
-      const { rowCount } = await db.query('UPDATE erp.rack SET name = $2, area = $3 WHERE id = $1', [request.params.id, r.name, r.area]);
+      const { rowCount } = await db.query('UPDATE erp.rack SET name = $2, area = $3, branch_id = coalesce($4, branch_id) WHERE id = $1', [request.params.id, r.name, r.area, r.branchId]);
       if (!rowCount) throw notFound('rack');
     }).catch(rethrowDb);
     return { ok: true };
@@ -111,8 +112,9 @@ export function registerStockRoutes(app: FastifyInstance): void {
     properties: {
       q: { type: 'string', maxLength: 100 },
       shape: { type: 'string', maxLength: 20 },
-      location: { type: 'string', enum: ['', ...LOCATIONS] },
+      location: { type: 'string', enum: ['', ...LOCATIONS, ...Object.keys(PASSING_WORDS)] },
       rackId: id,
+      branchId: id,
       status: { type: 'string', enum: ['', 'rate_pending', 'nominal', 'measured', 'bundle', 'heat_missing', 'mtc_pending'] },
       page: { type: 'integer', minimum: 1, maximum: 100000 },
       pageSize: { type: 'integer', minimum: 1, maximum: 200 },
@@ -121,17 +123,17 @@ export function registerStockRoutes(app: FastifyInstance): void {
       dir: { type: 'string', enum: ['asc', 'desc'] },
     },
   };
-  type StockQ = { q?: string; shape?: string; location?: string; rackId?: number; status?: string; page?: number; pageSize?: number };
+  type StockQ = { q?: string; shape?: string; location?: string; rackId?: number; branchId?: number; status?: string; page?: number; pageSize?: number };
   const STOCK_FROM = `FROM erp.stock_balance b JOIN erp.stock_piece sp ON sp.id = b.piece_id JOIN erp.product p ON p.id = sp.product_id
                        JOIN erp.grade g ON g.id = p.grade_id JOIN erp.shape s ON s.code = p.shape_code LEFT JOIN erp.rack r ON r.id = b.rack_id
                        LEFT JOIN erp.grn_line gl ON gl.id = sp.grn_line_id LEFT JOIN erp.grn gr ON gr.id = gl.grn_id`;
   const stockWhere = `($1 = '' OR sp.number ILIKE $2 OR p.code ILIKE $2 OR g.code ILIKE $2 OR erp.product_label(p.id) ILIKE $2 OR sp.heat_no ILIKE $2 OR gr.number ILIKE $2 OR sp.old_marking ILIKE $2)
-                      AND ($3 = '' OR p.shape_code = $3) AND ($4 = '' OR b.location = $4) AND ($5::bigint IS NULL OR b.rack_id = $5)
+                      AND ($3 = '' OR p.shape_code = $3) AND ($4 = '' OR b.location = $4) AND ($5::bigint IS NULL OR b.rack_id = $5) AND ($7::bigint IS NULL OR r.branch_id = $7)
                       AND ($6 = '' OR ($6 = 'rate_pending' AND sp.value IS NULL) OR ($6 = 'nominal' AND sp.length_status = 'nominal')
                            OR ($6 = 'measured' AND sp.length_status = 'measured') OR ($6 = 'bundle' AND sp.pieces > 1) OR ($6 = 'heat_missing' AND sp.heat_no IS NULL) OR ($6 = 'mtc_pending' AND sp.mtc_pending))`;
   const stockParams = (r: StockQ) => {
     const q = clean(r.q);
-    return [q, likePattern(q), clean(r.shape), clean(r.location), r.rackId ?? null, clean(r.status)];
+    return [q, likePattern(q), clean(r.shape), clean(r.location), r.rackId ?? null, clean(r.status), r.branchId ?? null];
   };
   // The value of what is left of a piece: its value × the share of its weight still in this location.
   const VALUE = `CASE WHEN sp.value IS NULL THEN NULL WHEN b.weight_kg = sp.weight_kg THEN sp.value ELSE round(sp.value * b.weight_kg / sp.weight_kg, 2) END`;
@@ -150,7 +152,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
                 -- Owner, 17 Nov 2026: a bar received on a GRN and not checked yet is usable, with the warning "QC not done yet".
                 (b.location = 'main' AND sp.source = 'grn' AND NOT EXISTS (SELECT 1 FROM erp.qc_mark q WHERE q.piece_id = sp.id AND q.to_location = 'main')) AS "qcNotDone",
                 CASE WHEN sp.section IS NOT NULL THEN erp.size_label(p.shape_code, erp.product_dims(p) || sp.section) END AS "actualSize"
-           ${STOCK_FROM} WHERE ${stockWhere} ORDER BY p.code, sp.number, b.location ${all ? '' : 'LIMIT $7 OFFSET $8'}`,
+           ${STOCK_FROM} WHERE ${stockWhere} ORDER BY p.code, sp.number, b.location ${all ? '' : 'LIMIT $8 OFFSET $9'}`,
         all ? params : [...params, pageSize, (page - 1) * pageSize],
       );
       const shown = rows.map((r) => ({
@@ -186,9 +188,9 @@ export function registerStockRoutes(app: FastifyInstance): void {
            ${STOCK_FROM} WHERE ${stockWhere.replace("AND ($4 = '' OR b.location = $4)", "AND ($4::text IS NOT NULL OR true)")} GROUP BY b.location`,
         params,
       );
-      const locs = new Map(byLocation.rows.map((r) => [r.location, r]));
+      const locs = new Map(byLocation.rows.map((r) => [r.location as string, r]));
       return redactMoney({
-        byLocation: LOCATIONS.map((l) => ({ location: l, label: LOCATION_WORDS[l], rows: locs.get(l)?.rows ?? 0, pieces: locs.get(l)?.pieces ?? '0', kg: locs.get(l)?.kg ?? '0.000' })),
+        byLocation: [...LOCATIONS, ...Object.keys(PASSING_WORDS).filter((l) => locs.has(l))].map((l) => ({ location: l, label: placeWord(l), rows: locs.get(l)?.rows ?? 0, pieces: locs.get(l)?.pieces ?? '0', kg: locs.get(l)?.kg ?? '0.000' })),
         pieces: shownSafe,
         total: t.rows,
         totals: { pieces: t.pieces, kg: t.kg, lengthMm: t.length, value: t.value, ratePending: t.pending },

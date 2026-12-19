@@ -671,6 +671,9 @@ export function CustomerViewScreen({ id }: { id: number }) {
           </div>
           <ReplaceLinks kind="customer" replacedBy={c.replacedBy} replaces={c.replaces} />
         </div>
+        <div className="view-actions">
+          <button type="button" className="secondary" onClick={() => navigate(`/customers/${c.id}/360`)}>Customer 360</button>
+        </div>
         {may.edit ? (
           <div className="view-actions">
             <button type="button" className="secondary" onClick={() => navigate(`/customers/${c.id}/edit`)}>
