@@ -92,7 +92,7 @@ test('TL01 / TL02 / TL03 / TL07 / TL11 — An Owner connects Tally (TEST), a bil
   await snap(page, 'tally-connection-1-settings');
 
   await step(page, 'The connector asks for work and posts to Tally: Tally takes one voucher and refuses the other, saying why');
-  const claim = await asConnector(key, '/tally/connector/claim', { tallyCompany: COMPANY });
+  const claim = await asConnector(key, '/tally/connector/claim', { tallyCompany: COMPANY, limit: 25 });   // other flows' vouchers wait in front
   expect(claim.json.vouchers).toHaveLength(2);
   await asConnector(key, '/tally/connector/result', { id: claim.json.vouchers[0]!.id, ok: true, tallyRef: '1021' });
   await asConnector(key, '/tally/connector/result', { id: claim.json.vouchers[1]!.id, ok: false, error: 'Ledger "DEMO Satara Tool Room A/c" does not exist in company DEMO Suman Steels (TEST copy)!' });
