@@ -11,7 +11,7 @@ import { actorOf, withActor } from '../audit.js';
 import { FlowError } from '../auth/flows.js';
 import { fromPaise, paise } from '../decimal.js';
 import { nextDocumentNumber } from '../numbering.js';
-import { companyId, rethrowDb } from '../parties/common.js';
+import { companyId, FieldsError, rethrowDb } from '../parties/common.js';
 import { sendWorkbook } from '../parties/excel.js';
 import { clean } from '../parties/rules.js';
 import { idOf, notFound } from '../purchase/lines.js';
@@ -27,6 +27,8 @@ const MODES = ['neft', 'rtgs', 'upi', 'imps', 'cheque', 'dd', 'cash'] as const;
 const MODE_WORDS: Record<string, string> = { neft: 'NEFT', rtgs: 'RTGS', upi: 'UPI', imps: 'IMPS', cheque: 'Cheque', dd: 'Demand draft', cash: 'Cash' };
 const RECEIPT_WORDS: Record<string, string> = { posted: 'Received', bounced: 'Bounced', cancelled: 'Cancelled' };
 const PAYMENT_WORDS: Record<string, string> = { draft: 'Draft', approved: 'Approved — to pay', paid: 'Paid', cancelled: 'Cancelled' };
+export const READ_MONTHS = 'any:purchase.bill.create|money.receipt.create|sales.invoice.create';
+const TDS_SECTIONS = ['194Q', '194C', '194J', '194H'] as const;
 const money = (v?: string | null) => rupeeText(v ?? null);
 /** A bill of the due list (alias d) that already stands on a draft payment. */
 const PLANNED = `EXISTS (SELECT 1 FROM erp.vendor_payment_allocation a JOIN erp.vendor_payment p ON p.id = a.payment_id WHERE p.status = 'draft' AND (d.kind = 'bill' AND a.bill_id = d.id OR d.kind = 'transporter' AND a.transporter_bill_id = d.id))`;
@@ -40,12 +42,13 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
   registerList(app, {
     path: '/receipts', permission: READ_RECEIPTS, key: 'receipts', order: 'r.id DESC', file: 'receipts',
     from: `erp.receipt r JOIN erp.customer c ON c.id = r.customer_id`,
-    columns: `r.id::int AS id, r.number, r.status, c.legal_name AS customer, to_char(r.receipt_date, 'YYYY-MM-DD') AS "receiptDate", r.mode, r.amount::text AS amount, r.tds_amount::text AS "tdsAmount",
+    columns: `r.id::int AS id, r.number, r.status, c.legal_name AS customer, to_char(r.receipt_date, 'YYYY-MM-DD') AS "receiptDate", r.mode, r.amount::text AS amount, r.tds_amount::text AS "tdsAmount", r.tds_section AS "tdsSection", to_char(r.tds_seen_on, 'YYYY-MM-DD') AS "tdsSeenOn",
               coalesce(r.utr, r.cheque_no) AS reference, erp.receipt_unallocated(r.id)::text AS "onAccount"`,
     search: ['r.number', 'c.legal_name', 'r.utr', 'r.cheque_no'],
-    statuses: { posted: `r.status = 'posted'`, bounced: `r.status = 'bounced'`, cancelled: `r.status = 'cancelled'`, on_account: `r.status = 'posted' AND erp.receipt_unallocated(r.id) > 0` },
+    statuses: { posted: `r.status = 'posted'`, bounced: `r.status = 'bounced'`, cancelled: `r.status = 'cancelled'`, on_account: `r.status = 'posted' AND erp.receipt_unallocated(r.id) > 0`,
+      tds_waiting: `r.status = 'posted' AND r.tds_amount > 0 AND r.tds_seen_on IS NULL` },
     ids: { customerId: 'r.customer_id' }, date: 'r.receipt_date',
-    excel: [['Number', 'number'], ['Status', 'statusLabel'], ['Customer', 'customer'], ['Date', 'receiptDate'], ['Mode', 'modeLabel'], ['Amount (₹)', 'amount'], ['TDS (₹)', 'tdsAmount'], ['Reference', 'reference'], ['On account (₹)', 'onAccount']],
+    excel: [['Number', 'number'], ['Status', 'statusLabel'], ['Customer', 'customer'], ['Date', 'receiptDate'], ['Mode', 'modeLabel'], ['Amount (₹)', 'amount'], ['TDS (₹)', 'tdsAmount'], ['TDS section', 'tdsSection'], ['TDS seen on', 'tdsSeenOn'], ['Reference', 'reference'], ['On account (₹)', 'onAccount']],
     finish: (rows) => rows.map((r) => ({ ...r, statusLabel: RECEIPT_WORDS[r.status as string], modeLabel: MODE_WORDS[r.mode as string] })),
     extra: (request) => ({ may: { create: may(request, 'money.receipt.create') } }),
   });
@@ -77,7 +80,7 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
   async function receiptBody(id: number, request: FastifyRequest) {
     const head = (await app.db.query(
       `SELECT r.id::int AS id, r.number, r.status, r.customer_id::int AS "customerId", c.legal_name AS customer, to_char(r.receipt_date, 'YYYY-MM-DD') AS "receiptDate", r.amount::text AS amount,
-              r.mode, r.bank, r.cheque_no AS "chequeNo", to_char(r.cheque_date, 'YYYY-MM-DD') AS "chequeDate", r.utr, r.tds_amount::text AS "tdsAmount", r.advance_order_id::int AS "advanceOrderId",
+              r.mode, r.bank, r.cheque_no AS "chequeNo", to_char(r.cheque_date, 'YYYY-MM-DD') AS "chequeDate", r.utr, r.tds_amount::text AS "tdsAmount", r.tds_section AS "tdsSection", to_char(r.tds_seen_on, 'YYYY-MM-DD') AS "tdsSeenOn", r.advance_order_id::int AS "advanceOrderId",
               (SELECT number FROM erp.sales_order WHERE id = r.advance_order_id) AS "advanceOrder", r.note, r.status_reason AS "statusReason", u.full_name AS "madeBy",
               erp.receipt_unallocated(r.id)::text AS "onAccount"
          FROM erp.receipt r JOIN erp.customer c ON c.id = r.customer_id JOIN erp.app_user u ON u.id = r.created_by WHERE r.id = $1`, [id])).rows[0];
@@ -88,7 +91,8 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     const make = may(request, 'money.receipt.create');
     const posted = head.status === 'posted';
     return { receipt: { ...head, statusLabel: RECEIPT_WORDS[head.status], modeLabel: MODE_WORDS[head.mode] }, allocations,
-      may: { allocate: posted && make && paise(head.onAccount) > 0n, undo: posted && make, bounce: posted && make && head.mode === 'cheque', cancel: posted && make, move: posted && make } };
+      may: { allocate: posted && make && paise(head.onAccount) > 0n, undo: posted && make, bounce: posted && make && head.mode === 'cheque', cancel: posted && make, move: posted && make,
+        tdsSeen: posted && make && head.tdsAmount !== '0.00' && !head.tdsSeenOn } };
   }
   app.get<{ Params: { id: number } }>('/receipts/:id', { config: { permission: READ_RECEIPTS }, schema: { params: idParams } }, async (request) => receiptBody(request.params.id, request));
 
@@ -118,18 +122,20 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     if (chequeNo && !/^\d{6}$/.test(chequeNo)) errors.chequeNo = 'A cheque number has 6 digits.';
     const utr = textField(b.utr, 30, 'UTR', errors, 'utr');
     if (utr && utr.length < 6) errors.utr = 'The UTR is at least 6 characters.';
+    const tds = rupeesField(b.tdsAmount, 'TDS', errors, 'tdsAmount') ?? '0';
+    const section = oneOf(b.tdsSection, TDS_SECTIONS, 'TDS section', errors, 'tdsSection', paise(tds) > 0n);   // M11
     const values = [customerId, receiptDate, amount, mode, textField(b.bank, 80, 'bank', errors, 'bank'), mode === 'cheque' ? chequeNo : null, dateField(b.chequeDate, 'cheque date', errors, 'chequeDate'), utr,
-      rupeesField(b.tdsAmount, 'TDS', errors, 'tdsAmount') ?? '0', idField(b.advanceOrderId, 'order', errors, 'advanceOrderId'), textField(b.note, 300, 'note', errors, 'note')];
+      tds, idField(b.advanceOrderId, 'order', errors, 'advanceOrderId'), textField(b.note, 300, 'note', errors, 'note'), paise(tds) > 0n ? section : null];
     throwIfAny(errors);
     const out = await withActor(app.db, actorOf(request), (db) => makeReceipt(db, me(request), values, b.allocations ?? 'auto')).catch(rethrowDb);
     return reply.code(201).send(out);
   });
-  /** values: customer, date, amount, mode, bank, cheque no., cheque date, UTR, TDS, advance order, note. */
+  /** values: customer, date, amount, mode, bank, cheque no., cheque date, UTR, TDS, advance order, note, TDS section. */
   async function makeReceipt(db: pg.PoolClient, userId: number, values: unknown[], allocations: unknown) {
     const number = (await nextDocumentNumber(db, 'receipt', 'receipt', values[1] as string, userId)).formatted;
     const id = (await db.query<{ id: number }>(
-      `INSERT INTO erp.receipt (company_id, number, customer_id, receipt_date, amount, mode, bank, cheque_no, cheque_date, utr, tds_amount, advance_order_id, note, created_by)
-       VALUES ($1, $2, $3, $4::date, $5::numeric, $6, $7, $8, $9::date, $10, $11::numeric, $12, $13, $14) RETURNING id::int AS id`,
+      `INSERT INTO erp.receipt (company_id, number, customer_id, receipt_date, amount, mode, bank, cheque_no, cheque_date, utr, tds_amount, advance_order_id, note, tds_section, created_by)
+       VALUES ($1, $2, $3, $4::date, $5::numeric, $6, $7, $8, $9::date, $10, $11::numeric, $12, $13, $14, $15) RETURNING id::int AS id`,
       [await companyId(db), number, ...values, userId])).rows[0]!.id;
     if (!values[9]) await allocate(db, id, allocations, userId);   // an advance against an order stays on account (S09)
     return { id, number };
@@ -140,7 +146,7 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     const c = (await db.query<{ customer_id: number; amount: string; bank: string; cheque_no: string; cheque_date: string }>(
       `SELECT customer_id::int, amount::text, bank, cheque_no, cheque_date::text FROM erp.pdc_cheque WHERE id = $1 AND status = 'deposited' FOR UPDATE`, [id])).rows[0];
     if (!c) throw new FlowError(409, 'Only a deposited cheque clears.');
-    const r = await makeReceipt(db, me(request), [c.customer_id, todayIn(app), c.amount, 'cheque', c.bank, c.cheque_no, c.cheque_date, null, '0', null, 'Post-dated cheque cleared'], 'auto');
+    const r = await makeReceipt(db, me(request), [c.customer_id, todayIn(app), c.amount, 'cheque', c.bank, c.cheque_no, c.cheque_date, null, '0', null, 'Post-dated cheque cleared', null], 'auto');
     await db.query(`UPDATE erp.pdc_cheque SET status = 'cleared', receipt_id = $2 WHERE id = $1`, [id, r.id]);
     return r;
   });
@@ -157,11 +163,18 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
   rstep('cancel', 'money.receipt.create', async (db, id, _r, reason) => {
     await must(db, `UPDATE erp.receipt SET status = 'cancelled', status_reason = $2 WHERE id = $1 AND status = 'posted'`, [id, reason], 'Only a received receipt is cancelled.');
   }, 'cancelling');
-  rstep('move', 'money.receipt.create', async (db, id, request) => {
+  // M17: one step — off the wrong customer's invoices, over to the right one, onto theirs.
+  rstep('move', 'money.receipt.create', async (db, id, request, reason) => {
     const to = idOf(request.body?.customerId);
-    if (!to) throw new FlowError(400, 'Choose the customer the money really came from.');
-    await must(db, `UPDATE erp.receipt SET customer_id = $2, advance_order_id = NULL WHERE id = $1 AND status = 'posted'`, [id, to], 'Only a received receipt is moved.');
+    if (!to) throw new FieldsError({ customerId: 'Choose the customer the money really came from.' });
+    await db.query(`UPDATE erp.receipt_allocation SET undone_by = $2, undone_at = now(), undo_reason = left('Moved to another customer: ' || $3, 300) WHERE receipt_id = $1 AND undone_at IS NULL`, [id, me(request), reason]);
+    await must(db, `UPDATE erp.receipt SET customer_id = $2, advance_order_id = NULL WHERE id = $1 AND status = 'posted' AND customer_id <> $2`, [id, to], 'Only a received receipt is moved, and to another customer.');
+    await allocate(db, id, 'auto', me(request));
   }, 'moving it');
+  // M11: the TDS is in our Form 26AS, or its certificate came.
+  rstep('tds-seen', 'money.receipt.create', async (db, id, request) => {
+    await must(db, `UPDATE erp.receipt SET tds_seen_on = erp.today_ist(), tds_seen_by = $2 WHERE id = $1 AND status = 'posted' AND tds_amount > 0 AND tds_seen_on IS NULL`, [id, me(request)], 'No TDS of this receipt is waiting.');
+  });
   app.post<{ Params: { id: number }; Body: Body }>('/receipt-allocations/:id/undo', { config: { permission: 'money.receipt.create' }, schema: { params: idParams } }, async (request) => {
     const reason = clean(request.body?.reason);
     if (!reason) throw new FlowError(400, 'Give a reason for taking the money off the invoice (M09).');
@@ -194,32 +207,46 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     const { rows } = await app.db.query(RECEIVABLE_SQL, [idOf(request.query.customerId)]);
     return sendWorkbook(reply, 'outstanding.xlsx', 'Outstanding', [['Customer', 'customer'], ['Plant', 'plant'], ['Invoice', 'number'], ['Date', 'invoiceDate'], ['Due', 'dueDate'], ['Total (₹)', 'total'], ['Still owed (₹)', 'balance'], ['Days overdue', 'daysOverdue'], ['Age', 'bucket']], rows);
   });
-  // U: the customer's statement — every invoice, credit note and receipt in date order, with the running balance.
-  app.get<{ Params: { id: number }; Querystring: { from?: string; to?: string } }>('/customers/:id/statement.pdf', { config: { permission: READ_RECEIPTS }, schema: { params: idParams } }, async (request, reply) => {
+  // U04: the customer's statement for any period — invoices, credit notes, receipts, TDS and write-offs in date order with the
+  // running balance; money once entered here by mistake shows with its removal (M17). As PDF, or Excel.
+  async function statement(customer: number, query: { from?: string; to?: string }) {
     const errors: Errors = {};
-    const from = dateField(request.query.from, 'from date', errors, 'from') ?? '2000-01-01';
-    const to = dateField(request.query.to, 'to date', errors, 'to') ?? todayIn(app);
+    const from = dateField(query.from, 'from date', errors, 'from');
+    const to = dateField(query.to, 'to date', errors, 'to') ?? todayIn(app);
+    if (from && from > to) errors.to = 'The to date is before the from date.';
     throwIfAny(errors);
-    const c = (await app.db.query<{ name: string; gstin: string | null }>('SELECT legal_name AS name, gstin FROM erp.customer WHERE id = $1', [request.params.id])).rows[0];
+    const c = (await app.db.query<{ name: string; gstin: string | null }>('SELECT legal_name AS name, gstin FROM erp.customer WHERE id = $1', [customer])).rows[0];
     if (!c) throw notFound('customer');
     const { rows } = await app.db.query<{ d: string; what: string; ref: string; debit: string | null; credit: string | null; balance: string }>(
-      `WITH e AS (
-         SELECT i.invoice_date AS d, 1 AS o, i.id, 'Invoice' AS what, i.number AS ref, (erp.invoice_totals(i.id)).grand_total AS debit, NULL::numeric AS credit
-           FROM erp.sales_invoice i JOIN erp.customer_site s ON s.id = i.customer_site_id WHERE s.customer_id = $1 AND i.status = 'posted'
-         UNION ALL SELECT n.note_date, 2, n.id, 'Credit note', n.number, NULL, (erp.credit_note_totals(n.id)).grand_total
-           FROM erp.sales_credit_note n JOIN erp.sales_invoice i ON i.id = n.invoice_id JOIN erp.customer_site s ON s.id = i.customer_site_id WHERE s.customer_id = $1 AND n.status = 'posted'
-         UNION ALL SELECT r.receipt_date, 3, r.id, 'Receipt', r.number, NULL, r.amount + r.tds_amount FROM erp.receipt r WHERE r.customer_id = $1 AND r.status = 'posted')
-       SELECT to_char(d, 'YYYY-MM-DD') AS d, what, ref, debit::text, credit::text,
-              (sum(coalesce(debit, 0) - coalesce(credit, 0)) OVER (ORDER BY d, o, id))::text AS balance
-         FROM e WHERE d <= $2::date ORDER BY d, o, id`, [request.params.id, to]);
-    const shown = rows.filter((r) => r.d >= from);
+      `WITH mine AS (SELECT i.* FROM erp.sales_invoice i JOIN erp.customer_site s ON s.id = i.customer_site_id WHERE s.customer_id = $1 AND i.status = 'posted'), e AS (
+         SELECT i.invoice_date AS d, 1 AS o, i.id, 'Invoice' AS what, i.number AS ref, (erp.invoice_totals(i.id)).grand_total AS debit, NULL::numeric AS credit FROM mine i
+         UNION ALL SELECT n.note_date, 2, n.id, 'Credit note', n.number, NULL, (erp.credit_note_totals(n.id)).grand_total FROM erp.sales_credit_note n JOIN mine i ON i.id = n.invoice_id WHERE n.status = 'posted'
+         UNION ALL SELECT r.receipt_date, 3, r.id, 'Receipt', r.number, NULL, r.amount FROM erp.receipt r WHERE r.customer_id = $1 AND r.status = 'posted'
+         UNION ALL SELECT r.receipt_date, 4, r.id, 'TDS ' || coalesce(r.tds_section, ''), r.number, NULL, r.tds_amount FROM erp.receipt r WHERE r.customer_id = $1 AND r.status = 'posted' AND r.tds_amount > 0
+         UNION ALL SELECT r.receipt_date, 5, m.id, 'Receipt', r.number, NULL, r.amount + r.tds_amount FROM erp.receipt_move m JOIN erp.receipt r ON r.id = m.receipt_id WHERE m.from_customer_id = $1
+         UNION ALL SELECT m.moved_on, 6, m.id, 'Removed (not this customer’s)', r.number, r.amount + r.tds_amount, NULL FROM erp.receipt_move m JOIN erp.receipt r ON r.id = m.receipt_id WHERE m.from_customer_id = $1
+         UNION ALL SELECT (w.decided_at AT TIME ZONE 'Asia/Kolkata')::date, 7, w.id, 'Written off', i.number, NULL, w.amount FROM erp.money_writeoff w JOIN mine i ON i.id = w.invoice_id WHERE w.status = 'posted'),
+       b AS (SELECT to_char(d, 'YYYY-MM-DD') AS d, what, ref, debit::text AS debit, credit::text AS credit,
+                    (sum(coalesce(debit, 0) - coalesce(credit, 0)) OVER (ORDER BY d, o, id))::numeric(16,2)::text AS balance, row_number() OVER (ORDER BY d, o, id) AS n FROM e WHERE d <= $2::date)
+       SELECT * FROM b ORDER BY n`, [customer, to]);
+    const before = from ? rows.filter((r) => r.d < from) : [];
+    const lines = from ? [{ d: from, what: 'Opening balance', ref: '', debit: null, credit: null, balance: before.at(-1)?.balance ?? '0.00' }, ...rows.slice(before.length)] : rows;
+    return { ...c, from: from ?? rows[0]?.d ?? to, to, lines, due: rows.at(-1)?.balance ?? '0.00' };
+  }
+  type StatementRequest = { Params: { id: number }; Querystring: { from?: string; to?: string } };
+  app.get<StatementRequest>('/customers/:id/statement.pdf', { config: { permission: READ_RECEIPTS }, schema: { params: idParams } }, async (request, reply) => {
+    const t = await statement(request.params.id, request.query);
     const pdf = await documentPdf(app.db, {
-      title: 'Statement of account', number: `${pdfDay(from === '2000-01-01' ? shown[0]?.d ?? to : from)} to ${pdfDay(to)}`, date: null, party: [c.name, c.gstin ? `GSTIN ${c.gstin}` : ''],
+      title: 'Statement of account', number: `${pdfDay(t.from)} to ${pdfDay(t.to)}`, date: null, party: [t.name, t.gstin ? `GSTIN ${t.gstin}` : ''],
       columns: [{ label: 'Date', w: 70 }, { label: 'Document', w: 140 }, { label: 'Debit', w: 100, right: true }, { label: 'Credit', w: 100, right: true }, { label: 'Balance', w: 105, right: true }],
-      rows: shown.map((r) => [pdfDay(r.d), `${r.what} ${r.ref}`, r.debit ? money(r.debit) : '', r.credit ? money(r.credit) : '', money(r.balance)]),
-      totals: [['Balance due', money(rows.at(-1)?.balance ?? '0.00')]], sign: false,
+      rows: t.lines.map((r) => [pdfDay(r.d), `${r.what} ${r.ref}`, r.debit ? money(r.debit) : '', r.credit ? money(r.credit) : '', money(r.balance)]),
+      totals: [['Balance due', money(t.due)]], sign: false,
     });
-    return sendPdf(reply, `statement-${c.name}`, pdf);
+    return sendPdf(reply, `statement-${t.name}`, pdf);
+  });
+  app.get<StatementRequest>('/customers/:id/statement.xlsx', { config: { permission: READ_RECEIPTS }, schema: { params: idParams } }, async (request, reply) => {
+    const t = await statement(request.params.id, request.query);
+    return sendWorkbook(reply, `statement-${request.params.id}.xlsx`, 'Statement', [['Date', 'd'], ['Document', 'what'], ['Number', 'ref'], ['Debit (₹)', 'debit'], ['Credit (₹)', 'credit'], ['Balance (₹)', 'balance']], t.lines);
   });
 
   // =============================================================================================================
@@ -337,7 +364,7 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     const paymentDate = dateField(b.paymentDate, 'payment date', errors, 'paymentDate', true);
     const amount = rupeesField(b.amount, 'amount', errors, 'amount', true);
     const tds = rupeesField(b.tdsAmount, 'TDS', errors, 'tdsAmount') ?? '0';
-    const section = oneOf(b.tdsSection, ['194Q', '194C', '194J', '194H'] as const, 'TDS section', errors, 'tdsSection', paise(tds) > 0n);
+    const section = oneOf(b.tdsSection, TDS_SECTIONS, 'TDS section', errors, 'tdsSection', paise(tds) > 0n);
     const mode = oneOf(b.mode, ['neft', 'rtgs', 'upi', 'imps', 'cheque', 'cash'] as const, 'mode', errors, 'mode', true);
     const bankAccountId = idField(b.bankAccountId, 'bank account', errors, 'bankAccountId', mode !== null && mode !== 'cash');
     const isAdvance = b.isAdvance === true;
@@ -354,13 +381,19 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
         [await companyId(db), vendorId, paymentDate, amount, tds, paise(tds) > 0n ? section : null, mode, mode === 'cash' ? null : bankAccountId, isAdvance, note, me(request)])).rows[0]!.id;
       for (const x of bills) await db.query(`INSERT INTO erp.vendor_payment_allocation (payment_id, bill_id, transporter_bill_id, amount) VALUES ($1, $2, $3, $4::numeric)`, [id, x.billId, x.transporterBillId, x.amount]);
       // X04: cash above the limit (₹35,000 to a transporter) is a warning, not a refusal.
-      let warning: string | null = null;
+      const warnings: string[] = [];
+      // W06: part payments are fine; the same bill, amount and day twice is worth a second look.
+      const twin = (await db.query<{ number: string }>(
+        `SELECT coalesce(p.number, 'a draft') AS number FROM erp.vendor_payment_allocation mine
+           JOIN erp.vendor_payment_allocation a ON a.payment_id <> mine.payment_id AND a.amount = mine.amount AND (a.bill_id = mine.bill_id OR a.transporter_bill_id = mine.transporter_bill_id)
+           JOIN erp.vendor_payment p ON p.id = a.payment_id AND p.payment_date = $2::date AND p.status <> 'cancelled' WHERE mine.payment_id = $1 ORDER BY p.id DESC LIMIT 1`, [id, paymentDate])).rows[0];
+      if (twin) warnings.push(`The same amount was already entered for the same bill on the same day (${twin.number}). Cancel one of them if it is the same payment.`);
       if (mode === 'cash') {
         const lim = (await db.query<{ lim: string }>(`SELECT CASE WHEN erp.vendor_is_transporter($1) THEN cash_transporter_limit ELSE cash_payment_limit END::text AS lim FROM erp.money_settings ORDER BY company_id LIMIT 1`, [vendorId])).rows[0]!.lim;
         const day = (await db.query<{ sum: string }>(`SELECT sum(amount)::text FROM erp.vendor_payment WHERE vendor_id = $1 AND payment_date = $2::date AND mode = 'cash' AND status <> 'cancelled'`, [vendorId, paymentDate])).rows[0]!.sum;
-        if (paise(day) > paise(lim)) warning = `Cash above ₹${lim} to one vendor in a day (₹${day} on this day): income tax does not allow it as an expense (X04). Pay by bank if you can.`;
+        if (paise(day) > paise(lim)) warnings.push(`Cash above ₹${lim} to one vendor in a day (₹${day} on this day): income tax does not allow it as an expense (X04). Pay by bank if you can.`);
       }
-      return { id, warning };
+      return { id, warning: warnings.join(' ') || null };
     }).catch(rethrowDb);
     return reply.code(201).send(out);
   });
@@ -441,4 +474,32 @@ export function registerMoneyRoutes(app: FastifyInstance): void {
     });
     return sendPdf(reply, r.number, pdf);
   });
+
+  // =============================================================================================================
+  // Closing a month (A05, M03, I06): nothing is entered or changed with a date in a closed month. The database holds it.
+  // =============================================================================================================
+  app.get('/month-close', { config: { permission: READ_MONTHS } }, async (request) => ({
+    months: (await app.db.query(
+      `SELECT to_char(m.month, 'YYYY-MM') AS month, c.id::int AS id, u.full_name AS "closedBy", c.closed_at AS "closedAt",
+              (SELECT count(*)::int FROM erp.sales_invoice i WHERE i.status IN ('draft', 'submitted') AND date_trunc('month', i.invoice_date) = m.month) AS invoices,
+              (SELECT count(*)::int FROM erp.purchase_bill b WHERE b.status NOT IN ('posted', 'cancelled') AND date_trunc('month', b.bill_date) = m.month) AS bills,
+              (SELECT x.reopen_reason || ' (' || ru.full_name || ')' FROM erp.month_close x JOIN erp.app_user ru ON ru.id = x.reopened_by WHERE x.month = m.month ORDER BY x.id DESC LIMIT 1) AS "openedAgain"
+         FROM (SELECT (date_trunc('month', erp.today_ist()) - make_interval(months => n))::date AS month FROM generate_series(1, 12) n) m
+         LEFT JOIN erp.month_close c ON c.month = m.month AND c.reopened_at IS NULL LEFT JOIN erp.app_user u ON u.id = c.closed_by ORDER BY m.month DESC`)).rows,
+    may: { close: may(request, 'purchase.bill.approve'), reopen: request.user!.isOwner },
+  }));
+  app.post<{ Body: Body }>('/month-close', { config: { permission: 'purchase.bill.approve' }, schema: { body: anyObject } }, async (request, reply) => {
+    const month = clean(request.body.month);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new FlowError(400, 'Choose the month to close.');
+    const id = await withActor(app.db, actorOf(request), async (db) => (await db.query<{ id: number }>(
+      `INSERT INTO erp.month_close (company_id, month, closed_by) VALUES ($1, $2::date, $3) RETURNING id::int AS id`, [await companyId(db), `${month}-01`, me(request)])).rows[0]!.id)
+      .catch((e: unknown) => {
+        if (e instanceof Error && /month_close_once/.test(e.message)) throw new FlowError(409, 'This month is already closed.');
+        return rethrowDb(e);
+      });
+    return reply.code(201).send({ id });
+  });
+  stepsOf(app, '/month-close')('reopen', 'owner', async (db, id, request, reason) => {
+    await must(db, `UPDATE erp.month_close SET reopened_by = $2, reopened_at = now(), reopen_reason = $3 WHERE id = $1 AND reopened_at IS NULL`, [id, me(request), reason], 'This month is already open.');
+  }, 'opening the month again');
 }

@@ -205,6 +205,21 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER cutting_job_guard BEFORE INSERT OR UPDATE OR DELETE ON cutting_job FOR EACH ROW EXECUTE FUNCTION cutting_job_guard();
+-- CT02: the Owner hears when a cut that is already on the shop floor is changed, cancelled or taken back, with who and why.
+CREATE FUNCTION cutting_released_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO erp.owner_alert (kind, ref_table, ref_id, message)
+  SELECT 'cut_changed', 'cutting_job', NEW.id, format('The released cut of bar %s was %s by %s: %s', sp.number,
+           CASE NEW.status WHEN 'cancelled' THEN 'cancelled' WHEN 'planned' THEN 'taken back to a plan' ELSE 'changed' END,
+           coalesce((SELECT full_name FROM erp.app_user WHERE id = erp.actor_id()), 'the system'),
+           coalesce(nullif(btrim(NEW.status_reason), ''), nullif(btrim(NEW.machine_reason), ''), nullif(current_setting('erp.reason', true), ''), 'no reason given'))
+    FROM erp.stock_piece sp WHERE sp.id = NEW.piece_id;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER cutting_released_changed AFTER UPDATE ON cutting_job FOR EACH ROW
+  WHEN (OLD.status = 'released' AND NEW.status <> 'weighed'
+        AND (NEW.status, NEW.piece_id, NEW.machine_id, NEW.pieces, NEW.cut_length_mm, NEW.cut_width_mm) IS DISTINCT FROM (OLD.status, OLD.piece_id, OLD.machine_id, OLD.pieces, OLD.cut_length_mm, OLD.cut_width_mm))
+  EXECUTE FUNCTION cutting_released_changed();
 CREATE TRIGGER zz_cutting_job_row_version BEFORE UPDATE ON cutting_job FOR EACH ROW EXECUTE FUNCTION bump_row_version();
 
 -- The next remnant letter of a first bar: 250101001-A, -B … (RM01).

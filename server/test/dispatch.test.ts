@@ -111,6 +111,18 @@ describe('Cutting — Phase 5a', () => {
     expect(r.json().error).toMatch(/no bar numbered/);
   });
 
+  it('CT02, CT08 — Plan, release, weigh: only a released cut is weighed; cancelling a released one needs a reason and tells the Owner who and why', async () => {
+    const job = (await ok('stores', 'POST', '/cutting', { orderLineId: s.line, pieceId: bar.id, machineId: s.machine, operatorId: users.stores!.id, cutLengthMm: '400', pieces: '1' })).id;
+    const early = await send('stores', 'POST', `/cutting/${job}/weigh`, { weights: ['6.150'] });
+    expect(early.statusCode).toBe(409);
+    await ok('stores', 'POST', `/cutting/${job}/release`, {});
+    expect((await send('stores', 'POST', `/cutting/${job}/cancel`, {})).statusCode).toBe(400);
+    await ok('stores', 'POST', `/cutting/${job}/cancel`, { reason: 'DEMO blade broke' });
+    const alerts = (await t.pool.query(`SELECT message FROM erp.owner_alert WHERE kind = 'cut_changed'`)).rows;
+    expect(alerts).toEqual([{ message: `The released cut of bar ${bar.number} was cancelled by DEMO stores: DEMO blade broke` }]);
+    expect((await send('stores', 'POST', `/cutting/${job}/weigh`, { weights: ['6.150'] })).statusCode).toBe(409);
+  });
+
   it('CT07 — The cut is planned on a bar; it is released only with its operator', async () => {
     s.job = (await ok('stores', 'POST', '/cutting', { orderLineId: s.line, pieceId: bar.id, machineId: s.machine, cutLengthMm: '400', pieces: '4' })).id;
     const r = await send('stores', 'POST', `/cutting/${s.job}/release`, {});
@@ -136,7 +148,7 @@ describe('Cutting — Phase 5a', () => {
 });
 
 describe('Challan and invoice — Phase 4b', () => {
-  it('L12 — The challan offers the pieces cut for the line first; posting takes the shared number and the stock out (L05)', async () => {
+  it('L12 — The challan offers the pieces cut for the line first; posting takes the shared number and the stock out (L02, L05); the freight terms are the order’s (L08)', async () => {
     const ready = (await send('sales', 'GET', `/challans/ready?siteId=${site}`)).json().lines;
     expect(ready).toHaveLength(1);
     const pieces = ready[0].pieces.filter((p: { cutForLine: boolean }) => p.cutForLine);
@@ -155,7 +167,7 @@ describe('Challan and invoice — Phase 4b', () => {
     expect(r.statusCode).toBe(409);
   });
 
-  it('I05 — The invoice is made with the challan, carries the same number, and the order’s rate on the scale weight (I07, I08)', async () => {
+  it('I05 — The invoice is made with the challan before it is dispatched (I02), carries the same number, covers the whole challan (I03, I04), with the order’s rate on the scale weight (I07, I08, L13) and the HSN’s GST (I12, I13)', async () => {
     const list = (await send('accounts', 'GET', '/invoices')).json().invoices;
     expect(list[0]).toMatchObject({ number: challanNo, status: 'draft' });
     s.invoice = list[0].id;
@@ -173,6 +185,13 @@ describe('Challan and invoice — Phase 4b', () => {
     expect(r.json().error).toMatch(/needs its reason/);
   });
 
+  it('M10 — Money received before the invoice is kept on account (M04: saved without sending anything)', async () => {
+    const r = await ok('accounts', 'POST', '/receipts', { customerId: customer, receiptDate: today(), amount: '1,010.00', mode: 'cash' });   // M02: Indian commas
+    s.advance = r.id;
+    expect((await send('accounts', 'GET', `/receipts/${r.id}`)).json().receipt.onAccount).toBe('1010.00');
+    expect((await send('stores', 'POST', '/receipts', { customerId: customer, receiptDate: today(), amount: '1.00', mode: 'cash' })).statusCode).toBe(403);   // M07
+  });
+
   it('I20 — Draft → submitted → posted; the maker cannot post it; posting freezes the due date and marks the challan invoiced (I17, L17)', async () => {
     await ok('accounts', 'POST', `/invoices/${s.invoice}/submit`);
     expect((await send('accounts', 'POST', `/invoices/${s.invoice}/post`, {})).statusCode).toBe(403);
@@ -180,10 +199,20 @@ describe('Challan and invoice — Phase 4b', () => {
     const d = (await send('head', 'GET', `/invoices/${s.invoice}`)).json();
     expect(d.invoice.status).toBe('posted');
     expect(Date.parse(d.invoice.dueDate) - Date.parse(d.invoice.invoiceDate)).toBe(30 * 86_400_000);
-    expect(d.invoice.balance).toBe('5226.00');
+    expect(d.invoice.balance).toBe('4216.00');   // M08: the money on account went on it by itself
     expect((await send('sales', 'GET', `/challans/${s.challan}`)).json().challan.status).toBe('invoiced');
     const pdf = await send('head', 'GET', `/invoices/${s.invoice}/invoice.pdf`);
     expect(pdf.headers['content-type']).toBe('application/pdf');
+  });
+
+  it('M07 — A saved receipt is undone only with a reason, and stays on record (M06)', async () => {
+    const a = (await send('accounts', 'GET', `/receipts/${s.advance}`)).json().allocations[0];
+    expect(a).toMatchObject({ invoiceId: s.invoice, amount: '1010.00' });
+    expect((await send('accounts', 'POST', `/receipts/${s.advance}/cancel`, {})).statusCode).toBe(400);
+    await ok('accounts', 'POST', `/receipts/${s.advance}/cancel`, { reason: 'DEMO entered twice' });
+    expect((await send('accounts', 'GET', `/invoices/${s.invoice}`)).json().invoice.balance).toBe('5226.00');
+    expect((await send('accounts', 'GET', `/receipts/${s.advance}`)).json().receipt).toMatchObject({ status: 'cancelled', statusReason: 'DEMO entered twice' });
+    await expect(t.pool.query(`DELETE FROM erp.receipt WHERE id = $1`, [s.advance])).rejects.toThrow(/never deleted/);
   });
 
   it('L18 — An invoiced challan is not cancelled', async () => {
@@ -196,13 +225,13 @@ describe('Challan and invoice — Phase 4b', () => {
     expect((await send('sales', 'GET', `/sales-orders/${s.order}`)).json().may.close).toBe(true);
   });
 
-  it('H01 — The posted invoice counts in what the customer has used of the credit limit', async () => {
+  it('H01 — The posted invoice counts in what the customer has used of the credit limit (I19)', async () => {
     const used = (await t.pool.query<{ used: string }>(`SELECT (erp.site_exposure($1)).total::text AS used`, [site])).rows[0]!.used;
     // the invoice (₹5,226) and what the order still has to send (it was ordered by worked-out weight)
     expect(used).toMatch(/^52\d\d\.\d\d$/);
   });
 
-  it('K03 — A credit note above the invoice balance is refused; one within it lowers the balance, posted by a second person', async () => {
+  it('K03 — A credit note above the invoice balance is refused; one for a rate difference, without material back (K07), lowers the balance (M13), posted by a second person from its own series (K04)', async () => {
     const line = (await send('accounts', 'GET', `/invoices/${s.invoice}`)).json().lines[0].id;
     const big = (await ok('accounts', 'POST', '/credit-notes', { invoiceId: s.invoice, kind: 'rate_difference', reason: 'DEMO too big', lines: [{ invoiceLineId: line, quantity: '6.150', rate: '1000.00' }] })).id;
     const r = await send('head', 'POST', `/credit-notes/${big}/post`, {});
@@ -277,7 +306,7 @@ describe('Receipts and outstanding — Phase 4c', () => {
     expect((await send('accounts', 'GET', `/receivables?customerId=${customer}`)).json().invoices).toHaveLength(0);
   });
 
-  it('M — The same UTR is never entered twice, for any customer', async () => {
+  it('M16 — The same UTR is never entered twice', async () => {
     const r = await send('accounts', 'POST', '/receipts', { customerId: customer, receiptDate: today(), amount: '10.00', mode: 'neft', utr: 'demoutr0001' });
     expect(r.statusCode).toBe(409);
   });
@@ -288,7 +317,7 @@ describe('Receipts and outstanding — Phase 4c', () => {
     expect(r.json().error).toMatch(/Cash of/);
   });
 
-  it('M — A cheque needs its number; a bounced cheque comes off, the customer goes on credit hold and the Owner hears', async () => {
+  it('M02, M15 — A cheque needs its number; a bounced cheque comes off and stays on record, the customer goes on credit hold and the Owner hears', async () => {
     expect((await send('accounts', 'POST', '/receipts', { customerId: customer, receiptDate: today(), amount: '100.00', mode: 'cheque' })).json().fields.chequeNo).toMatch(/compulsory/);
     const r = await ok('accounts', 'POST', '/receipts', { customerId: customer, receiptDate: today(), amount: '100.00', mode: 'cheque', chequeNo: '123456', bank: 'DEMO SBI', chequeDate: today() });
     expect((await send('accounts', 'GET', `/receipts/${r.id}`)).json().receipt.onAccount).toBe('100.00');
@@ -305,7 +334,7 @@ describe('Receipts and outstanding — Phase 4c', () => {
 });
 
 describe('Vendor payments — Phase 4c', () => {
-  it('W03 — A payment is entered, approved by the Owner (never its maker), then paid with its UTR; the same UTR is blocked', async () => {
+  it('W03 — A payment is entered, approved by the Owner, never by its maker (W04), then paid (W05)', async () => {
     const p = await ok('purchase', 'POST', '/payments', { vendorId: vendor, paymentDate: today(), amount: '5000.00', mode: 'cash', isAdvance: true, note: 'DEMO advance' });
     expect((await send('purchase', 'POST', `/payments/${p.id}/approve`, {})).statusCode).toBe(403);
     const a = await ok('owner', 'POST', `/payments/${p.id}/approve`);
@@ -323,7 +352,7 @@ describe('Vendor payments — Phase 4c', () => {
     expect(p.warning).toMatch(/Cash above/);
   });
 
-  it('W08 — A bank payment needs an approved bank account of the vendor', async () => {
+  it('W01, W10 — A bank payment needs an approved bank account of the vendor', async () => {
     const r = await send('purchase', 'POST', '/payments', { vendorId: vendor, paymentDate: today(), amount: '100.00', mode: 'neft', isAdvance: true });
     expect(r.statusCode).toBe(400);
     expect(r.json().fields.bankAccountId).toBeTruthy();
@@ -331,7 +360,7 @@ describe('Vendor payments — Phase 4c', () => {
 });
 
 describe('Tally — sales and money vouchers', () => {
-  it('TL02 — The posted invoice, the posted credit note, each receipt and the paid payment are queued once, in the same step (TL07)', async () => {
+  it('TL02 — The posted invoice, the posted credit note (K08), each receipt (J01) and the paid payment (J02) are queued once, in the same step (TL07)', async () => {
     const { rows } = await t.pool.query<{ type: string; n: number }>(`SELECT voucher_type AS type, count(*)::int AS n FROM erp.tally_voucher GROUP BY 1 ORDER BY 1`);
     expect(Object.fromEntries(rows.map((r) => [r.type, r.n]))).toMatchObject({ Sales: 1, 'Credit Note': 1, Payment: 1 });
     expect(rows.find((r) => r.type === 'Receipt')!.n).toBeGreaterThanOrEqual(2);
@@ -343,7 +372,7 @@ describe('Tally — sales and money vouchers', () => {
     expect('problems' in out && out.problems.join(' ')).toMatch(/Link DEMO Pune Precision Dies to its Tally ledger/);
   });
 
-  it('I24 — With the ledgers mapped, the sales voucher balances to the paisa: party debit, sales and GST credits', async () => {
+  it('I24 — With the ledgers mapped, the sales voucher balances to the paisa: party debit, sales and GST credits, with GSTIN, HSN and rate (TL09)', async () => {
     await t.pool.query(`INSERT INTO erp.tally_ledger (company_id, name, tally_group) VALUES (1, 'DEMO Pune Precision Dies', 'Sundry Debtors'), (1, 'DEMO Sales', 'Sales Accounts'),
         (1, 'DEMO Output CGST', 'Duties & Taxes'), (1, 'DEMO Output SGST', 'Duties & Taxes'), (1, 'DEMO Round off', 'Indirect Expenses')`);
     await t.pool.query(`INSERT INTO erp.customer_ledger (company_id, customer_id, ledger_id) SELECT 1, $1, id FROM erp.tally_ledger WHERE name = 'DEMO Pune Precision Dies'`, [customer]);
@@ -357,6 +386,8 @@ describe('Tally — sales and money vouchers', () => {
     const xml = voucherXml('DEMO Books', out.data);
     expect(xml).toContain('<VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>');
     expect(xml).toContain('<BILLTYPE>New Ref</BILLTYPE><AMOUNT>-5226.00</AMOUNT>');
+    expect(xml).toContain(gstin('27', 'AAPCP9001K'));
+    expect(xml).toContain('7228');
   });
 });
 
@@ -412,5 +443,137 @@ describe('Complaints — Phase 5c', () => {
     expect(r.complaintId).toBeTruthy();
     const d = (await send('sales', 'GET', `/complaints/${r.complaintId}`)).json();
     expect(d.complaint).toMatchObject({ source: 'delivery_shortage', status: 'open' });
+  });
+});
+
+describe('A second order — the rest of the cutting, challan and invoice rules, one by one', () => {
+  let bar2 = { id: 0, number: '' };
+  let one = 0;     // order of one piece of 400 mm
+  let line = 0;
+  let challan = 0;
+  const lineOf = async (order: number) => (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.sales_order_line WHERE order_id = $1`, [order])).rows[0]!.id;
+  const suggest = async (length: string) => (await send('stores', 'GET', `/cutting/suggest?lineId=${line}&lengthMm=${length}&pieces=1&machineId=${s.machine}`)).json().bars.map((b: { number: string }) => b.number) as string[];
+  const alerts = async (kind: string) => (await t.pool.query<{ message: string }>(`SELECT message FROM erp.owner_alert WHERE kind = $1 ORDER BY id DESC`, [kind])).rows.map((r) => r.message);
+  /** One 400 mm piece cut for the line from the remnant, weighed at kg. */
+  async function cutOne(kg: string, lineId = line): Promise<number> {
+    const from = (await t.pool.query<{ id: number; kg: string; mm: string }>(`SELECT sp.id::int AS id, b.weight_kg::text AS kg, sp.length_mm::int::text AS mm FROM erp.stock_piece sp JOIN erp.stock_balance b ON b.piece_id = sp.id AND b.pieces > 0 WHERE sp.source = 'remnant' ORDER BY sp.id DESC LIMIT 1`)).rows[0]!;
+    const job = (await ok('stores', 'POST', '/cutting', { orderLineId: lineId, pieceId: from.id, machineId: s.machine, operatorId: users.stores!.id, cutLengthMm: '400', pieces: '1' })).id;
+    await ok('stores', 'POST', `/cutting/${job}/release`, {});
+    await ok('stores', 'POST', `/cutting/${job}/weigh`, { weights: [kg], remnantLengthMm: String(Number(from.mm) - 403), remnantKg: (await t.pool.query<{ k: string }>(`SELECT ($1::numeric - $2::numeric - 0.050)::text AS k`, [from.kg, kg])).rows[0]!.k });
+    return (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.stock_piece WHERE cutting_job_id = $1 AND source = 'cut'`, [job])).rows[0]!.id;
+  }
+
+  it('CT04 — The smallest piece that fits is offered: the remnant first, then the full bar', async () => {
+    bar2 = await postedBar();
+    one = await newOrder({ shapeCode: 'ROUND', dims: { dia: '50', length: '400' }, quantity: '1', rate: '180.00' });
+    await ok('sales', 'POST', `/sales-orders/${one}/confirm`);
+    line = await lineOf(one);
+    expect(await suggest('400')).toEqual([`${bar.number}-A`, bar2.number]);
+    expect(await suggest('4000')).toEqual([bar2.number]);
+  });
+
+  it('RM03 — A hold on one bar of the heat holds every remnant cut from that heat', async () => {
+    const hold = async (action: string) => {
+      const b = (await send('owner', 'GET', `/qc/bars/${bar2.id}`)).json();
+      await ok('owner', 'POST', `/qc/bars/${bar2.id}`, { action, reason: 'DEMO mill reports a faulty heat', version: b.version ?? b.bar.version });
+    };
+    await hold('hold');
+    expect(await suggest('400')).toEqual([]);
+    await hold('release');
+    expect(await suggest('400')).toEqual([`${bar.number}-A`, bar2.number]);
+  });
+
+  it('L04 — Up to 20% more than ordered goes with an alert to the Owner; above that the Owner approves', async () => {
+    const a = await cutOne('6.170');
+    const other = await newOrder({ shapeCode: 'ROUND', dims: { dia: '50', length: '400' }, quantity: '2', rate: '180.00' });
+    await ok('sales', 'POST', `/sales-orders/${other}/confirm`);
+    const b = await cutOne('6.170', await lineOf(other));
+    const two = (await ok('sales', 'POST', '/challans', { customerSiteId: site, lines: [a, b].map((pieceId) => ({ orderLineId: line, pieceId })) })).id;
+    const r = await send('sales', 'POST', `/challans/${two}/post`, {});
+    expect(r.statusCode).toBe(409);
+    expect(r.json().error).toMatch(/more than 20% above/);
+    expect((await send('sales', 'POST', `/challans/${two}/approve-over-send`, { reason: 'DEMO' })).statusCode).toBe(403);
+    await ok('sales', 'POST', `/challans/${two}/cancel`, { reason: 'DEMO one piece is enough' });
+    challan = (await ok('sales', 'POST', '/challans', { customerSiteId: site, lines: [{ orderLineId: line, pieceId: a, printGrade: '100Cr6' }] })).id;
+    await ok('sales', 'POST', `/challans/${challan}/post`);
+    expect((await alerts('challan_over_send'))[0]).toMatch(/sent 6\.170 kg against 6\.16\d kg ordered/);
+  });
+
+  it('L01, L06, L15 — A sale goes only against an order, to an address of that plant, and never while the customer is on credit hold', async () => {
+    const piece = (await t.pool.query<{ id: number }>(`SELECT sp.id::int AS id FROM erp.stock_piece sp JOIN erp.stock_balance b ON b.piece_id = sp.id AND b.pieces > 0 WHERE sp.source = 'cut' ORDER BY sp.id DESC LIMIT 1`)).rows[0]!.id;
+    const loose = (await ok('sales', 'POST', '/challans', { customerSiteId: site, lines: [{ pieceId: piece }] })).id;
+    expect((await send('sales', 'POST', `/challans/${loose}/post`, {})).json().error).toMatch(/against a line of a confirmed order/);
+    expect((await send('sales', 'POST', '/challans', { customerSiteId: site, deliveryAddressId: 999999, lines: [{ orderLineId: line, pieceId: piece }] })).statusCode).toBe(400);
+    await ok('accounts', 'POST', `/collections/customers/${customer}/hold`, { reason: 'DEMO overdue' });
+    expect((await send('sales', 'POST', `/challans/${loose}/post`, {})).json().error).toMatch(/on credit hold/);
+    await ok('owner', 'POST', `/customers/${customer}/release-hold`, { reason: 'DEMO' });
+    await ok('sales', 'POST', `/challans/${loose}/cancel`, { reason: 'DEMO' });
+  });
+
+  it('L07 — The LR number is added after posting, until the challan is invoiced', async () => {
+    await ok('sales', 'POST', `/challans/${challan}/transport`, { vehicleNo: 'MH04AB1234', lrNo: 'DEMO-LR-9', lrDate: today() });
+    expect((await send('sales', 'GET', `/challans/${challan}`)).json().challan).toMatchObject({ lrNo: 'DEMO-LR-9', vehicleNo: 'MH04AB1234' });
+    expect((await send('sales', 'POST', `/challans/${s.challan}/transport`, { lrNo: 'X' })).statusCode).toBe(409);
+  });
+
+  it('L10, L11 — The line prints the name the customer ordered; the stock keeps the real grade', async () => {
+    s.invoice2 = (await t.pool.query<{ id: number }>(`SELECT id::int AS id FROM erp.sales_invoice WHERE challan_id = $1`, [challan])).rows[0]!.id;
+    expect((await send('accounts', 'GET', `/invoices/${s.invoice2}`)).json().lines[0].description).toMatch(/^100Cr6 — EN31/);
+    const line1 = (await send('sales', 'GET', `/challans/${challan}`)).json().lines[0];
+    expect(line1).toMatchObject({ printGrade: '100Cr6', product: expect.stringMatching(/^EN31/) });
+  });
+
+  it('I06 — The invoice date is never in the future and never before the challan', async () => {
+    const d = (await send('accounts', 'GET', `/invoices/${s.invoice2}`)).json();
+    const lines = d.lines.map((l: { id: number; rate: string }) => ({ id: l.id, rate: l.rate }));
+    const shift = (n: number) => new Date(Date.parse(`${today()}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+    for (const [n, why] of [[1, /in the future/], [-1, /before the challan date/]] as const) {
+      await ok('accounts', 'PUT', `/invoices/${s.invoice2}`, { invoiceDate: shift(n), lines });
+      expect((await send('accounts', 'POST', `/invoices/${s.invoice2}/submit`, {})).json().error).toMatch(why);
+    }
+    await ok('accounts', 'PUT', `/invoices/${s.invoice2}`, { invoiceDate: today(), lines });
+  });
+
+  it('L19 — Above the limit the invoice waits for the e-way bill number', async () => {
+    await t.pool.query(`UPDATE erp.sales_settings SET eway_intra_limit = 1000`);
+    expect((await send('accounts', 'POST', `/invoices/${s.invoice2}/submit`, {})).json().error).toMatch(/above the e-way bill limit/);
+    expect((await send('sales', 'POST', `/challans/${challan}/transport`, { ewayBillNo: '12' })).statusCode).toBe(400);
+    await ok('sales', 'POST', `/challans/${challan}/transport`, { vehicleNo: 'MH04AB1234', lrNo: 'DEMO-LR-9', lrDate: today(), ewayBillNo: '123456789012' });
+  });
+
+  it('I09 — A charge is taxed at its own SAC’s rate', async () => {
+    await t.pool.query(`INSERT INTO erp.hsn_code (code, kind, description, status, verified_by, verified_at) VALUES ('996511', 'SAC', 'DEMO Freight', 'verified', 1, now())`);
+    await t.pool.query(`INSERT INTO erp.hsn_rate (hsn_id, gst_rate, effective, approved_by, approved_at) SELECT id, 5, daterange(DATE '2017-07-01', NULL), 1, now() FROM erp.hsn_code WHERE code = '996511'`);
+    const charge = (await t.pool.query<{ id: number }>(`INSERT INTO erp.charge (code, name, sac_id, applies_to) SELECT 'DEMO-FR', 'DEMO Freight', id, 'sales' FROM erp.hsn_code WHERE code = '996511' RETURNING id::int AS id`)).rows[0]!.id;
+    const d = (await send('accounts', 'GET', `/invoices/${s.invoice2}`)).json();
+    await ok('accounts', 'PUT', `/invoices/${s.invoice2}`, { invoiceDate: today(), lines: d.lines.map((l: { id: number }) => ({ id: l.id, rate: '90.00', rateReason: 'DEMO agreed' })), charges: [{ chargeId: charge, amount: '200.00' }] });
+    const after = (await send('accounts', 'GET', `/invoices/${s.invoice2}`)).json();
+    expect(after.charges[0]).toMatchObject({ amount: '200.00', gstRate: '5' });
+    // ₹90 × 6.170 kg = 555.30 at 18% and 200.00 at 5%: CGST 49.98 + 5.00
+    expect(after.totals).toMatchObject({ taxable: '755.30', cgst: '54.98', sgst: '54.98', grandTotal: '865' });
+  });
+
+  it('I11 — A low margin does not stop the invoice; the Owner gets an alert', async () => {
+    await ok('owner', 'POST', `/invoices/${s.invoice2}/approve-discount`, { reason: 'DEMO' });
+    await ok('accounts', 'POST', `/invoices/${s.invoice2}/submit`);
+    await ok('head', 'POST', `/invoices/${s.invoice2}/post`);
+    expect((await alerts('invoice_low_margin'))[0]).toMatch(/below your margin limit/);
+    expect((await alerts('invoice_changed'))[0]).toMatch(/rate ₹90.00 instead of ₹180.00 \(DEMO agreed\)/);
+  });
+
+  it('K01, K02 — A credit note is raised only from a posted invoice, with the GST of its own lines', async () => {
+    const d = (await send('accounts', 'GET', `/invoices/${s.invoice2}`)).json();
+    const other = (await send('accounts', 'GET', `/invoices/${s.invoice}`)).json().lines[0].id;
+    expect((await send('accounts', 'POST', '/credit-notes', { invoiceId: s.invoice2, kind: 'short_supply', reason: 'DEMO', lines: [{ invoiceLineId: other, quantity: '1.000', rate: '1.00' }] })).statusCode).toBeGreaterThanOrEqual(400);
+    const cn = (await ok('accounts', 'POST', '/credit-notes', { invoiceId: s.invoice2, kind: 'short_supply', reason: 'DEMO 1 kg short', lines: [{ invoiceLineId: d.lines[0].id, quantity: '1.000', rate: '90.00' }] })).id;
+    expect((await send('accounts', 'GET', `/credit-notes/${cn}`)).json().totals).toMatchObject({ taxable: '90.00', cgst: '8.10', sgst: '8.10', igst: '0.00' });
+  });
+
+  it('RP06 — The ageing report counts from the due date, or from the bill date when asked', async () => {
+    for (const basis of ['due', 'bill']) {
+      const r = await send('head', 'GET', `/reports/ageing?basis=${basis}`);
+      expect(r.statusCode, r.body).toBe(200);
+      expect(r.json().rows.length).toBeGreaterThan(0);
+    }
   });
 });

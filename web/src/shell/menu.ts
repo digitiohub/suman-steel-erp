@@ -48,17 +48,19 @@ export function permissions(me: Me) {
   const canChallans = can('sales.delivery.create') || can('sales.invoice.create') || can('sales.order.create') || can('report.view');
   const canInvoices = can('sales.invoice.create') || can('sales.invoice.correct.approve') || can('sales.invoice.cancel') || can('money.receipt.create') || can('report.view');
   const canReceipts = can('money.receipt.create') || can('sales.invoice.create') || can('report.view');
+  // A05: closing a month is for those who enter money, bills or invoices to see; the Accounts head closes it.
+  const canMonths = can('purchase.bill.create') || can('money.receipt.create') || can('sales.invoice.create');
   const canPayments = can('money.payment.create') || can('money.payment.approve') || can('purchase.bill.approve');
   const canJobWork = can('purchase.order.create') || can('purchase.receive') || can('sales.order.create') || can('report.view');
   const canReadBranches = can('stock.view') || can('sales.delivery.create') || can('purchase.receive') || can('stock.rack.manage') || can('company.settings');
   const canReadTransfers = can('sales.delivery.create') || can('stock.view') || can('report.view');
   const canOwnMaterial = can('sales.delivery.create') || can('stock.cut') || can('sales.invoice.create') || can('report.view');
   const canComplaints = can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('qc.mark') || can('report.view');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial };
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canMonths, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canMonths, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
@@ -122,6 +124,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/collections', label: 'Collections', show: canReceipts, group: 'Finance', icon: 'approvals', tone: 'orange', about: 'Reminders due today, promises to pay, post-dated cheques, write-offs, interest on late payment and the credit hold.' },
     { path: '/outstanding', label: 'Outstanding', show: canReceipts, group: 'Finance', icon: 'list', tone: 'red', about: 'What each customer still owes, by age, with the statement.' },
     { path: '/payments', label: 'Vendor payments', show: canPayments, group: 'Finance', icon: 'rupee', tone: 'gold', about: 'Bills due and payments to vendors: entered, approved by the Owner, paid.' },
+    { path: '/months', label: 'Closing a month', show: canMonths, group: 'Finance', icon: 'approvals', tone: 'gold', about: 'Close a month in accounts: after that nothing is entered or changed with a date in it.' },
     { path: '/reports', label: 'Reports', show: can('report.view') || can('report.profit.view'), group: 'Finance', icon: 'list', tone: 'navy', about: 'Sales and purchase registers, GST cross-checks, ageing, stock by HSN, profit (Owners) and the morning summary.' },
     { path: '/tally', label: 'Tally connection', show: canTally, group: 'Finance', icon: 'ledger', tone: 'navy', about: 'Connect the ERP to TallyPrime: the connector’s key, which Tally company and ledgers, and TEST before Live.' },
     { path: '/tally/vouchers', label: 'Tally voucher queue', show: canTally, group: 'Finance', icon: 'rupee', tone: 'orange', about: 'Every posted bill, debit note, sales invoice, credit note, receipt and payment as a voucher: waiting, with the connector, in Tally or refused.' },

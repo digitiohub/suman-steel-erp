@@ -8,6 +8,7 @@ import { toast } from '../components/ui/sonner';
 import { HowToButton } from '../howto/HowTo';
 import { ActButton, Badge, Fact, Facts, FormField, ListPage, ReasonAction, rupees, Section } from '../masters/kit';
 import { navigate } from '../router';
+import { StepBox } from '../sales/LineGrid';
 import { Card, Problem } from '../ui';
 
 const day = (iso: string | null) => (iso ? new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${iso}T00:00:00Z`)) : '—');
@@ -17,6 +18,18 @@ const go = (to: string, text: string) => (
     {text}
   </a>
 );
+/** The section, once TDS is typed: on money from a customer and on a payment to a vendor. */
+function TdsSection({ amount, value, error, onChange }: { amount: string; value: string; error?: string; onChange: (v: string) => void }) {
+  if (!amount) return null;
+  return (
+    <FormField label="TDS section" required error={error}>
+      <select name="tdsSection" value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Choose…</option>
+        {['194Q', '194C', '194J', '194H'].map((x) => <option key={x}>{x}</option>)}
+      </select>
+    </FormField>
+  );
+}
 interface MoneyChoices {
   customers: { id: number; code: string; name: string }[];
   vendors: { id: number; code: string; name: string; msme: boolean; transporter: boolean; accounts: { id: number; label: string }[] }[];
@@ -37,14 +50,14 @@ export function ReceiptsScreen({ canCreate }: { canCreate: boolean }) {
   return (
     <>
       <p className="muted">
-        Money received from customers. Each receipt is applied to the customer’s invoices — the one that matches exactly, else the oldest due first; what is left stays on account. <HowToButton slug="receipt" />
+        Money received from customers. Each receipt is applied to the customer’s invoices — the one, or the group, that matches exactly, else the oldest due first; what is left stays on account for the next invoice. <HowToButton slug="receipt" />
       </p>
       <ListPage<{ id: number; number: string; status: string; statusLabel: string; customer: string; receiptDate: string; modeLabel: string; amount: string; reference: string | null; onAccount: string }>
         endpoint="/receipts"
         dataKey="receipts"
         noun={['receipt', 'receipts']}
         searchHint="Search by number, customer, UTR or cheque"
-        filters={[{ key: 'status', label: 'Status', options: [{ value: '', label: 'All' }, { value: 'posted', label: 'Received' }, { value: 'on_account', label: 'With money on account' }, { value: 'bounced', label: 'Bounced' }, { value: 'cancelled', label: 'Cancelled' }] }]}
+        filters={[{ key: 'status', label: 'Status', options: [{ value: '', label: 'All' }, { value: 'posted', label: 'Received' }, { value: 'on_account', label: 'With money on account' }, { value: 'tds_waiting', label: 'TDS not yet in Form 26AS' }, { value: 'bounced', label: 'Bounced' }, { value: 'cancelled', label: 'Cancelled' }] }]}
         dateFilters={[{ key: 'from', label: 'From' }, { key: 'to', label: 'To' }]}
         columns={[
           { key: 'number', label: 'Number', render: (r) => <code>{r.number}</code> },
@@ -65,7 +78,7 @@ export function ReceiptsScreen({ canCreate }: { canCreate: boolean }) {
 
 export function ReceiptFormScreen() {
   const choices = useMoneyChoices();
-  const [f, setF] = useState({ customerId: new URLSearchParams(window.location.search).get('customer') ?? '', receiptDate: today(), amount: '', mode: 'neft', bank: '', chequeNo: '', chequeDate: '', utr: '', tdsAmount: '', advanceOrderId: '', note: '' });
+  const [f, setF] = useState({ customerId: new URLSearchParams(window.location.search).get('customer') ?? '', receiptDate: today(), amount: '', mode: 'neft', bank: '', chequeNo: '', chequeDate: '', utr: '', tdsAmount: '', tdsSection: '', advanceOrderId: '', note: '' });
   const [open, setOpen] = useState<{ invoices: { id: number; number: string; dueDate: string; balance: string; daysOverdue: number }[]; orders: { id: number; number: string; advanceAmount: string | null }[] }>({ invoices: [], orders: [] });
   const [manual, setManual] = useState(false);
   const [alloc, setAlloc] = useState<Record<number, string>>({});
@@ -82,7 +95,7 @@ export function ReceiptFormScreen() {
     setProblem(null);
     try {
       const allocations = manual ? Object.entries(alloc).filter(([, a]) => a).map(([invoiceId, amount]) => ({ invoiceId: Number(invoiceId), amount })) : 'auto';
-      const r = await api<{ id: number; number: string }>('POST', '/receipts', { ...f, customerId: Number(f.customerId) || null, advanceOrderId: f.advanceOrderId ? Number(f.advanceOrderId) : null, chequeDate: f.chequeDate || null, allocations });
+      const r = await api<{ id: number; number: string }>('POST', '/receipts', { ...f, customerId: Number(f.customerId) || null, advanceOrderId: f.advanceOrderId ? Number(f.advanceOrderId) : null, chequeDate: f.chequeDate || null, tdsSection: f.tdsSection || null, allocations });
       toast.success(`Receipt ${r.number} saved.`);
       navigate(`/receipts/${r.id}`);
     } catch (err) {
@@ -107,6 +120,7 @@ export function ReceiptFormScreen() {
         <FormField label="Date" required error={errors.receiptDate}><input type="date" name="receiptDate" value={f.receiptDate} onChange={(e) => set({ receiptDate: e.target.value })} /></FormField>
         <FormField label="Amount received (₹)" required error={errors.amount}><input type="text" name="amount" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></FormField>
         <FormField label="TDS deducted by the customer (₹)" error={errors.tdsAmount}><input type="text" name="tdsAmount" inputMode="decimal" value={f.tdsAmount} onChange={(e) => set({ tdsAmount: e.target.value })} /></FormField>
+        <TdsSection amount={f.tdsAmount} value={f.tdsSection} error={errors.tdsSection} onChange={(tdsSection) => set({ tdsSection })} />
         <FormField label="Mode" required error={errors.mode}>
           <select name="mode" value={f.mode} onChange={(e) => set({ mode: e.target.value })}>
             {choices.modes.map((m) => (
@@ -137,7 +151,7 @@ export function ReceiptFormScreen() {
         </FormField>
       </Section>
       {!f.advanceOrderId ? (
-        <Section title="Apply to invoices" aside={manual ? 'Type the amount against each invoice' : 'Exact match first, else the oldest due'}>
+        <Section title="Apply to invoices" aside={manual ? 'Type the amount against each invoice' : 'Exact match first (one invoice or a group), else the oldest due'}>
           <p className="small">
             <label><input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} /> I will choose the invoices myself</label>
           </p>
@@ -166,12 +180,13 @@ export function ReceiptFormScreen() {
 }
 
 export function ReceiptViewScreen({ id }: { id: number }) {
-  const [d, setD] = useState<{ receipt: { number: string; status: string; statusLabel: string; customerId: number; customer: string; receiptDate: string; amount: string; modeLabel: string; bank: string | null; chequeNo: string | null; utr: string | null; tdsAmount: string; advanceOrder: string | null; note: string | null; statusReason: string | null; madeBy: string; onAccount: string }; allocations: { id: number; invoiceId: number; invoice: string; amount: string; undone: boolean; undoReason: string | null }[]; may: { allocate: boolean; undo: boolean; bounce: boolean; cancel: boolean } } | null>(null);
+  const [d, setD] = useState<{ receipt: { number: string; status: string; statusLabel: string; customerId: number; customer: string; receiptDate: string; amount: string; modeLabel: string; bank: string | null; chequeNo: string | null; utr: string | null; tdsAmount: string; tdsSection: string | null; tdsSeenOn: string | null; advanceOrder: string | null; note: string | null; statusReason: string | null; madeBy: string; onAccount: string }; allocations: { id: number; invoiceId: number; invoice: string; amount: string; undone: boolean; undoReason: string | null }[]; may: { allocate: boolean; undo: boolean; bounce: boolean; cancel: boolean; move: boolean; tdsSeen: boolean } } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const load = () => api<NonNullable<typeof d>>('GET', `/receipts/${id}`).then(setD).catch((e) => setProblem(message(e)));
   useEffect(() => {
     void load();
   }, [id]);
+  const choices = useMoneyChoices();
   if (!d) return <Problem message={problem ?? 'Loading…'} />;
   const r = d.receipt;
   return (
@@ -187,6 +202,7 @@ export function ReceiptViewScreen({ id }: { id: number }) {
           {d.may.allocate ? <ActButton label="Apply what is on account" kind="primary" run={() => api('POST', `/receipts/${id}/allocate`, { allocations: 'auto' }).then(load)} /> : null}
           <a className="button-link secondary" href={`/receipts/${id}/receipt.pdf`} target="_blank" rel="noreferrer">Print (PDF)</a>
           {d.may.bounce ? <ReasonAction label="Cheque bounced" kind="danger" placeholder="Bank’s reason" onConfirm={(reason) => api('POST', `/receipts/${id}/bounce`, { reason }).then(load)} /> : null}
+          {d.may.tdsSeen ? <ActButton label="The TDS is in Form 26AS" run={() => api('POST', `/receipts/${id}/tds-seen`, {}).then(load)} /> : null}
           {d.may.cancel ? <ReasonAction label="Cancel" kind="danger" placeholder="Why?" onConfirm={(reason) => api('POST', `/receipts/${id}/cancel`, { reason }).then(load)} /> : null}
         </div>
       </div>
@@ -194,7 +210,7 @@ export function ReceiptViewScreen({ id }: { id: number }) {
         <Facts>
           <Fact label="Customer">{go(`/outstanding?customer=${r.customerId}`, r.customer)}</Fact>
           <Fact label="Date">{day(r.receiptDate)}</Fact>
-          <Fact label="Amount">{rupees(r.amount)}{r.tdsAmount !== '0.00' ? ` + TDS ${rupees(r.tdsAmount)}` : ''}</Fact>
+          <Fact label="Amount">{rupees(r.amount)}{r.tdsAmount !== '0.00' ? ` + TDS ${rupees(r.tdsAmount)}${r.tdsSection ? ` (${r.tdsSection})` : ''}` : ''} {r.tdsAmount === '0.00' ? null : r.tdsSeenOn ? <Badge kind="ok">TDS seen {day(r.tdsSeenOn)}</Badge> : <Badge kind="warn">TDS not yet in Form 26AS</Badge>}</Fact>
           <Fact label="Mode">{r.modeLabel}{r.chequeNo ? ` ${r.chequeNo}` : ''}{r.utr ? ` · ${r.utr}` : ''}{r.bank ? ` · ${r.bank}` : ''}</Fact>
           {r.advanceOrder ? <Fact label="Advance for">{r.advanceOrder}</Fact> : null}
           <Fact label="On account">{rupees(r.onAccount)}</Fact>
@@ -213,6 +229,14 @@ export function ReceiptViewScreen({ id }: { id: number }) {
           </tbody>
         </table>
       </Card>
+      {d.may.move && choices?.customers.length ? (
+        <Card title="Entered under the wrong customer?" wide>
+          <p className="muted">The receipt keeps its number. It comes off this customer’s invoices and goes to the right customer; both statements show the move.</p>
+          <StepBox label="Move to the correct customer" confirm="Move it" kind="secondary" endpoint={`/receipts/${id}/move`} onDone={() => void load()} fields={[
+            { key: 'customerId', label: 'The money came from', required: true, options: [['', 'Choose…'], ...choices.customers.filter((c) => c.id !== r.customerId).map((c): [string, string] => [String(c.id), c.name])] },
+            { key: 'reason', label: 'Why', required: true }]} />
+        </Card>
+      ) : null}
     </div>
   );
 }
@@ -224,16 +248,30 @@ export function OutstandingScreen() {
   const customer = new URLSearchParams(window.location.search).get('customer') ?? '';
   const [d, setD] = useState<{ invoices: { id: number; number: string; customer: string; plant: string; customerId: number; invoiceDate: string; dueDate: string; total: string; balance: string; daysOverdue: number; bucket: string }[]; customers: { customerId: number; customer: string; creditHold: boolean; total: string; buckets: Record<string, string> }[]; buckets: string[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   useEffect(() => {
     api<NonNullable<typeof d>>('GET', `/receivables${customer ? `?customerId=${customer}` : ''}`).then(setD).catch((e) => setProblem(message(e)));
   }, [customer]);
   if (!d) return <Problem message={problem ?? 'Loading…'} />;
+  const period = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString();
   return (
     <>
       <p className="muted">
         What each customer still owes on posted invoices, after credit notes and receipts, by how late it is. <HowToButton slug="outstanding" />{' '}
         <a className="button-link" href={`/receivables/export.xlsx${customer ? `?customerId=${customer}` : ''}`}>Export to Excel</a>
       </p>
+      {customer ? (
+        <Card title="Statement of this customer" wide>
+          <p className="muted">Every invoice, credit note, receipt and TDS of the period with the running balance. Without dates: from the first document to today. Send the file by email or WhatsApp.</p>
+          <div className="row">
+            <label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+            <label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+            <a className="button-link" href={`/customers/${customer}/statement.pdf?${period}`} target="_blank" rel="noreferrer">PDF</a>
+            <a className="button-link secondary" href={`/customers/${customer}/statement.xlsx?${period}`}>Excel</a>
+          </div>
+        </Card>
+      ) : null}
       <Card title="By customer and age" wide>
         <div className="list-scroll">
           <table className="list">
@@ -410,14 +448,7 @@ export function PaymentFormScreen() {
         <FormField label="Date" required error={errors.paymentDate}><input type="date" name="paymentDate" value={f.paymentDate} onChange={(e) => set({ paymentDate: e.target.value })} /></FormField>
         <FormField label="Amount to pay (₹)" required error={errors.amount}><input type="text" name="amount" inputMode="decimal" value={f.amount} onChange={(e) => set({ amount: e.target.value })} /></FormField>
         <FormField label="TDS deducted (₹)" error={errors.tdsAmount}><input type="text" name="tdsAmount" inputMode="decimal" value={f.tdsAmount} onChange={(e) => set({ tdsAmount: e.target.value })} /></FormField>
-        {f.tdsAmount ? (
-          <FormField label="TDS section" error={errors.tdsSection}>
-            <select name="tdsSection" value={f.tdsSection} onChange={(e) => set({ tdsSection: e.target.value })}>
-              <option value="">Choose…</option>
-              {['194Q', '194C', '194J', '194H'].map((x) => <option key={x}>{x}</option>)}
-            </select>
-          </FormField>
-        ) : null}
+        <TdsSection amount={f.tdsAmount} value={f.tdsSection} error={errors.tdsSection} onChange={(tdsSection) => set({ tdsSection })} />
         <FormField label="Mode" required error={errors.mode}>
           <select name="mode" value={f.mode} onChange={(e) => set({ mode: e.target.value })}>
             {choices.modes.filter((m) => m.value !== 'dd').map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}

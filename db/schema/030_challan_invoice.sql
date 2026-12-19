@@ -24,16 +24,21 @@ CREATE FUNCTION sales_inter_state(p_site bigint, p_delivery bigint) RETURNS bool
     FROM erp.customer_site s JOIN erp.customer c ON c.id = s.customer_id CROSS JOIN LATERAL (SELECT state_code FROM erp.company ORDER BY id LIMIT 1) co
    WHERE s.id = p_site
 $$;
--- L03: "one challan per PO" is set once per customer.
+-- L03: "one challan per PO" is set once per customer; U03: so are its own grace days, if it has any.
 CREATE TABLE customer_dispatch_rule (
   customer_id         bigint PRIMARY KEY REFERENCES customer,
   one_challan_per_po  boolean NOT NULL DEFAULT false,
+  grace_days          smallint CONSTRAINT customer_dispatch_rule_grace_check CHECK (grace_days BETWEEN 0 AND 60),   -- U03: empty = the default of the money settings
   updated_by          bigint REFERENCES app_user,
   updated_at          timestamptz NOT NULL DEFAULT now()
 );
 CREATE FUNCTION customer_dispatch_rule_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM erp.require_actor('customer.edit', 'change how a customer''s challans are made');
+  IF NEW.grace_days IS DISTINCT FROM (CASE WHEN TG_OP = 'UPDATE' THEN OLD.grace_days END) THEN
+    PERFORM erp.require_actor('customer.credit.override', 'change a customer''s grace days');
+  ELSE
+    PERFORM erp.require_actor('customer.edit', 'change how a customer''s challans are made');
+  END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER customer_dispatch_rule_guard BEFORE INSERT OR UPDATE ON customer_dispatch_rule FOR EACH ROW EXECUTE FUNCTION customer_dispatch_rule_guard();

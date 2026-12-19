@@ -340,6 +340,7 @@ test('N04 — A GRN against a draft order without rates: the stock waits as “R
   await page.getByRole('button', { name: 'Post', exact: true }).click();
   await expect(page.locator('.view-head .tag').first()).toHaveText('Posted');
   await expect(page.locator('.view-head')).toContainText('Rate pending');
+  const bar = /\b\d{9}\b/.exec((await page.locator('.view').textContent()) ?? '')![0];   // the list may have many Ø50 bars by now
   await expect(page.locator('.notice').filter({ hasText: 'received — rate pending' }).first()).toBeVisible();
 
   await step(page, 'The bars are in stock and on the “Rate pending” report: the value is not known yet');
@@ -358,7 +359,7 @@ test('N04 — A GRN against a draft order without rates: the stock waits as “R
   await actAs(page, 'owner', '/rate-pending');
   await expect(page.getByRole('row').filter({ hasText: 'DEMO Satara Tool Steels' })).toHaveCount(0);
   await page.goto('/stock');
-  await page.getByRole('searchbox', { name: 'Search pieces' }).fill('Round Ø50');
+  await page.getByRole('searchbox', { name: 'Search pieces' }).fill(bar);
   await expect(page.getByRole('row').filter({ hasText: '₹8,136' }).first()).toBeVisible();
   await beat(page, 1500);
   await saveGif(page, testInfo, 'flow-3b1-6-draft-without-rate-then-value', OUT_3B1);

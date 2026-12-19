@@ -9,7 +9,7 @@ import { clean } from '../parties/rules.js';
 import { anyObject, idField, must, rupeesField, throwIfAny, type Body, type Errors } from '../sales/common.js';
 
 /** A whole number from min to max, checked on its text. */
-function whole(v: unknown, label: string, min: number, max: number, errors: Errors, key: string): string {
+export function whole(v: unknown, label: string, min: number, max: number, errors: Errors, key: string): string {
   const t = clean(v);
   if (!/^\d{1,4}$/.test(t) || Number(t) < min || Number(t) > max) errors[key] = `The ${label} is a whole number from ${min} to ${max}.`;
   return t;

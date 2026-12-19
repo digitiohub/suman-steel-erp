@@ -5,27 +5,30 @@ import { useEffect, useState } from 'react';
 import { api, message } from '../api';
 import { toast } from '../components/ui/sonner';
 import { HowToButton } from '../howto/HowTo';
-import { Badge, Fact, Facts, rupees } from '../masters/kit';
+import { ActButton, Badge, Fact, Facts, rupees } from '../masters/kit';
 import { BASIS_WORD } from '../sales/LineGrid';
 import { Card, Problem } from '../ui';
 import { day, go, useDoc } from './Dispatch';
 
 interface Data {
-  customer: { id: number; code: string; name: string; gstin: string | null; status: string; creditHold: boolean; oneChallanPerPo: boolean; year: string };
+  customer: { id: number; code: string; name: string; gstin: string | null; status: string; creditHold: boolean; oneChallanPerPo: boolean; graceDays: string | null; usualGraceDays: string; year: string };
   buys: { product: string; times: number; kg: string | null; mg: boolean; lastOn: string; lastRate: string | null; basis: string | null }[] | null;
   year: { quotations: number; accepted: number; orders: number; turnover: string } | null;
   money: { outstanding: string; overdue: string; oldestDays: number } | null;
   complaints: { id: number; status: string; reportedOn: string; description: string }[] | null;
   contacts: { name: string; designation: string | null; mobile: string | null; email: string | null; plant: string }[];
   next: { orders: number; lastOn: string; everyDays: number | null; nextOn: string | null; late: boolean } | null;
-  may: { dispatchRule: boolean };
+  may: { dispatchRule: boolean; graceDays: boolean };
 }
 
 export function Customer360Screen({ id }: { id: number }) {
   const [d, problem, load] = useDoc<Data>(`/customers/${id}/360`);
   const [rule, setRule] = useState(false);
+  const [grace, setGrace] = useState('');
   useEffect(() => {
-    if (d) setRule(d.customer.oneChallanPerPo);
+    if (!d) return;
+    setRule(d.customer.oneChallanPerPo);
+    setGrace(d.customer.graceDays ?? '');
   }, [d]);
   if (!d) return <Problem message={problem ?? 'Loading…'} />;
   const c = d.customer;
@@ -78,6 +81,15 @@ export function Customer360Screen({ id }: { id: number }) {
           setRule(on);
           api('PUT', `/customers/${id}/dispatch-rule`, { oneChallanPerPo: on }).then(() => (toast.success('Saved.'), load())).catch((err) => (setRule(!on), toast.error(message(err))));
         }} /> One challan for each purchase order of this customer (orders are never joined on one challan)</label>
+      </Card>
+      <Card title="Grace days" wide>
+        <p className="muted">Days after the due date before an invoice of this customer counts as late. Empty takes the usual {c.usualGraceDays} days of the settings.</p>
+        {d.may.graceDays ? (
+          <div className="row">
+            <input type="text" aria-label="Grace days of this customer" inputMode="numeric" size={4} value={grace} onChange={(e) => setGrace(e.target.value)} />
+            <ActButton label="Save the grace days" run={() => api('PUT', `/customers/${id}/grace-days`, { graceDays: grace }).then(() => (toast.success('Saved.'), load()))} />
+          </div>
+        ) : <p>{c.graceDays ?? `${c.usualGraceDays} (usual)`}</p>}
       </Card>
     </div>
   );

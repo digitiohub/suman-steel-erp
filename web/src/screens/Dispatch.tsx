@@ -9,7 +9,9 @@ import { HowToButton } from '../howto/HowTo';
 import { ActButton, Badge, Fact, Facts, FormField, ListPage, ReasonAction, rupees, Section } from '../masters/kit';
 import { navigate } from '../router';
 import { Card, Problem } from '../ui';
+import { StepBox } from '../sales/LineGrid';
 import { siteLabel, useSites } from '../sales/sites';
+import { VIA } from './Quotations';
 
 export const day = (iso: string | null) => (iso ? new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${iso}T00:00:00Z`)) : '—');
 export const go = (to: string, text: ReactNode) => (
@@ -597,7 +599,8 @@ interface InvoiceDetail {
   charges: { id: number; chargeId: number; name: string; amount: string; gstRate: string | null }[];
   totals: { taxable: string; cgst: string; sgst: string; igst: string; roundOff: string; grandTotal: string };
   creditNotes: { id: number; number: string | null; status: string; total: string }[];
-  may: { edit: boolean; submit: boolean; return: boolean; post: boolean; cancel: boolean; correct: boolean; creditNote: boolean; print: boolean; approveDiscount?: boolean; irn?: boolean };
+  sent: { id: number; via: string; sentTo: string; sentBy: string; sentAt: string }[];
+  may: { edit: boolean; submit: boolean; return: boolean; post: boolean; cancel: boolean; correct: boolean; creditNote: boolean; print: boolean; approveDiscount?: boolean; irn?: boolean; sent?: boolean };
 }
 
 /** I16: the number the government portal gave the invoice, typed from the portal. */
@@ -775,6 +778,14 @@ export function InvoiceViewScreen({ id }: { id: number }) {
         </p>
       </Card>
       {d.may.correct ? <CorrectWording id={id} lines={d.lines} note={v.note} done={() => void load()} /> : null}
+      {v.status === 'posted' ? (
+        <Card title="Sent to the customer" wide>
+          {d.sent.length ? (
+            <ul>{d.sent.map((x) => <li key={x.id}>{VIA.find(([k]) => k === x.via)?.[1]} to {x.sentTo} · {x.sentBy}, {new Date(x.sentAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}</li>)}</ul>
+          ) : <p className="muted">Not sent yet. Print the PDF, send it, and note it here.</p>}
+          {d.may.sent ? <StepBox label="Note that it was sent" confirm="It is sent" endpoint={`/invoices/${id}/sent`} onDone={load} fields={[{ key: 'via', label: 'How', required: true, options: VIA }, { key: 'to', label: 'To whom', required: true, hint: 'A name, number or email' }]} /> : null}
+        </Card>
+      ) : null}
       {d.creditNotes.length ? (
         <Card title="Credit notes" wide>
           <ul>

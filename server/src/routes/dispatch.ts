@@ -483,7 +483,7 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
       [id],
     )).rows[0];
     if (!head) throw notFound('invoice');
-    const [lines, charges, totals, notes] = await Promise.all([
+    const [lines, charges, totals, notes, sent] = await Promise.all([
       app.db.query(
         `SELECT c.id::int AS id, c.line_no AS "lineNo", c.description, h.code AS hsn, c.unit, c.quantity::text AS quantity, trim_scale(c.length_mm)::text AS "lengthMm", c.challan_kg::text AS "challanKg",
                 c.weight_kg::text AS "weightKg", c.weight_reason AS "weightReason", c.rate_basis AS "rateBasis", c.order_rate::text AS "orderRate", c.rate::text AS rate, c.rate_reason AS "rateReason",
@@ -492,12 +492,14 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
       app.db.query(`SELECT c.id::int AS id, c.charge_id::int AS "chargeId", c.charge_name AS name, c.amount::text AS amount, trim_scale(c.gst_rate)::text AS "gstRate" FROM erp.sales_invoice_charge_calc c WHERE c.invoice_id = $1 ORDER BY c.id`, [id]),
       app.db.query(`SELECT taxable::text, cgst::text, sgst::text, igst::text, round_off::text AS "roundOff", grand_total::text AS "grandTotal" FROM erp.invoice_totals($1)`, [id]),
       app.db.query(`SELECT n.id::int AS id, n.number, n.status, (erp.credit_note_totals(n.id)).grand_total::text AS total FROM erp.sales_credit_note n WHERE n.invoice_id = $1 ORDER BY n.id`, [id]),
+      app.db.query(`SELECT x.id::int AS id, x.via, x.sent_to AS "sentTo", u.full_name AS "sentBy", x.sent_at AS "sentAt" FROM erp.invoice_sent x JOIN erp.app_user u ON u.id = x.sent_by WHERE x.invoice_id = $1 ORDER BY x.id DESC`, [id]),
     ]);
     const meId = me(request);
     const st = head.status as string;
     return {
-      invoice: { ...head, statusLabel: INVOICE_WORDS[st] }, lines: lines.rows, charges: charges.rows, totals: totals.rows[0], creditNotes: notes.rows,
+      invoice: { ...head, statusLabel: INVOICE_WORDS[st] }, lines: lines.rows, charges: charges.rows, totals: totals.rows[0], creditNotes: notes.rows, sent: sent.rows,
       may: {
+        sent: st === 'posted' && may(request, 'sales.invoice.create'),
         edit: st === 'draft' && may(request, 'sales.invoice.create'), submit: st === 'draft' && may(request, 'sales.invoice.create'),
         return: st === 'submitted' && (may(request, 'sales.invoice.create') || may(request, 'sales.invoice.correct.approve')),
         post: st === 'submitted' && may(request, 'sales.invoice.correct.approve') && meId !== head.createdById && meId !== head.submittedById,
@@ -605,6 +607,15 @@ export function registerDispatchRoutes(app: FastifyInstance): void {
     await db.query(`SELECT set_config('erp.invoice_irn', $1, true)`, [String(id)]);
     await must(db, `UPDATE erp.sales_invoice SET irn = $2, irn_ack_no = $3, irn_ack_at = $4::timestamp AT TIME ZONE 'Asia/Kolkata' WHERE id = $1 AND status = 'posted'`, [id, irn, ack, at], 'The e-invoice number is entered on a posted invoice (I16).');
     await db.query(`SELECT set_config('erp.invoice_irn', '', true)`);
+  });
+
+  // I23: the PDF is sent from the person's own email or WhatsApp; the ERP keeps who, how, to whom and when.
+  istep('sent', 'sales.invoice.create', async (db, id, request) => {
+    const errors: Errors = {};
+    const via = oneOf(request.body?.via, ['whatsapp', 'email', 'hand', 'other'] as const, 'way it was sent', errors, 'via', true);
+    const to = textField(request.body?.to, 200, 'name, email or mobile it was sent to', errors, 'to', true);
+    throwIfAny(errors);
+    await db.query(`INSERT INTO erp.invoice_sent (invoice_id, via, sent_to, sent_by) VALUES ($1, $2, $3, $4)`, [id, via, to, me(request)]);
   });
 
   // I23: three copies, a draft printed as DRAFT.

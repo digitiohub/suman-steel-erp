@@ -112,7 +112,7 @@ export function registerCollectionRoutes(app: FastifyInstance): void {
       const r = await db.query<{ id: number }>(
         `INSERT INTO erp.interest_claim (invoice_id, principal, from_date, to_date, rate_pct, entered_by)
          SELECT i.id, (erp.invoice_totals(i.id)).grand_total - coalesce((SELECT sum((erp.credit_note_totals(n.id)).grand_total) FROM erp.sales_credit_note n WHERE n.invoice_id = i.id AND n.status = 'posted'), 0),
-                i.due_date + m.grace_days,
+                i.due_date + erp.customer_grace_days((SELECT customer_id FROM erp.customer_site WHERE id = i.customer_site_id)),
                 coalesce($2::date, CASE WHEN erp.invoice_balance(i.id) = 0 THEN (SELECT max(r.receipt_date) FROM erp.receipt_allocation a JOIN erp.receipt r ON r.id = a.receipt_id
                                                                                  WHERE a.invoice_id = i.id AND a.undone_at IS NULL AND r.status = 'posted') END, erp.today_ist()),
                 m.interest_rate_pct, $3

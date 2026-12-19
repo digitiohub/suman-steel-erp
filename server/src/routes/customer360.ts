@@ -1,16 +1,18 @@
 // The customer on one page (CRM): what they buy and at what rates, this year's quotations, orders and turnover, what they owe,
 // complaints, contacts and the next expected order. Read only. Each part shows only to those who may read it elsewhere.
-// Also L03: whether this customer needs one challan per purchase order.
+// Also L03: whether this customer needs one challan per purchase order, and U03: its own grace days.
 
 import type { FastifyInstance } from 'fastify';
 import { actorOf, withActor } from '../audit.js';
 import { rethrowDb } from '../parties/common.js';
 import { notFound } from '../purchase/lines.js';
-import { anyObject, idParams, type Body } from '../sales/common.js';
+import { clean } from '../parties/rules.js';
+import { anyObject, idParams, throwIfAny, type Body, type Errors } from '../sales/common.js';
 import { READ_COMPLAINTS } from './complaints.js';
 import { may } from './customers.js';
 import { READ_RECEIPTS } from './money.js';
 import { READ_SALES } from './sales.js';
+import { whole } from './settings.js';
 
 export function registerCustomer360Routes(app: FastifyInstance): void {
   app.get<{ Params: { id: number } }>('/customers/:id/360', { config: { permission: 'customer.view' }, schema: { params: idParams } }, async (request) => {
@@ -18,7 +20,7 @@ export function registerCustomer360Routes(app: FastifyInstance): void {
     const any = (p: string) => p.replace('any:', '').split('|').some((x) => may(request, x));
     const one = async <T>(allowed: boolean, sql: string): Promise<T[] | null> => (allowed ? (await app.db.query(sql, [id])).rows as T[] : null);
     const c = (await app.db.query(
-      `SELECT c.id::int AS id, c.code, c.legal_name AS name, c.gstin, c.status, c.credit_hold AS "creditHold", coalesce(r.one_challan_per_po, false) AS "oneChallanPerPo", erp.financial_year_label(erp.today_ist()) AS year
+      `SELECT c.id::int AS id, c.code, c.legal_name AS name, c.gstin, c.status, c.credit_hold AS "creditHold", coalesce(r.one_challan_per_po, false) AS "oneChallanPerPo", r.grace_days::text AS "graceDays", (SELECT grace_days FROM erp.money_settings ORDER BY company_id LIMIT 1)::text AS "usualGraceDays", erp.financial_year_label(erp.today_ist()) AS year
          FROM erp.customer c LEFT JOIN erp.customer_dispatch_rule r ON r.customer_id = c.id WHERE c.id = $1`, [id])).rows[0];
     if (!c) throw notFound('customer');
     const sales = any(READ_SALES) || may(request, 'sales.order.create') || may(request, 'report.view');
@@ -43,13 +45,24 @@ export function registerCustomer360Routes(app: FastifyInstance): void {
                          CASE WHEN n >= 3 THEN to_char(last + round((last - first)::numeric / (n - 1))::int, 'YYYY-MM-DD') END AS "nextOn", n >= 3 AND last + round((last - first)::numeric / (n - 1))::int < erp.today_ist() AS late
                     FROM (SELECT count(DISTINCT order_date) AS n, min(order_date) AS first, max(order_date) AS last FROM erp.sales_order WHERE customer_id = $1 AND status IN ('confirmed', 'held', 'closed') AND order_date > erp.today_ist() - 730) d WHERE n > 0`),
     ]);
-    return { customer: c, buys, year: year?.[0] ?? null, money: money?.[0] ?? null, complaints, contacts, next: next?.[0] ?? null, may: { dispatchRule: may(request, 'customer.edit') } };
+    return { customer: c, buys, year: year?.[0] ?? null, money: money?.[0] ?? null, complaints, contacts, next: next?.[0] ?? null, may: { dispatchRule: may(request, 'customer.edit'), graceDays: may(request, 'customer.credit.override') } };
   });
 
   app.put<{ Params: { id: number }; Body: Body }>('/customers/:id/dispatch-rule', { config: { permission: 'customer.edit' }, schema: { params: idParams, body: anyObject } }, async (request) => {
     await withActor(app.db, actorOf(request), (db) => db.query(
       `INSERT INTO erp.customer_dispatch_rule (customer_id, one_challan_per_po, updated_by) VALUES ($1, $2, $3) ON CONFLICT (customer_id) DO UPDATE SET one_challan_per_po = excluded.one_challan_per_po, updated_by = excluded.updated_by, updated_at = now()`,
       [request.params.id, request.body.oneChallanPerPo === true, request.user!.id])).catch(rethrowDb);
+    return { ok: true };
+  });
+
+  // U03: empty takes the default of the money settings again.
+  app.put<{ Params: { id: number }; Body: Body }>('/customers/:id/grace-days', { config: { permission: 'customer.credit.override' }, schema: { params: idParams, body: anyObject } }, async (request) => {
+    const errors: Errors = {};
+    const days = clean(request.body.graceDays) === '' ? null : whole(request.body.graceDays, 'grace days', 0, 60, errors, 'graceDays');
+    throwIfAny(errors);
+    await withActor(app.db, actorOf(request), (db) => db.query(
+      `INSERT INTO erp.customer_dispatch_rule (customer_id, grace_days, updated_by) VALUES ($1, $2::smallint, $3) ON CONFLICT (customer_id) DO UPDATE SET grace_days = excluded.grace_days, updated_by = excluded.updated_by, updated_at = now()`,
+      [request.params.id, days, request.user!.id])).catch(rethrowDb);
     return { ok: true };
   });
 }

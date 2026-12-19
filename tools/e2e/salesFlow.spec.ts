@@ -26,6 +26,8 @@ test('E14 / S04 / L05 / I20 / M09 — A quotation becomes an order, is sent on a
 
   await actAs(page, 'sales', '/quotations?status=accepted');
   await step(page, 'Sales opens the quotation the customer accepted');
+  await page.getByRole('searchbox').first().fill('DEMO-PO-118');   // other flows accept quotations too
+  await expect(page.locator('table.list tbody tr')).toHaveCount(1);
   await page.locator('table.list tbody tr').first().click();
   await snap(page, 'sales-1-quotation');
 

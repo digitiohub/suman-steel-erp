@@ -48,6 +48,9 @@ CREATE TABLE receipt (
   utr                 text CONSTRAINT receipt_utr_check CHECK (length(utr) BETWEEN 6 AND 30),
   utr_key             text GENERATED ALWAYS AS (upper(regexp_replace(utr, '\s', '', 'g'))) STORED,
   tds_amount          numeric(14,2) NOT NULL DEFAULT 0 CONSTRAINT receipt_tds_check CHECK (tds_amount >= 0),   -- the TDS the customer deducted (M)
+  tds_section         text CONSTRAINT receipt_tds_section_check CHECK (tds_section IN ('194Q', '194C', '194J', '194H')),   -- M11
+  tds_seen_on         date,                                                       -- M11: seen in Form 26AS, or its certificate came
+  tds_seen_by         bigint REFERENCES app_user,
   advance_order_id    bigint REFERENCES sales_order,                              -- an advance against an order (S09, I18)
   note                text CONSTRAINT receipt_note_check CHECK (length(note) <= 300),
   status              text NOT NULL DEFAULT 'posted' CONSTRAINT receipt_status_check CHECK (status IN ('posted', 'bounced', 'cancelled')),
@@ -56,6 +59,7 @@ CREATE TABLE receipt (
   created_at          timestamptz NOT NULL DEFAULT now(),
   row_version         bigint NOT NULL DEFAULT 1,
   CONSTRAINT receipt_cheque CHECK ((mode = 'cheque') = (cheque_no IS NOT NULL)),   -- the cheque number is compulsory for a cheque
+  CONSTRAINT receipt_tds_seen CHECK ((tds_seen_on IS NULL) = (tds_seen_by IS NULL) AND (tds_seen_on IS NULL OR tds_amount > 0)),
   CONSTRAINT receipt_closed CHECK (status = 'posted' OR btrim(coalesce(status_reason, '')) <> '')
 );
 -- The same cheque or UTR is never entered twice, for one customer or another (M).
@@ -121,8 +125,8 @@ BEGIN
   IF NEW.customer_id IS DISTINCT FROM OLD.customer_id AND EXISTS (SELECT 1 FROM erp.receipt_allocation WHERE receipt_id = OLD.id AND undone_at IS NULL) THEN
     RAISE EXCEPTION 'Take the receipt off its invoices before moving it to another customer' USING ERRCODE = 'restrict_violation';
   END IF;
-  IF (to_jsonb(NEW) - 'customer_id' - 'status' - 'status_reason' - 'note' - 'advance_order_id' - 'row_version' - 'utr_key')
-      IS DISTINCT FROM (to_jsonb(OLD) - 'customer_id' - 'status' - 'status_reason' - 'note' - 'advance_order_id' - 'row_version' - 'utr_key') THEN
+  IF (to_jsonb(NEW) - 'customer_id' - 'status' - 'status_reason' - 'note' - 'advance_order_id' - 'tds_seen_on' - 'tds_seen_by' - 'row_version' - 'utr_key')
+      IS DISTINCT FROM (to_jsonb(OLD) - 'customer_id' - 'status' - 'status_reason' - 'note' - 'advance_order_id' - 'tds_seen_on' - 'tds_seen_by' - 'row_version' - 'utr_key') THEN
     RAISE EXCEPTION 'A receipt''s amount, date and bank details never change: cancel it and enter it again' USING ERRCODE = 'restrict_violation';
   END IF;
   IF NEW.status IN ('bounced', 'cancelled') THEN
@@ -133,13 +137,40 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER receipt_guard BEFORE INSERT OR UPDATE OR DELETE ON receipt FOR EACH ROW EXECUTE FUNCTION receipt_guard();
+
+-- M17: each move of a receipt to the right customer, so the statement of the wrong one shows the entry and its removal.
+CREATE TABLE receipt_move (
+  id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  receipt_id        bigint NOT NULL REFERENCES receipt,
+  from_customer_id  bigint NOT NULL REFERENCES customer,
+  to_customer_id    bigint NOT NULL REFERENCES customer,
+  reason            text NOT NULL CONSTRAINT receipt_move_reason_check CHECK (btrim(reason) <> '' AND length(reason) <= 300),
+  moved_on          date NOT NULL DEFAULT erp.today_ist(),
+  moved_by          bigint NOT NULL REFERENCES app_user
+);
+CREATE INDEX receipt_move_from_ix ON receipt_move (from_customer_id);
+CREATE FUNCTION receipt_moved() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF btrim(coalesce(current_setting('erp.reason', true), '')) = '' THEN RAISE EXCEPTION 'Say why the receipt is moved to another customer (M17)' USING ERRCODE = 'restrict_violation'; END IF;
+  INSERT INTO erp.receipt_move (receipt_id, from_customer_id, to_customer_id, reason, moved_by)
+  VALUES (NEW.id, OLD.customer_id, NEW.customer_id, left(current_setting('erp.reason', true), 300), erp.actor_id());
+  RETURN NULL;
+END $$;
+CREATE TRIGGER receipt_moved AFTER UPDATE OF customer_id ON receipt FOR EACH ROW WHEN (NEW.customer_id <> OLD.customer_id) EXECUTE FUNCTION receipt_moved();
+CREATE FUNCTION receipt_move_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP <> 'INSERT' OR pg_trigger_depth() < 2 THEN RAISE EXCEPTION 'A move is written by moving the receipt, and never changes (M17)' USING ERRCODE = 'restrict_violation'; END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER receipt_move_guard BEFORE INSERT OR UPDATE OR DELETE ON receipt_move FOR EACH ROW EXECUTE FUNCTION receipt_move_guard();
 CREATE TRIGGER zz_receipt_row_version BEFORE UPDATE ON receipt FOR EACH ROW EXECUTE FUNCTION bump_row_version();
 
 CREATE FUNCTION receipt_allocation_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE r erp.receipt; i erp.sales_invoice; free numeric; bal numeric;
 BEGIN
   IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'An allocation is taken back with a reason, never deleted (M09)' USING ERRCODE = 'restrict_violation'; END IF;
-  PERFORM erp.require_actor('money.receipt.create', 'apply a receipt');
+  -- M08: money on account is applied by the posting of the next invoice, whoever posts it.
+  IF NOT (TG_OP = 'INSERT' AND erp.po_marked('advance_apply', NEW.invoice_id)) THEN PERFORM erp.require_actor('money.receipt.create', 'apply a receipt'); END IF;
   IF TG_OP = 'UPDATE' THEN
     IF OLD.undone_at IS NOT NULL OR (to_jsonb(NEW) - 'undone_by' - 'undone_at' - 'undo_reason' - 'row_version') IS DISTINCT FROM (to_jsonb(OLD) - 'undone_by' - 'undone_at' - 'undo_reason' - 'row_version') THEN
       RAISE EXCEPTION 'An allocation only changes by being taken back, once' USING ERRCODE = 'restrict_violation';
@@ -160,9 +191,9 @@ END $$;
 CREATE TRIGGER receipt_allocation_guard BEFORE INSERT OR UPDATE OR DELETE ON receipt_allocation FOR EACH ROW EXECUTE FUNCTION receipt_allocation_guard();
 CREATE TRIGGER zz_receipt_allocation_row_version BEFORE UPDATE ON receipt_allocation FOR EACH ROW EXECUTE FUNCTION bump_row_version();
 
--- M: the suggestion — an invoice whose balance is exactly what is free, else the oldest due first.
+-- M08: the suggestion — the invoice, or the group of invoices, that owes exactly what is free; else the oldest due first.
 CREATE FUNCTION receipt_auto_allocate(p_receipt bigint, p_user bigint) RETURNS integer LANGUAGE plpgsql AS $$
-DECLARE r erp.receipt; free numeric; inv record; take numeric; n integer := 0;
+DECLARE r erp.receipt; free numeric; inv record; take numeric; n integer := 0; grp bigint[];
 BEGIN
   SELECT * INTO r FROM erp.receipt WHERE id = p_receipt;
   free := erp.receipt_unallocated(p_receipt);
@@ -171,6 +202,18 @@ BEGIN
   IF FOUND AND free > 0 THEN
     INSERT INTO erp.receipt_allocation (receipt_id, invoice_id, amount, made_by) VALUES (p_receipt, inv.id, free, p_user);
     RETURN 1;
+  END IF;
+  -- shortcut: only the 15 oldest open invoices are tried for a group; raise it if customers pay larger groups.
+  WITH RECURSIVE o AS (
+    SELECT row_number() OVER (ORDER BY i.due_date, i.id) AS n, i.id, b.bal FROM erp.sales_invoice i JOIN erp.customer_site s ON s.id = i.customer_site_id CROSS JOIN LATERAL (SELECT erp.invoice_balance(i.id) AS bal) b
+     WHERE s.customer_id = r.customer_id AND i.status = 'posted' AND b.bal > 0 ORDER BY i.due_date, i.id LIMIT 15
+  ), g AS (
+    SELECT o.n, ARRAY[o.id] AS ids, o.bal AS total FROM o WHERE o.bal < free
+    UNION ALL SELECT o.n, g.ids || o.id, g.total + o.bal FROM g JOIN o ON o.n > g.n WHERE g.total + o.bal <= free
+  ) SELECT ids INTO grp FROM g WHERE total = free ORDER BY cardinality(ids), ids LIMIT 1;
+  IF grp IS NOT NULL THEN
+    INSERT INTO erp.receipt_allocation (receipt_id, invoice_id, amount, made_by) SELECT p_receipt, x, erp.invoice_balance(x), p_user FROM unnest(grp) x;
+    RETURN cardinality(grp);
   END IF;
   FOR inv IN SELECT i.id, erp.invoice_balance(i.id) AS bal FROM erp.sales_invoice i JOIN erp.customer_site s ON s.id = i.customer_site_id
               WHERE s.customer_id = r.customer_id AND i.status = 'posted' AND erp.invoice_balance(i.id) > 0 ORDER BY i.due_date, i.id LOOP
@@ -182,10 +225,34 @@ BEGIN
   RETURN n;
 END $$;
 
+-- U03: the customer's own grace days, else the default for everyone.
+CREATE FUNCTION customer_grace_days(p_customer bigint) RETURNS integer LANGUAGE sql STABLE AS $$
+  SELECT coalesce((SELECT grace_days FROM erp.customer_dispatch_rule WHERE customer_id = p_customer), (SELECT grace_days FROM erp.money_settings ORDER BY company_id LIMIT 1), 0)::integer
+$$;
+
+-- M08, M10: money on account goes to the customer's next invoice when it is posted: first an advance for its own order,
+-- then the oldest. An advance for another order stays for that order.
+CREATE FUNCTION invoice_takes_advances() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE r record; bal numeric;
+BEGIN
+  PERFORM set_config('erp.advance_apply', NEW.id::text, true);
+  FOR r IN SELECT x.id, erp.receipt_unallocated(x.id) AS free FROM erp.receipt x
+            WHERE x.customer_id = (SELECT customer_id FROM erp.customer_site WHERE id = NEW.customer_site_id) AND x.status = 'posted'
+              AND (x.advance_order_id IS NULL OR x.advance_order_id IN (SELECT ol.order_id FROM erp.delivery_challan_line d JOIN erp.sales_order_line ol ON ol.id = d.order_line_id WHERE d.challan_id = NEW.challan_id))
+            ORDER BY x.advance_order_id IS NULL, x.receipt_date, x.id FOR UPDATE OF x LOOP
+    bal := erp.invoice_balance(NEW.id);
+    EXIT WHEN bal <= 0;
+    IF r.free > 0 THEN INSERT INTO erp.receipt_allocation (receipt_id, invoice_id, amount, made_by) VALUES (r.id, NEW.id, least(r.free, bal), erp.actor_id()); END IF;
+  END LOOP;
+  PERFORM set_config('erp.advance_apply', '', true);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER invoice_takes_advances AFTER UPDATE OF status ON sales_invoice FOR EACH ROW WHEN (NEW.status = 'posted' AND OLD.status <> 'posted') EXECUTE FUNCTION invoice_takes_advances();
+
 -- U02, U03: what each posted invoice still owes, with its age past the due date (grace days allowed).
 CREATE VIEW receivable AS
 SELECT i.id AS invoice_id, i.number, i.invoice_date, i.due_date, i.customer_site_id, s.customer_id, (erp.invoice_totals(i.id)).grand_total AS total, erp.invoice_balance(i.id) AS balance,
-       greatest(erp.today_ist() - i.due_date - (SELECT grace_days FROM erp.money_settings WHERE company_id = i.company_id), 0) AS days_overdue
+       greatest(erp.today_ist() - i.due_date - erp.customer_grace_days(s.customer_id), 0) AS days_overdue
   FROM erp.sales_invoice i JOIN erp.customer_site s ON s.id = i.customer_site_id WHERE i.status = 'posted';
 
 -- U02: the ageing buckets.
@@ -349,11 +416,13 @@ SELECT 'transporter', t.transporter_bill_id, t.bill_no, t.transporter_id, t.bill
 -- -----------------------------------------------------------------------------
 SELECT erp.enable_audit('money_settings');
 SELECT erp.enable_audit('receipt');
+SELECT erp.enable_audit('receipt_move');
 SELECT erp.enable_audit('receipt_allocation');
 SELECT erp.enable_audit('vendor_payment');
 SELECT erp.enable_audit('vendor_payment_allocation');
 GRANT SELECT, UPDATE ON money_settings TO erp_app;
 GRANT SELECT, INSERT, UPDATE ON receipt, receipt_allocation, vendor_payment TO erp_app;
+GRANT SELECT, INSERT ON receipt_move TO erp_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON vendor_payment_allocation TO erp_app;
 GRANT SELECT ON receivable, payable_due TO erp_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA erp TO erp_app;

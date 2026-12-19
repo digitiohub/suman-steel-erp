@@ -17,6 +17,8 @@ test('E14 / S02 / S04 — The accepted quotation becomes an order; confirming gi
   await startRecording(page);
   await actAs(page, 'sales', '/quotations?status=accepted');
   await step(page, 'Sales opens the quotation the customer accepted');
+  await page.getByRole('searchbox').first().fill('DEMO-PO-118');   // other flows accept quotations too
+  await expect(page.locator('table.list tbody tr')).toHaveCount(1);
   await page.locator('table.list tbody tr').first().click();
   await step(page, 'Make the sales order: the lines, the rates and the terms are filled in');
   await page.getByRole('button', { name: 'Make the sales order' }).click();

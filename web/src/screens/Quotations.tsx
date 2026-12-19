@@ -15,7 +15,7 @@ import { Card, Problem } from '../ui';
 import { ActivityList } from './Sales';
 
 const KIND: Record<string, 'plain' | 'ok' | 'off' | 'info' | 'warn'> = { draft: 'plain', prepared: 'info', sent: 'info', accepted: 'ok', lost: 'off', cancelled: 'off', expired: 'warn' };
-const VIA: [string, string][] = [['whatsapp', 'WhatsApp'], ['email', 'Email'], ['hand', 'By hand'], ['other', 'Other']];
+export const VIA: [string, string][] = [['whatsapp', 'WhatsApp'], ['email', 'Email'], ['hand', 'By hand'], ['other', 'Other']];
 
 interface Head {
   orderId: number | null; id: number; title: string; number: string | null; revision: number; status: string; shownStatus: string; statusLabel: string; quoteDate: string; validUntil: string; interState: boolean | null; isExport: boolean; paymentTerms: string | null; deliveryTerms: string | null; freightTerms: string | null; otherTerms: string | null;

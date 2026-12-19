@@ -48,6 +48,7 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   'credit-note': { title: 'Credit note', file: 'credit_note.md' },
   receipt: { title: 'Receipt', file: 'receipt.md' },
   outstanding: { title: 'Outstanding', file: 'outstanding.md' },
+  'month-close': { title: 'Closing a month', file: 'month_close.md' },
   'vendor-payment': { title: 'Vendor payment', file: 'vendor_payment.md' },
   'stock-control': { title: 'Stock control', file: 'stock_control.md' },
   'stock-count': { title: 'Physical count', file: 'stock_count.md' },

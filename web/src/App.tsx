@@ -36,6 +36,7 @@ import { ComplaintFormScreen, ComplaintsScreen, ComplaintViewScreen } from './sc
 import { JobWorkScreen, JobWorkViewScreen } from './screens/JobWork';
 import { ReportsScreen } from './screens/Reports';
 import { CollectionsScreen } from './screens/Collections';
+import { MonthCloseScreen } from './screens/MonthClose';
 import { SettingsScreen } from './screens/Settings';
 import { OutstandingScreen, PaymentFormScreen, PaymentsScreen, PaymentViewScreen, ReceiptFormScreen, ReceiptsScreen, ReceiptViewScreen } from './screens/Money';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
@@ -138,7 +139,7 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canMonths, canJobWork, canComplaints, canReadBranches, canReadTransfers, canOwnMaterial } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
@@ -165,6 +166,7 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if ((m = match('/payments/:id', path)) && canPayments) return { page: <PaymentViewScreen key={m.id} id={Number(m.id)} />, title: 'Vendor payment' };
     if (path === '/settings' && can('company.settings')) return { page: <SettingsScreen /> };
     if (path === '/collections' && canReceipts) return { page: <CollectionsScreen /> };
+    if (path === '/months' && canMonths) return { page: <MonthCloseScreen /> };
     // Phase 6: reports.
     if (path === '/reports' && (can('report.view') || can('report.profit.view'))) return { page: <ReportsScreen /> };
     // Phase 5d: job work.
