@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MotionGlobalConfig } from 'motion/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
+
+// No animations here: one cut short by the next test is an unhandled error in the test browser, and fails the run.
+MotionGlobalConfig.skipAnimations = true;
 
 afterEach(() => {
   cleanup();

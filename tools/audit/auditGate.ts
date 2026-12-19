@@ -24,21 +24,8 @@ export interface AuditException {
   onlyVia: readonly string[]; // the only direct (development) dependencies allowed to bring the package in
 }
 
-export const AUDIT_EXCEPTIONS: readonly AuditException[] = [
-  {
-    ref: 'EXCEPTION D-PICOMATCH',
-    ghsa: 'GHSA-fc5q-39xc-vjpf',
-    pkg: 'picomatch',
-    reason:
-      'picomatch ReDoS (a crafted file-name pattern can make it slow). No patched picomatch exists yet (4.0.7 is the ' +
-      'newest and is affected). picomatch is used only by development tools to find files while building, testing ' +
-      'and linting (Vite, Vitest, and the linter typescript-eslint through tinyglobby); the running server never ' +
-      'loads it. Owner decision, option 2 (18 Nov 2026). Remove when Dependabot brings a patched picomatch to main.',
-    added: '2026-11-18',
-    expires: '2026-12-18',
-    onlyVia: ['vite', 'vitest', '@vitejs/plugin-react', 'typescript-eslint'],
-  },
-];
+/** None today. The last one, EXCEPTION D-PICOMATCH, ended on 18 Dec 2026: the advisory is no longer reported. */
+export const AUDIT_EXCEPTIONS: readonly AuditException[] = [];
 
 const FAILING = new Set(['high', 'critical']);
 
