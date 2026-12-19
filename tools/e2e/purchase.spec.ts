@@ -274,7 +274,7 @@ test('Buttons — requisitions and orders: change and cancel a draft, close a ba
   await actAs(page, 'owner', '/purchase-settings');
   await page.locator('[name="ownerPct"]').fill('3');
   await page.getByRole('button', { name: 'Save the purchase settings' }).click();
-  await expect(page.getByText('The Owner’s limit is never below the limit for Purchase (O14).')).toBeVisible();
+  await expect(page.getByText('The Owner’s limit is never below the limit for Purchase.')).toBeVisible();
   await page.locator('[name="ownerPct"]').fill('10');
   await page.getByRole('button', { name: 'Save the purchase settings' }).click();
   await expect(page.getByText('Saved. The change is in the History.')).toBeVisible();

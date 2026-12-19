@@ -131,7 +131,7 @@ export function RacksScreen() {
   };
   return (
     <>
-      <p className="muted">Every piece received is put on a rack from this list; nothing is filled in for you (Q11). A rack is never deleted: it is deactivated with a reason.</p>
+      <p className="muted">Every piece received is put on a rack from this list; nothing is filled in for you. A rack is never deleted: it is deactivated with a reason.</p>
       {notice ? <Notice>{notice}</Notice> : null}
       {data.may.manage ? (
         <Card title="Add a rack" wide>
@@ -285,7 +285,7 @@ export function StockScreen() {
   return (
     <>
       <p className="muted">
-        Worked out from every receipt and movement (RP04). Only Main stock is ever sold. Every bar has its number painted on its end; an old marking from before the ERP is kept and can be searched. <HowToButton slug="stock" />
+        Worked out from every receipt and movement. Only Main stock is ever sold. Every bar has its number painted on its end; an old marking from before the ERP is kept and can be searched. <HowToButton slug="stock" />
       </p>
       <ListPage<StockRow>
         endpoint="/stock"
@@ -351,11 +351,11 @@ export function StockScreen() {
             ),
           },
           { key: 'length', label: 'Length', render: (r) => (r.lengthLabel ? <Badge kind={r.lengthLabel === 'Nominal' ? 'warn' : 'ok'}>{r.lengthLabel}</Badge> : '—') },
-          { key: 'pieces', label: 'Pcs', render: (r) => (r.pieces > 1 ? <Badge kind="info">Bundle of {r.pieces}</Badge> : r.pieces), narrow: true },
-          { key: 'kg', label: 'kg', render: (r) => r.weightKg },
+          { key: 'pieces', label: 'Pcs', as: 'num', render: (r) => (r.pieces > 1 ? <Badge kind="info">Bundle of {r.pieces}</Badge> : r.pieces), narrow: true },
+          { key: 'kg', label: 'kg', as: 'num', render: (r) => r.weightKg },
           { key: 'location', label: 'Location', render: (r) => r.locationLabel },
           { key: 'rack', label: 'Rack', render: (r) => (r.rack ? <code>{r.rack}</code> : '—') },
-          { key: 'value', label: 'Value', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : rupees(r.value)) },
+          { key: 'value', label: 'Value', as: 'num', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : rupees(r.value)) },
           { key: 'mtc', label: 'MTC / QC', render: (r) => (<>{r.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null} {r.qcWarning ? <Badge kind="warn">{r.qcWarning}</Badge> : null}</>) },
           { key: 'from', label: 'From', render: (r) => <span className="small">{r.sourceLabel}</span> },
         ]}
@@ -410,7 +410,7 @@ export function PieceViewScreen({ id }: { id: number }) {
           <Fact label="Weight">
             {p.weightKg} kg{p.calcWeightKg ? <span className="small muted"> (calculated {p.calcWeightKg} kg)</span> : null}
           </Fact>
-          {p.rate !== null ? <Fact label="Rate">{rupees(p.rate)} {p.basisWord ?? ''}</Fact> : null}
+          {p.rate !== null ? <Fact label="Rate">{rupees(p.rate)} {p.basisWord?.replace('₹ ', '') ?? ''}</Fact> : null}
           {p.value !== null ? <Fact label="Value">{rupees(p.value)}</Fact> : null}
           <Fact label="Heat number">{p.heatNo ?? <Badge kind="missing">Missing</Badge>}</Fact>
           <Fact label="MTC">{p.mtcRef ?? <Badge kind="missing">Missing</Badge>}</Fact>
@@ -425,7 +425,7 @@ export function PieceViewScreen({ id }: { id: number }) {
             )}
           </Fact>
         </Facts>
-        <p className="small muted">The label for this piece will be printed from here once label printing is set up (Q02).</p>
+        <p className="small muted">The label for this piece will be printed from here once label printing is set up.</p>
       </Card>
       <Card title="Movements" wide>
         <table className="list">
@@ -480,7 +480,7 @@ export function RatePendingScreen() {
   return (
     <>
       <p className="muted">
-        Stock received against a draft order whose rate is not entered yet (N04), and opening stock counted by Stores whose value the Accounts head has not approved yet (N11). When the rates are entered and approved, the value fills in by itself.
+        Stock received against a draft order whose rate is not entered yet, and opening stock counted by Stores whose value the Accounts head has not approved yet. When the rates are entered and approved, the value fills in by itself.
       </p>
       <Card title={`${rows.length} ${rows.length === 1 ? 'piece' : 'pieces'} with rate pending`} wide>
         <table className="list">
@@ -561,9 +561,9 @@ export function OpeningStockScreen({ canCreate, canImport }: { canCreate: boolea
   return (
     <>
       <p className="muted">
-        The stock already in the godown on the day the ERP starts. Stores counts it — enters it here or imports it from Excel — and approves the count it reviewed: each row then gets its bar number and is in stock as “Rate pending”. The Accounts head (or an Owner) enters the rate of each item and approves the value (N11). <HowToButton slug="opening-stock" />
+        The stock already in the godown on the day the ERP starts. Stores counts it — enters it here or imports it from Excel — and approves the count it reviewed: each row then gets its bar number and is in stock as “Rate pending”. The Accounts head (or an Owner) enters the rate of each item and approves the value. <HowToButton slug="opening-stock" />
       </p>
-      <div className="row">
+      <div className="row mb-3">
         {canCreate ? (
           <button type="button" className="primary" onClick={() => navigate('/opening-stock/new')}>
             Enter opening stock
@@ -704,8 +704,9 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
   if (!loaded) return <Problem message={problem ?? 'Loading…'} />;
   return (
     <section className="card card-wide">
-      <Section title="Rows" aside="The physical part, counted by Stores: one row per piece (or a bundle of small pieces) — product, size, weight and rack. Heat number, MTC and the old marking painted on the bar may be left empty. The rates are entered afterwards by the Accounts head (N11).">
+      <Section title="Rows" aside="The physical part, counted by Stores: one row per piece (or a bundle of small pieces) — product, size, weight and rack. Heat number, MTC and the old marking painted on the bar may be left empty. The rates are entered afterwards by the Accounts head.">
         {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
+        <div className="list-scroll">
         <table className="lines-table">
           <thead>
             <tr>
@@ -786,6 +787,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
             })}
           </tbody>
         </table>
+        </div>
         <button type="button" className="secondary" onClick={() => setRows([...rows, { ...emptyOpeningRow(), location: rows[rows.length - 1]?.location ?? 'main' }])}>
           Add a row
         </button>
@@ -892,7 +894,7 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
       />
       {b.note ? <p>{b.note}</p> : null}
       {data.may.enterRates || data.may.approveValue || (data.may.money && b.valueStatus === 'approved') ? (
-        <Card title="Value — rate per kg of each item (N11)" wide>
+        <Card title="Value — rate per kg of each item" wide>
           <p className="small muted">
             {b.valueStatus === 'approved'
               ? `The value was approved by ${b.valueApprovedBy}, ${when(b.valueApprovedAt!)}.`

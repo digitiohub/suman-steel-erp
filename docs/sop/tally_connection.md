@@ -13,6 +13,8 @@
 
 ![The Tally connection: connector online, settings and keys](img/tally-connection-1-settings.png)
 
+Since the sales and money modules: also choose the **Sales**, **Sales return**, **Bank**, **Cash** and **TDS receivable** ledgers, so that invoices, credit notes, receipts and payments reach Tally too.
+
 ## What the colours and warnings mean
 
 - **Online** (green): the connector spoke in the last 3 minutes. **Not heard from lately** (yellow): check that the office computer and Tally are on.

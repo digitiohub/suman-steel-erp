@@ -13,6 +13,8 @@
 
 ![The voucher queue: one in Tally, one refused with its reason](img/tally-vouchers-1-queue.png)
 
+Posted sales invoices and credit notes, receipts and paid vendor payments join the queue the same way, each once.
+
 ## What the colours and warnings mean
 
 - A voucher is **never sent twice**: once Tally has taken it, it never changes and is never handed over again.

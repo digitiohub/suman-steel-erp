@@ -141,7 +141,7 @@ export function ActivityLogScreen() {
         <tbody>
           {data?.entries.map((e) => (
             <tr key={e.id}>
-              <td className="small">{when(e.at)}</td>
+              <td className="small line">{when(e.at)}</td>
               <td>{e.user_name ?? <span className="muted">system</span>}</td>
               <td className="small muted">
                 {e.ip ?? ''}

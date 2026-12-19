@@ -17,7 +17,7 @@ import { sendWorkbook } from '../parties/excel.js';
 import { clean, type FieldErrors } from '../parties/rules.js';
 import { BASIS_WORDS, idOf, needReason, notFound, type RateBasis } from '../purchase/lines.js';
 import { requireReviewed } from '../review.js';
-import { activeRacks, checkOpeningRow, loadStockProducts, LOCATION_WORDS, LOCATIONS, openingMissing, openingProblems, parseRateValue, saveOpeningRows, type Location, type OpeningRowInput } from '../stock/rules.js';
+import { placeWord, activeRacks, checkOpeningRow, loadStockProducts, LOCATION_WORDS, LOCATIONS, openingMissing, openingProblems, parseRateValue, saveOpeningRows, type Location, type OpeningRowInput } from '../stock/rules.js';
 import { may } from './customers.js';
 
 const id = { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
@@ -28,7 +28,7 @@ const MAX_OPENING_ROWS = 5000;
 export const READ_RACKS = 'any:stock.view|purchase.receive|stock.rack.manage';
 export const READ_OPENING = 'any:opening_stock.approve|opening_stock.value.approve';
 /** How each stock movement reads on a piece's page (3b2 adds the quality check, the return to the vendor and the reversal). */
-const MOVEMENT_WORDS: Record<string, string> = { receipt: 'Received', opening: 'Opening stock', qc: 'Quality check', return: 'Returned to the vendor', reversal: 'GRN reversed' };
+const MOVEMENT_WORDS: Record<string, string> = { receipt: 'Received', opening: 'Opening stock', qc: 'Quality check', return: 'Returned to the vendor', reversal: 'GRN reversed', cut: 'Cut', cut_piece: 'Cut from its bar', challan: 'Sent on a challan (or back from a cancelled one)' };
 
 export function registerStockRoutes(app: FastifyInstance): void {
   // ---------- racks (Q11) ----------
@@ -155,9 +155,9 @@ export function registerStockRoutes(app: FastifyInstance): void {
       );
       const shown = rows.map((r) => ({
         ...r,
-        locationLabel: LOCATION_WORDS[r.location as Location],
+        locationLabel: placeWord(r.location as string),
         lengthLabel: r.lengthStatus === 'nominal' ? 'Nominal' : r.lengthStatus === 'measured' ? 'Measured' : '',
-        sourceLabel: r.source === 'opening' ? 'Opening stock' : (r.grnNumber ?? 'GRN'),
+        sourceLabel: r.source === 'opening' ? 'Opening stock' : r.source === 'cut' ? 'Cut piece' : r.source === 'remnant' ? 'Remnant' : (r.grnNumber ?? 'GRN'),
         basisWord: r.rateBasis ? BASIS_WORDS[r.rateBasis as RateBasis] : null,
         mtcPendingText: r.mtcPending ? 'MTC pending' : '',
         qcWarning: r.qcNotDone ? 'QC not done yet' : null,
@@ -237,7 +237,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
     const p = rows[0];
     return redactMoney({
       piece: { ...p, basisWord: p.rateBasis ? BASIS_WORDS[p.rateBasis as RateBasis] : null },
-      movements: moves.rows.map((m) => ({ ...m, locationLabel: LOCATION_WORDS[m.location as Location], kindLabel: MOVEMENT_WORDS[m.kind as string] ?? m.kind })),
+      movements: moves.rows.map((m) => ({ ...m, locationLabel: placeWord(m.location as string), kindLabel: MOVEMENT_WORDS[m.kind as string] ?? m.kind })),
     }, money);
   });
 
@@ -280,7 +280,7 @@ export function registerStockRoutes(app: FastifyInstance): void {
     const valuer = may(request, 'opening_stock.value.approve');
     const seeValues = money || valuer;
     // Rates (the item's, the row's own) and values only for those who may see them (Codex, 15 Nov 2026).
-    const lines = rows.map((r) => ({ ...r, rate: seeValues ? r.rate : null, rowRate: seeValues ? r.rowRate : null, value: seeValues ? r.value : null, locationLabel: LOCATION_WORDS[r.location as Location], missing: openingMissing(r) }));
+    const lines = rows.map((r) => ({ ...r, rate: seeValues ? r.rate : null, rowRate: seeValues ? r.rowRate : null, value: seeValues ? r.value : null, locationLabel: placeWord(r.location as string), missing: openingMissing(r) }));
     // The value part, per item (product): pieces, kg and the rate per kg the Accounts head or an Owner enters.
     const items = await app.db.query<{ productId: number; productCode: string; product: string; rows: number; pieces: string; kg: string; rate: string | null; value: string | null }>(
       `SELECT l.product_id::int AS "productId", p.code AS "productCode", erp.product_label(l.product_id) AS product, count(*)::int AS rows,

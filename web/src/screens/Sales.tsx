@@ -240,10 +240,11 @@ export function FollowUpsScreen() {
     void load();
   }, [load]);
   const chosen = party.customer ?? party.prospect;
+  const quiet = read().get('show') === 'quiet';            // opened from the Home chip: its number is the quiet customers'
   return (
     <section className="card card-wide">
       <p className="muted">Who to call today. A follow-up is made by itself 2 working days after a quotation is sent and the day before it expires; two days late, the Owners get an alert. <HowToButton slug="follow-ups" /></p>
-      <QuietCustomers whose={whose} only={read().get('show') === 'quiet'} />
+      <QuietCustomers whose={whose} only={quiet} />
       <div className="row">
         <label className="filter"><span className="small muted">Whose</span><select value={whose} onChange={(e) => setWhose(e.target.value)}><option value="mine">Mine</option><option value="all">Everyone’s</option></select></label>
         <label className="filter"><span className="small muted">When</span><select value={whenDue} onChange={(e) => setWhenDue(e.target.value)}><option value="due">Due today or late</option><option value="all">All open</option></select></label>
@@ -256,9 +257,9 @@ export function FollowUpsScreen() {
         </div>
       ) : null}
       <Problem message={problem} />
-      {!data ? <p className="muted">Loading…</p> : data.followUps.length === 0 ? <p className="count muted">0 follow-ups: nothing to do{whenDue === 'due' ? ' today' : ''}.</p> : (
+      {!data ? <p className="muted">Loading…</p> : data.followUps.length === 0 ? <p className={quiet ? 'muted' : 'count muted'}>0 follow-ups: nothing to do{whenDue === 'due' ? ' today' : ''}.</p> : (
         <>
-        <p className="count small muted">{data.followUps.length} {data.followUps.length === 1 ? 'follow-up' : 'follow-ups'}</p>
+        <p className={quiet ? 'small muted' : 'count small muted'}>{data.followUps.length} {data.followUps.length === 1 ? 'follow-up' : 'follow-ups'}</p>
         <table className="list">
           <thead><tr><th>Due</th><th>Customer or prospect</th><th>What</th><th>Salesperson</th><th></th></tr></thead>
           <tbody>
@@ -281,14 +282,14 @@ export function FollowUpsScreen() {
 
 // ---------- settings ----------
 
-export interface Process { id: number; name: string; rateBasis: string; sellRate: string | null; costRate: string | null; faceRule: string | null; isActive: boolean; statusReason: string | null }
+export interface Process { id: number; name: string; rateBasis: string; sellRate: string | null; costRate: string | null; faceRule: string | null; isActive: boolean; statusReason: string | null; chargeId: number | null }
 export const MG_BASIS: Record<string, string> = { per_sq_inch: '₹ per sq inch', per_piece: '₹ per piece', per_kg: '₹ per kg' };
 export const FACE_WORDS: Record<string, string> = { top: 'Top only', top_bottom: 'Top and bottom', all_six: 'All six faces' };
 interface Settings { validityDays: number; marginLimitPct: string; allowWidthMm: string; allowLengthMm: string; allowThickMm: string; paymentTerms: string | null; deliveryTerms: string | null; freightTerms: string | null; otherTerms: string | null; gstRate: string; mgShapes: string[]; confidentialWords: string[] }
 const MG_SHAPES: [string, string][] = [['FLAT', 'Flat'], ['SQUARE', 'Square'], ['PLATE', 'Plate'], ['BLOCK', 'Block']];
 
 export function SalesSettingsScreen() {
-  const [data, setData] = useState<{ settings: Settings; processes: Process[]; may: { edit: boolean; cost: boolean } } | null>(null);
+  const [data, setData] = useState<{ settings: Settings; processes: Process[]; charges: { id: number; name: string }[]; may: { edit: boolean; cost: boolean } } | null>(null);
   const [f, setF] = useState<Record<string, string>>({});
   const [shapes, setShapes] = useState<string[]>([]);
   const [editing, setEditing] = useState<Process | 'new' | null>(null);
@@ -352,7 +353,7 @@ export function SalesSettingsScreen() {
       </section>
       <Card title="Machining and grinding (M&G) processes" wide>
         <table className="list">
-          <thead><tr><th>Process</th><th>Rate</th>{data.may.cost ? <th>Our cost</th> : null}<th>Faces counted</th><th></th></tr></thead>
+          <thead><tr><th>Process</th><th>Rate</th>{data.may.cost ? <th>Our cost</th> : null}<th>Faces counted</th><th>Invoiced as</th><th></th></tr></thead>
           <tbody>
             {data.processes.map((p) => (
               <tr key={p.id} className={p.isActive ? '' : 'greyed'}>
@@ -360,21 +361,22 @@ export function SalesSettingsScreen() {
                 <td data-label="Rate">{p.sellRate ? rupees(p.sellRate) : '—'} <span className="small muted">{MG_BASIS[p.rateBasis]}</span></td>
                 {data.may.cost ? <td data-label="Our cost">{p.costRate ? rupees(p.costRate) : '—'}</td> : null}
                 <td data-label="Faces counted">{p.rateBasis !== 'per_sq_inch' ? <span className="muted">Not needed</span> : p.faceRule ? FACE_WORDS[p.faceRule] : <Badge kind="warn">Face rule not set: cannot be sent</Badge>}</td>
+                <td data-label="Invoiced as">{data.charges.find((c) => c.id === p.chargeId)?.name ?? <Badge kind="warn">Charge not chosen: cannot be invoiced</Badge>}</td>
                 <td>{edit ? <button type="button" className="secondary" onClick={() => setEditing(p)}>Change</button> : null}</td>
               </tr>
             ))}
-            {data.processes.length === 0 ? <tr><td colSpan={5} className="muted">No process yet.</td></tr> : null}
+            {data.processes.length === 0 ? <tr><td colSpan={6} className="muted">No process yet.</td></tr> : null}
           </tbody>
         </table>
         {edit && !editing ? <button type="button" className="secondary" onClick={() => setEditing('new')}>Add a process</button> : null}
-        {editing ? <ProcessForm key={editing === 'new' ? 'new' : editing.id} process={editing === 'new' ? null : editing} onDone={() => (setEditing(null), void load())} /> : null}
+        {editing ? <ProcessForm key={editing === 'new' ? 'new' : editing.id} process={editing === 'new' ? null : editing} charges={data.charges} onDone={() => (setEditing(null), void load())} /> : null}
       </Card>
     </>
   );
 }
 
-function ProcessForm({ process, onDone }: { process: Process | null; onDone: () => void }) {
-  const [f, setF] = useState({ name: process?.name ?? '', rateBasis: process?.rateBasis ?? 'per_sq_inch', sellRate: process?.sellRate ?? '', costRate: process?.costRate ?? '', faceRule: process?.faceRule ?? '', isActive: process?.isActive ?? true, statusReason: process?.statusReason ?? '' });
+function ProcessForm({ process, charges, onDone }: { process: Process | null; charges: { id: number; name: string }[]; onDone: () => void }) {
+  const [f, setF] = useState({ name: process?.name ?? '', rateBasis: process?.rateBasis ?? 'per_sq_inch', sellRate: process?.sellRate ?? '', costRate: process?.costRate ?? '', chargeId: String(process?.chargeId ?? ''), faceRule: process?.faceRule ?? '', isActive: process?.isActive ?? true, statusReason: process?.statusReason ?? '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -384,6 +386,7 @@ function ProcessForm({ process, onDone }: { process: Process | null; onDone: () 
         <FormField label="Rate basis" required error={errors.rateBasis}><select name="processBasis" value={f.rateBasis} onChange={(e) => setF({ ...f, rateBasis: e.target.value })}>{Object.entries(MG_BASIS).map(([k, w]) => (<option key={k} value={k}>{w}</option>))}</select></FormField>
         <FormField label="Selling rate (₹)" error={errors.sellRate}><input type="text" name="processSell" inputMode="decimal" value={f.sellRate} onChange={(e) => setF({ ...f, sellRate: e.target.value })} /></FormField>
         <FormField label="Our cost (₹)" error={errors.costRate} hint="For the Owners’ margin only; never printed."><input type="text" name="processCost" inputMode="decimal" value={f.costRate} onChange={(e) => setF({ ...f, costRate: e.target.value })} /></FormField>
+        <FormField label="Invoiced as" error={errors.chargeId} hint="The charge, with its SAC, this work is invoiced under."><select name="processCharge" value={f.chargeId} onChange={(e) => setF({ ...f, chargeId: e.target.value })}><option value="">Not chosen</option>{charges.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}</select></FormField>
         {f.rateBasis === 'per_sq_inch' ? (
           <FormField label="Faces counted" error={errors.faceRule} hint="The area is always the finish size."><select name="processFaces" value={f.faceRule} onChange={(e) => setF({ ...f, faceRule: e.target.value })}><option value="">Not set</option>{Object.entries(FACE_WORDS).map(([k, w]) => (<option key={k} value={k}>{w}</option>))}</select></FormField>
         ) : null}

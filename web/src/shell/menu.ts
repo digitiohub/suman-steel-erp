@@ -44,11 +44,18 @@ export function permissions(me: Me) {
   const canSalesSettings = canReadSales || can('sales.settings.edit') || can('sales.invoice.correct.approve');
   // Phase 4b: who makes, allows, sends out or cuts for an order (Stores sees no rate).
   const canReadSalesOrders = ['sales.order.create', 'customer.credit.override', 'sales.delivery.create', 'stock.cut'].some(can);
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings };
+  const canCutting = can('stock.cut') || can('stock.view') || can('sales.order.create');
+  const canChallans = can('sales.delivery.create') || can('sales.invoice.create') || can('sales.order.create') || can('report.view');
+  const canInvoices = can('sales.invoice.create') || can('sales.invoice.correct.approve') || can('sales.invoice.cancel') || can('money.receipt.create') || can('report.view');
+  const canReceipts = can('money.receipt.create') || can('sales.invoice.create') || can('report.view');
+  const canPayments = can('money.payment.create') || can('money.payment.approve') || can('purchase.bill.approve');
+  const canJobWork = can('purchase.order.create') || can('purchase.receive') || can('sales.order.create') || can('report.view');
+  const canComplaints = can('sales.order.create') || can('sales.delivery.create') || can('sales.invoice.create') || can('qc.mark') || can('report.view');
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings, canCutting, canChallans, canInvoices, canReceipts, canPayments, canJobWork, canComplaints } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
@@ -58,6 +65,10 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/pipeline', label: 'Pipeline', show: canReadSales, group: 'Sales', icon: 'list', tone: 'gold', about: 'Every open enquiry on a board: new, quoted, negotiation, won, lost.' },
     { path: '/quotations', label: 'Quotations', show: can('sales.quotation.create'), group: 'Sales', icon: 'order', tone: 'red', about: 'Quotations to customers and prospects: kg, machining, cutting, GST and terms worked out; every sent version kept.' },
     { path: '/sales-orders', label: 'Sales orders', show: canReadSalesOrders, group: 'Sales', icon: 'order', tone: 'navy', about: 'Customer orders: credit checked when confirmed, amendments with a reason, bars kept, purchase orders made for them.' },
+    { path: '/challans', label: 'Delivery challans', show: canChallans, group: 'Sales', icon: 'truck', tone: 'green', about: 'Pieces sent to the customer against confirmed orders; posting makes the invoice with the same number.' },
+    { path: '/invoices', label: 'Sales invoices', show: canInvoices, group: 'Sales', icon: 'rupee', tone: 'navy', about: 'One invoice per challan, same number: checked by one person, posted by another.' },
+    { path: '/credit-notes', label: 'Credit notes', show: canInvoices, group: 'Sales', icon: 'rupee', tone: 'orange', about: 'Money given back against a posted invoice: rate difference, short supply, returns.' },
+    { path: '/complaints', label: 'Complaints', show: canComplaints, group: 'Sales', icon: 'alerts', tone: 'red', about: 'What customers report after delivery: inspection, credit note or free replacement, root cause and profit or loss.' },
     { path: '/follow-ups', label: 'My follow-ups', show: canReadSales, group: 'Sales', icon: 'activity', tone: 'green', about: 'Who to call today, and what was said last time.' },
     { path: '/rfqs', label: 'Vendor RFQ', show: can('sales.rfq.create'), group: 'Sales', icon: 'requisition', tone: 'green', about: 'Ask vendors and brokers for rates, and compare the true cost per kg.' },
     { path: '/sales-reports', label: 'Sales reports', show: canReadSales, group: 'Sales', icon: 'activity', tone: 'navy', about: 'Conversion, value per month, lost reasons, customers, sources and Google Ads, vendor replies.' },
@@ -69,14 +80,19 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/purchase-bills', label: 'Purchase bills', show: canReadBills, group: 'Purchase', icon: 'order', tone: 'green', about: 'The vendor’s invoice against its GRNs: entered by one person, approved by another, then payable.' },
     { path: '/transporter-bills', label: 'Transporter bills', show: canReadBills, group: 'Purchase', icon: 'truck', tone: 'orange', about: 'The transporter’s own bill: its freight joins the cost of the bars it carried and is payable to the transporter.' },
     { path: '/debit-notes', label: 'Debit notes', show: canReadBills, group: 'Purchase', icon: 'rupee', tone: 'red', about: 'Money recovered from a vendor for bars sent back, a rate difference or a short weight.' },
-    { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings, group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
+    { path: '/purchase-settings', label: 'Purchase settings', show: canPurchaseSettings && !can('company.settings'), group: 'Purchase', icon: 'settings', tone: 'gold', about: 'Approval limit, usual terms and holidays used on purchase orders.' },
 
     { path: '/grns', label: 'Goods receipts', show: canReadGrns, group: 'Inventory', icon: 'receive', tone: 'green', about: 'Goods received against the vendor’s challan: each piece numbered, weighed and put on its rack.' },
+    { path: '/cutting', label: 'Cutting', show: canCutting, group: 'Inventory', icon: 'shapes', tone: 'red', about: 'Confirmed order lines to cut: plan on a bar, release, weigh every piece — stock goes down at weighing.' },
     { path: '/stock', label: 'Stock', show: can('stock.view'), group: 'Inventory', icon: 'boxes', tone: 'navy', about: 'What is in stock now, piece by piece: length, kg, location and rack.' },
     { path: '/qc', label: 'Quality check', show: can('stock.view'), group: 'Inventory', icon: 'approvals', tone: 'green', about: 'Check each bar by its number: Accepted, QC hold, Rejected or Sample; release a held bar with a reason.' },
     { path: '/vendor-returns', label: 'Return challans', show: canReadGrns, group: 'Inventory', icon: 'truck', tone: 'red', about: 'Rejected bars sent back to their vendor, and the bars waiting for a debit note.' },
     { path: '/mtc', label: 'MTC (test certificates)', show: can('stock.view'), group: 'Inventory', icon: 'list', tone: 'violet', about: 'The mill test certificate of each heat, linked to the bars of that heat.' },
     { path: '/rate-pending', label: 'Rate pending', show: can('stock.view'), group: 'Inventory', icon: 'rupee', tone: 'orange', about: 'Stock received against a draft order whose rate is not entered yet.' },
+    { path: '/job-work', label: 'Job work', show: canJobWork, group: 'Inventory', icon: 'shapes', tone: 'violet', about: 'Machining and grinding by a vendor: job-work orders, challans, pieces at the vendor and back.' },
+    { path: '/stock-control', label: 'Stock control', show: can('stock.view'), group: 'Inventory', icon: 'boxes', tone: 'orange', about: 'Write off, correct or move a bar with a reason; the Owner approves above the limit.' },
+    { path: '/stock-counts', label: 'Physical count', show: can('stock.view'), group: 'Inventory', icon: 'list', tone: 'green', about: 'Count a rack: tick each bar found or missing; the Owner approves the differences.' },
+    { path: '/stock-report', label: 'Stock reports', show: can('stock.view'), group: 'Inventory', icon: 'list', tone: 'navy', about: 'Stock by grade and shape with age, last movement and value; held, remnants, slow-moving.' },
     { path: '/racks', label: 'Racks', show: canReadRacks, group: 'Inventory', icon: 'rack', tone: 'teal', about: 'The racks pieces are put on, by warehouse and area.' },
     { path: '/opening-stock', label: 'Opening stock', show: canOpening, group: 'Inventory', icon: 'requisition', tone: 'gold', about: 'The stock already in the godown when the ERP starts: counted and approved by Stores, valued by the Accounts head.' },
     { path: '/import/opening-stock', label: 'Import opening stock', show: can('opening_stock.approve'), group: 'Inventory', icon: 'import', tone: 'green', about: `Load opening stock from an Excel file. ${fromExcel}` },
@@ -95,8 +111,13 @@ export function menuItems(me: Me): MenuItem[] {
 
     { path: '/approvals', label: 'Approvals', show: canApprove, group: 'Control centre', icon: 'approvals', tone: 'green', about: 'Changes waiting for a second person: credit, bank accounts, masters, grade names.' },
     { path: '/alerts', label: 'Alerts', show: can('alerts.view'), group: 'Control centre', icon: 'alerts', tone: 'red', about: 'Locked accounts and logins tried from outside the office.' },
+    { path: '/receipts', label: 'Receipts', show: canReceipts, group: 'Finance', icon: 'rupee', tone: 'green', about: 'Money from customers, applied to their invoices; what is left stays on account.' },
+    { path: '/collections', label: 'Collections', show: canReceipts, group: 'Finance', icon: 'approvals', tone: 'orange', about: 'Reminders due today, promises to pay, post-dated cheques, write-offs, interest on late payment and the credit hold.' },
+    { path: '/outstanding', label: 'Outstanding', show: canReceipts, group: 'Finance', icon: 'list', tone: 'red', about: 'What each customer still owes, by age, with the statement.' },
+    { path: '/payments', label: 'Vendor payments', show: canPayments, group: 'Finance', icon: 'rupee', tone: 'gold', about: 'Bills due and payments to vendors: entered, approved by the Owner, paid.' },
+    { path: '/reports', label: 'Reports', show: can('report.view') || can('report.profit.view'), group: 'Finance', icon: 'list', tone: 'navy', about: 'Sales and purchase registers, GST cross-checks, ageing, stock by HSN, profit (Owners) and the morning summary.' },
     { path: '/tally', label: 'Tally connection', show: canTally, group: 'Finance', icon: 'ledger', tone: 'navy', about: 'Connect the ERP to TallyPrime: the connector’s key, which Tally company and ledgers, and TEST before Live.' },
-    { path: '/tally/vouchers', label: 'Tally voucher queue', show: canTally, group: 'Finance', icon: 'rupee', tone: 'orange', about: 'Every posted purchase bill and debit note as a voucher: waiting, with the connector, in Tally or refused.' },
+    { path: '/tally/vouchers', label: 'Tally voucher queue', show: canTally, group: 'Finance', icon: 'rupee', tone: 'orange', about: 'Every posted bill, debit note, sales invoice, credit note, receipt and payment as a voucher: waiting, with the connector, in Tally or refused.' },
     { path: '/tally/reconciliation', label: 'ERP against Tally', show: canTally, group: 'Finance', icon: 'approvals', tone: 'green', about: 'What the ERP says you owe each vendor beside what Tally says on its ledger.' },
     { path: '/activity-log', label: 'Activity log', show: can('activity.log.view'), group: 'Control centre', icon: 'activity', tone: 'navy', about: 'Every change to a record: who, when and what changed. Nobody can edit it.' },
 
@@ -110,6 +131,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/import/tally-ledgers', label: 'Import Tally ledgers', show: can('master.import'), group: 'Accounts / Tax & compliance', icon: 'import', tone: 'green', about: `Load the ledger list exported from TallyPrime. ${fromExcel}` },
     { path: '/import/stock-items', label: 'Import stock items', show: can('master.import'), group: 'Accounts / Tax & compliance', icon: 'import', tone: 'green', about: `Load stock items exported from TallyPrime. ${fromExcel}` },
 
+    { path: '/settings', label: 'Settings', show: can('company.settings'), group: 'Administration', icon: 'settings', tone: 'navy', about: 'Every setting in one place: company, sales, purchase, money and stock limits.' },
     { path: '/company', label: 'Company settings', show: true, group: 'Administration', icon: 'company', tone: 'red', about: 'Our company’s name, GSTIN, state and other details.' },
     { path: '/users', label: 'Users & roles', show: can('user.view'), group: 'Administration', icon: 'users', tone: 'navy', about: 'Who may log in, their roles, 2-step verification and office access.' },
     { path: '/roles', label: 'What each role may do', show: can('role.manage'), group: 'Administration', icon: 'roles', tone: 'violet', about: 'The permissions of each role.' },
@@ -140,7 +162,7 @@ export interface ModuleTab {
  * Tab names never repeat a menu name ("Customer list", not "Customers"), so each name points to one place.
  */
 export function moduleTabs(me: Me, path: string): ModuleTab[] {
-  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening, canReadSales, canReadSalesOrders } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening, canReadSales, canReadSalesOrders, canChallans, canReceipts, canPayments } = permissions(me);
   const imp = can('master.import');
   const mod = (base: string, list: [string, boolean], create: [string, boolean, string?], importPath: [string, boolean] | null) => ({
     base,
@@ -159,6 +181,9 @@ export function moduleTabs(me: Me, path: string): ModuleTab[] {
     mod('/enquiries', ['Enquiry list', canReadSales], ['New enquiry', can('sales.enquiry.create')], null),
     mod('/quotations', ['Quotation list', can('sales.quotation.create')], ['New quotation', can('sales.quotation.create')], null),
     mod('/sales-orders', ['Order list', canReadSalesOrders], ['New order', can('sales.order.create')], null),
+    mod('/challans', ['Challan list', canChallans], ['New challan', can('sales.delivery.create')], null),
+    mod('/receipts', ['Receipt list', canReceipts], ['New receipt', can('money.receipt.create')], null),
+    mod('/payments', ['Payment list', canPayments], ['New payment', can('money.payment.create')], null),
     mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),
     mod('/purchase-orders', ['Order list', canReadOrders], ['New order', can('purchase.order.create')], null),
     mod('/grns', ['GRN list', canReadGrns], ['Receive goods', can('purchase.receive')], null),

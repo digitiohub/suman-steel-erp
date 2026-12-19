@@ -61,7 +61,7 @@ export { day as dayText };
 export function RequisitionsScreen({ canCreate }: { canCreate: boolean }) {
   return (
     <>
-      <p className="muted">A requisition asks Purchase to buy for stock. It is saved as a draft, then submitted — no approval while the Owners do the buying — and gets its number PR/26-27/0001 (R01, R07). <HowToButton slug="requisition" /></p>
+      <p className="muted">A requisition asks Purchase to buy for stock. It is saved as a draft, then submitted — no approval while the Owners do the buying — and gets its number PR/26-27/0001. <HowToButton slug="requisition" /></p>
       <ListPage<RequisitionRow>
         endpoint="/requisitions"
         dataKey="requisitions"
@@ -86,10 +86,10 @@ export function RequisitionsScreen({ canCreate }: { canCreate: boolean }) {
         ]}
         columns={[
           { key: 'number', label: 'Number', render: (r) => (r.number ? <code>{r.number}</code> : <span className="muted">Draft</span>) },
-          { key: 'date', label: 'Date', render: (r) => day(r.requisitionDate ?? r.createdOn) },
+          { key: 'date', label: 'Date', as: 'line', render: (r) => day(r.requisitionDate ?? r.createdOn) },
           { key: 'raisedBy', label: 'Raised by', render: (r) => r.raisedBy },
           { key: 'products', label: 'Products', render: (r) => r.products },
-          { key: 'requiredBy', label: 'Required by', render: (r) => day(r.requiredBy) },
+          { key: 'requiredBy', label: 'Required by', as: 'line', render: (r) => day(r.requiredBy) },
           { key: 'status', label: 'Status', render: (r) => <Badge kind={PROGRESS_KIND[r.progress] ?? 'plain'}>{r.progressLabel}</Badge> },
         ]}
         open={(r) => `/requisitions/${r.id}`}
@@ -166,7 +166,7 @@ export function RequisitionFormScreen({ id }: { id?: number }) {
   if (!loaded) return <Problem message={problem ?? 'Loading…'} />;
   return (
     <section className="card card-wide">
-      <Section title="Lines" aside="Each line needs a product, the quantity in its buying unit, the required-by date and the purpose (R02)">
+      <Section title="Lines" aside="Each line needs a product, the quantity in its buying unit, the required-by date and the purpose">
         {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
         <table className="lines-table">
           <thead>
@@ -211,7 +211,7 @@ export function RequisitionFormScreen({ id }: { id?: number }) {
                     <select name={`lines.${i}.purpose`} aria-label={`Line ${i + 1} purpose`} value={l.purpose} onChange={(e) => set(i, 'purpose', e.target.value)}>
                       <option value="stock">Stock</option>
                       <option value="sales_order" disabled>
-                        A sales order (comes in Phase 4)
+                        A sales order (not available yet)
                       </option>
                     </select>
                   </td>

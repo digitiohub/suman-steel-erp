@@ -64,6 +64,8 @@ export interface ListColumn<T> {
   sort?: string;
   /** A short column (codes): the theme's narrow width. */
   narrow?: boolean;
+  /** "num": a figure (kg, rupees, a count), right-aligned. "line": a date, never broken over two lines. */
+  as?: 'num' | 'line';
 }
 
 export interface ListFilter {
@@ -212,20 +214,22 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
             Clear filters
           </button>
         ) : null}
-        <span className="grow" />
-        <a className="button-link" href={`${props.endpoint}/export.xlsx?${query}`}>
-          Export to Excel
-        </a>
-        {props.actions}
+        <div className="list-actions">
+          <a className="button-link" href={`${props.endpoint}/export.xlsx?${query}`}>
+            Export to Excel
+          </a>
+          {props.actions}
+        </div>
       </div>
       <p className="small muted count">{data ? `${data.total} ${data.total === 1 ? props.noun[0] : props.noun[1]}` : 'Loading…'}</p>
       {data && props.summary ? props.summary(data.reply) : null}
       <Problem message={problem} />
+      <div className="list-scroll">
       <table className="list">
         <thead>
           <tr>
             {props.columns.map((c) => (
-              <th key={c.key} className={c.narrow ? 'col-narrow' : undefined}>
+              <th key={c.key} className={[c.narrow ? 'col-narrow' : '', c.as ?? ''].join(' ').trim() || undefined}>
                 {c.sort ? (
                   <button type="button" className="sort" onClick={() => sortBy(c.sort!)}>
                     {c.label}
@@ -242,7 +246,7 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
           {data?.rows.map((row) => (
             <tr key={row.id} className={props.greyed(row) ? 'greyed' : ''} onClick={() => navigate(props.open(row))}>
               {props.columns.map((c) => (
-                <td key={c.key} data-label={c.label}>{c.render(row)}</td>
+                <td key={c.key} data-label={c.label} className={c.as}>{c.render(row)}</td>
               ))}
             </tr>
           ))}
@@ -255,6 +259,7 @@ export function ListPage<T extends { id: number }>(props: ListPageProps<T>) {
           ) : null}
         </tbody>
       </table>
+      </div>
       {pages > 1 ? (
         <div className="row pager">
           <button className="secondary" type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
@@ -494,7 +499,7 @@ export function History({ endpoint }: { endpoint: string }) {
       <tbody>
         {entries.map((e) => (
           <tr key={e.id}>
-            <td className="small">{when(e.at)}</td>
+            <td className="small line">{when(e.at)}</td>
             <td>{e.userName ?? <span className="muted">system</span>}</td>
             <td>
               {e.recordLabel}

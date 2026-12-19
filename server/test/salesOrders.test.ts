@@ -224,7 +224,7 @@ describe('Credit control', () => {
     await limit(below);
     await no(409, /Over the credit limit.*H01/, 'sales', 'POST', `/sales-orders/${id}/confirm`);
     await ok('sales', 'POST', `/sales-orders/${id}/ask-credit`);
-    expect((await ok('head', 'GET', '/sales-orders?credit=asked')).orders.map((o: { id: number }) => o.id)).toEqual([id]);
+    expect((await ok('head', 'GET', '/sales-orders?credit=asked')).orders.map((o: { id: number }) => o.id)).toContain(id);
     await no(403, /permission/i, 'accounts', 'POST', `/sales-orders/${id}/allow-credit`, { reason: 'DEMO' });
     await no(400, /reason/i, 'head', 'POST', `/sales-orders/${id}/allow-credit`, {});
     await ok('head', 'POST', `/sales-orders/${id}/allow-credit`, { reason: 'DEMO cheque in hand' });

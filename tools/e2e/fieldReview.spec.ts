@@ -258,7 +258,7 @@ test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a 
   await page.getByRole('button', { name: 'Add a vendor' }).click();
   await fill(page, { legalName: 'DEMO Osaka Die Steel KK' });
   await page.getByRole('radio', { name: 'Overseas (import)' }).check();
-  await expect(page.getByText(/No GSTIN and no PAN\. GST state code 96.*Phase 3/)).toBeVisible();
+  await expect(page.getByText(/No GSTIN and no PAN\. GST state code 96/)).toBeVisible();
   await expect(field(page, 'gstin')).toHaveCount(0);
   await expect(field(page, 'pan')).toHaveCount(0);
   await page.getByRole('group', { name: 'Types' }).getByRole('checkbox', { name: 'Supplier' }).check();

@@ -109,7 +109,7 @@ export function UsersRolesScreen({ myId }: { myId: number }) {
                   ))}
                 </td>
                 <td>
-                  {!u.isActive ? <span className="tag off">Disabled: {u.disabledReason}</span> : null}
+                  {!u.isActive ? <><span className="tag off">Disabled:</span> <span className="muted">{u.disabledReason}</span></> : null}
                   {u.isActive && !u.hasPassword ? <span className="tag warn">Waiting for set-up</span> : null}
                   {u.isActive && u.hasPassword && !u.totpSetUp ? <span className="tag warn">2-step not set up</span> : null}
                   {u.isActive && u.hasPassword && u.totpSetUp ? <span className="tag">Active</span> : null}

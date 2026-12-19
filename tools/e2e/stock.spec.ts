@@ -308,7 +308,7 @@ test('O14 / N05 — More than 5% above the order waits for an Owner: Stores cann
   await actAs(page, 'stores', '/grns');
   await openRow(page, 'Waiting for approval');
   await expect(page.locator('.view-head .tag').first()).toHaveText('Waiting for approval');
-  await expect(page.getByRole('status', { name: 'More than ordered (O14)' })).toContainText('6.67% over');
+  await expect(page.getByRole('status', { name: 'More than ordered' })).toContainText('6.67% over');
   await expect(page.getByRole('button', { name: 'Accept the extra quantity' })).toHaveCount(0);
   await snap(page, '11-over-receipt-waiting');
   await beat(page, 1500);
@@ -321,7 +321,7 @@ test('O14 / N05 — More than 5% above the order waits for an Owner: Stores cann
   await step(page, 'The Owner clicks “Accept the extra quantity”: the GRN is posted with its number, and the order is received in full');
   await page.getByRole('button', { name: 'Accept the extra quantity' }).click();
   await expect(page.locator('.notice').first()).toContainText(/Posted as GRN\/\d\d-\d\d\/\d{4}/);
-  await expect(page.getByText('More than ordered — accepted by DEMO Owner (O14).')).toBeVisible();
+  await expect(page.getByText('More than ordered — accepted by DEMO Owner.')).toBeVisible();
   await beat(page, 1500);
   await saveGif(page, testInfo, 'flow-3b1-5-over-receipt-waits-for-owner', OUT_3B1);
 });
@@ -463,8 +463,8 @@ test('Every other new button: racks, filters and export, remove a bar, take back
   await row.getByRole('button', { name: 'Save' }).click();
   await expect(row).toContainText('(pipes)');
   await row.getByRole('button', { name: 'Deactivate', exact: true }).click();
-  await row.getByRole('textbox', { name: 'Reason: Deactivate' }).fill('DEMO rack moved');
-  await row.getByRole('button', { name: 'Deactivate', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Reason: Deactivate' }).fill('DEMO rack moved');
+  await page.getByRole('dialog').getByRole('button', { name: 'Deactivate', exact: true }).click();
   await expect(page.getByRole('row').filter({ hasText: 'W-C/R09/C1' })).toContainText('Deactivated: DEMO rack moved');
   await page.getByRole('row').filter({ hasText: 'W-C/R09/C1' }).getByRole('button', { name: 'Use again' }).click();
   await expect(page.getByRole('row').filter({ hasText: 'W-C/R09/C1' })).toContainText('In use');
@@ -489,7 +489,7 @@ test('Every other new button: racks, filters and export, remove a bar, take back
   const path = await openGrn(page, 'DEMO Vasai Steel Centre', 'DEMO-VSC/1', 'EN31 Round Ø50', { vendor: '79', actual: '84.8' });
   await field(page, 'bar.1.lengthMm').fill('5500');
   await page.getByRole('button', { name: 'Add bar', exact: true }).click();
-  await expect(page.getByText('Choose the rack (Q11).')).toBeVisible();
+  await expect(page.getByText('Choose the rack.')).toBeVisible();
   const n = await addBar(page, '5500', 'W-A/R01/C1');
   const extra = await addBar(page, '5500', 'W-A/R01/C1');
   await withReason(page, 'Remove', 'DEMO bar of another lot');
@@ -530,7 +530,7 @@ test('Every other new button: racks, filters and export, remove a bar, take back
   await expect(field(page, 'weightLimitPct')).toHaveValue('5');
   await field(page, 'weightLimitPct').fill('1');
   await page.getByRole('button', { name: 'Save the purchase settings' }).click();
-  await expect(page.getByText('The upper limit is never below a tolerance (Q05).')).toBeVisible();
+  await expect(page.getByText('The upper limit is never below a tolerance.')).toBeVisible();
   await field(page, 'weightLimitPct').fill('6');
   await page.getByRole('button', { name: 'Save the purchase settings' }).click();
   await expect(page.getByText('Saved. The change is in the History.')).toBeVisible();

@@ -252,7 +252,7 @@ test('G12 / G09 / G13 — GST ledgers: Sales picks, input and output never share
   await step(page, 'The same ledger for CGST output is refused in plain words: input, output and reverse-charge GST never share a ledger');
   // Output on the input ledger is refused in plain words (G12); Cancel, then the right ledger.
   await pick('CGST output', 'DEMO Input CGST — Duties & Taxes');
-  await expect(row('CGST output')).toContainText('Input, output and reverse-charge GST never share a ledger: “DEMO Input CGST” is already picked for CGST input (G12).');
+  await expect(row('CGST output')).toContainText('Input, output and reverse-charge GST never share a ledger: “DEMO Input CGST” is already picked for CGST input.');
   await step(page, 'Sales picks the right ledgers for CGST output and freight inward; they wait for confirmation');
   await row('CGST output').getByRole('button', { name: 'Cancel' }).click();
   await pick('CGST output', 'DEMO Output CGST — Duties & Taxes');

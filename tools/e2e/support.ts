@@ -41,6 +41,8 @@ export const OUT_4A1 = path.join(ROOT, 'docs/screens/phase4a1');
 export const OUT_4A2 = path.join(ROOT, 'docs/screens/phase4a2');
 /** Phase 6, first slice: the Tally link. */
 export const OUT_TALLY = path.join(ROOT, 'docs/screens/tally');
+/** Phases 4–5: quotation to receipt. */
+export const OUT_SALES = path.join(ROOT, 'docs/screens/phase4');
 /** Step 2d: the prototype's look on every screen. */
 export const OUT_2D = path.join(ROOT, 'docs/screens/step2d');
 /** Step 2h: Home with app tiles. */

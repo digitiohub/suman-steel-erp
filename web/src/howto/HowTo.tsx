@@ -3,7 +3,8 @@
 // The pages are plain Markdown; this small reader shows headings, numbered and bulleted steps, bold words,
 // `code` and the pictures in docs/sop/img. Nothing from a page is ever run or inserted as HTML.
 
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { navigate } from '../router';
 import { Card } from '../ui';
 
@@ -41,6 +42,21 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   'tally-connection': { title: 'Tally connection', file: 'tally_connection.md' },
   'tally-vouchers': { title: 'Tally voucher queue', file: 'tally_vouchers.md' },
   'tally-reconciliation': { title: 'ERP against Tally', file: 'tally_reconciliation.md' },
+  cutting: { title: 'Cutting', file: 'cutting.md' },
+  challan: { title: 'Delivery challan', file: 'challan.md' },
+  'sales-invoice': { title: 'Sales invoice', file: 'sales_invoice.md' },
+  'credit-note': { title: 'Credit note', file: 'credit_note.md' },
+  receipt: { title: 'Receipt', file: 'receipt.md' },
+  outstanding: { title: 'Outstanding', file: 'outstanding.md' },
+  'vendor-payment': { title: 'Vendor payment', file: 'vendor_payment.md' },
+  'stock-control': { title: 'Stock control', file: 'stock_control.md' },
+  'stock-count': { title: 'Physical count', file: 'stock_count.md' },
+  'stock-report': { title: 'Stock reports', file: 'stock_report.md' },
+  complaint: { title: 'Complaint', file: 'complaint.md' },
+  'job-work': { title: 'Job work', file: 'job_work.md' },
+  reports: { title: 'Reports', file: 'reports.md' },
+  collections: { title: 'Collections', file: 'collections.md' },
+  settings: { title: 'Settings', file: 'settings.md' },
 };
 
 export function howToText(slug: string): string | null {
@@ -155,9 +171,13 @@ export function HowToScreen({ slug }: { slug: string }) {
 
 /** The "How to" button on a screen: opens its guide. */
 export function HowToButton({ slug }: { slug: keyof typeof HOW_TO }) {
-  return (
+  // Every screen's button appears in the page heading (shell/Layout.tsx), so it is always in the same place.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => setSlot(document.getElementById('page-actions')), []);
+  const link = (
     <a className="secondary button-link" href={`/how-to/${slug}`} onClick={(e) => (e.preventDefault(), navigate(`/how-to/${slug}`))}>
       How to
     </a>
   );
+  return slot ? createPortal(link, slot) : link;
 }

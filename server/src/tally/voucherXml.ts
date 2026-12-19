@@ -4,6 +4,7 @@
 // against a TEST copy of the real Tally company before anything goes Live.]
 
 import type { Db } from '../db.js';
+import { loadSalesVoucher } from './salesVoucher.js';
 import { fromPaise, paise } from '../decimal.js';
 
 export interface Entry {
@@ -11,10 +12,10 @@ export interface Entry {
   side: 'Dr' | 'Cr';
   paise: bigint;
   /** Bill-wise reference (TL10): "New Ref" for the party entry of a bill, "Agst Ref" for a debit note against it. */
-  bill?: { name: string; type: 'New Ref' | 'Agst Ref' };
+  bill?: { name: string; type: 'New Ref' | 'Agst Ref' | 'Advance' | 'On Account' };
 }
 export interface VoucherData {
-  type: 'Purchase' | 'Debit Note';
+  type: 'Purchase' | 'Debit Note' | 'Sales' | 'Credit Note' | 'Receipt' | 'Payment' | 'Journal';
   number: string;
   date: string; // YYYY-MM-DD
   party: string;
@@ -23,6 +24,9 @@ export interface VoucherData {
   narration: string;
   entries: Entry[];
 }
+
+/** Whole paise of an amount that may be negative (a round-off): the sign is kept, the digits counted on the text. */
+export const signedPaise = (v: string): bigint => (v.startsWith('-') ? -paise(v.slice(1)) : paise(v));
 
 export const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 const tallyDate = (iso: string) => iso.replaceAll('-', '');
@@ -55,7 +59,7 @@ export function voucherXml(company: string, v: VoucherData): string {
   );
 }
 
-interface Maps {
+export interface Maps {
   gst: { head: string; rate: string | null; name: string }[];
   rateWise: boolean;
   roundOff: string | null;
@@ -63,7 +67,7 @@ interface Maps {
   purchaseReturn: string | null;
 }
 
-async function loadMaps(db: Db, companyId: number): Promise<Maps> {
+export async function loadMaps(db: Db, companyId: number): Promise<Maps> {
   const [gst, co, conn] = await Promise.all([
     db.query<{ head: string; rate: string | null; name: string }>(
       `SELECT m.tax_head AS head, m.gst_rate::text AS rate, l.name FROM erp.tax_ledger_map m JOIN erp.tally_ledger l ON l.id = m.ledger_id WHERE m.company_id = $1 AND m.confirmed_at IS NOT NULL`,
@@ -81,7 +85,7 @@ async function loadMaps(db: Db, companyId: number): Promise<Maps> {
   return { gst: gst.rows, rateWise: co.rows[0]?.rate_wise ?? false, roundOff: co.rows[0]?.round_off ?? null, purchase: conn.rows[0]?.purchase ?? null, purchaseReturn: conn.rows[0]?.purchase_return ?? null };
 }
 
-const gstLedger = (m: Maps, head: string, rate: string): string | null =>
+export const gstLedger = (m: Maps, head: string, rate: string): string | null =>
   m.gst.find((g) => g.head === head && (m.rateWise ? g.rate !== null && Number(g.rate) === Number(rate) : g.rate === null))?.name ?? null;
 
 interface Group { kind: string; rate: string | null; taxable: string; cgst: string; sgst: string; igst: string }
@@ -91,6 +95,7 @@ interface Group { kind: string; rate: string | null; taxable: string; cgst: stri
  * the GST it can claim (and the round-off) and credits the vendor; a debit note is the same turned round.
  */
 export async function loadVoucher(db: Db, row: { company_id: number; source_type: string; source_id: number }): Promise<{ data: VoucherData } | { problems: string[] }> {
+  if (['sales_invoice', 'sales_credit_note', 'receipt', 'vendor_payment', 'sales_invoice_cancel', 'receipt_cancel', 'money_writeoff'].includes(row.source_type)) return loadSalesVoucher(db, row);
   const problems: string[] = [];
   const isBill = row.source_type === 'purchase_bill';
   const head = isBill
@@ -143,7 +148,7 @@ export async function loadVoucher(db: Db, row: { company_id: number; source_type
       else side.push({ ledger, side: isBill ? 'Dr' : 'Cr', paise: paise(amount) });
     }
   }
-  const ro = paise(h.round_off);
+  const ro = signedPaise(h.round_off);
   if (ro !== 0n) {
     if (!m.roundOff) problems.push('Choose the round-off ledger in Company settings.');
     // The vendor's total is the goods and tax plus the round-off: a positive round-off is one more debit on a bill (and credit on a note).

@@ -39,7 +39,7 @@ export function GrnsScreen({ canCreate }: { canCreate: boolean }) {
   return (
     <>
       <p className="muted">
-        Goods received from a vendor, against its challan. Each bar gets its own number the moment it is added, and its rack; posting puts it in stock and updates the order (N01, O09). <HowToButton slug="grn" />
+        Goods received from a vendor, against its challan. Each bar gets its own number the moment it is added, and its rack; posting puts it in stock and updates the order. <HowToButton slug="grn" />
       </p>
       <ListPage<GrnRow>
         endpoint="/grns"
@@ -76,12 +76,12 @@ export function GrnsScreen({ canCreate }: { canCreate: boolean }) {
         ]}
         columns={[
           { key: 'number', label: 'GRN', render: (r) => (r.number ? <code>{r.number}</code> : <span className="muted">Draft</span>) },
-          { key: 'date', label: 'Date', render: (r) => dayText(r.grnDate) },
+          { key: 'date', label: 'Date', as: 'line', render: (r) => dayText(r.grnDate) },
           { key: 'vendor', label: 'Vendor', render: (r) => r.vendor },
           { key: 'challan', label: 'Challan', render: (r) => `${r.challanNo}, ${dayText(r.challanDate)}` },
           { key: 'orders', label: 'Orders', render: (r) => (r.withoutPo ? <Badge kind="warn">Without an order</Badge> : r.orders) },
           { key: 'products', label: 'Products', render: (r) => r.products },
-          { key: 'kg', label: 'Actual kg', render: (r) => r.actualKg },
+          { key: 'kg', label: 'Actual kg', as: 'num', render: (r) => r.actualKg },
           { key: 'status', label: 'Status', render: (r) => <Badge kind={STATUS_KIND[r.status] ?? 'plain'}>{r.statusLabel}</Badge> },
           { key: 'weight', label: 'Weight', render: (r) => (r.weightReview === 'claim' ? <Badge kind="info">Claim from vendor</Badge> : r.weightReview === 'pending' ? <Badge kind="warn">Owner to review</Badge> : null) },
         ]}
@@ -182,7 +182,7 @@ const emptyFreeLine = (): LineForm => ({
   id: null,
   poLineId: null,
   product: null,
-  orderText: 'Without an order (N03)',
+  orderText: 'Without an order',
   unitWord: 'kg',
   poRate: null,
   basisWord: null,
@@ -257,7 +257,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
             id: l.id,
             poLineId: l.poLineId,
             product: { id: l.productId, code: l.productCode, label: l.product, sizeKind: l.sizeKind, millLength: l.nominalMm },
-            orderText: l.poLineId ? `${l.poNumber ?? 'Draft order'} line ${l.poLineNo}: ordered ${l.ordered} ${l.unitWord}` : 'Without an order (N03)',
+            orderText: l.poLineId ? `${l.poNumber ?? 'Draft order'} line ${l.poLineNo}: ordered ${l.ordered} ${l.unitWord}` : 'Without an order',
             unitWord: l.unitWord,
             poRate: l.poRate,
             basisWord: l.basisWord,
@@ -325,7 +325,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
   const err = (k: string) => errors[k];
   return (
     <section className="card card-wide">
-      <Section title="Vendor and challan" aside="One vendor per GRN. The same challan number of a vendor is accepted once in a financial year (N02).">
+      <Section title="Vendor and challan" aside="One vendor per GRN. The same challan number of a vendor is accepted once in a financial year.">
         <div className="fields">
           <FormField label="Vendor" required error={err('vendorId')}>
             <select name="vendorId" value={header.vendorId} disabled={lines.length > 0} onChange={(e) => setHeader({ ...header, vendorId: e.target.value })}>
@@ -349,7 +349,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
       </Section>
 
       {header.vendorId ? (
-        <Section title="What is on order from this vendor" aside="Choose the order lines that arrived. Draft orders are listed too (N04).">
+        <Section title="What is on order from this vendor" aside="Choose the order lines that arrived. Draft orders are listed too.">
           <table className="list">
             <thead>
               <tr>
@@ -376,7 +376,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
                   <td>
                     <strong>{o.balance}</strong>
                   </td>
-                  {canSeeRates ? <td>{o.rate ? `${rupees(o.rate)} ${o.basisWord}` : <Badge kind="warn">No rate yet</Badge>}</td> : null}
+                  {canSeeRates ? <td>{o.rate ? `${rupees(o.rate)} ${o.basisWord?.replace('₹ ', '') ?? ''}` : <Badge kind="warn">No rate yet</Badge>}</td> : null}
                   <td>
                     {used.has(o.poLineId) ? (
                       <span className="muted small">Added</span>
@@ -398,7 +398,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
             </tbody>
           </table>
           <label className="small">
-            <input type="checkbox" name="withoutPo" checked={header.withoutPo} onChange={(e) => setHeader({ ...header, withoutPo: e.target.checked })} /> Goods arrived without a purchase order — an Owner must approve it before it is posted (N03)
+            <input type="checkbox" name="withoutPo" checked={header.withoutPo} onChange={(e) => setHeader({ ...header, withoutPo: e.target.checked })} /> Goods arrived without a purchase order — an Owner must approve it before it is posted
           </label>
           {header.withoutPo ? (
             <>
@@ -438,7 +438,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
                 <FormField
                   label="Actual weight (weighed here)"
                   error={err(`${at}.actualWeightKg`)}
-                  hint={settings ? `Checked against the vendor’s weight (${settings.tolerance}%) and the weight calculated from the bars (${settings.calcTolerance}%); above ${settings.limit}% an Owner approves it (Q05)` : undefined}
+                  hint={settings ? `Checked against the vendor’s weight (${settings.tolerance}%) and the weight calculated from the bars (${settings.calcTolerance}%); above ${settings.limit}% an Owner approves it` : undefined}
                 >
                   <ActualWeightInput name={`${at}.actualWeightKg`} label={`Line ${i + 1} actual weight`} value={l.actualWeightKg} onChange={(kg) => setLine(i, { actualWeightKg: kg })} />
                 </FormField>
@@ -460,7 +460,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
               <div className="fields">
                 {l.poLineId ? (
                   <>
-                    <FormField label="Rate on this GRN" error={err(`${at}.rate`)} hint={l.poRate ? `Empty = the order’s ₹${l.poRate} ${l.basisWord} (N09)` : 'The order has no rate yet: the value fills in when the order is confirmed (N04)'}>
+                    <FormField label="Rate on this GRN" error={err(`${at}.rate`)} hint={l.poRate ? `Empty = the order’s ₹${l.poRate} ${l.basisWord?.replace('₹ ', '') ?? ''}` : 'The order has no rate yet: the value fills in when the order is confirmed'}>
                       <input name={`${at}.rate`} inputMode="decimal" size={10} value={l.rate} disabled={!l.poRate} onChange={(e) => setLine(i, { rate: e.target.value })} />
                     </FormField>
                     {l.rate && l.rate !== l.poRate ? (
@@ -488,7 +488,7 @@ export function GrnFormScreen({ id, canSeeRates }: { id?: number; canSeeRates: b
               </div>
             ) : null}
             <label className="small">
-              <input type="checkbox" name={`${at}.bundle`} checked={l.bundle} onChange={(e) => setLine(i, { bundle: e.target.checked })} /> Bundle: several small pieces under one number (Q01)
+              <input type="checkbox" name={`${at}.bundle`} checked={l.bundle} onChange={(e) => setLine(i, { bundle: e.target.checked })} /> Bundle: several small pieces under one number
             </label>
             <div className="row">
               <span className="small muted">{l.bars ? `${l.bars} bar${l.bars > 1 ? 's' : ''} added — see the GRN.` : 'The bars are added one by one on the GRN after it is saved: each gets its number at once.'}</span>
@@ -611,7 +611,7 @@ function WeightChecks({ checks, draft }: { checks: WeightCheck[]; draft: boolean
   if (!checks.length) return null;
   const c0 = checks[0]!;
   return (
-    <Card title="Weight check (Q05)" wide>
+    <Card title="Weight check" wide>
       <p className="small muted">
         Check A: weighed here against the vendor’s weight (tolerance {c0.vendorTolerance}%). Check B: weighed here against the weight calculated from the bars as measured (tolerance {c0.calcTolerance}%). Above {c0.limitPct}% an Owner approves it before it is posted.
         {draft ? ' While bars are still being added, the calculated weight counts only the bars added so far.' : ''}
@@ -808,7 +808,7 @@ export function GrnViewScreen({ id }: { id: number }) {
     else
       setNotice(
         r.message ??
-          `Waiting: ${[r.needsWeight ? 'the weight difference is above the upper limit — an Owner approves it, with the weighbridge photo (Q05)' : '', r.needsOver ? `more than ordered — ${r.needsOver === 'owner' ? 'only an Owner' : 'Purchase or an Owner'} accepts it (O14)` : ''].filter(Boolean).join('; ')}.`,
+          `Waiting: ${[r.needsWeight ? 'the weight difference is above the upper limit — an Owner approves it, with the weighbridge photo' : '', r.needsOver ? `more than ordered — ${r.needsOver === 'owner' ? 'only an Owner' : 'Purchase or an Owner'} accepts it` : ''].filter(Boolean).join('; ')}.`,
       );
   };
   const difference = g.status === 'draft' && g.needsWeight !== null;
@@ -841,7 +841,7 @@ export function GrnViewScreen({ id }: { id: number }) {
             </button>
           ) : null}
           {data.may.approveNoPo ? (
-            <ActButton label="Approve receiving without an order" kind="primary" run={() => api('POST', `/grns/${id}/approve-without-po`, { version: g.version }).then(async () => (await load(), setNotice('Approved: it can be posted now (N03).')))} />
+            <ActButton label="Approve receiving without an order" kind="primary" run={() => api('POST', `/grns/${id}/approve-without-po`, { version: g.version }).then(async () => (await load(), setNotice('Approved: it can be posted now.')))} />
           ) : null}
           {data.may.post && !(g.needsWeight === 'difference' && !data.may.postWithDifference) ? (
             <ActButton label="Post" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/post`, { version: g.version, weightReason }).then(after)} />
@@ -849,7 +849,7 @@ export function GrnViewScreen({ id }: { id: number }) {
           {data.may.approveOver ? <ActButton label="Accept the extra quantity" kind="primary" run={() => api<PostResult>('POST', `/grns/${id}/approve-over`, { version: g.version }).then(after)} /> : null}
           {data.may.reopen ? <ReasonAction label="Take back to draft" placeholder="Why? e.g. weight re-checked" onConfirm={(reason) => api('POST', `/grns/${id}/reopen`, { reason, version: g.version }).then(async () => (await load(), setNotice('Back to draft: it can be changed and posted again.')))} /> : null}
           {data.may.askReversal ? (
-            <ReasonAction label="Ask to reverse" placeholder="What is wrong? e.g. entered against the wrong vendor" onConfirm={(reason) => api('POST', `/grns/${id}/reversal`, { reason }).then(async () => (await load(), setNotice('Asked: an Owner reverses it or refuses (N08). The Owners have been told.')))} />
+            <ReasonAction label="Ask to reverse" placeholder="What is wrong? e.g. entered against the wrong vendor" onConfirm={(reason) => api('POST', `/grns/${id}/reversal`, { reason }).then(async () => (await load(), setNotice('Asked: an Owner reverses it or refuses. The Owners have been told.')))} />
           ) : null}
           {data.may.reverse && waitingReversal ? (
             <>
@@ -865,7 +865,7 @@ export function GrnViewScreen({ id }: { id: number }) {
         <Notice key={w}>{w}</Notice>
       ))}
       {waitingReversal ? (
-        <WarnPanel title="Reversal asked for (N08)">
+        <WarnPanel title="Reversal asked for">
           <p className="small">
             {waitingReversal.requestedBy} asked {when(waitingReversal.requestedAt)}: {waitingReversal.reason}. An Owner reverses it — the bars leave stock and the order quantities go back — or refuses it.
           </p>
@@ -890,7 +890,7 @@ export function GrnViewScreen({ id }: { id: number }) {
           </Notice>
         ))}
       {g.mtcWarnings.length ? (
-        <WarnPanel title="MTC is pending (O08)">
+        <WarnPanel title="MTC is pending">
           <ul>
             {g.mtcWarnings.map((w) => (
               <li key={w}>{w}</li>
@@ -910,7 +910,7 @@ export function GrnViewScreen({ id }: { id: number }) {
       ) : null}
       <WeightChecks checks={g.weightChecks} draft={g.status === 'draft'} />
       {difference ? (
-        <WarnPanel title={g.needsWeight === 'limit' ? 'Weight difference above the upper limit (Q05)' : 'Weight difference above the tolerance (Q05)'}>
+        <WarnPanel title={g.needsWeight === 'limit' ? 'Weight difference above the upper limit' : 'Weight difference above the tolerance'}>
           {g.needsWeight === 'difference' ? (
             data.may.postWithDifference ? (
               <p className="small">Give the reason and attach the weighbridge photo, then post. The stock can be used at once; an Owner is told and later marks it Accepted or Claim from vendor.</p>
@@ -929,14 +929,14 @@ export function GrnViewScreen({ id }: { id: number }) {
       ) : null}
       {g.status !== 'draft' && g.weightApproval === 'approved' ? (
         <Notice>
-          {g.weightLevel === 'limit' ? 'Weight difference above the upper limit — approved by' : 'Weight difference — posted with a reason by'} {g.weightApprovedBy} with the weighbridge photo (Q05){g.weightNote ? `: ${g.weightNote}` : ''}.
+          {g.weightLevel === 'limit' ? 'Weight difference above the upper limit — approved by' : 'Weight difference — posted with a reason by'} {g.weightApprovedBy} with the weighbridge photo{g.weightNote ? `: ${g.weightNote}` : ''}.
         </Notice>
       ) : null}
       {g.status === 'waiting' && g.weightApproval === 'pending' ? (
         <WarnPanel title="Waiting for an Owner: the weight difference is above the upper limit">{g.weightNote ? <p className="small">Reason given: {g.weightNote}</p> : null}</WarnPanel>
       ) : null}
       {g.overReceipt.length ? (
-        <WarnPanel title={g.overApproval === 'approved' ? `More than ordered — accepted by ${g.overApprovedBy}` : 'More than ordered (O14)'}>
+        <WarnPanel title={g.overApproval === 'approved' ? `More than ordered — accepted by ${g.overApprovedBy}` : 'More than ordered'}>
           <ul>
             {g.overReceipt.map((o) => (
               <li key={o.label}>
@@ -946,11 +946,11 @@ export function GrnViewScreen({ id }: { id: number }) {
           </ul>
         </WarnPanel>
       ) : null}
-      {g.status === 'posted' && g.overApproval === 'approved' ? <Notice>More than ordered — accepted by {g.overApprovedBy} (O14).</Notice> : null}
+      {g.status === 'posted' && g.overApproval === 'approved' ? <Notice>More than ordered — accepted by {g.overApprovedBy}.</Notice> : null}
       {g.poNote ? <Notice>{g.poNote}</Notice> : null}
-      {g.withoutPo ? <p className="small">Without an order: {g.noPoReason}{g.noPoApprovedBy ? ` — approved by ${g.noPoApprovedBy}` : ' — waiting for an Owner’s approval (N03)'}</p> : null}
+      {g.withoutPo ? <p className="small">Without an order: {g.noPoReason}{g.noPoApprovedBy ? ` — approved by ${g.noPoApprovedBy}` : ' — waiting for an Owner’s approval'}</p> : null}
       {data.may.approveWeight || data.may.attach || data.documents.length ? (
-        <Card title="Weighbridge photo (Q05)" wide>
+        <Card title="Weighbridge photo" wide>
           {data.documents.length ? (
             <ul>
               {data.documents.map((d) => (
@@ -1016,7 +1016,7 @@ export function GrnViewScreen({ id }: { id: number }) {
                 'Without an order'
               )}
             </Fact>
-            <Fact label="Weights (Q03)">
+            <Fact label="Weights">
               Vendor {l.vendorWeightKg ?? '—'} kg · calculated {l.calcWeightKg ?? l.calcPreviewKg ?? '—'} kg · weighed <strong>{l.actualWeightKg ?? '—'} kg</strong>
             </Fact>
             <Fact label="Received">
@@ -1025,7 +1025,7 @@ export function GrnViewScreen({ id }: { id: number }) {
             <Fact label="Goes to">{l.locationLabel}</Fact>
             {data.may.money ? (
               <Fact label="Rate">
-                {l.rate ? `${rupees(l.rate)} ${l.basisWord ?? ''}` : <Badge kind="warn">Rate pending</Badge>}
+                {l.rate ? `${rupees(l.rate)} ${l.basisWord?.replace('₹ ', '') ?? ''}` : <Badge kind="warn">Rate pending</Badge>}
                 {l.rateChanged ? (
                   <>
                     {' '}

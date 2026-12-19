@@ -89,7 +89,7 @@ const PARTY = `coalesce(c.legal_name, p.name) AS party, CASE WHEN c.id IS NULL T
 export function registerSalesRoutes(app: FastifyInstance): void {
   // ---------- settings (E05, E11, E12, E15) ----------
   app.get('/sales/settings', { config: { permission: READ_SETTINGS } }, async (request) => {
-    const [s, p] = await Promise.all([
+    const [s, p, c] = await Promise.all([
       app.db.query(
         `SELECT validity_days AS "validityDays", trim_scale(margin_limit_pct)::text AS "marginLimitPct", trim_scale(allow_width_mm)::text AS "allowWidthMm", trim_scale(allow_length_mm)::text AS "allowLengthMm",
                 trim_scale(allow_thick_mm)::text AS "allowThickMm", payment_terms AS "paymentTerms", delivery_terms AS "deliveryTerms", freight_terms AS "freightTerms", other_terms AS "otherTerms",
@@ -97,12 +97,13 @@ export function registerSalesRoutes(app: FastifyInstance): void {
            FROM erp.sales_settings ORDER BY company_id LIMIT 1`,
       ),
       app.db.query(
-        `SELECT id::int AS id, name, rate_basis AS "rateBasis", sell_rate::text AS "sellRate", cost_rate::text AS "costRate", face_rule AS "faceRule", is_active AS "isActive", status_reason AS "statusReason"
+        `SELECT id::int AS id, name, rate_basis AS "rateBasis", sell_rate::text AS "sellRate", cost_rate::text AS "costRate", face_rule AS "faceRule", is_active AS "isActive", status_reason AS "statusReason", charge_id::int AS "chargeId"
            FROM erp.mg_process ORDER BY is_active DESC, lower(name)`,
       ),
+      app.db.query(`SELECT id::int AS id, name FROM erp.charge WHERE is_active ORDER BY name`),
     ]);
     const cost = may(request, 'cost.view');
-    return { settings: s.rows[0], processes: p.rows.map((r) => (cost ? r : { ...r, costRate: null })), may: { edit: may(request, 'sales.settings.edit'), cost } };
+    return { settings: s.rows[0], processes: p.rows.map((r) => (cost ? r : { ...r, costRate: null })), charges: c.rows, may: { edit: may(request, 'sales.settings.edit'), cost } };
   });
 
   app.put<{ Body: Record<string, unknown> }>('/sales/settings', { config: { permission: 'sales.settings.edit' }, schema: { body: anyObject } }, async (request) => {
@@ -146,20 +147,22 @@ export function registerSalesRoutes(app: FastifyInstance): void {
     const active = b.isActive !== false;
     const reason = clean(b.statusReason);
     if (!active && !reason) errors.statusReason = 'Say why the process is switched off.';
+    const charge = b.chargeId ? idOf(b.chargeId) : null;
+    if (b.chargeId && !charge) errors.chargeId = 'Choose the charge from the list.';
     refuse(errors);
-    return [name, basis, sell, cost, face, active, active ? null : reason];
+    return [name, basis, sell, cost, face, active, active ? null : reason, charge];
   }
   app.post<{ Body: Record<string, unknown> }>('/sales/processes', { config: { permission: 'sales.settings.edit' }, schema: { body: anyObject } }, async (request, reply) => {
     const v = checkProcess(request.body);
     const r = await withActor(app.db, actorOf(request), (db) =>
-      db.query<{ id: number }>('INSERT INTO erp.mg_process (name, rate_basis, sell_rate, cost_rate, face_rule, is_active, status_reason, created_by) VALUES ($1, $2, $3::numeric, $4::numeric, $5, $6, $7, $8) RETURNING id::int AS id', [...v, request.user!.id]),
+      db.query<{ id: number }>('INSERT INTO erp.mg_process (name, rate_basis, sell_rate, cost_rate, face_rule, is_active, status_reason, charge_id, created_by) VALUES ($1, $2, $3::numeric, $4::numeric, $5, $6, $7, $8, $9) RETURNING id::int AS id', [...v, request.user!.id]),
     ).catch(rethrowDb);
     return reply.code(201).send({ id: r.rows[0]!.id });
   });
   app.put<{ Params: { id: number }; Body: Record<string, unknown> }>('/sales/processes/:id', { config: { permission: 'sales.settings.edit' }, schema: { params: idParams, body: anyObject } }, async (request) => {
     const v = checkProcess(request.body);
     const r = await withActor(app.db, actorOf(request, v[6] as string | null), (db) =>
-      db.query('UPDATE erp.mg_process SET name = $1, rate_basis = $2, sell_rate = $3::numeric, cost_rate = $4::numeric, face_rule = $5, is_active = $6, status_reason = $7 WHERE id = $8', [...v, request.params.id]),
+      db.query('UPDATE erp.mg_process SET name = $1, rate_basis = $2, sell_rate = $3::numeric, cost_rate = $4::numeric, face_rule = $5, is_active = $6, status_reason = $7, charge_id = $8 WHERE id = $9', [...v, request.params.id]),
     ).catch(rethrowDb);
     if (r.rowCount === 0) throw notFound('process');
     return { ok: true };

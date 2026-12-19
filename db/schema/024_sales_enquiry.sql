@@ -61,6 +61,13 @@ CREATE TABLE sales_settings (
   mg_shapes         text[] NOT NULL DEFAULT '{FLAT,SQUARE,PLATE,BLOCK}' CONSTRAINT sales_settings_mg_check CHECK (mg_shapes <@ ARRAY['FLAT', 'SQUARE', 'PLATE', 'BLOCK']),
   -- E13: words that never go to a customer, whole words in any case.
   confidential_words text[] NOT NULL DEFAULT '{landed cost,our cost,purchase rate,vendor rate,margin,profit,brokerage}',
+  over_send_pct        numeric(5,2) NOT NULL DEFAULT 20.00 CONSTRAINT sales_settings_over_check CHECK (over_send_pct BETWEEN 0 AND 100),             -- L04
+  weight_tolerance_pct numeric(5,2) NOT NULL DEFAULT 1.00  CONSTRAINT sales_settings_weight_check CHECK (weight_tolerance_pct BETWEEN 0 AND 100),    -- L13 [PENDING L13-limit]
+  discount_limit_pct   numeric(5,2) NOT NULL DEFAULT 2.00  CONSTRAINT sales_settings_discount_check CHECK (discount_limit_pct BETWEEN 0 AND 100),    -- I10 [PENDING I10-limit]
+  invoice_back_days    smallint NOT NULL DEFAULT 3 CONSTRAINT sales_settings_back_check CHECK (invoice_back_days BETWEEN 0 AND 30),                  -- I06 [PENDING I06-days]
+  eway_inter_limit     numeric(14,2) NOT NULL DEFAULT 50000.00  CONSTRAINT sales_settings_eway_inter_check CHECK (eway_inter_limit >= 0),            -- L19
+  eway_intra_limit     numeric(14,2) NOT NULL DEFAULT 100000.00 CONSTRAINT sales_settings_eway_intra_check CHECK (eway_intra_limit >= 0),            -- L19
+  cut_charge_id        bigint REFERENCES charge,          -- the charge (with its SAC) a line's cutting is invoiced under (I09)
   updated_by        bigint REFERENCES app_user,
   updated_at        timestamptz,
   row_version       bigint NOT NULL DEFAULT 1
@@ -75,6 +82,7 @@ CREATE TABLE mg_process (
   sell_rate     numeric(12,2) CONSTRAINT mg_process_sell_check CHECK (sell_rate > 0),
   cost_rate     numeric(12,2) CONSTRAINT mg_process_cost_check CHECK (cost_rate > 0),
   face_rule     text CONSTRAINT mg_process_face_check CHECK (face_rule IN ('top', 'top_bottom', 'all_six')),
+  charge_id     bigint REFERENCES charge,                  -- the charge (with its SAC) it is invoiced under (JW11, I09)
   is_active     boolean NOT NULL DEFAULT true,
   status_reason text,
   created_by    bigint REFERENCES app_user,

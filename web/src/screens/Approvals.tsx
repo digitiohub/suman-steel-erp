@@ -216,7 +216,7 @@ export function ApprovalsScreen({ grades = false }: { grades?: boolean }) {
       ) : null}
       {data.bankAccounts ? (
         <Card title={`Vendor bank accounts (${data.bankAccounts.length})`} wide>
-          <p className="small muted">Only an Owner approves a bank account; an account an Owner entered is approved by another Owner (V08). Check the account against the vendor’s cancelled cheque or letter before approving (the copy is optional; opening it is recorded in the activity log). A call to the vendor on a number you already have protects against fake “we have changed our bank” requests.</p>
+          <p className="small muted">Only an Owner approves a bank account; an account an Owner entered is approved by another Owner. Check the account against the vendor’s cancelled cheque or letter before approving (the copy is optional; opening it is recorded in the activity log). A call to the vendor on a number you already have protects against fake “we have changed our bank” requests.</p>
           {data.bankAccounts.length === 0 ? (
             <p className="muted">Nothing is waiting.</p>
           ) : (

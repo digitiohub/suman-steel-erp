@@ -27,13 +27,21 @@ import { registerStockRoutes } from './routes/stock.js';
 import { registerQualityRoutes } from './routes/quality.js';
 import { registerTallyRoutes } from './routes/tally.js';
 import { registerRfqRoutes } from './routes/rfq.js';
-import { registerSalesRoutes } from './routes/sales.js';
 import { registerSalesOrderRoutes } from './routes/salesOrders.js';
 import { registerSalesReportRoutes } from './routes/salesReports.js';
 import { registerQuotationRoutes } from './routes/quotations.js';
 import { registerPurchaseBillRoutes } from './routes/purchaseBills.js';
 import { registerTransporterBillRoutes } from './routes/transporterBills.js';
 import { registerDebitNoteRoutes } from './routes/debitNotes.js';
+import { registerSalesRoutes } from './routes/sales.js';
+import { registerDispatchRoutes } from './routes/dispatch.js';
+import { registerMoneyRoutes } from './routes/money.js';
+import { registerStockControlRoutes } from './routes/stockControl.js';
+import { registerComplaintRoutes } from './routes/complaints.js';
+import { registerJobWorkRoutes } from './routes/jobWork.js';
+import { registerReportRoutes } from './routes/reports.js';
+import { registerCollectionRoutes } from './routes/collections.js';
+import { registerSettingsRoutes } from './routes/settings.js';
 import { registerTaxRoutes } from './routes/tax.js';
 import { registerUserRoutes } from './routes/users.js';
 
@@ -194,6 +202,14 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerQuotationRoutes(app);
   registerSalesReportRoutes(app);
   registerRfqRoutes(app);
+  registerDispatchRoutes(app);
+  registerMoneyRoutes(app);
+  registerStockControlRoutes(app);
+  registerComplaintRoutes(app);
+  registerJobWorkRoutes(app);
+  registerReportRoutes(app);
+  registerCollectionRoutes(app);
+  registerSettingsRoutes(app);
 
   app.addHook('onClose', async () => {
     await pool.end();

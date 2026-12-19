@@ -21,7 +21,7 @@ test('2D-01 — The Owner sees the Dashboard, the honeycomb menu in the prototyp
   await expect(page.getByRole('img', { name: 'SUMAN STEELS logo' })).toBeVisible();
   await snap(page, '01-login');
 
-  await step(page, 'The Owner opens the Dashboard: status lines, the navy summary banner and the count tiles');
+  await step(page, 'The Owner opens the Dashboard: status lines and the count tiles in three groups');
   await actAs(page, 'owner', '/dashboard');
   await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
   const banner = page.getByRole('region', { name: 'Main counts' });
