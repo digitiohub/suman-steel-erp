@@ -10,7 +10,7 @@ import { navigate } from '../router';
 import { ReaderBox } from '../sales/common';
 import { emptyLine, fromRead, fromSaved, lineBody, withRead, type LineForm, type SavedLine } from '../sales/lines';
 import { Card, Problem } from '../ui';
-import { GradeInput, MakeInput, sizeBoxes, type Shape } from './Quotations';
+import { GradeInput, MakeInput, sizeBoxes, type Shape } from '../sales/LineGrid';
 
 const go = (to: string, text: React.ReactNode) => <a href={to} onClick={(e) => (e.preventDefault(), navigate(to))}>{text}</a>;
 const date = (iso: string) => new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${iso}T00:00:00Z`));

@@ -42,11 +42,13 @@ export function permissions(me: Me) {
   // Phase 4a1: enquiries and follow-ups; the sales settings are also read by the Accounts head.
   const canReadSales = can('sales.enquiry.create') || can('sales.quotation.create');
   const canSalesSettings = canReadSales || can('sales.settings.edit') || can('sales.invoice.correct.approve');
-  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canSalesSettings };
+  // Phase 4b: who makes, allows, sends out or cuts for an order (Stores sees no rate).
+  const canReadSalesOrders = ['sales.order.create', 'customer.credit.override', 'sales.delivery.create', 'stock.cut'].some(can);
+  return { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings };
 }
 
 export function menuItems(me: Me): MenuItem[] {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canSalesSettings } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings } = permissions(me);
   const owner = me.user.isOwner;
   const fromExcel = 'Check the file first; only the green rows are imported.';
   return [
@@ -55,6 +57,7 @@ export function menuItems(me: Me): MenuItem[] {
     { path: '/enquiries', label: 'Enquiries', show: canReadSales, group: 'Sales', icon: 'list', tone: 'navy', about: 'Every enquiry with its source: new, quoted, in negotiation, won or lost.' },
     { path: '/pipeline', label: 'Pipeline', show: canReadSales, group: 'Sales', icon: 'list', tone: 'gold', about: 'Every open enquiry on a board: new, quoted, negotiation, won, lost.' },
     { path: '/quotations', label: 'Quotations', show: can('sales.quotation.create'), group: 'Sales', icon: 'order', tone: 'red', about: 'Quotations to customers and prospects: kg, machining, cutting, GST and terms worked out; every sent version kept.' },
+    { path: '/sales-orders', label: 'Sales orders', show: canReadSalesOrders, group: 'Sales', icon: 'order', tone: 'navy', about: 'Customer orders: credit checked when confirmed, amendments with a reason, bars kept, purchase orders made for them.' },
     { path: '/follow-ups', label: 'My follow-ups', show: canReadSales, group: 'Sales', icon: 'activity', tone: 'green', about: 'Who to call today, and what was said last time.' },
     { path: '/rfqs', label: 'Vendor RFQ', show: can('sales.rfq.create'), group: 'Sales', icon: 'requisition', tone: 'green', about: 'Ask vendors and brokers for rates, and compare the true cost per kg.' },
     { path: '/sales-reports', label: 'Sales reports', show: canReadSales, group: 'Sales', icon: 'activity', tone: 'navy', about: 'Conversion, value per month, lost reasons, customers, sources and Google Ads, vendor replies.' },
@@ -137,7 +140,7 @@ export interface ModuleTab {
  * Tab names never repeat a menu name ("Customer list", not "Customers"), so each name points to one place.
  */
 export function moduleTabs(me: Me, path: string): ModuleTab[] {
-  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening, canReadSales } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canReadGrns, canOpening, canReadSales, canReadSalesOrders } = permissions(me);
   const imp = can('master.import');
   const mod = (base: string, list: [string, boolean], create: [string, boolean, string?], importPath: [string, boolean] | null) => ({
     base,
@@ -155,6 +158,7 @@ export function moduleTabs(me: Me, path: string): ModuleTab[] {
     mod('/grades', ['Grade list', can('product.view')], ['New grade', can('grade.manage')], ['/import/grades', imp && can('grade.manage')]),
     mod('/enquiries', ['Enquiry list', canReadSales], ['New enquiry', can('sales.enquiry.create')], null),
     mod('/quotations', ['Quotation list', can('sales.quotation.create')], ['New quotation', can('sales.quotation.create')], null),
+    mod('/sales-orders', ['Order list', canReadSalesOrders], ['New order', can('sales.order.create')], null),
     mod('/requisitions', ['Requisition list', canReadRequisitions], ['New requisition', can('purchase.requisition.create')], null),
     mod('/purchase-orders', ['Order list', canReadOrders], ['New order', can('purchase.order.create')], null),
     mod('/grns', ['GRN list', canReadGrns], ['Receive goods', can('purchase.receive')], null),

@@ -143,6 +143,9 @@ export const CONSTRAINT_MESSAGES: Record<string, string> = {
   transporter_bill_uq: 'This transporter’s bill number is already entered for the same financial year (F05).',
   mg_process_name_uq: 'Another process already has this name.',
   customer_mg_rate_uq: 'This customer already has a special rate for this process.',
+  sales_order_quotation_uq: 'This quotation is already an order (E14).',
+  stock_reservation_piece_uq: 'One of these bars is already kept for an order: release it there first (N10).',
+  sales_order_purchase_uq: 'A purchase order to this vendor is already made for this order.',
   material_name_key: 'A material with this name is already in the list.',
 };
 

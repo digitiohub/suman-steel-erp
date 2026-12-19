@@ -28,6 +28,7 @@ import { registerQualityRoutes } from './routes/quality.js';
 import { registerTallyRoutes } from './routes/tally.js';
 import { registerRfqRoutes } from './routes/rfq.js';
 import { registerSalesRoutes } from './routes/sales.js';
+import { registerSalesOrderRoutes } from './routes/salesOrders.js';
 import { registerSalesReportRoutes } from './routes/salesReports.js';
 import { registerQuotationRoutes } from './routes/quotations.js';
 import { registerPurchaseBillRoutes } from './routes/purchaseBills.js';
@@ -189,6 +190,7 @@ export async function buildApp(pool: Pool, options: AppOptions): Promise<Fastify
   registerDebitNoteRoutes(app);
   registerTallyRoutes(app);
   registerSalesRoutes(app);
+  registerSalesOrderRoutes(app);
   registerQuotationRoutes(app);
   registerSalesReportRoutes(app);
   registerRfqRoutes(app);

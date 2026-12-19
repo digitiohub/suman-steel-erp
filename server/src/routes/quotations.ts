@@ -151,7 +151,7 @@ export function registerQuotationRoutes(app: FastifyInstance): void {
     const [doc, head, probs, margins, revisions] = await Promise.all([
       document(request.params.id),
       app.db.query(
-        `SELECT q.customer_id::int AS "customerId", q.prospect_id::int AS "prospectId", q.enquiry_id::int AS "enquiryId", q.salesperson_id::int AS "salespersonId", trim_scale(q.allow_width_mm)::text AS "allowWidthMm",
+        `SELECT q.customer_id::int AS "customerId", q.prospect_id::int AS "prospectId", q.enquiry_id::int AS "enquiryId", (SELECT o.id::int FROM erp.sales_order o WHERE o.quotation_id = q.id AND o.status <> 'cancelled') AS "orderId", q.salesperson_id::int AS "salespersonId", trim_scale(q.allow_width_mm)::text AS "allowWidthMm",
                 trim_scale(q.allow_length_mm)::text AS "allowLengthMm", trim_scale(q.allow_thick_mm)::text AS "allowThickMm", q.internal_note AS "internalNote", su.full_name AS "sentBy", wu.full_name AS "wordsAllowedBy",
                 q.words_allowed_reason AS "wordsAllowedReason", to_char(q.accepted_on, 'YYYY-MM-DD') AS "acceptedOn", q.accepted_by_name AS "acceptedByName", q.customer_po_ref AS "customerPoRef", lr.name AS "lostReason",
                 q.competitor_rate::text AS "competitorRate", q.status_reason AS "statusReason", cu.full_name AS "createdBy"
@@ -176,7 +176,7 @@ export function registerQuotationRoutes(app: FastifyInstance): void {
       problems: open ? probs.rows[0]!.problems : [],
       confidentialWords: open ? probs.rows[0]!.words : [],
       revisions: revisions.rows,
-      may: { edit: open, prepare: q.status === 'draft', send: q.status === 'prepared', revise: q.status === 'sent', accept: q.status === 'sent', lost: q.status === 'prepared' || q.status === 'sent', cancel: q.status === 'draft', allowWords: open && request.user!.isOwner },
+      may: { edit: open, prepare: q.status === 'draft', send: q.status === 'prepared', revise: q.status === 'sent', accept: q.status === 'sent', lost: q.status === 'prepared' || q.status === 'sent', cancel: q.status === 'draft', allowWords: open && request.user!.isOwner, order: q.status === 'accepted' && !h.orderId && may(request, 'sales.order.create') },
     };
   });
   app.get<{ Params: { id: number } }>('/quotations/:id/history', { config: { permission: 'activity.log.view' }, schema: { params: idParams } }, async (request) => ({ entries: await documentHistory(app, 'quotation', request.params.id) }));

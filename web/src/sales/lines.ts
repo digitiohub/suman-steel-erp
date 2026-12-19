@@ -28,6 +28,10 @@ export interface LineForm {
   note: string;
   /** The 2nd and 3rd make, each with its own rate (E10). */
   options: { make: string; rate: string }[];
+  /** A sales order's line only (Phase 4b): the saved line, the product it is cut from, its own delivery date. */
+  id?: number;
+  pickedProductId?: string;
+  deliveryDate?: string;
   /** What the reader was not sure of: the line is amber and not saved until a person has checked it. */
   unclear: string[];
 }

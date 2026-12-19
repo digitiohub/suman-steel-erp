@@ -31,12 +31,13 @@ export function importPages(me: Me) {
 }
 
 export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile[]> {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadSales } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadRacks, canOpening, canReadSales, canReadSalesOrders } = permissions(me);
   return {
     Overview: [{ name: 'Dashboard', path: '/dashboard', icon: 'dashboard', show: true }],
     Sales: [
       { name: 'Enquiries', path: '/enquiries', icon: 'customers', show: canReadSales, badge: badgeFor(me, 'enquiries') },
       { name: 'Quotations', path: '/quotations', icon: 'quotation', show: can('sales.quotation.create') },
+      { name: 'Sales orders', path: '/sales-orders', icon: 'po', show: canReadSalesOrders, badge: badgeFor(me, 'sales-orders') },
       { name: 'Pipeline', path: '/pipeline', icon: 'activity', show: canReadSales },
       { name: 'Vendor RFQ', path: '/rfqs', icon: 'requisition', show: can('sales.rfq.create'), badge: badgeFor(me, 'rfqs') },
       { name: 'Sales reports', path: '/sales-reports', icon: 'activity', show: canReadSales },
@@ -73,7 +74,7 @@ export function homeTiles(me: Me): Record<(typeof HOME_GROUPS)[number], HomeTile
 }
 
 /** The chips at the top, in this order: what is waiting. Only those whose list this person may read. */
-export const HOME_CHIPS = ['approvals', 'follow-ups', 'silent', 'rfq-waiting', 'low-margin', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
+export const HOME_CHIPS = ['approvals', 'follow-ups', 'silent', 'rfq-waiting', 'low-margin', 'credit-asked', 'so-to-buy', 'po-pending', 'po-draft', 'grn-waiting', 'grn-reversal', 'qc-waiting', 'qc-hold', 'qc-rejected', 'rate-pending', 'mtc-pending', 'proposals', 'pr-to-order'];
 
 const IST = { timeZone: 'Asia/Kolkata' } as const;
 const TODAY = new Intl.DateTimeFormat('en-IN', { ...IST, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });

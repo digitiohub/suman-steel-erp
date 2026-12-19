@@ -27,6 +27,7 @@ import { TransporterBillsScreen } from './screens/TransporterBills';
 import { TallyConnectionScreen, TallyReconciliationScreen, TallyVouchersScreen } from './screens/TallyLink';
 import { DebitNoteFormScreen, DebitNotesScreen, DebitNoteViewScreen } from './screens/DebitNotes';
 import { QuotationFormScreen, QuotationsScreen, QuotationViewScreen } from './screens/Quotations';
+import { SalesOrderFormScreen, SalesOrdersScreen, SalesOrderViewScreen } from './screens/SalesOrders';
 import { RfqFormScreen, RfqsScreen, RfqViewScreen } from './screens/Rfq';
 import { PipelineScreen, SalesReportsScreen } from './screens/SalesReports';
 import { EnquiriesScreen, EnquiryFormScreen, EnquiryViewScreen, FollowUpsScreen, SalesSettingsScreen } from './screens/Sales';
@@ -124,7 +125,7 @@ function Screens() {
 }
 
 function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => void }) {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canSalesSettings } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canPurchaseSettings, canReadGrns, canReadRacks, canOpening, canReadBills, canTally, canReadSales, canReadSalesOrders, canSalesSettings } = permissions(me);
   const items = menuItems(me);
 
   function route(): { page: ReactNode; title?: string } {
@@ -186,6 +187,11 @@ function Shell({ me, path, onLogout }: { me: Me; path: string; onLogout: () => v
     if (path === '/quotations/new' && can('sales.quotation.create')) return { page: <QuotationFormScreen key={`q-new${window.location.search}`} />, title: 'New quotation' };
     if ((m = match('/quotations/:id/edit', path)) && can('sales.quotation.create')) return { page: <QuotationFormScreen key={`qe${m.id}`} id={Number(m.id)} />, title: 'Change the quotation' };
     if ((m = match('/quotations/:id', path)) && can('sales.quotation.create')) return { page: <QuotationViewScreen key={m.id} id={Number(m.id)} canHistory={can('activity.log.view')} />, title: 'Quotation' };
+    // Phase 4b: the sales order and credit control.
+    if (path === '/sales-orders' && canReadSalesOrders) return { page: <SalesOrdersScreen canCreate={can('sales.order.create')} /> };
+    if (path === '/sales-orders/new' && can('sales.order.create')) return { page: <SalesOrderFormScreen key={`so-new${window.location.search}`} />, title: 'New sales order' };
+    if ((m = match('/sales-orders/:id/edit', path)) && can('sales.order.create')) return { page: <SalesOrderFormScreen key={`soe${m.id}`} id={Number(m.id)} />, title: 'Change the order' };
+    if ((m = match('/sales-orders/:id', path)) && canReadSalesOrders) return { page: <SalesOrderViewScreen key={m.id} id={Number(m.id)} />, title: 'Sales order' };
     // Phase 4a2: the pipeline, the Vendor RFQ and the sales reports.
     if (path === '/pipeline' && canReadSales) return { page: <PipelineScreen /> };
     if (path === '/rfqs' && can('sales.rfq.create')) return { page: <RfqsScreen /> };

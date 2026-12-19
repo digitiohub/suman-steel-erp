@@ -6,6 +6,7 @@
 /** Field names that carry a purchase rate, value, amount or cost, at any depth of a reply. */
 export const MONEY_KEYS: ReadonlySet<string> = new Set([
   'rate', 'rowRate', 'poRate', 'rateReason', 'value', 'pieceValue', 'lineValue', 'totalValue', 'amount', 'cost', 'price', 'ratePerKg', 'landedPerKg', 'freightPerKg', 'brokeragePct',
+  'materialAmount', 'mgRate', 'mgPerPiece', 'mgAmount', 'cutRate', 'cutAmount', 'subTotal', 'gst', 'cgst', 'sgst', 'igst', 'roundOff', 'grandTotal', 'exposure', 'creditLimit',
 ]);
 
 /** A copy of `data` with every money field set to null, at any depth — unless the person may see money. */

@@ -33,6 +33,7 @@ export const HOW_TO: Record<string, { title: string; file: string }> = {
   enquiry: { title: 'Enquiry', file: 'enquiry.md' },
   'follow-ups': { title: 'My follow-ups', file: 'follow_ups.md' },
   quotation: { title: 'Quotation', file: 'quotation.md' },
+  sales_order: { title: 'Sales order', file: 'sales_order.md' },
   rfq: { title: 'Vendor RFQ', file: 'vendor_rfq.md' },
   pipeline: { title: 'Pipeline', file: 'pipeline.md' },
   'sales-reports': { title: 'Sales reports', file: 'sales_reports.md' },

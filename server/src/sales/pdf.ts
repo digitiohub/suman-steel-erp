@@ -39,10 +39,34 @@ export function shareText(d: QuoteDocument): string {
   return [`${d.company.name}`, `Quotation ${quotationTitle(q)} · ${day(q.quoteDate)} · valid until ${day(q.validUntil)}`, '', ...lines, '', total, ...terms, 'The PDF is attached.'].join('\n');
 }
 
-export function quotationPdf(d: QuoteDocument): Promise<Buffer> {
+export interface OrderDocument {
+  order: { id: number; number: string | null; revision: number; status: string; orderDate: string; deliveryDate: string | null; poNo: string | null; poDate: string | null; verbalBy: string | null; freightTerms: string | null;
+    paymentTerms: string | null; otherTerms: string | null; advancePct: string; interState: boolean | null; isExport: boolean; salesperson: string };
+  company: QuoteDocument['company'];
+  party: { name: string; code: string; gstin: string | null; state: string; plant: string | null; address: string | null; shipTo: string | null };
+  lines: (QuoteLine & { id: number; pickedProductId: number | null; deliveryDate: string | null; product: string | null; dispatched: string })[];
+  totals: QuoteTotals;
+}
+export const FREIGHT_OF_SALE: Record<string, string> = { paid: 'Paid', to_pay: 'To-Pay', ex_works: 'Ex-works', door: 'Door delivery' };
+/** S11: what the customer gets once the order is confirmed: finish size, the rough size where there is machining, pieces, kg and the rate in figures. */
+export function orderPdf(d: OrderDocument): Promise<Buffer> {
+  const o = d.order;
+  const refs = [
+    o.poNo ? `Your PO ${o.poNo}${o.poDate ? ` of ${day(o.poDate)}` : ''}` : `Ordered by word by ${o.verbalBy}`,
+    o.deliveryDate ? `Delivery ${day(o.deliveryDate)}` : null,
+  ].filter((x): x is string => x !== null);
+  const advance = o.advancePct === '0' ? null : `${o.advancePct} % advance before dispatch`;
+  return quotationPdf({
+    quotation: { id: o.id, number: o.number, revision: o.revision, status: o.status, quoteDate: o.orderDate, validUntil: o.orderDate, interState: o.interState, isExport: o.isExport, paymentTerms: [o.paymentTerms, advance].filter(Boolean).join('; ') || null,
+      deliveryTerms: d.party.shipTo, freightTerms: o.freightTerms ? FREIGHT_OF_SALE[o.freightTerms]! : null, otherTerms: o.otherTerms, printRoughSize: true, salesperson: o.salesperson, sentAt: null, sentVia: null, sentTo: null },
+    company: d.company, party: { ...d.party, contact: d.party.plant }, lines: d.lines, totals: d.totals,
+  }, { title: 'ORDER CONFIRMATION', refs });
+}
+
+export function quotationPdf(d: QuoteDocument, print?: { title: string; refs: string[] }): Promise<Buffer> {
   const q = d.quotation;
   const isDraft = q.status === 'draft';
-  const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Quotation ${quotationTitle(q)}` } });
+  const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `${print ? 'Order' : 'Quotation'} ${quotationTitle(q)}` } });
   const chunks: Buffer[] = [];
   doc.on('data', (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
@@ -66,9 +90,9 @@ export function quotationPdf(d: QuoteDocument): Promise<Buffer> {
   doc.font('Helvetica').fontSize(9).text(`GSTIN ${d.company.gstin} · ${d.company.state}`, beside);
   doc.x = left;
   doc.y = Math.max(doc.y, top + LOGO_PT) + 6;
-  doc.font('Helvetica-Bold').fontSize(13).text('QUOTATION', { align: 'right' });
+  doc.font('Helvetica-Bold').fontSize(13).text(print?.title ?? 'QUOTATION', { align: 'right' });
   doc.font('Helvetica').fontSize(9).text(`${quotationTitle(q)} · ${day(q.quoteDate)}`, { align: 'right' });
-  doc.text(`Valid until ${day(q.validUntil)}`, { align: 'right' });
+  for (const r of print?.refs ?? [`Valid until ${day(q.validUntil)}`]) doc.text(plain(r), { align: 'right' });
   doc.moveDown(0.8);
   doc.font('Helvetica-Bold').fontSize(10).text('To');
   doc.font('Helvetica').fontSize(9).text(plain(d.party.name));

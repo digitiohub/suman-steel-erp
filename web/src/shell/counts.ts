@@ -51,6 +51,8 @@ export const COUNTS: Record<string, ListCount> = {
   // Phase 4a1: the salesperson's calls due, and the enquiries nobody has quoted yet.
   'follow-ups': list('follow-ups', 'Follow-ups due today', '/follow-ups', '', 'My follow-ups · due today or late'),
   'rfq-waiting': list('rfq-waiting', 'RFQ replies waiting', '/rfqs', 'status=waiting', 'Vendor RFQ · Replies waiting'),
+  'credit-asked': list('credit-asked', 'Orders waiting for credit', '/sales-orders', 'credit=asked', 'Sales orders · Waiting for credit approval (H01)'),
+  'so-to-buy': list('so-to-buy', 'Orders to buy for', '/sales-orders', 'buy=yes', 'Sales orders · the chosen vendor has no purchase order yet'),
   silent: { ...list('silent', 'Quiet customers', '/follow-ups', '', 'My follow-ups · customers with nothing for longer than the set days', '/follow-ups/silent'), open: '/follow-ups?show=quiet' },
   'enquiry-new': list('enquiry-new', 'Enquiries to quote', '/enquiries', 'status=new', 'Enquiries · Status: new'),
   'grn-reversal': list('grn-reversal', 'GRN reversals to decide', '/grns', 'reversal=requested', 'Goods receipts · Reversal asked — waiting for an Owner'),
@@ -58,12 +60,15 @@ export const COUNTS: Record<string, ListCount> = {
 
 /** The counts this person may read: only lists their role opens (the server refuses the rest anyway). */
 export function mayCount(me: Me, key: string): boolean {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadSales } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadSales, canReadSalesOrders } = permissions(me);
   switch (key) {
     case 'follow-ups':
     case 'silent':
     case 'enquiry-new':
       return canReadSales;
+    case 'credit-asked':
+    case 'so-to-buy':
+      return canReadSalesOrders;
     case 'rfq-waiting':
       return can('sales.rfq.create');
     case 'approvals':
@@ -160,6 +165,10 @@ export function waitsFor(me: Me, key: string): boolean {
       return can('qc.mark') || can('vendor_return.create');
     case 'proposals':
       return can('purchase.requisition.create') && (can('qc.mark') || can('purchase.order.create'));
+    case 'credit-asked':
+      return can('customer.credit.override');
+    case 'so-to-buy':
+      return can('purchase.order.create');
     case 'grn-reversal':
       return can('purchase.grn.reverse');
     default:
@@ -175,9 +184,10 @@ export function waitsFor(me: Me, key: string): boolean {
  *   Approvals       — what this person may decide, not their own requests.  Alerts — not yet seen.
  *   Quality check   — may mark QC (Stores, Owners): bars waiting for QC; else may release: bars on hold. (3b2)
  *   Enquiries       — may quote: new enquiries nobody has quoted.  Follow-ups — this person's, due today or late. (4a1)
+ *   Sales orders    — may allow credit (Owners, Accounts head): orders waiting for it; else may order: orders to buy for. (4b)
  *   Stock and the other tiles: no badge (rate pending and MTC pending are chips).
  */
-export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc' | 'enquiries' | 'follow-ups' | 'rfqs'): string | undefined {
+export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc' | 'enquiries' | 'follow-ups' | 'rfqs' | 'sales-orders'): string | undefined {
   const { can, canApprove } = permissions(me);
   switch (tile) {
     case 'purchase-orders':
@@ -194,6 +204,8 @@ export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn
       return can('sales.quotation.create') ? 'enquiry-new' : undefined;
     case 'follow-ups':
       return can('sales.enquiry.create') ? 'follow-ups' : undefined;
+    case 'sales-orders':
+      return can('customer.credit.override') ? 'credit-asked' : can('purchase.order.create') ? 'so-to-buy' : undefined;
     case 'rfqs':
       return can('sales.rfq.create') ? 'rfq-waiting' : undefined;
     case 'qc':
