@@ -104,9 +104,8 @@ export function RfqFormScreen() {
     void (async () => {
       const [choices, s] = await Promise.all([api<Choices>('GET', '/rfqs/choices'), api<{ shapes: Shape[] }>('GET', '/shapes')]);
       if (!live) return;
-      setC(choices);
       setShapes(s.shapes);
-      if (!enquiryId) return;
+      if (!enquiryId) return setC(choices);
       // The quotation already made from this enquiry has the lines; else the message itself is read.
       const e = await api<{ enquiry: { items: string }; quotations: { id: number; status: string }[] }>('GET', `/enquiries/${enquiryId}`);
       const q = e.quotations.find((x) => x.status !== 'cancelled');
@@ -114,6 +113,7 @@ export function RfqFormScreen() {
       if (!live) return;
       if (saved.length) setLines(saved.map((l) => ({ ...fromSaved(l), makeWanted: l.make ?? '' })));
       else setItems(e.enquiry.items);
+      setC(choices); // the form opens with the enquiry's lines in it, never empty first
     })().catch((e) => live && setProblem(message(e)));
     return () => {
       live = false;

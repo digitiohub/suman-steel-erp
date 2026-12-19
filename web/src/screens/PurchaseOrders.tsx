@@ -1899,8 +1899,9 @@ export function PurchaseSettingsScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [key, setKey] = useState(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (live: () => boolean = () => true) => {
     const r = await api<NonNullable<typeof data>>("GET", "/purchase-settings");
+    if (!live()) return; // a late answer never overwrites what is being typed
     setData(r);
     setForm({
       approvalLimit: trimmed(r.settings.approvalLimit),
@@ -1913,7 +1914,11 @@ export function PurchaseSettingsScreen() {
     setKey((n) => n + 1);
   }, []);
   useEffect(() => {
-    load().catch((err) => setProblem(message(err)));
+    let on = true;
+    load(() => on).catch((err) => on && setProblem(message(err)));
+    return () => {
+      on = false;
+    };
   }, [load]);
   if (!data) return <Problem message={problem ?? "Loading…"} />;
   const s = data.settings;

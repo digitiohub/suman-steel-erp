@@ -17,4 +17,5 @@
 
 - **Face rule not set** (amber): a quotation with this process cannot be sent until you choose the faces.
 - A customer can have their own allowance, terms and M&G rates: open the customer and choose **Selling terms**. An empty box there means the company's own setting.
+- **Invoiced as**: each process is invoiced under a charge with its SAC code. Choose it, or the machining of an order cannot be invoiced.
 - Every change is in the activity log. Quotations already made keep their terms and rates.

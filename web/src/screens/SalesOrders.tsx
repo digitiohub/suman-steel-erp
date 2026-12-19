@@ -117,7 +117,8 @@ export function SalesOrderFormScreen({ id }: { id?: number }) {
         const o = d.order;
         const text = (v: string | number | null) => (v === null ? '' : String(v));
         const usual = { siteId: text(o.siteId), billAddressId: text(o.billAddressId), shipAddressId: text(o.shipAddressId), freightTerms: text(o.freightTerms), paymentTerms: text(o.paymentTerms), otherTerms: text(o.otherTerms), advancePct: o.advancePct === '0' ? '' : o.advancePct, allowWidthMm: text(o.allowWidthMm), allowLengthMm: text(o.allowLengthMm), allowThickMm: text(o.allowThickMm) };
-        const own = { salespersonId: String(o.salespersonId), orderDate: o.orderDate, deliveryDate: text(o.deliveryDate), poNo: text(o.poNo), poDate: text(o.poDate), verbalBy: text(o.verbalBy), internalNote: text(o.internalNote) };
+        // A salesperson who has left is not on the list any more: choose another.
+        const own = { salespersonId: c.salespeople.some((x) => x.id === o.salespersonId) ? String(o.salespersonId) : '', orderDate: o.orderDate, deliveryDate: text(o.deliveryDate), poNo: text(o.poNo), poDate: text(o.poDate), verbalBy: text(o.verbalBy), internalNote: text(o.internalNote) };
         if (!live) return;
         const keep = id ? { ...usual, ...own } : usual;
         setH({ ...start, ...keep });
@@ -130,7 +131,7 @@ export function SalesOrderFormScreen({ id }: { id?: number }) {
         const q = await api<{ id: number; title: string; customerId: number | null; prospect: string | null; salespersonId: number; poNo: string | null; verbalBy: string | null; paymentTerms: string | null; otherTerms: string | null; allowWidthMm: string | null; allowLengthMm: string | null; allowThickMm: string | null; lines: Line[] }>('GET', `/sales-orders/from-quotation/${Number(address.get('quotation'))}`);
         if (!live) return;
         setFrom({ quotationId: q.id, title: q.title, prospect: q.customerId ? null : q.prospect });
-        setH({ ...start, salespersonId: String(q.salespersonId), poNo: q.poNo ?? '', verbalBy: q.poNo ? '' : (q.verbalBy ?? ''), paymentTerms: q.paymentTerms ?? '', otherTerms: q.otherTerms ?? '', allowWidthMm: q.allowWidthMm ?? '', allowLengthMm: q.allowLengthMm ?? '', allowThickMm: q.allowThickMm ?? '' });
+        setH({ ...start, salespersonId: c.salespeople.some((x) => x.id === q.salespersonId) ? String(q.salespersonId) : start.salespersonId, poNo: q.poNo ?? '', verbalBy: q.poNo ? '' : (q.verbalBy ?? ''), paymentTerms: q.paymentTerms ?? '', otherTerms: q.otherTerms ?? '', allowWidthMm: q.allowWidthMm ?? '', allowLengthMm: q.allowLengthMm ?? '', allowThickMm: q.allowThickMm ?? '' });
         setLines(q.lines.map(orderLine));
         if (q.customerId) await choose((await partyFromAddress(`?customer=${q.customerId}`)).customer);
       } else {
@@ -205,7 +206,7 @@ export function SalesOrderFormScreen({ id }: { id?: number }) {
           {text('verbalBy', 'Or ordered by word by')}
           {text('orderDate', 'Order date', { type: 'date', required: true })}
           {text('deliveryDate', 'Delivery date', { type: 'date', hint: confirmed ? undefined : `Empty: 3 working days after it is confirmed (today that is ${date(choices.usualDelivery)}).` })}
-          <FormField label="Salesperson" error={errors.salespersonId}><select name="salespersonId" value={h.salespersonId} onChange={(e) => setH({ ...h, salespersonId: e.target.value })}>{choices.salespeople.map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}</select></FormField>
+          <FormField label="Salesperson" error={errors.salespersonId}><select name="salespersonId" value={h.salespersonId} onChange={(e) => setH({ ...h, salespersonId: e.target.value })}>{h.salespersonId ? null : <option value="">Choose…</option>}{choices.salespeople.map((s) => (<option key={s.id} value={s.id}>{s.name}</option>))}</select></FormField>
         </Fields>
       </Section>
       <Section title="Lines" aside="Sizes in mm. Tab moves on; Enter on the last line adds another">

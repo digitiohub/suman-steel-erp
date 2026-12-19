@@ -24,31 +24,24 @@ test('E14 / S04 / L05 / I20 / M09 — A quotation becomes an order, is sent on a
   test.setTimeout(240_000);
   await startRecording(page);
 
-  await actAs(page, 'sales', '/quotations');
+  await actAs(page, 'sales', '/quotations?status=accepted');
   await step(page, 'Sales opens the quotation the customer accepted');
-  await page.locator('table.list tbody tr').filter({ hasText: 'QT/' }).first().click();
-  await expect(page.getByRole('heading', { name: /QT\// })).toBeVisible();
+  await page.locator('table.list tbody tr').first().click();
   await snap(page, 'sales-1-quotation');
 
-  await step(page, 'Sales makes the sales order from option A');
+  await step(page, 'Sales makes the sales order from it: the customer’s PO number is filled in');
   await page.getByRole('button', { name: 'Make the sales order' }).click();
-  await expect(page.getByRole('heading', { name: 'Draft sales order' })).toBeVisible();
+  await expect(page.locator('[name="poNo"]')).toHaveValue('DEMO-PO-118');
+  await page.locator('[name="poDate"]').fill('2026-12-10');
+  await page.locator('[name="freightTerms"]').selectOption({ index: 1 });
 
-  await step(page, 'The draft lists what is missing: the customer’s PO or verbal order');
-  await expect(page.getByText('Before it can be confirmed')).toBeVisible();
-  await page.locator('.view-actions').getByRole('button', { name: 'Change', exact: true }).click();
-  await page.getByLabel('Verbal order (no PO)').check();
-  await page.locator('[name="verbalBy"]').pressSequentially('DEMO Anil Purchaser', { delay: 30 });
-  await page.getByRole('button', { name: 'Save the draft' }).click();
-
-  await step(page, 'Sales confirms the order: it gets its number');
-  await page.getByRole('button', { name: 'Confirm the order' }).click();
-  await page.getByRole('button', { name: 'Yes, confirm it' }).click();
-  await expect(page.getByRole('heading', { name: /SO\// })).toBeVisible();
-  const order = (await page.getByRole('heading', { name: /SO\// }).textContent())!.trim();
+  await step(page, 'Save and confirm: the order gets its number');
+  await page.getByRole('button', { name: 'Save and confirm (gives the number)' }).click();
+  await expect(page.getByRole('heading', { level: 2, name: /SO\// })).toBeVisible();
+  const order = (await page.locator('.view-head h2 code').textContent())!.trim();
   await snap(page, 'sales-2-order');
 
-  const site = await one<{ id: number }>(`SELECT o.customer_site_id::int AS id FROM erp.sales_order o WHERE o.number = $1`, [order]);
+  const site = await one<{ id: number }>(`SELECT o.site_id::int AS id FROM erp.sales_order o WHERE o.number = $1`, [order]);
   await actAs(page, 'sales', `/challans/new?site=${site.id}`);
   await step(page, 'Sales picks a bar from stock for the order line');
   const block = page.locator('.section-block').filter({ hasText: order });

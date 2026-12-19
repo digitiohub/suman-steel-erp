@@ -39,6 +39,8 @@ export const OUT_3C = path.join(ROOT, 'docs/screens/phase3c');
 export const OUT_4A1 = path.join(ROOT, 'docs/screens/phase4a1');
 /** Phase 4a2: reader, makes, sharing, Vendor RFQ, pipeline, sales reports. */
 export const OUT_4A2 = path.join(ROOT, 'docs/screens/phase4a2');
+/** Phase 4b: sales orders and credit control. */
+export const OUT_4B = path.join(ROOT, 'docs/screens/phase4b');
 /** Phase 6, first slice: the Tally link. */
 export const OUT_TALLY = path.join(ROOT, 'docs/screens/tally');
 /** Phases 4–5: quotation to receipt. */

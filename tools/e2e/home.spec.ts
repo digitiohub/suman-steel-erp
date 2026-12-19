@@ -181,10 +181,10 @@ async function badge(page: Page, name: string): Promise<number> {
  * list and filter each badge counts; a tile not named has no badge for that role (Stock never has one).
  */
 const BADGES: Record<'owner' | 'purchase' | 'stores' | 'head' | 'viewer', Record<string, string>> = {
-  owner: { 'Purchase orders': '/purchase-orders?approval=pending', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=waiting', Approvals: 'approvals', Alerts: 'alerts', 'Quality check': '/qc/bars?status=waiting', Enquiries: '/enquiries?status=new', 'My follow-ups': '/follow-ups?whose=mine' },
-  purchase: { 'Purchase orders': '/purchase-orders?status=draft', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=draft' },
+  owner: { 'Purchase orders': '/purchase-orders?approval=pending', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=waiting', Approvals: 'approvals', Alerts: 'alerts', 'Quality check': '/qc/bars?status=waiting', Enquiries: '/enquiries?status=new', 'My follow-ups': '/follow-ups?whose=mine', 'Sales orders': '/sales-orders?credit=asked', 'Vendor RFQ': '/rfqs?status=waiting' },
+  purchase: { 'Purchase orders': '/purchase-orders?status=draft', Requisitions: '/requisitions?status=to_order', GRN: '/grns?status=draft', 'Sales orders': '/sales-orders?buy=yes', 'Vendor RFQ': '/rfqs?status=waiting' },
   stores: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft', 'Quality check': '/qc/bars?status=waiting' },
-  head: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft', Approvals: 'approvals' },
+  head: { Requisitions: '/requisitions?status=draft', GRN: '/grns?status=draft', Approvals: 'approvals', 'Sales orders': '/sales-orders?credit=asked' },
   viewer: {},
 };
 
