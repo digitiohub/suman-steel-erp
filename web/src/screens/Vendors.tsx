@@ -123,7 +123,7 @@ export function VendorsScreen({ canCreate, transporters }: { canCreate: boolean;
         { key: 'city', label: 'City', render: (r) => r.city ?? '' },
         { key: 'phone', label: 'Phone', render: (r) => r.phone ?? '' },
         transporters
-          ? { key: 'vehicles', label: 'Vehicles', render: (r) => (r.vehicles ? String(r.vehicles) : <span className="muted">—</span>) }
+          ? { key: 'vehicles', label: 'Vehicles', as: 'num', render: (r) => (r.vehicles ? String(r.vehicles) : <span className="muted">—</span>) }
           : { key: 'bank', label: 'Bank', render: (r) => (r.bankAccount ? <code>{r.bankAccount}</code> : r.bankPending ? <Badge kind="warn">Pending approval</Badge> : <span className="muted">—</span>) },
         {
           key: 'status',
@@ -460,7 +460,7 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
             Similar name already in the ERP: {similar.map((s) => `${s.legalName} (${s.code})`).join(', ')}. Check it is not the same vendor.
           </p>
         ) : null}
-        <FormField label="Types" required error={f.error('types')} hint="A vendor may have more than one type (V05). The list is kept on the Lists screen.">
+        <FormField label="Types" required error={f.error('types')} hint="A vendor may have more than one type. The list is kept on the Lists screen.">
           <span className="checks" role="group" aria-label="Types">
             {typeChoices.map((t) => (
               <label key={t.id}>
@@ -481,7 +481,7 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
             ) : v.registration === 'overseas' ? (
               <>
                 <SelectIn f={f} path="countryCode" label="Country" required options={[{ value: '', label: 'Choose…' }, ...countries.filter((c) => c.code !== 'IN').map((c) => ({ value: c.code, label: c.name }))]} />
-                <p className="small muted">No GSTIN and no PAN. GST state code 96 (foreign country). Customs, Bill of Entry, IGST on import and the currency come in Phase 3.</p>
+                <p className="small muted">No GSTIN and no PAN. GST state code 96 (foreign country). Customs, Bill of Entry, IGST on import and the currency are still to be decided.</p>
               </>
             ) : (
               <GstinBlock f={f} info={info} kind="vendor" />
@@ -498,9 +498,9 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
             )}
           </p>
         )}
-        <TextIn f={f} path="creditDays" label="Credit days" inputMode="numeric" size="xs" hint="From the vendor’s invoice date to payment (V07). Vendors have no credit limit (V10)." />
+        <TextIn f={f} path="creditDays" label="Credit days" inputMode="numeric" size="xs" hint="From the vendor’s invoice date to payment. Vendors have no credit limit." />
       </Section>
-      <Section title="MSME (Udyam)" aside="Information only (owner, 25 Oct 2026). Fill all three, or leave all three empty (V11).">
+      <Section title="MSME (Udyam)" aside="Information only (owner, 25 Oct 2026). Fill all three, or leave all three empty.">
         <Fields>
           <TextIn f={f} path="msmeUdyam" label="Udyam number" upper placeholder="UDYAM-MH-26-0000001" size="md" />
           <SelectIn f={f} path="msmeSize" label="Size" options={[{ value: '', label: '—' }, { value: 'micro', label: 'Micro' }, { value: 'small', label: 'Small' }, { value: 'medium', label: 'Medium' }]} />
@@ -519,7 +519,7 @@ export function VendorFormScreen({ id, home = '/vendors', startTransporter = fal
       <BankRows f={f} />
       <Section title="Tally">
         {loaded?.tallyLedger ? (
-          <FormField label="Tally ledger" hint="Linked once (C14).">
+          <FormField label="Tally ledger" hint="Linked once.">
             <input type="text" value={loaded.tallyLedger} disabled />
           </FormField>
         ) : (
@@ -550,7 +550,7 @@ function BankRows({ f }: { f: ReturnType<typeof useForm<VendorState>> }) {
   const rows = f.value.bankAccounts;
   const setDefault = (j: number) => f.set('bankAccounts', rows.map((b, k) => ({ ...b, isDefault: k === j && b.id !== null && b.status === 'approved' })));
   return (
-    <Section title="Bank details (optional)" aside="Each new or changed account waits for an Owner’s approval; no payment goes to it until then (V08).">
+    <Section title="Bank details (optional)" aside="Each new or changed account waits for an Owner’s approval; no payment goes to it until then.">
       {f.error('bankAccounts') ? <p className="field-error">{f.error('bankAccounts')}</p> : null}
       <div className="rows">
         {rows.map((b, j) => {
@@ -965,7 +965,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
   const suggested = bankFromIfsc(f.value.ifsc);
   return (
     <div>
-      <p className="small muted">A new or changed account stays pending until someone other than the person who entered it approves it. No payment can go to an account that is not approved (V08). A copy of the cancelled cheque or bank letter is optional; only an approver and the person who attached it can open it.</p>
+      <p className="small muted">A new or changed account stays pending until someone other than the person who entered it approves it. No payment can go to an account that is not approved. A copy of the cancelled cheque or bank letter is optional; only an approver and the person who attached it can open it.</p>
       <table>
         <thead>
           <tr>
@@ -1021,7 +1021,7 @@ function BankAccounts({ v, may, me, onChanged, setNotice }: { v: VendorFull; may
                     <ReasonAction label="Reject" kind="danger" placeholder="Why?" onConfirm={(note) => api('POST', `/bank-accounts/${b.id}/reject`, { note, version: b.version }).then(onChanged)} />
                   </span>
                 ) : b.status === 'pending' && b.requestedById === me ? (
-                  <span className="small muted">Another Owner approves it (V08).</span>
+                  <span className="small muted">Another Owner approves it.</span>
                 ) : b.status === 'approved' && may.edit ? (
                   <ReasonAction label="Retire" placeholder="Why? e.g. account closed" onConfirm={(reason) => api('POST', `/bank-accounts/${b.id}/retire`, { reason }).then(onChanged)} />
                 ) : null}
@@ -1192,7 +1192,7 @@ function FreightContracts({ v, may, onChanged, setNotice }: { v: VendorFull; may
   const [editing, setEditing] = useState<Contract | 'new' | null>(null);
   return (
     <div>
-      <p className="small muted">Rates for reference: freight is estimated from the contract and the transporter’s invoice decides the amount (T05). Dates of one route never overlap. Only an Owner finalizes a contract, and a finalized one changes only after an Owner reopens it (T06).</p>
+      <p className="small muted">Rates for reference: freight is estimated from the contract and the transporter’s invoice decides the amount. Dates of one route never overlap. Only an Owner finalizes a contract, and a finalized one changes only after an Owner reopens it.</p>
       <table>
         <thead>
           <tr>

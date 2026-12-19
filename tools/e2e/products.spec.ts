@@ -8,7 +8,7 @@ import ExcelJS from 'exceljs';
 import { expect, test, type Page } from '@playwright/test';
 import { actAs, beat, OUT_2B2, saveGif, shot, startRecording, step } from './support.js';
 
-const ORIGIN = 'http://localhost:5180';
+const ORIGIN = `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`;
 const field = (page: Page, name: string) => page.locator(`[name="${name}"]`);
 const snap = (page: Page, name: string) => shot(page, name, OUT_2B2);
 const weight = (page: Page) => page.getByRole('status', { name: 'Weight' });
@@ -79,14 +79,14 @@ test('P03 / P04 — An Owner adds a grade with another spelling; Sales proposes 
   await step(page, 'A spelling that belongs to another grade is refused: “h-13” is already H13');
   await page.locator('[name="alias"]').fill('h-13');
   await page.getByRole('button', { name: 'Add spelling' }).click();
-  await expect(page.getByText('“h-13” is a spelling of H13: a spelling belongs to one grade only (P03).')).toBeVisible();
+  await expect(page.getByText('“h-13” is a spelling of H13: a spelling belongs to one grade only.')).toBeVisible();
   await snap(page, '04-alias-refused');
 
   await step(page, 'Sales opens DEMO 2344 and proposes H13 as its equivalent (same DIN number 1.2344)');
   await actAs(page, 'sales', gradeUrl);
   await expect(page.getByRole('button', { name: 'Add spelling' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Propose H13 as equivalent' }).click();
-  await expect(page.getByText('Proposed: an Owner approves it before it is used (P04).')).toBeVisible();
+  await expect(page.getByText('Proposed: an Owner approves it before it is used.')).toBeVisible();
   await expect(page.getByRole('row', { name: /^H13/ })).toContainText('Waiting for an Owner');
 
   await step(page, 'The Owner sees it waiting on Approvals and approves it (on exactly what was on screen)');
@@ -159,7 +159,7 @@ test('P02 / P06 / P08 / P13 — Sales adds a ring, a square pipe, a plate and a 
   await page.getByRole('button', { name: 'Add a product' }).click();
   await fill(page, { grade: 'H13', shapeCode: 'PLATE', 'dims.thickness': '25', 'piece.width': '1000', 'piece.length': '2000' });
   await expect(weight(page)).toContainText('392.500 kg per piece');
-  await page.getByLabel('Nesting: cut from a saved nest (CT12)').check();
+  await page.getByLabel('Nesting: cut from a saved nest').check();
   await expect(page.getByLabel('Reorder level (kg)')).toBeVisible();
   await fill(page, { hsnId: 'text:7225', reorderLevel: '1000' });
   await weight(page).evaluate((e) => e.scrollIntoView({ block: 'center' })); // the weight in view, for the picture strip
@@ -229,7 +229,7 @@ test('P14 — Linking a product to a Tally stock item with another HSN is refuse
   await page.getByRole('button', { name: 'Change', exact: true }).click();
   await fill(page, { stockItemId: 'text:DEMO Tool Steel Blocks 7224' });
   await page.getByRole('button', { name: 'Save product' }).click();
-  await expect(page.getByText('The Tally stock item “DEMO Tool Steel Blocks 7224” has HSN 7224; this product has HSN 7228. Link a stock item with the same HSN (P14).').first()).toBeVisible();
+  await expect(page.getByText('The Tally stock item “DEMO Tool Steel Blocks 7224” has HSN 7224; this product has HSN 7228. Link a stock item with the same HSN.').first()).toBeVisible();
   await snap(page, '17-link-refused');
 
   await step(page, 'Sales picks “DEMO Alloy Steel Bars 7228” (HSN 7228, kg): linked');
@@ -324,7 +324,7 @@ test('Buttons — grades and products: change, deactivate and make active, remov
   await page.getByRole('row', { name: /^D2 Tool steel/ }).click();
   await fill(page, { other: 'h-13', otherNote: 'DEMO try' });
   await page.getByRole('button', { name: 'Propose', exact: true }).click();
-  await expect(page.getByText('Proposed: an Owner approves it before it is used (P04).')).toBeVisible();
+  await expect(page.getByText('Proposed: an Owner approves it before it is used.')).toBeVisible();
   const d2 = new URL(page.url()).pathname;
   await actAs(page, 'owner', d2);
   await withReason(page, 'Reject', 'DEMO not equivalent');
@@ -390,7 +390,7 @@ test('Buttons — grades and products: change, deactivate and make active, remov
   await expect(page.locator('dl.facts')).toContainText('2200 mm (the first is the default)');
   await expect(page.locator('dl.facts')).toContainText(/Reorder level\s*None/);
   await withReason(page, 'Deactivate', 'DEMO not stocked');
-  await expect(page.getByText('Product deactivated: it is hidden from every new document (P12).')).toBeVisible();
+  await expect(page.getByText('Product deactivated: it is hidden from every new document.')).toBeVisible();
   await page.getByRole('button', { name: 'Make active', exact: true }).click();
   await expect(page.getByText('Product active again.')).toBeVisible();
   await page.getByRole('button', { name: 'Change', exact: true }).click();

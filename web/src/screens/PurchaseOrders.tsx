@@ -6,7 +6,7 @@
 // person may do; the server checks again. Money, weights and quantities travel as text.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, message } from "../api";
+import { api, ApiError, message, plain } from "../api";
 import {
   ActButton,
   Badge,
@@ -95,7 +95,7 @@ export function PurchaseOrdersScreen({ canCreate }: { canCreate: boolean }) {
       <p className="muted">
         Every purchase order, newest first. An order gets its number
         PO/26-27/0001 when it is confirmed; above the Owner’s limit it waits for
-        an Owner’s approval before it can be sent (O04). <HowToButton slug="purchase-order" />
+        an Owner’s approval before it can be sent. <HowToButton slug="purchase-order" />
       </p>
       <ListPage<OrderRow>
         endpoint="/purchase-orders"
@@ -153,7 +153,7 @@ export function PurchaseOrdersScreen({ canCreate }: { canCreate: boolean }) {
                 </span>
               ),
           },
-          { key: "date", label: "Date", render: (r) => dayText(r.poDate) },
+          { key: "date", label: "Date", as: "line", render: (r) => dayText(r.poDate) },
           {
             key: "vendor",
             label: "Vendor",
@@ -173,11 +173,13 @@ export function PurchaseOrdersScreen({ canCreate }: { canCreate: boolean }) {
           {
             key: "delivery",
             label: "Delivery",
+            as: "line",
             render: (r) => dayText(r.deliveryDate),
           },
           {
             key: "total",
             label: "Total",
+            as: "num",
             render: (r) => (r.grandTotal === null ? "—" : rupees(r.grandTotal)),
           },
           {
@@ -554,7 +556,7 @@ export function PurchaseOrderFormScreen({
           Revising {number}: it is saved as the next revision with your reason,
           and the version before is kept. The vendor stays. A higher rate or
           quantity on an order above the Owner’s limit waits for the Owner again
-          (O13).
+         .
         </Notice>
       ) : null}
       <Section title="Vendor">
@@ -566,7 +568,7 @@ export function PurchaseOrderFormScreen({
             hint={
               vendor
                 ? `${vendor.code} · ${vendor.gstin ?? ""} · ${vendor.state} · GST: ${vendor.unregistered ? NO_GST : preview?.interState ? "IGST" : "CGST + SGST"}`
-                : "Only active suppliers of a “material purchase” type, not on purchase hold (V05, V09)"
+                : "Only active suppliers of a “material purchase” type, not on purchase hold"
             }
           >
             <select
@@ -597,13 +599,13 @@ export function PurchaseOrderFormScreen({
           .filter((v) => v.problem)
           .map((v) => (
             <p key={v.id} className="small muted">
-              {v.problem}
+              {plain(v.problem!)}
             </p>
           ))}
       </Section>
       <Section
         title="Lines"
-        aside="The rate starts blank; the last order’s rate is shown beside it (O01)"
+        aside="The rate starts blank; the last order’s rate is shown beside it"
       >
         {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
         <table className="lines-table">
@@ -818,7 +820,7 @@ export function PurchaseOrderFormScreen({
         {unused.length ? (
           <div className="open-lines">
             <p className="small">
-              Lines of submitted requisitions still to order (R05):
+              Lines of submitted requisitions still to order:
             </p>
             <ul>
               {unused.map((o) => (
@@ -878,7 +880,7 @@ export function PurchaseOrderFormScreen({
             label="Delivery date"
             required
             error={errors.deliveryDate}
-            hint="Next working day by default; a Sunday moves to Monday (O06)"
+            hint="Next working day by default; a Sunday moves to Monday"
           >
             <input
               type="date"
@@ -906,7 +908,7 @@ export function PurchaseOrderFormScreen({
           <FormField
             label="Payment terms (days)"
             error={errors.paymentDays}
-            hint="From the vendor’s credit days (O07)"
+            hint="From the vendor’s credit days"
           >
             <input
               name="paymentDays"
@@ -942,7 +944,7 @@ export function PurchaseOrderFormScreen({
                   setHeader({ ...header, mtcRequired: e.target.checked })
                 }
               />{" "}
-              MTC required (O08)
+              MTC required
             </label>
           </FormField>
         </Fields>
@@ -1156,7 +1158,7 @@ function SendBox({
       ) : (
         <p className="small">
           Download the PDF or share the WhatsApp text, send it from your own
-          email or phone, then record how and when it went (O10). Sending by
+          email or phone, then record how and when it went. Sending by
           email from the ERP comes when the e-mail server is set up.
         </p>
       )}
@@ -1248,7 +1250,7 @@ function SendBox({
                 }).then(async () => {
                   setOpen(false);
                   await onDone(
-                    "Recorded as sent: who, how and when are on the order (O10).",
+                    "Recorded as sent: who, how and when are on the order.",
                   );
                 })
           }
@@ -1285,7 +1287,7 @@ function ShortCloseBox({
   return (
     <div className="send-box card">
       <p className="small">
-        Nothing more will be received against this order (O12). What happens to
+        Nothing more will be received against this order. What happens to
         the unreceived balance?
       </p>
       <label className="check">
@@ -1373,7 +1375,7 @@ function CloseBalanceBox({ orderId, version, line, onDone }: { orderId: number; 
         <input type="radio" name={`closeChoice${line.id}`} value="close" checked={choice === "close"} onChange={() => setChoice("close")} /> Close it — nothing more comes on this line
       </label>
       <FormField label="Reason" required>
-        <input name={`closeReason${line.id}`} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <input type="text" name={`closeReason${line.id}`} value={reason} onChange={(e) => setReason(e.target.value)} />
       </FormField>
       <div className="row">
         <ActButton
@@ -1567,7 +1569,7 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
                     r.approval === "pending"
                       ? `Confirmed as ${r.number}. It is above the Owner’s limit: an Owner approves it before it can be sent.`
                       : r.approval === "approved"
-                        ? `Confirmed as ${r.number}. As an Owner, your Confirm also approves it (O04): it can be sent now. This is in the History.`
+                        ? `Confirmed as ${r.number}. As an Owner, your Confirm also approves it: it can be sent now. This is in the History.`
                         : `Confirmed as ${r.number}. It can be sent now.`,
                   ),
                 )
@@ -1646,7 +1648,7 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
       {o.status === "draft" && o.aboveLimit && o.ownerConfirmApproves ? (
         <div className="notice" role="note" aria-label="Owner's own order">
           This order is above the Owner’s limit. As an Owner, your Confirm also
-          approves it — no separate Approve step (O04). It is recorded in the
+          approves it — no separate Approve step. It is recorded in the
           History.
         </div>
       ) : null}
@@ -1656,7 +1658,7 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
           role="status"
           aria-label="Before it can be confirmed"
         >
-          <strong>Before it can be confirmed (O03):</strong>
+          <strong>Before it can be confirmed:</strong>
           <ul>
             {o.confirmProblems.map((p) => (
               <li key={p}>{p}</li>
@@ -1668,7 +1670,7 @@ export function PurchaseOrderViewScreen({ id }: { id: number }) {
         <Notice>
           This order’s total {o.grandTotal ? rupees(o.grandTotal) : ""} is above
           the Owner’s limit of {rupees(o.approvalLimit)}: it cannot be sent
-          until an Owner approves exactly this version (O04).
+          until an Owner approves exactly this version.
         </Notice>
       ) : null}
       <Card title="Order" wide>
@@ -1897,8 +1899,9 @@ export function PurchaseSettingsScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [key, setKey] = useState(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (live: () => boolean = () => true) => {
     const r = await api<NonNullable<typeof data>>("GET", "/purchase-settings");
+    if (!live()) return; // a late answer never overwrites what is being typed
     setData(r);
     setForm({
       approvalLimit: trimmed(r.settings.approvalLimit),
@@ -1911,13 +1914,17 @@ export function PurchaseSettingsScreen() {
     setKey((n) => n + 1);
   }, []);
   useEffect(() => {
-    load().catch((err) => setProblem(message(err)));
+    let on = true;
+    load(() => on).catch((err) => on && setProblem(message(err)));
+    return () => {
+      on = false;
+    };
   }, [load]);
   if (!data) return <Problem message={problem ?? "Loading…"} />;
   const s = data.settings;
   return (
     <>
-      <Card title="Approval of large orders (O04)" wide>
+      <Card title="Approval of large orders" wide>
         <p>
           An order whose total, with GST, is above this amount waits for an
           Owner’s approval before it can be sent. Below it, Purchase confirms
@@ -1935,7 +1942,7 @@ export function PurchaseSettingsScreen() {
           />
         </FormField>
       </Card>
-      <Card title="Weight checks at receipt (Q05)" wide>
+      <Card title="Weight checks at receipt" wide>
         <p>
           Every GRN line is weighed here and checked twice: against the
           vendor’s weight (check A) and against the weight calculated from
@@ -1985,7 +1992,7 @@ export function PurchaseSettingsScreen() {
           </FormField>
         </Fields>
       </Card>
-      <Card title="Receiving more than ordered (O14)" wide>
+      <Card title="Receiving more than ordered" wide>
         <p>
           Used by the goods receipt (GRN). Example: ordered 500
           kg; 520 kg arrive (4% extra) — Purchase or an Owner may accept; 540 kg
@@ -2025,7 +2032,7 @@ export function PurchaseSettingsScreen() {
           </p>
         ) : (
           <p className="small muted">
-            These are the blueprint’s examples until an Owner sets them.
+            These are example values until an Owner sets them.
           </p>
         )}
         {data.may.edit ? (
@@ -2086,7 +2093,7 @@ function HolidayList() {
   }, [load]);
   if (!data) return <Problem message={problem ?? "Loading…"} />;
   return (
-    <Card title="Holidays (O06)" wide>
+    <Card title="Holidays" wide>
       <p>
         The delivery date of a new purchase order starts at the next working
         day: Sundays and the holidays below are skipped.

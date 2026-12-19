@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 
-export type ListKey = 'customer_category' | 'contact_designation' | 'vendor_type' | 'vehicle_type';
+export type ListKey = 'customer_category' | 'contact_designation' | 'vendor_type' | 'vehicle_type' | 'enquiry_source' | 'lost_reason' | 'steel_condition';
 
 export interface ListEntry {
   id: number;

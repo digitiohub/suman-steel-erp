@@ -92,7 +92,7 @@ A voucher written straight into the queue; the same document queued twice; a vou
 ## Questions for the owner
 
 - **Q-6-1 — Prove it on a TEST copy (TL03).** Please give the developer a TEST copy of the real Tally company and its version (Prime or ERP 9). The XML tags, the sign of balances (credit positive here) and bill-wise references are verified against it before Live. **[PENDING TL03]**
-- **Q-6-2 — GRN receipt notes and stock items (TL06)** are not sent yet: a GRN has no money value at posting. Send receipt notes with the bill, or separately?
+- **Q-6-2 — GRN receipt notes (TL06)** are not sent: a GRN has no money value at posting. Since migration 048 the purchase bill and the sales invoice carry the HSN stock item, its kg and value (`INVENTORYALLOCATIONS`), and so do a return debit note and a return credit note. The item is the product's link (P14), else the only active item of that HSN.
 - **Q-6-3 — An invoice number or date corrected after posting (A04)** does not change a voucher Tally already has: correct it in Tally too. Acceptable?
 - **Q-6-4 — Charges on a bill** all go to the *Freight inward* ledger. Does the CA want separate ledgers per charge (TL04)?
 - **Q-6-5 — Sales, receipts and payments** reach Tally in Phases 4–5 with the same queue; nothing new is needed on the Tally side.

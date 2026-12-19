@@ -30,10 +30,12 @@ import {
   DIM_KEYS,
   DIM_LABELS,
   DIM_LETTERS,
+  dimUnit,
   gradeKey,
   loadProductLookups,
   materialCodeOf,
   parseDensity,
+  parseDim,
   parseMm,
   sameDecimal,
   sizeKey,
@@ -82,8 +84,8 @@ function shapeList(l: ProductLookups) {
     minUsableWidthMm: s.minUsableWidthMm,
     millLengths: s.millLengths,
     reorderUnit: s.reorderUnit,
-    dims: (s.dims as DimKey[]).map((k) => ({ key: k, label: DIM_LABELS[k], letter: DIM_LETTERS[k] })),
-    pieceDims: (s.pieceDims as DimKey[]).map((k) => ({ key: k, label: DIM_LABELS[k], letter: DIM_LETTERS[k] })),
+    dims: (s.dims as DimKey[]).map((k) => ({ key: k, label: DIM_LABELS[k], letter: DIM_LETTERS[k], unit: dimUnit(k) })),
+    pieceDims: (s.pieceDims as DimKey[]).map((k) => ({ key: k, label: DIM_LABELS[k], letter: DIM_LETTERS[k], unit: dimUnit(k) })),
   }));
 }
 
@@ -537,7 +539,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
       const dims: Record<string, string> = {};
       const needed = (shape.per === 'piece' ? [...shape.dims, ...shape.pieceDims] : shape.dims) as DimKey[];
       for (const k of needed) {
-        const d = parseMm(given[k], DIM_LABELS[k]);
+        const d = parseDim(k, given[k]);
         if (!d) return { problem: `Enter the ${DIM_LABELS[k].replace(/^./, (c) => c.toLowerCase())} to see the weight.` };
         if ('error' in d) return { problem: d.error };
         dims[k] = d.value;
@@ -569,7 +571,7 @@ export function registerProductRoutes(app: FastifyInstance): void {
         density: trimZeros(density),
         densityFrom: own ? 'product' : 'material',
         material: material?.name ?? null,
-        formula: `${shape.formula} × density ÷ 1,000,000`,
+        formula: shape.dims.includes('kgm') ? shape.formula : `${shape.formula} × density ÷ 1,000,000`,
         working: workingText(shape, dims, length, density),
         // A block piece of the length typed (it is recorded per piece in stock).
         piece: pieceLength ? { lengthMm: trimZeros(pieceLength), weightKg: rows[0]!.piece, working: workingText(shape, dims, pieceLength, density) } : null,
@@ -637,8 +639,8 @@ export function registerProductRoutes(app: FastifyInstance): void {
 
   app.put<{ Params: { id: number }; Body: Record<string, unknown> }>('/products/:id', { config: { permission: 'product.edit' }, schema: { params: idParams, body: anyObject } }, async (request) => {
     const l = await loadProductLookups(app.db);
-    const cur = await app.db.query<{ grade_id: number; shape_code: string; dims: string; density: string | null; hsn_id: number; buy_unit: string; sell_unit: string; stock_unit: string; reorder_basis: string | null; reorder_level: string | null; nesting: boolean; stock_item_id: number | null; code: string }>(
-      `SELECT p.code, p.grade_id::int, p.shape_code, erp.product_dims(p)::text AS dims, p.density::text, p.hsn_id::int, p.buy_unit, p.sell_unit, p.stock_unit,
+    const cur = await app.db.query<{ grade_id: number; shape_code: string; dims: string; density: string | null; kg_per_m: string | null; hsn_id: number; buy_unit: string; sell_unit: string; stock_unit: string; reorder_basis: string | null; reorder_level: string | null; nesting: boolean; stock_item_id: number | null; code: string }>(
+      `SELECT p.code, p.grade_id::int, p.shape_code, erp.product_dims(p)::text AS dims, p.density::text, p.kg_per_m::text, p.hsn_id::int, p.buy_unit, p.sell_unit, p.stock_unit,
               p.reorder_basis, p.reorder_level::text, p.nesting, pt.stock_item_id::int
          FROM erp.product p LEFT JOIN erp.product_tally_item pt ON pt.product_id = p.id WHERE p.id = $1`,
       [request.params.id],
@@ -647,6 +649,9 @@ export function registerProductRoutes(app: FastifyInstance): void {
     if (!c) throw new FlowError(404, 'No such product.');
     // A product's grade, shape and size never change (P02): they are taken from the record, not the form.
     const raw = JSON.parse(c.dims, (_k, v, ctx?: { source?: string }) => (typeof v === 'number' && ctx?.source !== undefined ? ctx.source : v)) as Record<string, string>;
+    // A section's weight per metre is not its size: a typing mistake in it is corrected here (025).
+    const kgmGiven = (request.body.dims as Record<string, unknown> | undefined)?.kgm;
+    if (raw.kgm !== undefined && kgmGiven !== undefined) raw.kgm = kgmGiven as string;
     const { errors, value } = checkProduct({ ...request.body, gradeId: c.grade_id, grade: undefined, shapeCode: c.shape_code, shape: undefined, dims: raw }, l, {
       gradeId: c.grade_id,
       hsnId: c.hsn_id,
@@ -661,10 +666,11 @@ export function registerProductRoutes(app: FastifyInstance): void {
     const same = (k: keyof Product, a: unknown, b: unknown) =>
       k === 'density' || k === 'reorderLevel' ? sameDecimal(a === null || a === undefined ? null : String(a), b === null || b === undefined ? null : String(b)) : String(a ?? '') === String(b ?? '');
     const changed = [...new Set(CHANGE_WORDS.filter(([k]) => !same(k, before[k], value[k])).map(([, w]) => w))];
+    if (!sameDecimal(c.kg_per_m, value.dims.kgm ?? null)) changed.push('weight per metre');
     await withActor(app.db, actorOf(request), async (db) => {
       await db.query(
-        `UPDATE erp.product SET density = $2::numeric, hsn_id = $3, buy_unit = $4, sell_unit = $5, stock_unit = $6, reorder_basis = $7, reorder_level = $8::numeric, nesting = $9 WHERE id = $1`,
-        [request.params.id, value.density, value.hsnId, value.buyUnit, value.sellUnit, value.stockUnit, value.reorderBasis, value.reorderLevel, value.nesting],
+        `UPDATE erp.product SET density = $2::numeric, hsn_id = $3, buy_unit = $4, sell_unit = $5, stock_unit = $6, reorder_basis = $7, reorder_level = $8::numeric, nesting = $9, kg_per_m = $10::numeric WHERE id = $1`,
+        [request.params.id, value.density, value.hsnId, value.buyUnit, value.sellUnit, value.stockUnit, value.reorderBasis, value.reorderLevel, value.nesting, value.dims.kgm ?? null],
       );
       if (await setMillLengths(db, request.params.id, value.millLengths)) changed.push('mill lengths');
       if (await setStockItem(db, request.params.id, value.stockItemId)) changed.push('Tally stock item');

@@ -20,8 +20,8 @@ const KINDS: Record<Kind, { noun: string; batchKind: string; rowLabel: string; s
   charges: { noun: 'charges', batchKind: 'charge', rowLabel: 'Charge', showGstin: false, template: true, source: 'the SAC codes must already be in the ERP and verified; ledgers are named exactly as in Tally.' },
   'tally-ledgers': { noun: 'Tally ledgers', batchKind: 'tally_ledger', rowLabel: 'Ledger', showGstin: false, template: false, source: '' },
   'stock-items': { noun: 'Tally stock items', batchKind: 'tally_stock_item', rowLabel: 'Stock item', showGstin: false, template: false, source: '' },
-  grades: { noun: 'grades', batchKind: 'grade', rowLabel: 'Grade', showGstin: false, template: true, source: 'one row per grade, with its material, DIN number and other spellings. Only an Owner imports grades (P03).' },
-  'opening-stock': { noun: 'opening stock', batchKind: 'opening_stock', rowLabel: 'Product — rack', showGstin: false, template: true, source: 'one row per piece (or bundle): product code, length or width × length, weight, a rate above 0 and the rack code. The rows become one batch that counts only after an Owner approves it (N11).' },
+  grades: { noun: 'grades', batchKind: 'grade', rowLabel: 'Grade', showGstin: false, template: true, source: 'one row per grade, with its material, DIN number and other spellings. Only an Owner imports grades.' },
+  'opening-stock': { noun: 'opening stock', batchKind: 'opening_stock', rowLabel: 'Product — rack', showGstin: false, template: true, source: 'one row per piece (or bundle): product code, length or width × length, weight, a rate above 0 and the rack code. The rows become one batch that counts only after an Owner approves it.' },
   products: { noun: 'products', batchKind: 'product', rowLabel: 'Product', showGstin: false, template: true, source: 'one row per product (grade + shape + size); fill only the size columns of its shape (the Shapes sheet says which). The grades, HSN codes and Tally stock items must already be in the ERP.' },
 };
 type MappingEntry = { column: string } | { value: string } | null;
@@ -87,7 +87,7 @@ const STATUS: Record<RowResult['status'], { label: string; kind: 'ok' | 'off' | 
 };
 const MAX_BYTES = 5 * 1024 * 1024;
 
-function toBase64(file: File): Promise<string> {
+export function readBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result).replace(/^data:[^,]*,/, ''));
@@ -142,7 +142,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
     if (f.size > MAX_BYTES) return setProblem('The file is larger than 5 MB. Split it into smaller files.');
     setBusy(true);
     try {
-      const base64 = await toBase64(f);
+      const base64 = await readBase64(f);
       setFile({ name: f.name, base64 });
       const r = await api<ReadResult>('POST', `/imports/${kind}/read`, { fileName: f.name, fileBase64: base64 });
       setRead(r);
@@ -213,7 +213,7 @@ export function ImportScreen({ kind }: { kind: Kind }) {
           ) : kind === 'tally-ledgers' ? (
             <li>In Tally, open the list of ledgers (Gateway → Display More Reports → List of Accounts) and export it as XML or Excel. Every ledger comes with its group (Sundry Debtors, Duties &amp; Taxes, Indirect Expenses …).</li>
           ) : (
-            <li>In Tally, open the list of stock items and export it as XML or Excel, with the HSN code and the unit. Every HSN code must already be in the ERP and verified (P14).</li>
+            <li>In Tally, open the list of stock items and export it as XML or Excel, with the HSN code and the unit. Every HSN code must already be in the ERP and verified.</li>
           )}
           <li>Choose the file. Check that each field takes the right column. Then press “Check the file”: every row is checked with exactly the same rules as the form. Nothing is saved yet.</li>
           <li>Import the green rows — all of them, or none if anything goes wrong. Download the red rows, fix them in Excel and upload that file again. Rows already in the ERP are never added twice.</li>

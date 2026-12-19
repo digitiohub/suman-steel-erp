@@ -100,6 +100,18 @@ const TABLE_WORDS: Record<string, string> = {
   opening_stock_rate: 'Opening-stock rate',
   opening_stock_line_rate: 'Opening-stock row rate',
   bar_number: 'Bar number',
+  // Phase 4a1
+  sales_settings: 'Sales settings',
+  mg_process: 'M&G process',
+  customer_sales_terms: 'Customer’s selling terms',
+  customer_mg_rate: 'Customer’s M&G rate',
+  prospect: 'Prospect',
+  enquiry: 'Enquiry',
+  enquiry_document: 'Enquiry file',
+  crm_activity: 'Call or follow-up',
+  quotation: 'Quotation',
+  quotation_line: 'Quotation line',
+  quotation_revision: 'Earlier version kept',
 };
 
 export function tableWord(t: string): string {
@@ -187,6 +199,7 @@ const FIELD_WORDS: Record<string, string> = {
   id_mm: 'inner diameter ID (mm)',
   height_mm: 'height H (mm)',
   wall_mm: 'wall thickness t (mm)',
+  kg_per_m: 'weight per metre (kg)',
   length_mm: 'length (mm)',
   size_key: 'size',
   density: 'density (g/cm³)',
@@ -259,11 +272,11 @@ const PARTY_KEYS: Record<string, 'customer' | 'site' | 'vendor'> = {
 };
 
 function isUserKey(k: string): boolean {
-  return k === 'user_id' || k === 'sales_person_id' || k.endsWith('_by');
+  return k === 'user_id' || k === 'sales_person_id' || k === 'salesperson_id' || k.endsWith('_by');
 }
 
 /** Columns that hold ids of the editable lists (one id, or an array of ids). */
-const LIST_KEYS = new Set(['category_id', 'designation_id', 'type_ids', 'vehicle_type_id']);
+const LIST_KEYS = new Set(['category_id', 'designation_id', 'type_ids', 'vehicle_type_id', 'source_id', 'lost_reason_id']);
 
 function partyKindOf(item: LogItem, key: string): 'customer' | 'site' | 'vendor' | null {
   if (PARTY_KEYS[key]) return PARTY_KEYS[key]!;

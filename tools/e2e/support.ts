@@ -35,8 +35,18 @@ export const OUT_3B1 = path.join(ROOT, 'docs/screens/phase3b1');
 export const OUT_3B2 = path.join(ROOT, 'docs/screens/phase3b2');
 /** Phase 3c: the purchase bill, the transporter's bill and debit notes. */
 export const OUT_3C = path.join(ROOT, 'docs/screens/phase3c');
+/** Phase 4a1: enquiries, follow-ups, quotations and the sales settings. */
+export const OUT_4A1 = path.join(ROOT, 'docs/screens/phase4a1');
+/** Phase 4a2: reader, makes, sharing, Vendor RFQ, pipeline, sales reports. */
+export const OUT_4A2 = path.join(ROOT, 'docs/screens/phase4a2');
+/** Phase 4b: sales orders and credit control. */
+export const OUT_4B = path.join(ROOT, 'docs/screens/phase4b');
 /** Phase 6, first slice: the Tally link. */
 export const OUT_TALLY = path.join(ROOT, 'docs/screens/tally');
+/** Phases 4–5: quotation to receipt. */
+export const OUT_SALES = path.join(ROOT, 'docs/screens/phase4');
+/** Phases 4c to 6: branches, plate layouts, the customer's own material, scrap sale, GSTR-2B, customer 360, e-invoice, TDS. */
+export const OUT_MODULES = path.join(ROOT, 'docs/screens/phase6');
 /** Step 2d: the prototype's look on every screen. */
 export const OUT_2D = path.join(ROOT, 'docs/screens/step2d');
 /** Step 2h: Home with app tiles. */
@@ -255,7 +265,7 @@ export async function saveGif(page: Page, testInfo: TestInfo, name: string, out 
   await writeStrip(page, rec, testInfo.title, path.join(out, `${name}-steps.png`), dir);
 
   const target = path.join(out, `${name}.gif`);
-  for (const [fps, width, colours] of [[6, 1200, 128], [5, 1100, 128], [4, 1000, 96], [3, 960, 64], [2, 900, 64], [2, 800, 48]] as const) {
+  for (const [fps, width, colours] of [[6, 1200, 128], [5, 1100, 128], [4, 1000, 96], [3, 960, 64], [2, 900, 64], [2, 800, 48], [1, 800, 48], [1, 720, 32]] as const) {
     execFileSync('ffmpeg', [
       ...input,
       '-vf', `fps=${fps},scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${colours}:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`,

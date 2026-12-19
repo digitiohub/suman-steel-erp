@@ -46,6 +46,12 @@ export function Layout({
   const still = useReducedMotion();
   // Choosing a page on a phone closes the menu.
   useEffect(() => setMenuOpen(false), [path]);
+  // The menu is longer than the screen: the open page's item is always in view, in an open group.
+  useEffect(() => {
+    const item = document.querySelector('nav.menu button.active');
+    item?.closest('details')?.setAttribute('open', '');
+    item?.scrollIntoView?.({ block: 'nearest' });
+  }, [section?.path]);
 
   const shown = items.filter((i) => i.show);
   const groups = GROUP_ORDER.filter((g) => shown.some((i) => i.group === g));
@@ -80,14 +86,14 @@ export function Layout({
               <MenuButton key={i.path} item={i} active={i.path === section?.path} onGo={go} />
             ))}
           {groups.map((g) => (
-            <div key={g} className="menu-group">
-              <span className="menu-heading">{g}</span>
+            <details key={g} className="menu-group" open>
+              <summary className="menu-heading">{g}</summary>
               {shown
                 .filter((i) => i.group === g)
                 .map((i) => (
                   <MenuButton key={i.path} item={i} active={i.path === section?.path} onGo={go} />
                 ))}
-            </div>
+            </details>
           ))}
         </nav>
       </aside>
@@ -100,7 +106,10 @@ export function Layout({
               <Icon name={menuOpen ? 'close' : 'menu'} />
             </button>
             <div>
-              <div className="top-title">{title}</div>
+              <div className="top-title">
+                {section?.group ? <span className="top-group">{section.group}</span> : null}
+                {section?.label ?? title}
+              </div>
               <div className="top-date">{TODAY.format(new Date())}</div>
             </div>
           </div>
@@ -122,8 +131,9 @@ export function Layout({
             <div className="page-title-row">
               <Icon name={section?.icon ?? 'dashboard'} className={`tone-${section?.tone ?? 'red'}`} />
               <h1>{title}</h1>
+              <div id="page-actions" className="page-actions" />
             </div>
-            {section ? <p className="page-about">{section.about}</p> : null}
+            {section?.path === path ? <p className="page-about">{section.about}</p> : null}
             {tabs.length ? (
               <nav className="module-tabs" aria-label={`${section?.label ?? title} pages`}>
                 {tabs.map((t) => (

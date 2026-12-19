@@ -19,7 +19,7 @@ import { dbLower, EXAMPLE_MARK, MAX_FILE_BYTES, type FieldDef, type Mapping, typ
 import { clean } from '../parties/rules.js';
 import { UNITS } from '../tax/rules.js';
 import { cleanFieldMapping, proposeFieldMapping, readExcelWithFields, valuesOfFields } from '../tax/taxImport.js';
-import { checkGrade, checkProduct, DIM_KEYS, DIM_LABELS, gradeKey, loadProductLookups, sizeKey, sizeProblems, TRADE_UNITS, type DimKey, type Grade, type Product } from './rules.js';
+import { checkGrade, checkProduct, DIM_KEYS, DIM_LABELS, dimUnit, gradeKey, loadProductLookups, sizeKey, sizeProblems, TRADE_UNITS, type DimKey, type Grade, type Product } from './rules.js';
 import { insertGrade, insertProduct } from './store.js';
 
 export type ProductKind = 'grade' | 'product';
@@ -41,6 +41,7 @@ const DIM_SYNONYMS: Record<DimKey, string[]> = {
   height: ['h', 'height', 'h mm', 'height mm'],
   wall: ['wall', 'wall thickness', 'wall mm'],
   length: ['l', 'length', 'l mm', 'length mm'],
+  kgm: ['kg/m', 'kg per metre', 'weight per metre', 'kg/mtr'],
 };
 const DIM_EXAMPLES: Partial<Record<DimKey, string>> = { dia: '50' };
 
@@ -54,12 +55,12 @@ export const PRODUCT_FIELDS: Record<ProductKind, FieldDef[]> = {
   ],
   product: [
     { key: 'grade', label: 'Grade', required: true, help: 'A grade already in the ERP, by its code or any of its spellings (EN-31 finds EN31).', example: `${EXAMPLE_MARK} — EN31`, synonyms: ['grade', 'grade code'] },
-    { key: 'shape', label: 'Shape', required: true, help: 'Round bar, Flat bar, Square bar, Hex bar, Plate, Block, Ring, Circle (disc), Round pipe, Seamless tube, Square pipe or Rectangle pipe.', example: 'Round bar', synonyms: ['shape', 'form'] },
+    { key: 'shape', label: 'Shape', required: true, help: 'Round bar, Flat bar, Square bar, Hex bar, Plate, Block, Ring, Circle (disc), Round pipe, Seamless tube, Square pipe, Rectangle pipe, Channel, Angle or Beam.', example: 'Round bar', synonyms: ['shape', 'form'] },
     ...DIM_KEYS.map((k) => ({
       key: `dim_${k}`,
-      label: `${DIM_LABELS[k]} (mm)`,
+      label: `${DIM_LABELS[k]} (${dimUnit(k)})`,
       required: false,
-      help: `Only for the shapes that have it (see the Shapes sheet). In mm, at most 2 decimals.`,
+      help: k === 'kgm' ? 'Channel, Angle and Beam only: the section’s kg per metre from the supplier’s or IS 808 table, at most 3 decimals.' : `Only for the shapes that have it (see the Shapes sheet). In mm, at most 2 decimals.`,
       example: DIM_EXAMPLES[k] ?? '',
       synonyms: DIM_SYNONYMS[k],
     })),
@@ -107,6 +108,8 @@ export const PRODUCT_IMPORT_CHECK_RULES: Record<string, string> = {
   product_dia_mm_check: 'checkProduct: parseMm (more than 0)',
   product_height_mm_check: 'checkProduct: parseMm (more than 0)',
   product_id_mm_check: 'checkProduct: parseMm (more than 0)',
+  product_kg_per_m_check: 'checkProduct: parseDim (more than 0, 3 decimals)',
+  product_kg_per_m_structural: 'checkProduct: required for a channel, angle or beam, refused on every other shape',
   product_length_mm_check: 'checkProduct: parseMm (more than 0)',
   product_od_mm_check: 'checkProduct: parseMm (more than 0)',
   product_side_mm_check: 'checkProduct: parseMm (more than 0)',
@@ -369,7 +372,7 @@ export async function productTemplateWorkbook(kind: ProductKind, db: Db): Promis
     shapes.getRow(1).font = { bold: true };
     const l = await loadProductLookups(db);
     for (const s of l.shapes.values()) {
-      shapes.addRow({ name: s.name, dims: (s.dims as DimKey[]).map((k) => `${DIM_LABELS[k]} (mm)`).join(', '), formula: s.formula, mill: s.millLengths === 'required' ? 'Yes' : s.millLengths === 'optional' ? 'Optional' : 'No (by the piece)', reorder: s.reorderUnit === 'pcs' ? 'pieces' : s.reorderUnit });
+      shapes.addRow({ name: s.name, dims: (s.dims as DimKey[]).map((k) => `${DIM_LABELS[k]} (${dimUnit(k)})`).join(', '), formula: s.formula, mill: s.millLengths === 'required' ? 'Yes' : s.millLengths === 'optional' ? 'Optional' : 'No (by the piece)', reorder: s.reorderUnit === 'pcs' ? 'pieces' : s.reorderUnit });
     }
     const lists = wb.addWorksheet('Lists');
     const columns: [string, string[]][] = [

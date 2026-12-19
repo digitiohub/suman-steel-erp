@@ -26,7 +26,7 @@ export const LOCATION_OPTIONS = [
 export function ActualWeightInput({ name, label, value, onChange, error, disabled }: { name: string; label: string; value: string; onChange: (kg: string) => void; error?: string | null; disabled?: boolean }) {
   return (
     <span className="weight-input">
-      <input name={name} aria-label={label} inputMode="decimal" size={10} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} /> <span className="muted">kg</span>
+      <input type="text" name={name} aria-label={label} inputMode="decimal" size={10} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} /> <span className="muted">kg</span>
       {error ? <div className="field-error">{error}</div> : null}
     </span>
   );
@@ -37,6 +37,8 @@ export interface Rack {
   code: string;
   name: string;
   area: string;
+  branchId?: number;
+  branch?: string;
   isActive?: boolean;
 }
 
@@ -97,12 +99,31 @@ export function ProductSearch({ name, label, value, onChange, error }: { name: s
   );
 }
 
+// ---------- branches (Phase 5) ----------
+interface BranchChoice { id: number; name: string; isMain: boolean; isActive: boolean }
+/** The active branches; empty while loading or when this person may not read them. */
+function useBranches(): BranchChoice[] {
+  const [b, setB] = useState<BranchChoice[]>([]);
+  useEffect(() => {
+    api<{ branches: BranchChoice[] }>('GET', '/branches').then((r) => setB(r.branches.filter((x) => x.isActive))).catch(() => setB([]));
+  }, []);
+  return b;
+}
+function BranchSelect({ label, branches, value, onChange }: { label: string; branches: BranchChoice[]; value: string; onChange: (id: string) => void }) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+    </select>
+  );
+}
+
 // ---------- racks (Q11) ----------
 
 export function RacksScreen() {
   const [data, setData] = useState<{ racks: (Rack & { statusReason: string | null; pieces: number })[]; may: { manage: boolean; history: boolean } } | null>(null);
-  const [form, setForm] = useState({ code: '', name: '', area: '' });
-  const [editing, setEditing] = useState<{ id: number; name: string; area: string } | null>(null);
+  const [form, setForm] = useState({ code: '', name: '', area: '', branchId: '' });
+  const [editing, setEditing] = useState<{ id: number; name: string; area: string; branchId: string } | null>(null);
+  const branches = useBranches();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -131,22 +152,27 @@ export function RacksScreen() {
   };
   return (
     <>
-      <p className="muted">Every piece received is put on a rack from this list; nothing is filled in for you (Q11). A rack is never deleted: it is deactivated with a reason.</p>
+      <p className="muted">Every piece received is put on a rack from this list; nothing is filled in for you. A rack is never deleted: it is deactivated with a reason.</p>
       {notice ? <Notice>{notice}</Notice> : null}
       {data.may.manage ? (
         <Card title="Add a rack" wide>
           <div className="fields">
             <FormField label="Rack code" required error={errors.code} hint="For example W-A/R12/C3: warehouse A, rack 12, column 3. It never changes.">
-              <input name="code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} />
+              <input type="text" name="code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} />
             </FormField>
             <FormField label="Name" required error={errors.name}>
-              <input name="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <input type="text" name="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </FormField>
             <FormField label="Warehouse or area" required error={errors.area}>
-              <input name="area" value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} />
+              <input type="text" name="area" value={form.area} onChange={(e) => setForm({ ...form, area: e.target.value })} />
             </FormField>
+            {branches.length > 1 ? (
+              <FormField label="Branch">
+                <BranchSelect label="Branch" branches={branches} value={form.branchId || String(branches.find((b) => b.isMain)?.id ?? '')} onChange={(branchId) => setForm({ ...form, branchId })} />
+              </FormField>
+            ) : null}
           </div>
-          <ActButton label="Add the rack" kind="primary" run={() => run(() => api('POST', '/racks', form).then(() => setForm({ code: '', name: '', area: '' })), `Rack ${form.code} added.`)} />
+          <ActButton label="Add the rack" kind="primary" run={() => run(() => api('POST', '/racks', form).then(() => setForm({ code: '', name: '', area: '', branchId: '' })), `Rack ${form.code} added.`)} />
         </Card>
       ) : null}
       <Card title="Racks" wide>
@@ -156,6 +182,7 @@ export function RacksScreen() {
               <th>Code</th>
               <th>Name</th>
               <th>Warehouse or area</th>
+              <th>Branch</th>
               <th>Pieces on it</th>
               <th>State</th>
               {data.may.manage ? <th /> : null}
@@ -169,13 +196,14 @@ export function RacksScreen() {
                 </td>
                 <td>
                   {editing?.id === r.id ? (
-                    <input aria-label={`New name of ${r.code}`} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
+                    <input type="text" aria-label={`New name of ${r.code}`} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
                   ) : (
                     r.name
                   )}
                   {errors.name && editing?.id === r.id ? <div className="field-error">{errors.name}</div> : null}
                 </td>
-                <td>{editing?.id === r.id ? <input aria-label={`New area of ${r.code}`} value={editing.area} onChange={(e) => setEditing({ ...editing, area: e.target.value })} /> : r.area}</td>
+                <td>{editing?.id === r.id ? <input type="text" aria-label={`New area of ${r.code}`} value={editing.area} onChange={(e) => setEditing({ ...editing, area: e.target.value })} /> : r.area}</td>
+                <td>{editing?.id === r.id && branches.length > 1 ? <BranchSelect label={`New branch of ${r.code}`} branches={branches} value={editing.branchId} onChange={(branchId) => setEditing({ ...editing, branchId })} /> : r.branch ?? '—'}</td>
                 <td>{r.pieces || '—'}</td>
                 <td>{r.isActive ? <Badge kind="ok">In use</Badge> : <Badge kind="off" title={r.statusReason ?? undefined}>Deactivated: {r.statusReason}</Badge>}</td>
                 {data.may.manage ? (
@@ -188,8 +216,8 @@ export function RacksScreen() {
                         </button>
                       </>
                     ) : (
-                      <button type="button" className="link-button" onClick={() => setEditing({ id: r.id, name: r.name, area: r.area })}>
-                        Rename
+                      <button type="button" className="link-button" onClick={() => setEditing({ id: r.id, name: r.name, area: r.area, branchId: String(r.branchId ?? '') })}>
+                        Change
                       </button>
                     )}
                     {r.isActive ? (
@@ -203,7 +231,7 @@ export function RacksScreen() {
             ))}
             {data.racks.length === 0 ? (
               <tr>
-                <td colSpan={6} className="muted">
+                <td colSpan={7} className="muted">
                   No racks yet.
                 </td>
               </tr>
@@ -260,6 +288,9 @@ const SHAPE_OPTIONS = [
     ['SEAMLESS_TUBE', 'Seamless tube'],
     ['SQUARE_PIPE', 'Square pipe'],
     ['RECT_PIPE', 'Rectangle pipe'],
+    ['CHANNEL', 'Channel (ISMC)'],
+    ['ANGLE', 'Angle (ISA)'],
+    ['BEAM', 'Beam (ISMB)'],
   ].map(([value, label]) => ({ value: value!, label: label! })),
 ];
 
@@ -274,6 +305,7 @@ export function metres(mm: string | null): string {
 
 export function StockScreen() {
   const [racks, setRacks] = useState<Rack[]>([]);
+  const branches = useBranches();
   useEffect(() => {
     api<{ racks: Rack[] }>('GET', '/racks')
       .then((r) => setRacks(r.racks))
@@ -282,7 +314,7 @@ export function StockScreen() {
   return (
     <>
       <p className="muted">
-        Worked out from every receipt and movement (RP04). Only Main stock is ever sold. Every bar has its number painted on its end; an old marking from before the ERP is kept and can be searched. <HowToButton slug="stock" />
+        Worked out from every receipt and movement. Only Main stock is ever sold. Every bar has its number painted on its end; an old marking from before the ERP is kept and can be searched. <HowToButton slug="stock" />
       </p>
       <ListPage<StockRow>
         endpoint="/stock"
@@ -293,6 +325,7 @@ export function StockScreen() {
           { key: 'shape', label: 'Shape', options: SHAPE_OPTIONS },
           { key: 'location', label: 'Location', options: [{ value: '', label: 'All' }, ...LOCATION_OPTIONS] },
           { key: 'rackId', label: 'Rack', options: [{ value: '', label: 'All' }, ...racks.map((r) => ({ value: String(r.id), label: r.code }))] },
+          ...(branches.length > 1 ? [{ key: 'branchId', label: 'Branch', options: [{ value: '', label: 'All' }, ...branches.map((b) => ({ value: String(b.id), label: b.name }))] }] : []),
           {
             key: 'status',
             label: 'Status',
@@ -348,11 +381,11 @@ export function StockScreen() {
             ),
           },
           { key: 'length', label: 'Length', render: (r) => (r.lengthLabel ? <Badge kind={r.lengthLabel === 'Nominal' ? 'warn' : 'ok'}>{r.lengthLabel}</Badge> : '—') },
-          { key: 'pieces', label: 'Pcs', render: (r) => (r.pieces > 1 ? <Badge kind="info">Bundle of {r.pieces}</Badge> : r.pieces), narrow: true },
-          { key: 'kg', label: 'kg', render: (r) => r.weightKg },
+          { key: 'pieces', label: 'Pcs', as: 'num', render: (r) => (r.pieces > 1 ? <Badge kind="info">Bundle of {r.pieces}</Badge> : r.pieces), narrow: true },
+          { key: 'kg', label: 'kg', as: 'num', render: (r) => r.weightKg },
           { key: 'location', label: 'Location', render: (r) => r.locationLabel },
           { key: 'rack', label: 'Rack', render: (r) => (r.rack ? <code>{r.rack}</code> : '—') },
-          { key: 'value', label: 'Value', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : rupees(r.value)) },
+          { key: 'value', label: 'Value', as: 'num', render: (r) => (r.ratePending ? <Badge kind="warn">Rate pending</Badge> : rupees(r.value)) },
           { key: 'mtc', label: 'MTC / QC', render: (r) => (<>{r.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null} {r.qcWarning ? <Badge kind="warn">{r.qcWarning}</Badge> : null}</>) },
           { key: 'from', label: 'From', render: (r) => <span className="small">{r.sourceLabel}</span> },
         ]}
@@ -407,7 +440,7 @@ export function PieceViewScreen({ id }: { id: number }) {
           <Fact label="Weight">
             {p.weightKg} kg{p.calcWeightKg ? <span className="small muted"> (calculated {p.calcWeightKg} kg)</span> : null}
           </Fact>
-          {p.rate !== null ? <Fact label="Rate">{rupees(p.rate)} {p.basisWord ?? ''}</Fact> : null}
+          {p.rate !== null ? <Fact label="Rate">{rupees(p.rate)} {p.basisWord?.replace('₹ ', '') ?? ''}</Fact> : null}
           {p.value !== null ? <Fact label="Value">{rupees(p.value)}</Fact> : null}
           <Fact label="Heat number">{p.heatNo ?? <Badge kind="missing">Missing</Badge>}</Fact>
           <Fact label="MTC">{p.mtcRef ?? <Badge kind="missing">Missing</Badge>}</Fact>
@@ -422,7 +455,7 @@ export function PieceViewScreen({ id }: { id: number }) {
             )}
           </Fact>
         </Facts>
-        <p className="small muted">The label for this piece will be printed from here once label printing is set up (Q02).</p>
+        <p className="small muted">The label for this piece will be printed from here once label printing is set up.</p>
       </Card>
       <Card title="Movements" wide>
         <table className="list">
@@ -477,7 +510,7 @@ export function RatePendingScreen() {
   return (
     <>
       <p className="muted">
-        Stock received against a draft order whose rate is not entered yet (N04), and opening stock counted by Stores whose value the Accounts head has not approved yet (N11). When the rates are entered and approved, the value fills in by itself.
+        Stock received against a draft order whose rate is not entered yet, and opening stock counted by Stores whose value the Accounts head has not approved yet. When the rates are entered and approved, the value fills in by itself.
       </p>
       <Card title={`${rows.length} ${rows.length === 1 ? 'piece' : 'pieces'} with rate pending`} wide>
         <table className="list">
@@ -558,9 +591,9 @@ export function OpeningStockScreen({ canCreate, canImport }: { canCreate: boolea
   return (
     <>
       <p className="muted">
-        The stock already in the godown on the day the ERP starts. Stores counts it — enters it here or imports it from Excel — and approves the count it reviewed: each row then gets its bar number and is in stock as “Rate pending”. The Accounts head (or an Owner) enters the rate of each item and approves the value (N11). <HowToButton slug="opening-stock" />
+        The stock already in the godown on the day the ERP starts. Stores counts it — enters it here or imports it from Excel — and approves the count it reviewed: each row then gets its bar number and is in stock as “Rate pending”. The Accounts head (or an Owner) enters the rate of each item and approves the value. <HowToButton slug="opening-stock" />
       </p>
-      <div className="row">
+      <div className="row mb-3">
         {canCreate ? (
           <button type="button" className="primary" onClick={() => navigate('/opening-stock/new')}>
             Enter opening stock
@@ -701,8 +734,9 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
   if (!loaded) return <Problem message={problem ?? 'Loading…'} />;
   return (
     <section className="card card-wide">
-      <Section title="Rows" aside="The physical part, counted by Stores: one row per piece (or a bundle of small pieces) — product, size, weight and rack. Heat number, MTC and the old marking painted on the bar may be left empty. The rates are entered afterwards by the Accounts head (N11).">
+      <Section title="Rows" aside="The physical part, counted by Stores: one row per piece (or a bundle of small pieces) — product, size, weight and rack. Heat number, MTC and the old marking painted on the bar may be left empty. The rates are entered afterwards by the Accounts head.">
         {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
+        <div className="list-scroll">
         <table className="lines-table">
           <thead>
             <tr>
@@ -728,7 +762,7 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
                     <ProductSearch name={`lines.${i}.productId`} label={`Row ${i + 1} product`} value={r.product} onChange={(p) => set(i, { product: p })} error={err('productId')} />
                   </td>
                   <td>
-                    <input name={`lines.${i}.pieces`} aria-label={`Row ${i + 1} pieces`} inputMode="numeric" size={4} value={r.pieces} onChange={(e) => set(i, { pieces: e.target.value })} />
+                    <input type="text" name={`lines.${i}.pieces`} aria-label={`Row ${i + 1} pieces`} inputMode="numeric" size={4} value={r.pieces} onChange={(e) => set(i, { pieces: e.target.value })} />
                     {err('pieces') ? <div className="field-error">{err('pieces')}</div> : null}
                   </td>
                   <td>
@@ -738,10 +772,10 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
                       <>
                         {kind === 'plate' ? (
                           <>
-                            <input name={`lines.${i}.widthMm`} aria-label={`Row ${i + 1} width`} placeholder="width" inputMode="decimal" size={6} value={r.widthMm} onChange={(e) => set(i, { widthMm: e.target.value })} /> ×{' '}
+                            <input type="text" name={`lines.${i}.widthMm`} aria-label={`Row ${i + 1} width`} placeholder="width" inputMode="decimal" size={6} value={r.widthMm} onChange={(e) => set(i, { widthMm: e.target.value })} /> ×{' '}
                           </>
                         ) : null}
-                        <input name={`lines.${i}.lengthMm`} aria-label={`Row ${i + 1} length`} placeholder="length" inputMode="decimal" size={7} value={r.lengthMm} onChange={(e) => set(i, { lengthMm: e.target.value })} />
+                        <input type="text" name={`lines.${i}.lengthMm`} aria-label={`Row ${i + 1} length`} placeholder="length" inputMode="decimal" size={7} value={r.lengthMm} onChange={(e) => set(i, { lengthMm: e.target.value })} />
                       </>
                     )}
                     {err('lengthMm') ? <div className="field-error">{err('lengthMm')}</div> : null}
@@ -761,14 +795,14 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
                     <RackSelect name={`lines.${i}.rackId`} label={`Row ${i + 1} rack`} racks={racks} value={r.rackId} onChange={(v) => set(i, { rackId: v })} error={err('rackId')} />
                   </td>
                   <td>
-                    <input name={`lines.${i}.heatNo`} aria-label={`Row ${i + 1} heat number`} placeholder="heat no." size={9} value={r.heatNo} onChange={(e) => set(i, { heatNo: e.target.value })} />
-                    <input name={`lines.${i}.mtcRef`} aria-label={`Row ${i + 1} MTC`} placeholder="MTC" size={9} value={r.mtcRef} onChange={(e) => set(i, { mtcRef: e.target.value })} />
+                    <input type="text" name={`lines.${i}.heatNo`} aria-label={`Row ${i + 1} heat number`} placeholder="heat no." size={9} value={r.heatNo} onChange={(e) => set(i, { heatNo: e.target.value })} />
+                    <input type="text" name={`lines.${i}.mtcRef`} aria-label={`Row ${i + 1} MTC`} placeholder="MTC" size={9} value={r.mtcRef} onChange={(e) => set(i, { mtcRef: e.target.value })} />
                     <label className="small">
                       <input type="checkbox" name={`lines.${i}.mtcRequired`} checked={r.mtcRequired} onChange={(e) => set(i, { mtcRequired: e.target.checked })} /> MTC required
                     </label>
                   </td>
                   <td>
-                    <input name={`lines.${i}.oldMarking`} aria-label={`Row ${i + 1} old marking`} placeholder="e.g. A-117" size={8} value={r.oldMarking} onChange={(e) => set(i, { oldMarking: e.target.value })} />
+                    <input type="text" name={`lines.${i}.oldMarking`} aria-label={`Row ${i + 1} old marking`} placeholder="e.g. A-117" size={8} value={r.oldMarking} onChange={(e) => set(i, { oldMarking: e.target.value })} />
                     {err('oldMarking') ? <div className="field-error">{err('oldMarking')}</div> : null}
                   </td>
                   <td>
@@ -783,13 +817,14 @@ export function OpeningStockFormScreen({ id }: { id?: number }) {
             })}
           </tbody>
         </table>
+        </div>
         <button type="button" className="secondary" onClick={() => setRows([...rows, { ...emptyOpeningRow(), location: rows[rows.length - 1]?.location ?? 'main' }])}>
           Add a row
         </button>
       </Section>
       <Section title="Note">
         <FormField label="Note" error={errors.note}>
-          <input name="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input type="text" name="note" value={note} onChange={(e) => setNote(e.target.value)} />
         </FormField>
       </Section>
       <Problem message={problem && Object.keys(errors).length ? 'Some details need correcting. They are marked next to each row.' : problem} />
@@ -889,7 +924,7 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
       />
       {b.note ? <p>{b.note}</p> : null}
       {data.may.enterRates || data.may.approveValue || (data.may.money && b.valueStatus === 'approved') ? (
-        <Card title="Value — rate per kg of each item (N11)" wide>
+        <Card title="Value — rate per kg of each item" wide>
           <p className="small muted">
             {b.valueStatus === 'approved'
               ? `The value was approved by ${b.valueApprovedBy}, ${when(b.valueApprovedAt!)}.`
@@ -920,7 +955,7 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                   <td className="num">
                     {data.may.enterRates ? (
                       <>
-                        <input name={`rates.${n + 1}.rate`} aria-label={`Rate of ${it.product}`} inputMode="decimal" size={8} value={rates[it.productId] ?? ''} onChange={(e) => setRates({ ...rates, [it.productId]: e.target.value })} />
+                        <input type="text" name={`rates.${n + 1}.rate`} aria-label={`Rate of ${it.product}`} inputMode="decimal" size={8} value={rates[it.productId] ?? ''} onChange={(e) => setRates({ ...rates, [it.productId]: e.target.value })} />
                         {rateErrors[`rates.${n + 1}.rate`] ? <div className="field-error">{rateErrors[`rates.${n + 1}.rate`]}</div> : null}
                       </>
                     ) : (
@@ -1004,7 +1039,7 @@ export function OpeningStockViewScreen({ id }: { id: number }) {
                 ) : null}
                 {data.may.enterRates ? (
                   <td>
-                    <input name={`rowRates.${l.lineNo}.rate`} aria-label={`Own rate of row ${l.lineNo}`} inputMode="decimal" size={8} value={rowRates[l.id] ?? ''} onChange={(e) => setRowRates({ ...rowRates, [l.id]: e.target.value })} />
+                    <input type="text" name={`rowRates.${l.lineNo}.rate`} aria-label={`Own rate of row ${l.lineNo}`} inputMode="decimal" size={8} value={rowRates[l.id] ?? ''} onChange={(e) => setRowRates({ ...rowRates, [l.id]: e.target.value })} />
                     {rateErrors[`rowRates.${l.lineNo}.rate`] ? <div className="field-error">{rateErrors[`rowRates.${l.lineNo}.rate`]}</div> : null}
                   </td>
                 ) : null}

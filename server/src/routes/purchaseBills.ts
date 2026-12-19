@@ -71,7 +71,7 @@ interface BillInput {
 }
 
 /** An amount or weight sent as text, counted on the text (CLAUDE.md). */
-function decimalField(v: unknown, places: number, label: string, errors: Record<string, string>, key: string, required: boolean): string | null {
+export function decimalField(v: unknown, places: number, label: string, errors: Record<string, string>, key: string, required: boolean): string | null {
   const d = parseDecimal(v, places);
   if (d === null) {
     if (required) errors[key] = `Enter the ${label}.`;

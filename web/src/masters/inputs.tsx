@@ -125,7 +125,7 @@ export function AddressFields({ f, at, states, required, showState, abroad, coun
           {countrySelect}
         </Fields>
         <p className="small">
-          <span className="tag info">Consignee in India</span> The bill goes abroad; the goods go to this address in India. How GST applies is decided with the CA in Phase 4.
+          <span className="tag info">Consignee in India</span> The bill goes abroad; the goods go to this address in India. How GST applies is still to be decided with the CA.
         </p>
       </>
     );

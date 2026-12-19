@@ -145,9 +145,9 @@ SELECT pg_temp.refused('P04', 'Someone who is not an Owner does not decide their
 DELETE FROM role_permission WHERE permission_key = 'grade.manage' AND role_id = (SELECT id FROM role WHERE key = 'accounts_head');
 
 -- ---------- P06 the twelve shapes and worked examples (P08: kg to 3 decimals) ----------
-SELECT pg_temp.eq('P06', 'Twelve shapes, each with its own formula',
+SELECT pg_temp.eq('P06', 'Fifteen shapes, each with its own formula (the three structural sections since 025)',
   (SELECT string_agg(code || ' ' || formula, '; ' ORDER BY sort_order) FROM shape),
-  'ROUND π/4 × D² × L; FLAT W × T × L; SQUARE S² × L; HEX 0.866 × AF² × L; PLATE T × W × L; BLOCK W × T × L; RING π/4 × (OD² − ID²) × H; CIRCLE π/4 × D² × T; ROUND_PIPE π × (OD − t) × t × L; SEAMLESS_TUBE π × (OD − t) × t × L; SQUARE_PIPE (S² − (S − 2t)²) × L; RECT_PIPE (W × H − (W − 2t) × (H − 2t)) × L');
+  'ROUND π/4 × D² × L; FLAT W × T × L; SQUARE S² × L; HEX 0.866 × AF² × L; PLATE T × W × L; BLOCK W × T × L; RING π/4 × (OD² − ID²) × H; CIRCLE π/4 × D² × T; ROUND_PIPE π × (OD − t) × t × L; SEAMLESS_TUBE π × (OD − t) × t × L; SQUARE_PIPE (S² − (S − 2t)²) × L; RECT_PIPE (W × H − (W − 2t) × (H − 2t)) × L; CHANNEL kg per metre × L; ANGLE kg per metre × L; BEAM kg per metre × L');
 SELECT pg_temp.eq('P06', 'Round: EN31 Ø50 × 1 m at 7.85 = 15.413 kg', pg_temp.w('ROUND', '{"dia": 50}', 1000, 7.85), 15.413);
 SELECT pg_temp.eq('P06', 'Flat: P20 100 × 50 × 1 m at 7.85 = 39.250 kg', pg_temp.w('FLAT', '{"width": 100, "thickness": 50}', 1000, 7.85), 39.250);
 SELECT pg_temp.eq('P06', 'Hex: AF 20 × 1 m at 7.85 = 2.719 kg (0.866 × AF², kept exactly)', pg_temp.w('HEX', '{"af": 20}', 1000, 7.85), 2.719);
@@ -210,7 +210,7 @@ SELECT pg_temp.eq('P06', 'A plate piece of 1000 × 2000 weighs 314.000 kg', prod
 SELECT pg_temp.eq('P06', 'A plate''s weight needs the piece size', calc_weight_kg(pg_temp.p('D2 Plate 20 thick'), 1000), NULL::numeric);
 SELECT pg_temp.eq('P13', 'The reorder unit is fixed by the shape: mm for bars, pipes and blocks; pieces for rings and circles; kg for plates',
   (SELECT string_agg(code || '=' || reorder_unit, ',' ORDER BY sort_order) FROM shape),
-  'ROUND=mm,FLAT=mm,SQUARE=mm,HEX=mm,PLATE=kg,BLOCK=mm,RING=pcs,CIRCLE=pcs,ROUND_PIPE=mm,SEAMLESS_TUBE=mm,SQUARE_PIPE=mm,RECT_PIPE=mm');
+  'ROUND=mm,FLAT=mm,SQUARE=mm,HEX=mm,PLATE=kg,BLOCK=mm,RING=pcs,CIRCLE=pcs,ROUND_PIPE=mm,SEAMLESS_TUBE=mm,SQUARE_PIPE=mm,RECT_PIPE=mm,CHANNEL=mm,ANGLE=mm,BEAM=mm');
 SELECT pg_temp.refused('P13', 'A reorder level in mm is refused for a plate (kg)', $q$UPDATE product SET reorder_basis = 'mm', reorder_level = 5000 WHERE id = pg_temp.p('D2 Plate 20 thick')$q$, 'The reorder level of a plate is in kg');
 SELECT pg_temp.refused('P13', 'A reorder level in kg is refused for a bar (mm)', $q$UPDATE product SET reorder_basis = 'kg', reorder_level = 500 WHERE id = pg_temp.p('EN31 Round Ø50')$q$, 'The reorder level of a round bar is in mm');
 SELECT pg_temp.refused('P13', 'A reorder level in mm is a whole number', $q$UPDATE product SET reorder_basis = 'mm', reorder_level = 5000.5 WHERE id = pg_temp.p('EN31 Round Ø50')$q$, 'product_reorder_whole');

@@ -77,7 +77,7 @@ function FindBar() {
       }}
     >
       <FormField label="Bar number" hint="The number painted on the bar end, e.g. 261117004 — or its old marking.">
-        <input name="barNumber" inputMode="numeric" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="261117004" />
+        <input type="text" name="barNumber" inputMode="numeric" autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} placeholder="261117004" />
       </FormField>
       <button type="submit" className="primary" disabled={!number.trim()}>
         Open the bar
@@ -91,7 +91,7 @@ export function QcScreen() {
   return (
     <>
       <p className="muted">
-        Check each bar received: type its number, then mark it Accepted, QC hold, Rejected or Sample (Q08). A held bar, a sample and a rejected bar cannot be sold, cut, transferred or put on a challan until it is released (Q09). <HowToButton slug="qc" />
+        Check each bar received: type its number, then mark it Accepted, QC hold, Rejected or Sample. A held bar, a sample and a rejected bar cannot be sold, cut, transferred or put on a challan until it is released. <HowToButton slug="qc" />
       </p>
       <Card title="Find a bar" wide>
         <FindBar />
@@ -108,7 +108,7 @@ export function QcScreen() {
           { key: 'product', label: 'Product', render: (r) => r.product },
           { key: 'qc', label: 'QC', render: (r) => (r.qcWarning ? <Badge kind="warn">{r.qcWarning}</Badge> : r.qcStatusLabel ? <Badge kind={QC_KIND[r.qcStatus] ?? 'plain'}>{r.qcStatusLabel}</Badge> : '—') },
           { key: 'reason', label: 'Reason', render: (r) => <span className="small">{r.lastReason ?? ''}</span> },
-          { key: 'kg', label: 'kg', render: (r) => r.weightKg },
+          { key: 'kg', label: 'kg', as: 'num', render: (r) => r.weightKg },
           { key: 'rack', label: 'Rack', render: (r) => (r.rack ? <code>{r.rack}</code> : '—') },
           { key: 'heat', label: 'Heat', render: (r) => (r.heatNo ?? '') },
           { key: 'mtc', label: 'MTC', render: (r) => (r.mtcPending ? <Badge kind="warn">MTC pending</Badge> : null) },
@@ -304,7 +304,7 @@ export function VendorReturnsScreen({ canCreate }: { canCreate: boolean }) {
   return (
     <>
       <p className="muted">
-        Rejected bars go back to their vendor on a return challan (Q10). If the vendor replaces them, the new bars come on a fresh GRN against the same order; otherwise a debit note follows with the purchase bill (step 3c). <HowToButton slug="vendor-returns" />
+        Rejected bars go back to their vendor on a return challan. If the vendor replaces them, the new bars come on a fresh GRN against the same order; otherwise a debit note follows with the purchase bill. <HowToButton slug="vendor-returns" />
       </p>
       <ListPage<ReturnRow>
         endpoint="/vendor-returns"
@@ -321,11 +321,11 @@ export function VendorReturnsScreen({ canCreate }: { canCreate: boolean }) {
         }
         columns={[
           { key: 'number', label: 'Challan', render: (r) => <code>{r.number}</code> },
-          { key: 'date', label: 'Date', render: (r) => dayText(r.returnDate) },
+          { key: 'date', label: 'Date', as: 'line', render: (r) => dayText(r.returnDate) },
           { key: 'vendor', label: 'Vendor', render: (r) => r.vendor },
           { key: 'vehicle', label: 'Vehicle', render: (r) => r.vehicleNo },
-          { key: 'bars', label: 'Bars', render: (r) => r.bars, narrow: true },
-          { key: 'kg', label: 'kg', render: (r) => r.weightKg },
+          { key: 'bars', label: 'Bars', as: 'num', render: (r) => r.bars, narrow: true },
+          { key: 'kg', label: 'kg', as: 'num', render: (r) => r.weightKg },
           { key: 'settlement', label: 'Vendor', render: (r) => <Badge kind={r.settlement === 'debit_note' ? 'warn' : 'info'}>{r.settlement === 'debit_note' ? 'Debit note' : 'Replaces'}</Badge> },
         ]}
         open={(r) => `/vendor-returns/${r.id}`}
@@ -334,7 +334,7 @@ export function VendorReturnsScreen({ canCreate }: { canCreate: boolean }) {
       />
       {pending ? (
         <Card title={`Debit note pending — ${pending.bars.length} ${pending.bars.length === 1 ? 'bar' : 'bars'}`} wide>
-          <p className="small muted">Bars sent back for a debit note. The purchase bill step (3c) raises the debit note from this list.</p>
+          <p className="small muted">Bars sent back for a debit note. The purchase bill raises the debit note from this list.</p>
           <table className="list">
             <thead>
               <tr>
@@ -474,23 +474,23 @@ export function VendorReturnFormScreen() {
       </Card>
       <Card title="Transport" wide>
         <FormField label="Vehicle number" required error={fields.vehicleNo}>
-          <input name="vehicleNo" value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} placeholder="MH01AB1234" />
+          <input type="text" name="vehicleNo" value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} placeholder="MH01AB1234" />
         </FormField>
         <FormField label="LR number" error={fields.lrNo}>
-          <input name="lrNo" value={lrNo} onChange={(e) => setLrNo(e.target.value)} />
+          <input type="text" name="lrNo" value={lrNo} onChange={(e) => setLrNo(e.target.value)} />
         </FormField>
         <FormField label="E-way bill number" error={fields.ewayBillNo} hint="12 digits, when an e-way bill is made.">
-          <input name="ewayBillNo" inputMode="numeric" value={ewayBillNo} onChange={(e) => setEwayBillNo(e.target.value)} />
+          <input type="text" name="ewayBillNo" inputMode="numeric" value={ewayBillNo} onChange={(e) => setEwayBillNo(e.target.value)} />
         </FormField>
         <FormField label="What the vendor does" required error={fields.settlement}>
           <select name="settlement" aria-label="What the vendor does" value={settlement} onChange={(e) => setSettlement(e.target.value)}>
             <option value="">Choose…</option>
             <option value="replacement">Replaces the bars (fresh GRN against the same order)</option>
-            <option value="debit_note">Debit note (with the purchase bill, step 3c)</option>
+            <option value="debit_note">Debit note (with the purchase bill)</option>
           </select>
         </FormField>
         <FormField label="Note" error={fields.note}>
-          <input name="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input type="text" name="note" value={note} onChange={(e) => setNote(e.target.value)} />
         </FormField>
       </Card>
       {problem ? <Problem message={problem} /> : null}
@@ -609,7 +609,7 @@ export function MtcScreen({ canAttach }: { canAttach: boolean }) {
   return (
     <>
       <p className="muted">
-        The mill test certificate (MTC) of each heat, kept as a PDF, JPG or PNG and linked to the bars of that heat. Attaching it clears “MTC pending” on those bars (O08). <HowToButton slug="mtc" />
+        The mill test certificate (MTC) of each heat, kept as a PDF, JPG or PNG and linked to the bars of that heat. Attaching it clears “MTC pending” on those bars. <HowToButton slug="mtc" />
       </p>
       <ListPage<MtcRow>
         endpoint="/mtc"
@@ -627,7 +627,7 @@ export function MtcScreen({ canAttach }: { canAttach: boolean }) {
         columns={[
           { key: 'heat', label: 'Heat number', render: (r) => <strong>{r.heatNo}</strong> },
           { key: 'file', label: 'File', render: (r) => r.fileName },
-          { key: 'bars', label: 'Bars', render: (r) => r.bars, narrow: true },
+          { key: 'bars', label: 'Bars', as: 'num', render: (r) => r.bars, narrow: true },
           { key: 'products', label: 'Products', render: (r) => <span className="small">{r.products ?? ''}</span> },
           { key: 'by', label: 'Attached by', render: (r) => `${r.uploadedBy}, ${when(r.uploadedAt)}` },
         ]}
@@ -743,13 +743,13 @@ export function MtcFormScreen() {
       </p>
       <Card title="The certificate" wide>
         <FormField label="Heat number" required error={fields.heatNo}>
-          <input name="heatNo" value={heat} onChange={(e) => setHeat(e.target.value)} placeholder="H 4471" />
+          <input type="text" name="heatNo" value={heat} onChange={(e) => setHeat(e.target.value)} placeholder="H 4471" />
         </FormField>
         <FormField label="MTC file" required error={fields.document} hint="PDF, JPG or PNG, at most 10 MB.">
           <input type="file" aria-label="MTC file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </FormField>
         <FormField label="Note" error={fields.note}>
-          <input name="note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input type="text" name="note" value={note} onChange={(e) => setNote(e.target.value)} />
         </FormField>
       </Card>
       <Card title="Bars of this heat" wide>
@@ -897,7 +897,7 @@ export function ProposalsScreen() {
   return (
     <>
       <p className="muted">
-        Products whose stock is below their reorder level (P13): bars, pipes and blocks counted in mm, rings and circles in pieces, plates in kg. Main stock and bars on QC hold count (the held part is shown apart); samples and rejected bars do not. Tick what to ask for: one click makes a draft requisition, which you check and submit. <HowToButton slug="reorder" />
+        Products whose stock is below their reorder level: bars, pipes and blocks counted in mm, rings and circles in pieces, plates in kg. Main stock and bars on QC hold count (the held part is shown apart); samples and rejected bars do not. Tick what to ask for: one click makes a draft requisition, which you check and submit. <HowToButton slug="reorder" />
       </p>
       <p className="small muted count">{`${data.proposals.length} ${data.proposals.length === 1 ? 'product' : 'products'}`}</p>
       <SummaryBanner label="Proposed requisitions" items={[{ label: 'Below the reorder level', value: data.proposals.length, tone: data.proposals.length ? 'orange' : 'green' }]} />

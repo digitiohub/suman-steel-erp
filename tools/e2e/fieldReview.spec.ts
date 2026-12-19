@@ -258,7 +258,7 @@ test('2A2-OVENDOR / 2A2-PHONE — Sales adds an overseas (import) vendor with a 
   await page.getByRole('button', { name: 'Add a vendor' }).click();
   await fill(page, { legalName: 'DEMO Osaka Die Steel KK' });
   await page.getByRole('radio', { name: 'Overseas (import)' }).check();
-  await expect(page.getByText(/No GSTIN and no PAN\. GST state code 96.*Phase 3/)).toBeVisible();
+  await expect(page.getByText(/No GSTIN and no PAN\. GST state code 96/)).toBeVisible();
   await expect(field(page, 'gstin')).toHaveCount(0);
   await expect(field(page, 'pan')).toHaveCount(0);
   await page.getByRole('group', { name: 'Types' }).getByRole('checkbox', { name: 'Supplier' }).check();
@@ -431,7 +431,7 @@ test('2A2-BANK — Bank name from the IFSC and the branch; a cheque copy attache
   await actAs(page, 'sales', '/vendors');
   const mills = await (await page.request.get('/vendors?q=Gujarat%20Steel')).json();
   const r = await page.request.post(`/vendors/${mills.vendors[0].id}/bank-accounts`, {
-    headers: { origin: 'http://localhost:5180' },
+    headers: { origin: `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}` },
     data: { ifsc: 'SBIN0009999', bankName: 'State Bank of India', branch: 'DEMO Sanand', accountName: 'DEMO Gujarat Steel Mills', accountNumber: '000999000111' },
   });
   expect(r.status()).toBe(201);

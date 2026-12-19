@@ -62,7 +62,7 @@ export function CompanyScreen() {
     <>
       <Facts>
         <Fact label={"GSTIN"}>
-          <code>{c.gstin}</code> <span className="small muted">— set when the system was set up; never typed by staff (G01)</span>
+          <code>{c.gstin}</code> <span className="small muted">— set when the system was set up; never typed by staff</span>
         </Fact>
         <Fact label={"Our state"}>
           {c.stateName} ({c.stateCode}) <span className="small muted">— taken from the GSTIN</span>
@@ -89,7 +89,7 @@ export function CompanyScreen() {
           <Section title="Settings">
             <TextIn f={f} path="name" label="Company name" required wide />
             <Fields>
-              <SelectIn f={f} path="roundOffLedgerId" label="Round-off ledger (Tally)" options={ledgerOptions(ledgers, 'Not set')} hint="Bills are rounded to the nearest rupee (50 paise and above up); the difference posts here (G13)." />
+              <SelectIn f={f} path="roundOffLedgerId" label="Round-off ledger (Tally)" options={ledgerOptions(ledgers, 'Not set')} hint="Bills are rounded to the nearest rupee (50 paise and above up); the difference posts here." />
             </Fields>
             <CheckIn f={f} path="gstLedgersRateWise" label="Our GST ledgers in Tally are kept rate-wise (Input CGST 9%, Input CGST 2.5% …)" hint="Then each GST head is linked once per rate on the GST ledgers screen." />
           </Section>
@@ -147,7 +147,7 @@ interface CodeRow {
 
 function CodeStatus({ c }: { c: { status: string; isActive: boolean; statusReason: string | null } }) {
   if (!c.isActive) return <Badge kind="off" title={c.statusReason ?? undefined}>Inactive</Badge>;
-  return c.status === 'verified' ? <Badge kind="ok">Verified</Badge> : <Badge kind="warn" title="No usable rate until verified (G06)">Provisional</Badge>;
+  return c.status === 'verified' ? <Badge kind="ok">Verified</Badge> : <Badge kind="warn" title="No usable rate until verified">Provisional</Badge>;
 }
 
 export function HsnCodesScreen({ canEdit, canImport }: { canEdit: boolean; canImport: boolean }) {
@@ -181,7 +181,7 @@ export function HsnCodesScreen({ canEdit, canImport }: { canEdit: boolean; canIm
           ),
         },
         { key: 'status', label: 'Status', render: (r) => <CodeStatus c={r} /> },
-        { key: 'used', label: 'Used by', render: (r) => (r.usedBy ? `${r.usedBy} charges / stock items` : '') },
+        { key: 'used', label: 'Used by', render: (r) => (r.usedBy ? `${r.usedBy} ${r.usedBy === 1 ? 'charge or stock item' : 'charges / stock items'}` : '') },
       ]}
       open={(r) => `/hsn-codes/${r.id}`}
       greyed={(r) => !r.isActive}
@@ -242,7 +242,7 @@ export function HsnNewScreen() {
         <TextIn f={f} path="description" label="Description" required wide />
       </Section>
       <Section title="First GST rate (optional)">
-        <p className="small muted">A new code is provisional: its rate is not used on any document until an Owner or the Accounts head verifies the code and approves the rate (G05, G06).</p>
+        <p className="small muted">A new code is provisional: its rate is not used on any document until an Owner or the Accounts head verifies the code and approves the rate.</p>
         <Fields>
           <SelectIn f={f} path="rate" label="GST rate" options={RATE_OPTIONS} />
           <FormField label="From" error={f.error('from')}>
@@ -340,7 +340,7 @@ export function HsnViewScreen({ id }: { id: number }) {
               by {c.verifiedBy}, {when(c.verifiedAt!)}
             </span>
           ) : (
-            <span className="small muted">no usable rate until an Owner or the Accounts head verifies it (G06)</span>
+            <span className="small muted">no usable rate until an Owner or the Accounts head verifies it</span>
           )}
           {!c.isActive && c.statusReason ? <div className="small muted">{c.statusReason}</div> : null}
         </Fact>
@@ -380,7 +380,7 @@ export function HsnViewScreen({ id }: { id: number }) {
       <Card title="GST rates" wide>
         <p className="small muted">
           A rate change is a new line from its date; the line before ends the day before once the change is approved. Sales and Accounts propose a rate; an Owner or the Accounts head makes it usable. Lines are never edited or
-          removed; an Owner may withdraw a wrong line with a reason while no document uses it (G04, G05).
+          removed; an Owner may withdraw a wrong line with a reason while no document uses it.
         </p>
         <table className="list" aria-label="GST rate lines">
           <thead>
@@ -599,7 +599,7 @@ export function ChargesScreen({ canEdit, canImport }: { canEdit: boolean; canImp
     <>
       {waiting ? (
         <p className="notice-warn" role="status">
-          {waiting === 1 ? '1 charge is' : `${waiting} charges are`} still waiting for the CA: their SAC and GST treatment are not locked yet (G08).
+          {waiting === 1 ? '1 charge is' : `${waiting} charges are`} still waiting for the CA: their SAC and GST treatment are not locked yet.
         </p>
       ) : null}
       <ListPage<ChargeRow>
@@ -719,7 +719,7 @@ export function ChargeFormScreen({ id }: { id?: number }) {
       }}
     >
       <Section title="Charge">
-        {locked ? <p className="notice-warn">Confirmed by the CA: the SAC, where it is used, “GST not claimable” and “Reverse charge” stay as confirmed until an Owner reopens the charge (G08).</p> : null}
+        {locked ? <p className="notice-warn">Confirmed by the CA: the SAC, where it is used, “GST not claimable” and “Reverse charge” stay as confirmed until an Owner reopens the charge.</p> : null}
         <Fields>
           {isNew ? <TextIn f={f} path="code" label="Code" required upper size="sm" placeholder="FRT" hint="Never changes later." /> : <FormField label="Code"><code>{v.code}</code></FormField>}
           <TextIn f={f} path="name" label="Name" required wide />
@@ -733,16 +733,16 @@ export function ChargeFormScreen({ id }: { id?: number }) {
         ) : (
           <>
             <Fields>
-              <SelectIn f={f} path="sacId" label="SAC code" required options={sacOptions} hint="Only verified SAC codes. Its GST rate applies on purchases and sales alike (G07)." />
+              <SelectIn f={f} path="sacId" label="SAC code" required options={sacOptions} hint="Only verified SAC codes. Its GST rate applies on purchases and sales alike." />
               <SelectIn f={f} path="appliesTo" label="Used on" required options={[{ value: 'purchase', label: 'Purchase' }, { value: 'sales', label: 'Sales' }, { value: 'both', label: 'Purchase and sales' }]} />
             </Fields>
-            <CheckIn f={f} path="itcBlocked" label="GST not claimable" hint="The law blocks the credit (for example food): the bill is booked as an expense bill, GST included (G11, F02). Your CA decides." />
-            <CheckIn f={f} path="reverseCharge" label="Reverse charge" hint="We pay the GST instead of the supplier (G10). Your CA decides which freight." />
+            <CheckIn f={f} path="itcBlocked" label="GST not claimable" hint="The law blocks the credit (for example food): the bill is booked as an expense bill, GST included. Your CA decides." />
+            <CheckIn f={f} path="reverseCharge" label="Reverse charge" hint="We pay the GST instead of the supplier. Your CA decides which freight." />
           </>
         )}
-        <CheckIn f={f} path="addToLandedCost" label="Add to landed cost" hint="Ticked: spread over the bill’s kg as stock cost. Not ticked: booked as an expense (Purchase F01)." />
+        <CheckIn f={f} path="addToLandedCost" label="Add to landed cost" hint="Ticked: spread over the bill’s kg as stock cost. Not ticked: booked as an expense." />
       </Section>
-      <Section title="Tally ledgers (TL04)">
+      <Section title="Tally ledgers">
         <Fields>
           {v.appliesTo !== 'sales' ? <SelectIn f={f} path="purchaseLedgerId" label="Purchase ledger" options={ledgerOptions(ledgers)} /> : null}
           {v.appliesTo !== 'purchase' ? <SelectIn f={f} path="salesLedgerId" label="Sales ledger" options={ledgerOptions(ledgers)} /> : null}
@@ -830,8 +830,8 @@ export function ChargeViewScreen({ id }: { id: number }) {
           </Fact>
           <Fact label={"Used on"}>{USE_WORDS[c.appliesTo]}</Fact>
           <Fact label={"Add to landed cost"}>{c.addToLandedCost ? 'Yes — spread over the bill’s kg' : 'No — booked as an expense'}</Fact>
-          <Fact label={"GST not claimable"}>{c.itcBlocked ? 'Yes — expense bill, GST included (G11)' : 'No'}</Fact>
-          <Fact label={"Reverse charge"}>{c.reverseCharge ? 'Yes (G10)' : 'No'}</Fact>
+          <Fact label={"GST not claimable"}>{c.itcBlocked ? 'Yes — expense bill, GST included' : 'No'}</Fact>
+          <Fact label={"Reverse charge"}>{c.reverseCharge ? 'Yes' : 'No'}</Fact>
           <Fact label={"Tally ledgers"}>{[c.purchaseLedger ? `Purchase: ${c.purchaseLedger}` : null, c.salesLedger ? `Sales: ${c.salesLedger}` : null].filter(Boolean).join(' · ') || 'Not linked'}</Fact>
           <Fact label={"CA"}>{c.confirmedAt ? `${c.caNote} — ${dayText(c.caDate)} (recorded by ${c.confirmedBy}, ${when(c.confirmedAt)})` : 'Waiting for the CA'}</Fact>
         </Facts>
@@ -857,7 +857,7 @@ function ConfirmByCa({ id, version, onDone, onCancel }: { id: number; version: s
   return (
     <div className="card card-wide add-box">
       <h3>Confirmed by the CA</h3>
-      <p className="small muted">Once recorded, the SAC, where the charge is used, “GST not claimable” and “Reverse charge” are locked. Only an Owner can reopen it, with a reason (G08).</p>
+      <p className="small muted">Once recorded, the SAC, where the charge is used, “GST not claimable” and “Reverse charge” are locked. Only an Owner can reopen it, with a reason.</p>
       <Fields>
         <TextIn f={f} path="caNote" label="CA’s name or note" required wide placeholder="CA R. Mehta, email of 20 Oct" />
         <FormField label="Date the CA confirmed" required error={f.error('caDate')}>

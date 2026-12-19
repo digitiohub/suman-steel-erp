@@ -10,6 +10,10 @@ export const LOCATIONS = ['main', 'qc_hold', 'samples', 'rejected'] as const;
 export type Location = (typeof LOCATIONS)[number];
 /** Only Main stock is ever sellable (N06, N07, Q10). */
 export const LOCATION_WORDS: Record<Location, string> = { main: 'Main stock', qc_hold: 'QC hold', samples: 'Samples', rejected: 'Rejected — return to vendor' };
+/** Places a bar only passes through: material a customer sent back (K06), and bars on the way between our branches (BT05). */
+export const PASSING_WORDS: Record<string, string> = { returned_qc: 'Returned — QC', in_transit: 'On the way to a branch' };
+/** Every place a bar can be, in words. */
+export const placeWord = (l: string): string => LOCATION_WORDS[l as Location] ?? PASSING_WORDS[l] ?? l;
 export const SPLIT_MODES = ['length', 'weighed'] as const;
 export type SplitMode = (typeof SPLIT_MODES)[number];
 export const SPLIT_WORDS: Record<SplitMode, string> = { length: 'Split by length / size', weighed: 'Weighed piece by piece' };

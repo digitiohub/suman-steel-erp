@@ -16,7 +16,7 @@ import { createPool } from '../../server/src/db.js';
 
 export const ROOT = path.resolve(import.meta.dirname, '../..');
 export const STATE_DIR = path.join(os.tmpdir(), 'suman-erp-e2e');
-const WEB = 'http://localhost:5180';
+const WEB = `http://localhost:${process.env.E2E_WEB_PORT ?? 5180}`;
 const API_PORT = Number(process.env.E2E_API_PORT ?? 3100);
 
 export const DEMO_USERS = {
@@ -53,7 +53,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   const app = await buildApp(pool, { auth: { encryptionKey: key, origins: [WEB], appUrl: WEB, trustProxy: 0, issuer: 'SUMAN STEELS ERP' }, erpEnv: 'demo' });
   await app.listen({ host: '127.0.0.1', port: API_PORT });
   process.env.ERP_API_URL = `http://127.0.0.1:${API_PORT}`;
-  const vite = await createViteServer({ configFile: path.join(ROOT, 'web/vite.config.ts'), root: path.join(ROOT, 'web'), server: { port: 5180, strictPort: true }, logLevel: 'warn' });
+  const vite = await createViteServer({ configFile: path.join(ROOT, 'web/vite.config.ts'), root: path.join(ROOT, 'web'), server: { port: Number(process.env.E2E_WEB_PORT ?? 5180), strictPort: true }, logLevel: 'warn' });
   await vite.listen();
 
   // Demo users, logged in once each; the browser tests reuse the session.

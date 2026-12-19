@@ -50,7 +50,10 @@ describe('Demo data — loaded only where it belongs', () => {
 
   it('Demo data — demo:load fills a _demo database with the small, tidy demo set', async () => {
     const r = await loadDemo(clients.demo!, { ERP_ENV: 'demo' });
-    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 8, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 8, products: 8, requisitions: 4, purchaseOrders: 7 });
+    expect(r).toMatchObject({ customers: 6, plants: 7, vendors: 8, freightContracts: 2, hsnCodes: 9, charges: 3, tallyLedgers: 17, stockItems: 3, grades: 9, products: 9, requisitions: 4, purchaseOrders: 7 });
+    // Phase 4a1: a quotation in every status, and the Owner alert of the low margin.
+    const q = await clients.demo!.query(`SELECT (SELECT string_agg(DISTINCT status, ',' ORDER BY status) FROM erp.quotation) AS statuses, (SELECT count(*)::int FROM erp.enquiry) AS enquiries, (SELECT count(*)::int > 0 FROM erp.owner_alert WHERE kind = 'low_margin') AS low_margin`);
+    expect(q.rows[0]).toEqual({ statuses: 'accepted,cancelled,draft,lost,prepared,sent', enquiries: 8, low_margin: true });
     const c = clients.demo!;
     const twoPlants = await c.query(`SELECT count(*)::int AS n FROM erp.customer_site s JOIN erp.customer cu ON cu.id = s.customer_id GROUP BY cu.id ORDER BY 1 DESC LIMIT 1`);
     expect(twoPlants.rows[0].n).toBe(2);
@@ -92,12 +95,12 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT count(*)::int FROM erp.demo_rows() WHERE kind = 'rack') AS locked_racks,
         (SELECT (SELECT sum(weight_kg) FROM erp.stock_movement) = (SELECT sum(weight_kg) FROM erp.stock_balance)) AS balanced`);
     expect(rows[0]).toEqual({
-      racks: 6,
+      racks: 7,
       // …and (3b2) GRN4 posted with its bars checked, GRN5 reversed.
       grns: expect.stringMatching(/^GRN\/\d\d-\d\d\/0001:posted:not_needed,GRN\/\d\d-\d\d\/0002:posted:not_needed,—:waiting:pending,GRN\/\d\d-\d\d\/0003:posted:not_needed,GRN\/\d\d-\d\d\/0004:reversed:not_needed$/),
       rate_pending: 2,
       opening_shapes: 'BLOCK,HEX,PLATE,RING,ROUND,SEAMLESS_TUBE',
-      locked_racks: 6,
+      locked_racks: 7,
       balanced: true,
     });
   });

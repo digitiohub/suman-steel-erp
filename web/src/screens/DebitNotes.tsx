@@ -34,7 +34,7 @@ export function DebitNotesScreen({ canCreate }: { canCreate: boolean }) {
   return (
     <>
       <p className="muted">
-        A debit note recovers money from a vendor: for bars sent back, a rate difference or a short weight. It is raised from a posted bill, posted by a second person, and lowers that bill’s balance (D01–D04). <HowToButton slug="debit-note" />
+        A debit note recovers money from a vendor: for bars sent back, a rate difference or a short weight. It is raised from a posted bill, posted by a second person, and lowers that bill’s balance. <HowToButton slug="debit-note" />
       </p>
       {pending.length ? (
         <Card title="Return challans waiting for their debit note" wide>
@@ -63,7 +63,7 @@ export function DebitNotesScreen({ canCreate }: { canCreate: boolean }) {
           { key: 'vendor', label: 'Vendor', render: (r) => r.vendor },
           { key: 'kind', label: 'For', render: (r) => r.kindLabel },
           { key: 'source', label: 'Against', render: (r) => r.bill ?? r.returnChallan ?? '—' },
-          { key: 'total', label: 'Total', render: (r) => rupees(r.grandTotal) },
+          { key: 'total', label: 'Total', as: 'num', render: (r) => rupees(r.grandTotal) },
           { key: 'status', label: 'Status', render: (r) => <Badge kind={KIND_KIND[r.status] ?? 'plain'}>{r.statusLabel}</Badge> },
         ]}
         open={(r) => `/debit-notes/${r.id}`}
@@ -157,15 +157,15 @@ export function DebitNoteFormScreen({ id }: { id?: number }) {
             {vendors.map((v) => (<option key={v.id} value={v.id}>{v.name}</option>))}
           </select>
         </FormField>
-        <FormField label="Posted bill" error={errors.billId} hint="The debit note takes its lines, rates and GST from this bill (D01).">
+        <FormField label="Posted bill" error={errors.billId} hint="The debit note takes its lines, rates and GST from this bill.">
           <select name="billId" value={billId} disabled={!!id || !!params.get('bill')} onChange={(e) => setBillId(e.target.value)}>
             <option value="">Choose…</option>
             {postedBills.filter((b) => String(b.vendorId) === vendorId).map((b) => (<option key={b.id} value={b.id}>{b.number} · vendor’s invoice {b.invoiceNo}</option>))}
           </select>
         </FormField>
-        <FormField label="Reason" required error={errors.reason}><input name="reason" value={reason} onChange={(e) => setReason(e.target.value)} /></FormField>
+        <FormField label="Reason" required error={errors.reason}><input type="text" name="reason" value={reason} onChange={(e) => setReason(e.target.value)} /></FormField>
       </Section>
-      <Section title="Lines" aside="Material lines follow a line of the bill (its rate basis and GST); charges such as freight use a SAC (D02)">
+      <Section title="Lines" aside="Material lines follow a line of the bill (its rate basis and GST); charges such as freight use a SAC">
         {errors.lines ? <p className="field-error">{errors.lines}</p> : null}
         {lines.map((l, i) => (
           <div key={i} className="row">
@@ -175,18 +175,18 @@ export function DebitNoteFormScreen({ id }: { id?: number }) {
                   <option value="">Choose a line of the bill…</option>
                   {billLines.map((b) => (<option key={b.id} value={b.id}>{b.lineNo}. {b.description}</option>))}
                 </select>
-                <input name={`lines.${i}.weightKg`} aria-label={`Line ${i + 1} kg`} placeholder="kg" inputMode="decimal" value={l.weightKg} onChange={(e) => setLine(i, { weightKg: e.target.value })} size={9} />
+                <input type="text" name={`lines.${i}.weightKg`} aria-label={`Line ${i + 1} kg`} placeholder="kg" inputMode="decimal" value={l.weightKg} onChange={(e) => setLine(i, { weightKg: e.target.value })} size={9} />
               </>
             ) : (
               <>
-                <input name={`lines.${i}.description`} aria-label={`Line ${i + 1} description`} placeholder="Freight on the returned bar" value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} />
+                <input type="text" name={`lines.${i}.description`} aria-label={`Line ${i + 1} description`} placeholder="Freight on the returned bar" value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} />
                 <select name={`lines.${i}.hsnId`} aria-label={`Line ${i + 1} SAC`} value={l.hsnId} onChange={(e) => setLine(i, { hsnId: e.target.value })}>
                   <option value="">SAC…</option>
                   {sacs.map((s) => (<option key={s.id} value={s.id}>{s.code} {s.description}</option>))}
                 </select>
               </>
             )}
-            <input name={`lines.${i}.rate`} aria-label={`Line ${i + 1} ${l.lineKind === 'charge' ? 'amount' : 'rate'}`} placeholder={l.lineKind === 'charge' ? 'amount' : 'rate'} inputMode="decimal" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} size={9} />
+            <input type="text" name={`lines.${i}.rate`} aria-label={`Line ${i + 1} ${l.lineKind === 'charge' ? 'amount' : 'rate'}`} placeholder={l.lineKind === 'charge' ? 'amount' : 'rate'} inputMode="decimal" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} size={9} />
             <button type="button" className="link-button" onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>
             {errors[`lines.${i}.rate`] ?? errors[`lines.${i}.weightKg`] ? <div className="field-error">{errors[`lines.${i}.rate`] ?? errors[`lines.${i}.weightKg`]}</div> : null}
           </div>

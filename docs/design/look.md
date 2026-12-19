@@ -300,3 +300,16 @@ The owner asked for modern open-source building blocks. What was added, and why 
 ## Finance menu (Tally link)
 
 A new **Finance** group holds the Tally screens: *Tally connection*, *Tally voucher queue*, *ERP against Tally*. Same components and colours as every other screen; see `docs/data-model/tax_tally.md` for what they do.
+
+## The professional pass (10 Dec 2026)
+
+Team request: tidy every module so it looks professional. Same brand; a calmer, more orderly use of it. The rules are one block of that name in `styles.css`, before the phone rules.
+
+- **Text** is `--ink` (dark navy). Bright navy is only for what can be pressed; a "please check" panel is amber, never green.
+- **Menu:** groups fold (`<details>`), the menu scrolls to the open page, the logo stays on top. The header shows *group / section*; **How to** always sits at the right of the page title (`#page-actions`).
+- **Lists:** a column says how it reads with `as: 'num'` (right-aligned figures) or `as: 'line'` (one line). Export and the main button sit together on the right. A table too wide for its card scrolls inside `.list-scroll`.
+- **Forms:** one grid of equal columns (260 px or more) for every section.
+- **Dashboard:** each count once, in three groups; a figure is coloured only when something waits. The navy banner stays on Stock and Tally.
+- **Home:** tiles for Purchase bills, Transporter bills, Debit notes and Tally link.
+- **Plain words (SC04):** no rule codes or phase numbers on screen. A refusal from the server loses its code in `web/src/api.ts` (`plain`); `web/test/plainWords.test.ts` checks the screens.
+- **Not changed:** the logo, the brand colours, what any button does, every permission.

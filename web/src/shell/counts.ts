@@ -14,7 +14,7 @@ export interface ListCount {
   /** The page it opens: "/purchase-orders?approval=pending". The count comes from the same list and filter. */
   open: string;
   /** Where the number comes from. */
-  source: { kind: 'list'; list: string; filter: string } | { kind: 'approvals' } | { kind: 'alerts' };
+  source: { kind: 'list'; list: string; filter: string } | { kind: 'approvals' } | { kind: 'alerts'; only?: string };
   note: string;
 }
 
@@ -30,6 +30,7 @@ const list = (key: string, label: string, path: string, filter: string, note: st
 export const COUNTS: Record<string, ListCount> = {
   approvals: { key: 'approvals', label: 'Approvals waiting for you', open: '/approvals', source: { kind: 'approvals' }, note: 'Approvals · waiting for your decision (not your own requests)' },
   alerts: { key: 'alerts', label: 'Alerts not yet seen', open: '/alerts', source: { kind: 'alerts' }, note: 'Alerts · not yet marked seen' },
+  'low-margin': { key: 'low-margin', label: 'Low-margin quotations', open: '/alerts?kind=low_margin', source: { kind: 'alerts', only: 'low_margin' }, note: 'Alerts · quotations sent with a low margin, not yet seen (E12)' },
   'po-pending': list('po-pending', 'Orders waiting for the Owner', '/purchase-orders', 'approval=pending', 'Purchase orders · Approval: waiting for the Owner'),
   'po-draft': list('po-draft', 'Draft purchase orders', '/purchase-orders', 'status=draft', 'Purchase orders · Status: draft'),
   'grn-waiting': list('grn-waiting', 'GRNs waiting for approval', '/grns', 'status=waiting', 'Goods receipts · Status: waiting for approval'),
@@ -47,16 +48,42 @@ export const COUNTS: Record<string, ListCount> = {
   'qc-rejected': list('qc-rejected', 'Rejected bars to return', '/qc', 'status=rejected', 'Quality check · Rejected — to return to the vendor', '/qc/bars'),
   'qc-samples': list('qc-samples', 'Samples', '/qc', 'status=sample', 'Quality check · Samples (not sellable)', '/qc/bars'),
   proposals: list('proposals', 'Proposed requisitions', '/requisitions/proposals', '', 'Products below their reorder level (P13)'),
+  // Phase 4a1: the salesperson's calls due, and the enquiries nobody has quoted yet.
+  'follow-ups': list('follow-ups', 'Follow-ups due today', '/follow-ups', '', 'My follow-ups · due today or late'),
+  'rfq-waiting': list('rfq-waiting', 'RFQ replies waiting', '/rfqs', 'status=waiting', 'Vendor RFQ · Replies waiting'),
+  'credit-asked': list('credit-asked', 'Orders waiting for credit', '/sales-orders', 'credit=asked', 'Sales orders · Waiting for credit approval (H01)'),
+  'so-to-buy': list('so-to-buy', 'Orders to buy for', '/sales-orders', 'buy=yes', 'Sales orders · the chosen vendor has no purchase order yet'),
+  silent: { ...list('silent', 'Quiet customers', '/follow-ups', '', 'My follow-ups · customers with nothing for longer than the set days', '/follow-ups/silent'), open: '/follow-ups?show=quiet' },
+  'enquiry-new': list('enquiry-new', 'Enquiries to quote', '/enquiries', 'status=new', 'Enquiries · Status: new'),
+  // Phases 4–5: what waits in sales, cutting, dispatch and money — each the total of its list.
+  'so-draft': list('so-draft', 'Draft sales orders', '/sales-orders', 'status=draft', 'Sales orders · Status: draft (to confirm)'),
+  'cut-open': list('cut-open', 'Cuts planned or on the floor', '/cutting', 'status=open', 'Cutting · Planned or released'),
+  'ch-draft': list('ch-draft', 'Draft challans', '/challans', 'status=draft', 'Delivery challans · Status: draft (to post)'),
+  'inv-draft': list('inv-draft', 'Invoices to check', '/invoices', 'status=draft', 'Sales invoices · Status: draft (to submit)'),
+  'inv-submitted': list('inv-submitted', 'Invoices waiting for approval', '/invoices', 'status=submitted', 'Sales invoices · Waiting for approval'),
+  'inv-unpaid': list('inv-unpaid', 'Invoices not yet paid', '/invoices', 'status=unpaid', 'Sales invoices · Posted, not paid'),
+  'pay-draft': list('pay-draft', 'Payments waiting for the Owner', '/payments', 'status=draft', 'Vendor payments · Draft (to approve)'),
+  'pay-approved': list('pay-approved', 'Approved payments to pay', '/payments', 'status=approved', 'Vendor payments · Approved — to pay'),
   'grn-reversal': list('grn-reversal', 'GRN reversals to decide', '/grns', 'reversal=requested', 'Goods receipts · Reversal asked — waiting for an Owner'),
 };
 
 /** The counts this person may read: only lists their role opens (the server refuses the rest anyway). */
 export function mayCount(me: Me, key: string): boolean {
-  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns } = permissions(me);
+  const { can, canReadRequisitions, canReadOrders, canApprove, canReadGrns, canReadSales, canReadSalesOrders } = permissions(me);
   switch (key) {
+    case 'follow-ups':
+    case 'silent':
+    case 'enquiry-new':
+      return canReadSales;
+    case 'credit-asked':
+    case 'so-to-buy':
+      return canReadSalesOrders;
+    case 'rfq-waiting':
+      return can('sales.rfq.create');
     case 'approvals':
       return canApprove;
     case 'alerts':
+    case 'low-margin':
       return can('alerts.view');
     case 'po-pending':
     case 'po-draft':
@@ -85,6 +112,19 @@ export function mayCount(me: Me, key: string): boolean {
       return canReadRequisitions;
     case 'grn-reversal':
       return canReadGrns;
+    case 'so-draft':
+      return can('sales.order.create') || can('report.view');
+    case 'cut-open':
+      return can('stock.cut') || can('stock.view') || can('sales.order.create');
+    case 'ch-draft':
+      return can('sales.delivery.create') || can('sales.invoice.create') || can('sales.order.create') || can('report.view');
+    case 'inv-draft':
+    case 'inv-submitted':
+    case 'inv-unpaid':
+      return can('sales.invoice.create') || can('sales.invoice.correct.approve') || can('sales.invoice.cancel') || can('money.receipt.create') || can('report.view');
+    case 'pay-draft':
+    case 'pay-approved':
+      return can('money.payment.create') || can('money.payment.approve') || can('purchase.bill.approve');
     default:
       return false;
   }
@@ -96,7 +136,10 @@ export function mayCount(me: Me, key: string): boolean {
  */
 export async function readCount(me: Me, c: ListCount): Promise<number> {
   if (c.source.kind === 'list') return (await api<{ total: number }>('GET', `${c.source.list}?${c.source.filter ? `${c.source.filter}&` : ''}pageSize=5`)).total;
-  if (c.source.kind === 'alerts') return (await api<{ alerts: unknown[] }>('GET', '/alerts')).alerts.length;
+  if (c.source.kind === 'alerts') {
+    const only = c.source.only;
+    return (await api<{ alerts: { kind: string }[] }>('GET', '/alerts')).alerts.filter((a) => !only || a.kind === only).length;
+  }
   type Item = { requestedById?: number };
   const a = await api<{ me: number; customerRequests?: Item[]; vendorRequests?: Item[]; bankAccounts?: Item[] }>('GET', '/approvals');
   const others = (rows: Item[] = []) => rows.filter((r) => r.requestedById !== a.me).length;
@@ -144,8 +187,28 @@ export function waitsFor(me: Me, key: string): boolean {
       return can('qc.mark') || can('vendor_return.create');
     case 'proposals':
       return can('purchase.requisition.create') && (can('qc.mark') || can('purchase.order.create'));
+    case 'credit-asked':
+      return can('customer.credit.override');
+    case 'so-to-buy':
+      return can('purchase.order.create');
     case 'grn-reversal':
       return can('purchase.grn.reverse');
+    case 'so-draft':
+      return can('sales.order.create');
+    case 'cut-open':
+      return can('stock.cut');
+    case 'ch-draft':
+      return can('sales.delivery.create');
+    case 'inv-draft':
+      return can('sales.invoice.create');
+    case 'inv-submitted':
+      return can('sales.invoice.correct.approve');
+    case 'inv-unpaid':
+      return can('money.receipt.create');
+    case 'pay-draft':
+      return me.user.isOwner;
+    case 'pay-approved':
+      return can('money.payment.create');
     default:
       return true;
   }
@@ -158,9 +221,11 @@ export function waitsFor(me: Me, key: string): boolean {
  *   GRN             — may review weight differences (Owners): GRNs waiting for approval; else may receive: draft GRNs.
  *   Approvals       — what this person may decide, not their own requests.  Alerts — not yet seen.
  *   Quality check   — may mark QC (Stores, Owners): bars waiting for QC; else may release: bars on hold. (3b2)
+ *   Enquiries       — may quote: new enquiries nobody has quoted.  Follow-ups — this person's, due today or late. (4a1)
+ *   Sales orders    — may allow credit (Owners, Accounts head): orders waiting for it; else may order: orders to buy for. (4b)
  *   Stock and the other tiles: no badge (rate pending and MTC pending are chips).
  */
-export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc'): string | undefined {
+export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn' | 'approvals' | 'alerts' | 'qc' | 'enquiries' | 'follow-ups' | 'rfqs' | 'sales-orders'): string | undefined {
   const { can, canApprove } = permissions(me);
   switch (tile) {
     case 'purchase-orders':
@@ -173,6 +238,14 @@ export function badgeFor(me: Me, tile: 'purchase-orders' | 'requisitions' | 'grn
       return canApprove ? 'approvals' : undefined;
     case 'alerts':
       return can('alerts.view') ? 'alerts' : undefined;
+    case 'enquiries':
+      return can('sales.quotation.create') ? 'enquiry-new' : undefined;
+    case 'follow-ups':
+      return can('sales.enquiry.create') ? 'follow-ups' : undefined;
+    case 'sales-orders':
+      return can('customer.credit.override') ? 'credit-asked' : can('purchase.order.create') ? 'so-to-buy' : undefined;
+    case 'rfqs':
+      return can('sales.rfq.create') ? 'rfq-waiting' : undefined;
     case 'qc':
       return can('qc.mark') ? 'qc-waiting' : can('qc.release') ? 'qc-hold' : undefined;
   }

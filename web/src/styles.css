@@ -588,6 +588,7 @@ input[type='text'],
 input[type='email'],
 input[type='password'],
 input[type='date'],
+input[type='month'],
 input[type='search'],
 input[type='number'],
 input[type='file'],
@@ -2134,6 +2135,7 @@ input[type='text'],
 input[type='email'],
 input[type='password'],
 input[type='date'],
+input[type='month'],
 input[type='search'],
 input[type='number'],
 input[type='file'],
@@ -2506,3 +2508,82 @@ input[type='url'] {
     display: none;
   }
 }
+
+/* ---------- orders to reports (Phases 4b to 6): only what the new screens add to the look above ---------- */
+.page-actions,
+.list-actions {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.list-scroll {
+  overflow-x: auto;
+}
+th.num,
+td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+th.num button.sort {
+  text-align: right;
+}
+td.line {
+  white-space: nowrap;
+}
+/* the menu is long now: each group opens and closes on its heading */
+summary.menu-heading {
+  cursor: pointer;
+  list-style: none;
+}
+summary.menu-heading::-webkit-details-marker {
+  display: none;
+}
+.top-group {
+  margin-right: var(--sp-2);
+  color: var(--grey);
+  font-weight: 400;
+}
+/* a group of pieces under one order line; a plain list of lines to act on */
+.section-block {
+  margin-block: var(--sp-1) var(--sp-4);
+}
+.plain-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-3);
+}
+@media (max-width: 640px) {
+  .list-actions {
+    margin-left: 0;
+  }
+  td.num,
+  td.line {
+    white-space: normal;
+  }
+}
+
+/* ---------- plate layout (CT12): the plate to scale, each part number in its own colour ---------- */
+.nest-plate {
+  width: 100%;
+  max-height: 420px;
+  background: var(--grey-wash);
+  border: 1px solid var(--line);
+}
+.nest-part rect,
+.nest-part circle {
+  fill: currentColor;
+  fill-opacity: 0.2;
+  stroke: currentColor;
+}
+.nest-part text {
+  fill: var(--navy-deep);
+}
+.nest-part-0 { color: var(--icon-navy); }
+.nest-part-1 { color: var(--icon-green); }
+.nest-part-2 { color: var(--icon-orange); }
+.nest-part-3 { color: var(--icon-violet); }
+.nest-part-4 { color: var(--icon-teal); }
+.nest-part-5 { color: var(--icon-red); }
+.nest-part-6 { color: var(--icon-gold); }
