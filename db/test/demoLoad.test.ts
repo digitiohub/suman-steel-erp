@@ -95,12 +95,12 @@ describe('Demo data — loaded only where it belongs', () => {
         (SELECT count(*)::int FROM erp.demo_rows() WHERE kind = 'rack') AS locked_racks,
         (SELECT (SELECT sum(weight_kg) FROM erp.stock_movement) = (SELECT sum(weight_kg) FROM erp.stock_balance)) AS balanced`);
     expect(rows[0]).toEqual({
-      racks: 6,
+      racks: 7,
       // …and (3b2) GRN4 posted with its bars checked, GRN5 reversed.
       grns: expect.stringMatching(/^GRN\/\d\d-\d\d\/0001:posted:not_needed,GRN\/\d\d-\d\d\/0002:posted:not_needed,—:waiting:pending,GRN\/\d\d-\d\d\/0003:posted:not_needed,GRN\/\d\d-\d\d\/0004:reversed:not_needed$/),
       rate_pending: 2,
       opening_shapes: 'BLOCK,HEX,PLATE,RING,ROUND,SEAMLESS_TUBE',
-      locked_racks: 6,
+      locked_racks: 7,
       balanced: true,
     });
   });
