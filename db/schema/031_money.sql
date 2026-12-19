@@ -216,6 +216,9 @@ CREATE TABLE vendor_payment (
   note                text CONSTRAINT vendor_payment_note_check CHECK (length(note) <= 300),
   status              text NOT NULL DEFAULT 'draft' CONSTRAINT vendor_payment_status_check CHECK (status IN ('draft', 'approved', 'paid', 'cancelled')),   -- W03
   status_reason       text CONSTRAINT vendor_payment_reason_check CHECK (length(status_reason) <= 300),
+  plan_date           date,                                                        -- W16: the weekly plan it belongs to
+  advice_sent_at      timestamptz,                                                 -- W17: the advice given to the vendor
+  advice_sent_to      text CONSTRAINT vendor_payment_advice_check CHECK (length(advice_sent_to) <= 120),
   created_by          bigint NOT NULL REFERENCES app_user,
   approved_by         bigint REFERENCES app_user,
   paid_by             bigint REFERENCES app_user,
@@ -249,6 +252,12 @@ CREATE FUNCTION transporter_bill_balance(p_bill bigint) RETURNS numeric LANGUAGE
     FROM erp.payable_transporter_bill t WHERE t.transporter_bill_id = p_bill
 $$;
 
+-- W08: what of a paid advance is not yet put against a bill.
+CREATE FUNCTION vendor_advance_free(p_payment bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN p.is_advance AND p.status = 'paid' THEN p.amount + p.tds_amount - coalesce((SELECT sum(a.amount) FROM erp.vendor_payment_allocation a WHERE a.payment_id = p.id), 0) ELSE 0.00 END
+    FROM erp.vendor_payment p WHERE p.id = p_payment
+$$;
+
 CREATE FUNCTION vendor_payment_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE a bigint := erp.actor_id(); v erp.vendor; alloc numeric;
 BEGIN
@@ -257,6 +266,11 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     PERFORM erp.require_actor('money.payment.create', 'enter a payment');
     IF NEW.status <> 'draft' OR NEW.number IS NOT NULL THEN RAISE EXCEPTION 'A payment starts as a draft (W03)' USING ERRCODE = 'restrict_violation'; END IF;
+    RETURN NEW;
+  END IF;
+  -- W17: on a paid payment only the sending of its advice is noted.
+  IF OLD.status = 'paid' AND NEW.advice_sent_at IS NOT NULL AND (to_jsonb(NEW) - 'advice_sent_at' - 'advice_sent_to' - 'row_version') = (to_jsonb(OLD) - 'advice_sent_at' - 'advice_sent_to' - 'row_version') THEN
+    PERFORM erp.require_actor('money.payment.create', 'note that the advice was sent');
     RETURN NEW;
   END IF;
   IF OLD.status IN ('paid', 'cancelled') THEN RAISE EXCEPTION 'A % payment never changes', OLD.status USING ERRCODE = 'restrict_violation'; END IF;
@@ -303,7 +317,16 @@ CREATE FUNCTION vendor_payment_allocation_guard() RETURNS trigger LANGUAGE plpgs
 DECLARE p erp.vendor_payment;
 BEGIN
   SELECT * INTO p FROM erp.vendor_payment WHERE id = CASE WHEN TG_OP = 'DELETE' THEN OLD.payment_id ELSE NEW.payment_id END FOR UPDATE;
-  IF p.status <> 'draft' THEN RAISE EXCEPTION 'The bills of an approved payment do not change' USING ERRCODE = 'restrict_violation'; END IF;
+  -- W08: a paid advance is put against a later bill, or taken back off it, by its own step.
+  IF p.is_advance AND p.status = 'paid' AND TG_OP <> 'UPDATE' AND erp.sales_marked('advance_apply', p.id) THEN
+    PERFORM erp.require_actor('money.payment.create', 'use an advance for a bill');
+    IF TG_OP = 'INSERT' THEN
+      IF NEW.amount > erp.vendor_advance_free(p.id) THEN RAISE EXCEPTION 'Only ₹% of this advance is still free (W08)', erp.vendor_advance_free(p.id) USING ERRCODE = 'restrict_violation'; END IF;
+      IF NEW.amount > coalesce(erp.bill_balance(NEW.bill_id), erp.transporter_bill_balance(NEW.transporter_bill_id), 0) THEN
+        RAISE EXCEPTION 'The bill owes only ₹% (W08)', coalesce(erp.bill_balance(NEW.bill_id), erp.transporter_bill_balance(NEW.transporter_bill_id), 0) USING ERRCODE = 'restrict_violation';
+      END IF;
+    END IF;
+  ELSIF p.status <> 'draft' THEN RAISE EXCEPTION 'The bills of an approved payment do not change' USING ERRCODE = 'restrict_violation'; END IF;
   IF TG_OP <> 'DELETE' AND coalesce((SELECT vendor_id FROM erp.purchase_bill WHERE id = NEW.bill_id), (SELECT transporter_id FROM erp.transporter_bill WHERE id = NEW.transporter_bill_id)) <> p.vendor_id THEN
     RAISE EXCEPTION 'That bill is another vendor''s' USING ERRCODE = 'restrict_violation';
   END IF;
@@ -313,10 +336,12 @@ CREATE TRIGGER vendor_payment_allocation_guard BEFORE INSERT OR UPDATE OR DELETE
 
 -- W13, X03: every bill still owed, by due date; MSME vendors are marked (a highlight, never a rule).
 CREATE VIEW payable_due AS
-SELECT 'bill' AS kind, b.bill_id AS id, b.number, b.vendor_id, b.due_date, b.total, erp.bill_balance(b.bill_id) AS balance, v.msme_udyam IS NOT NULL AS msme
+SELECT 'bill' AS kind, b.bill_id AS id, b.number, b.vendor_id, b.due_date, b.total, erp.bill_balance(b.bill_id) AS balance, v.msme_udyam IS NOT NULL AS msme,
+       b.invoice_date AS bill_date, v.msme_udyam IS NOT NULL AND b.invoice_date + coalesce(nullif(v.credit_days, 0), 15) < erp.today_ist() AS msme_late   -- X03: 15 days, or the agreed days
   FROM erp.payable_bill b JOIN erp.vendor v ON v.id = b.vendor_id
 UNION ALL
-SELECT 'transporter', t.transporter_bill_id, t.bill_no, t.transporter_id, t.bill_date + v.credit_days, t.total, erp.transporter_bill_balance(t.transporter_bill_id), v.msme_udyam IS NOT NULL
+SELECT 'transporter', t.transporter_bill_id, t.bill_no, t.transporter_id, t.bill_date + v.credit_days, t.total, erp.transporter_bill_balance(t.transporter_bill_id), v.msme_udyam IS NOT NULL,
+       t.bill_date, v.msme_udyam IS NOT NULL AND t.bill_date + coalesce(nullif(v.credit_days, 0), 15) < erp.today_ist()
   FROM erp.payable_transporter_bill t JOIN erp.vendor v ON v.id = t.transporter_id;
 
 -- -----------------------------------------------------------------------------

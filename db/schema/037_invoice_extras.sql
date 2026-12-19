@@ -37,7 +37,8 @@ BEGIN
   IF i.invoice_date > erp.today_ist() THEN out := out || 'The invoice date is in the future (I06).'::text; END IF;
   IF i.invoice_date < c.challan_date THEN out := out || 'The invoice date is before the challan date (I06).'::text; END IF;
   IF i.invoice_date < erp.today_ist() - back THEN out := out || format('The invoice date is more than %s days back (I06).', back); END IF;
-  IF NOT EXISTS (SELECT 1 FROM erp.sales_invoice_line WHERE invoice_id = p_invoice) THEN out := out || 'The invoice has no lines.'::text; END IF;
+  IF NOT EXISTS (SELECT 1 FROM erp.sales_invoice_line WHERE invoice_id = p_invoice)
+     AND NOT (c.kind = 'labour' AND EXISTS (SELECT 1 FROM erp.sales_invoice_charge WHERE invoice_id = p_invoice)) THEN out := out || 'The invoice has no lines.'::text; END IF;
   FOR r IN SELECT line_no, description FROM erp.sales_invoice_line_calc WHERE invoice_id = p_invoice AND gst_rate IS NULL LOOP
     out := out || format('Line %s (%s): its HSN has no verified GST rate — fix the HSN first (I13).', r.line_no, r.description);
   END LOOP;

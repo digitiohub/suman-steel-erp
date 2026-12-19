@@ -156,7 +156,7 @@ RETURNS TABLE (piece_id bigint, number text, product text, length_mm numeric, we
 $$;
 
 CREATE FUNCTION cutting_job_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE o erp.sales_order; ln erp.sales_order_line; sp erp.stock_piece;
+DECLARE o erp.sales_order; ln erp.sales_order_line; sp erp.stock_piece; nested boolean := erp.po_marked('nest_cut', NEW.piece_id);   -- 044: a part of a weighed nest
 BEGIN
   IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'A cutting job is never deleted: cancel it with a reason' USING ERRCODE = 'restrict_violation'; END IF;
   SELECT * INTO ln FROM erp.sales_order_line WHERE id = NEW.order_line_id;
@@ -190,6 +190,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM erp.products_for(ln.product_id) x WHERE x = sp.product_id) THEN
     RAISE EXCEPTION 'Bar % is %, not the ordered grade and size or an approved equivalent (CT03)', sp.number, erp.product_label(sp.product_id) USING ERRCODE = 'restrict_violation';
   END IF;
+  IF nested THEN RETURN NEW; END IF;   -- the nest has checked its plate and every part (CT12)
   IF NOT erp.piece_free(sp.id, NEW.id) THEN
     RAISE EXCEPTION 'Bar % cannot be cut: it is not free in Main stock (held, sold, already planned for another cut, or cut already) (CT03, RM03)', sp.number USING ERRCODE = 'restrict_violation';
   END IF;

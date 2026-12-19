@@ -77,7 +77,7 @@ ALTER TABLE stock_movement
   DROP CONSTRAINT stock_movement_kind_check,
   DROP CONSTRAINT stock_movement_source;
 ALTER TABLE stock_movement
-  ADD CONSTRAINT stock_movement_location_check CHECK (location IN ('main', 'qc_hold', 'samples', 'rejected', 'returned_qc', 'at_vendor')),
+  ADD CONSTRAINT stock_movement_location_check CHECK (location IN ('main', 'qc_hold', 'samples', 'rejected', 'returned_qc', 'at_vendor', 'in_transit')),   -- in_transit: between two branches (043)
   ADD CONSTRAINT stock_movement_kind_check CHECK (kind IN ('receipt', 'opening', 'qc', 'return', 'reversal', 'sale', 'cut', 'cut_piece', 'transfer', 'challan', 'adjust', 'move', 'complaint', 'job_work')),
   ADD CONSTRAINT stock_movement_source CHECK ((kind = 'receipt') = (grn_id IS NOT NULL) AND (kind = 'opening') = (opening_batch_id IS NOT NULL)
                                               AND (kind = 'qc') = (qc_mark_id IS NOT NULL) AND (kind = 'return') = (vendor_return_id IS NOT NULL)
@@ -87,12 +87,12 @@ ALTER TABLE stock_movement
 
 CREATE OR REPLACE FUNCTION stock_location_label(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE p WHEN 'main' THEN 'Main stock' WHEN 'qc_hold' THEN 'QC hold' WHEN 'samples' THEN 'Samples'
-                WHEN 'rejected' THEN 'Rejected — return to vendor' WHEN 'returned_qc' THEN 'Returned — QC' WHEN 'at_vendor' THEN 'At vendor (job work)' END
+                WHEN 'rejected' THEN 'Rejected — return to vendor' WHEN 'returned_qc' THEN 'Returned — QC' WHEN 'at_vendor' THEN 'At vendor (job work)' WHEN 'in_transit' THEN 'In transit to a branch' END
 $$;
 CREATE OR REPLACE FUNCTION stock_location_phrase(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE p WHEN 'main' THEN 'in Main stock' WHEN 'qc_hold' THEN 'on QC hold' WHEN 'samples' THEN 'a sample'
                 WHEN 'rejected' THEN 'rejected (to return to the vendor)' WHEN 'returned_qc' THEN 'returned by the customer, waiting for inspection'
-                WHEN 'at_vendor' THEN 'at the job-work vendor' ELSE p END
+                WHEN 'at_vendor' THEN 'at the job-work vendor' WHEN 'in_transit' THEN 'on its way to a branch' ELSE p END
 $$;
 
 CREATE OR REPLACE FUNCTION stock_movement_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -100,7 +100,7 @@ BEGIN
   IF TG_OP <> 'INSERT' THEN
     RAISE EXCEPTION 'A stock movement is permanent: it is never changed or deleted' USING ERRCODE = 'restrict_violation';
   END IF;
-  IF NEW.kind IN ('sale', 'cut', 'transfer', 'challan') AND NEW.location <> 'main' THEN
+  IF NEW.kind IN ('sale', 'cut', 'transfer', 'challan') AND NEW.location <> 'main' AND NOT (NEW.kind = 'transfer' AND NEW.location = 'in_transit') THEN
     RAISE EXCEPTION 'Bar % is %: it cannot be % until it is released to Main stock (Q09)',
       (SELECT number FROM erp.stock_piece WHERE id = NEW.piece_id), erp.stock_location_phrase(NEW.location),
       CASE NEW.kind WHEN 'sale' THEN 'sold' WHEN 'cut' THEN 'cut' WHEN 'transfer' THEN 'transferred' ELSE 'put on a challan' END
@@ -118,6 +118,7 @@ BEGIN
           OR (NEW.kind = 'adjust' AND erp.po_marked('stock_adjust', NEW.stock_adjustment_id))
           OR (NEW.kind = 'move' AND erp.po_marked('rack_move', NEW.rack_move_id))
           OR (NEW.kind = 'complaint' AND erp.po_marked('complaint_stock', NEW.complaint_id))
+          OR (NEW.kind = 'transfer' AND erp.po_marked('transfer_stock', (to_jsonb(NEW) ->> 'branch_transfer_id')::bigint))
           OR (NEW.kind = 'job_work' AND erp.po_marked('job_work_stock', NEW.job_work_challan_id))) THEN
     RAISE EXCEPTION 'A stock movement is written only by the document that causes it' USING ERRCODE = 'restrict_violation';
   END IF;
@@ -264,8 +265,10 @@ BEGIN
     FROM erp.delivery_challan_line d JOIN erp.stock_balance b ON b.piece_id = d.piece_id AND b.location = 'main' WHERE d.challan_id = p_challan;
   PERFORM set_config('erp.challan_stock', '', true);
   PERFORM erp.release_kept_piece(d.piece_id, 'Sent on challan ' || dn.formatted) FROM erp.delivery_challan_line d WHERE d.challan_id = p_challan;
-  IF c.kind <> 'sale' AND NOT EXISTS (SELECT 1 FROM erp.delivery_challan_line d JOIN erp.sales_order_line l ON l.id = d.order_line_id WHERE d.challan_id = p_challan AND l.rate IS NOT NULL) THEN
-    RETURN c;   -- a free replacement: nothing to bill
+  IF c.kind <> 'sale' AND NOT EXISTS (SELECT 1 FROM erp.delivery_challan_line d JOIN erp.sales_order_line l ON l.id = d.order_line_id WHERE d.challan_id = p_challan AND l.rate IS NOT NULL)
+     AND erp.challan_extra_value(p_challan) = 0 THEN
+    PERFORM erp.challan_extra_post(p_challan, NULL, p_user);
+    RETURN c;   -- a free replacement, or the customer's material cut free: nothing to bill
   END IF;
   billing := coalesce((SELECT o.bill_address_id FROM erp.delivery_challan_line d JOIN erp.sales_order_line l ON l.id = d.order_line_id JOIN erp.sales_order o ON o.id = l.order_id
                         WHERE d.challan_id = p_challan ORDER BY d.line_no LIMIT 1),
@@ -283,6 +286,7 @@ BEGIN
             CASE WHEN r.ounit IN ('pcs', 'bar') THEN r.pieces WHEN r.ounit = 'm' THEN round(r.pieces * coalesce(r.length_mm, 0) / 1000, 3) ELSE r.weight_kg END,
             r.length_mm, r.weight_kg, r.weight_kg, r.rate_basis, r.rate, r.rate);
   END LOOP;
+  PERFORM erp.challan_extra_post(p_challan, inv, p_user);
   -- JW12, I09: the machining or grinding of the pieces sent, from their own order line (never another customer's), and the
   -- cutting agreed on the line: per piece with the pieces sent, per cut or as a lump sum once, with the line's first challan.
   INSERT INTO erp.sales_invoice_charge (invoice_id, charge_id, amount, note, order_line_id)

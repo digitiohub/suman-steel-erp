@@ -1,8 +1,7 @@
 -- =============================================================================
 -- 036 — Scrap stock by family (Phase 5e)
 --
--- Rules: docs/blueprint/Operations.md RM05 (RM02 decides what is scrap). Not here: RM06, selling scrap on a challan and
--- invoice, which needs a challan line that is not a numbered piece (open question for the owner and CA).
+-- Rules: docs/blueprint/Operations.md RM05 (RM02 decides what is scrap). Selling it (RM06) is in 042.
 -- Links: the scrap a weighed cut leaves (029) and a returned piece the inspection scraps (034) go into scrap stock by
 -- family by themselves; Stores can weigh other scrap in. Each family has its ₹/kg, set by the Owner.
 -- No BEGIN/COMMIT here: the migration runner wraps the file in a transaction.
@@ -52,7 +51,7 @@ CREATE TABLE scrap_movement (
 CREATE FUNCTION scrap_movement_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP <> 'INSERT' THEN RAISE EXCEPTION 'A scrap movement is permanent' USING ERRCODE = 'restrict_violation'; END IF;
-  IF NEW.cutting_job_id IS NULL AND NEW.complaint_return_id IS NULL AND erp.actor_id() IS NOT NULL
+  IF NOT erp.sales_marked('challan_stock', coalesce((to_jsonb(NEW) ->> 'challan_id')::bigint, 0)) AND NEW.cutting_job_id IS NULL AND NEW.complaint_return_id IS NULL AND erp.actor_id() IS NOT NULL
      AND NOT (erp.user_may(erp.actor_id(), 'stock.rack.manage') OR erp.user_may(erp.actor_id(), 'stock.adjust.enter')) THEN
     RAISE EXCEPTION 'You do not have permission to weigh scrap in or out' USING ERRCODE = 'restrict_violation';
   END IF;

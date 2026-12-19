@@ -47,7 +47,7 @@ CREATE TABLE delivery_challan (
   company_id           smallint NOT NULL REFERENCES company,
   number               text CONSTRAINT delivery_challan_number_key UNIQUE,         -- L05: the shared continuing number, at posting
   document_number_id   bigint REFERENCES document_number,
-  kind                 text NOT NULL DEFAULT 'sale' CONSTRAINT delivery_challan_kind_check CHECK (kind IN ('sale', 'replacement', 'scrap')),   -- L01, L16
+  kind                 text NOT NULL DEFAULT 'sale' CONSTRAINT delivery_challan_kind_check CHECK (kind IN ('sale', 'replacement', 'scrap', 'labour')),   -- L01, L16; labour: the customer's own material going back (CT13)
   customer_site_id     bigint NOT NULL REFERENCES customer_site,
   delivery_address_id  bigint REFERENCES address,                                 -- L03, L06
   challan_date         date NOT NULL,
@@ -58,6 +58,7 @@ CREATE TABLE delivery_challan (
   lr_no                text CONSTRAINT delivery_challan_lr_check CHECK (length(lr_no) <= 40),
   lr_date              date,
   eway_bill_no         text CONSTRAINT delivery_challan_eway_check CHECK (eway_bill_no ~ '^[0-9]{12}$'),   -- L19
+  eway_consolidated_no text CONSTRAINT delivery_challan_eway_cons_check CHECK (eway_consolidated_no ~ '^[0-9]{10}$'),   -- L19: one consolidated e-way bill for the truck, when Accounts chose it
   credit_approved_by   bigint REFERENCES app_user,                                -- H01, L15
   over_send_approved_by bigint REFERENCES app_user,                               -- L04
   owner_approved_by    bigint REFERENCES app_user,                                -- L16: replacement and scrap challans
@@ -100,8 +101,16 @@ SELECT d.*, c.customer_site_id, c.status AS challan_status, c.kind AS challan_ki
   FROM erp.delivery_challan_line d JOIN erp.delivery_challan c ON c.id = d.challan_id JOIN erp.stock_piece sp ON sp.id = d.piece_id
   JOIN erp.product p ON p.id = sp.product_id LEFT JOIN erp.sales_order_line ol ON ol.id = d.order_line_id;
 
+-- Scrap sold by the kg (RM06) and the customer's own material (CT13) are lines of their own kind. They are built in 042,
+-- which fills in these five functions; until then a challan has none.
+CREATE FUNCTION challan_extra_lines(p_challan bigint) RETURNS integer LANGUAGE sql STABLE AS $$ SELECT 0 $$;
+CREATE FUNCTION challan_extra_value(p_challan bigint) RETURNS numeric LANGUAGE sql STABLE AS $$ SELECT 0.00 $$;
+CREATE FUNCTION challan_extra_problems(p_challan bigint) RETURNS text[] LANGUAGE plpgsql STABLE AS $$ BEGIN RETURN '{}'; END $$;
+CREATE FUNCTION challan_extra_post(p_challan bigint, p_invoice bigint, p_user bigint) RETURNS void LANGUAGE plpgsql AS $$ BEGIN END $$;
+CREATE FUNCTION challan_extra_cancel(p_challan bigint, p_user bigint) RETURNS void LANGUAGE plpgsql AS $$ BEGIN END $$;
+
 CREATE FUNCTION challan_value(p_challan bigint) RETURNS numeric LANGUAGE sql STABLE AS $$
-  SELECT coalesce(sum(round(coalesce(amount, 0) * (100 + coalesce(gst_rate, 0)) / 100, 2)), 0.00) FROM erp.delivery_challan_line_calc WHERE challan_id = p_challan
+  SELECT erp.challan_extra_value(p_challan) + coalesce(sum(round(coalesce(amount, 0) * (100 + coalesce(gst_rate, 0)) / 100, 2)), 0.00) FROM erp.delivery_challan_line_calc WHERE challan_id = p_challan
 $$;
 
 -- L04: what has been sent of an order line, in kg, on challans that are not cancelled.
@@ -273,8 +282,9 @@ BEGIN
   SELECT * INTO cu FROM erp.customer WHERE id = s.customer_id;
   IF NOT erp.party_usable_for_new_document('customer', cu.id) THEN out := out || 'This customer is not active.'::text; END IF;
   IF cu.credit_hold THEN out := out || ('The customer is on credit hold: ' || coalesce(cu.credit_hold_reason, '') || ' (H03).'); END IF;
-  IF NOT EXISTS (SELECT 1 FROM erp.delivery_challan_line WHERE challan_id = p_challan) THEN out := out || 'Add at least one piece (L12).'::text; END IF;
-  IF c.kind <> 'sale' AND c.owner_approved_by IS NULL THEN out := out || 'A replacement or scrap challan needs the Owner’s approval (L16).'::text; END IF;
+  IF NOT EXISTS (SELECT 1 FROM erp.delivery_challan_line WHERE challan_id = p_challan) AND erp.challan_extra_lines(p_challan) = 0 THEN out := out || 'Add at least one piece (L12).'::text; END IF;
+  out := out || erp.challan_extra_problems(p_challan);
+  IF c.kind IN ('replacement', 'scrap') AND c.owner_approved_by IS NULL THEN out := out || 'A replacement or scrap challan needs the Owner’s approval (L16).'::text; END IF;
   FOR r IN SELECT d.line_no, sp.number, o.number AS order_no, o.status, o.site_id AS order_site_id, o.id AS order_id, (erp.sales_order_advance(o.id)).waiting AS advance_waiting,
                   erp.piece_kept_elsewhere(sp.id, d.order_line_id) AS kept,
                   erp.piece_free(sp.id) AS free, coalesce((SELECT b.pieces FROM erp.stock_balance b WHERE b.piece_id = sp.id AND b.location = 'main'), 0) AS have, d.pieces, d.order_line_id,
@@ -352,8 +362,8 @@ BEGIN
     RAISE EXCEPTION 'An invoiced challan does not change: a correction goes through a credit note (L18)' USING ERRCODE = 'restrict_violation';
   END IF;
   IF OLD.status NOT IN ('draft') AND NOT erp.sales_marked('challan_invoice', OLD.id)
-     AND (to_jsonb(NEW) - 'status' - 'status_reason' - 'transporter_id' - 'vehicle_no' - 'lr_no' - 'lr_date' - 'eway_bill_no' - 'received_note' - 'row_version')
-         IS DISTINCT FROM (to_jsonb(OLD) - 'status' - 'status_reason' - 'transporter_id' - 'vehicle_no' - 'lr_no' - 'lr_date' - 'eway_bill_no' - 'received_note' - 'row_version') THEN
+     AND (to_jsonb(NEW) - 'status' - 'status_reason' - 'transporter_id' - 'vehicle_no' - 'lr_no' - 'lr_date' - 'eway_bill_no' - 'eway_consolidated_no' - 'received_note' - 'row_version')
+         IS DISTINCT FROM (to_jsonb(OLD) - 'status' - 'status_reason' - 'transporter_id' - 'vehicle_no' - 'lr_no' - 'lr_date' - 'eway_bill_no' - 'eway_consolidated_no' - 'received_note' - 'row_version') THEN
     RAISE EXCEPTION 'A posted challan changes only in its transport details, e-way bill and receipt (L07, L18)' USING ERRCODE = 'restrict_violation';
   END IF;
   IF NEW.status IS DISTINCT FROM OLD.status THEN
@@ -445,6 +455,7 @@ BEGIN
            (SELECT m.rack_id FROM erp.stock_movement m WHERE m.piece_id = d.piece_id ORDER BY m.id DESC LIMIT 1), p_user
       FROM erp.delivery_challan_line d WHERE d.challan_id = p_challan;
     PERFORM set_config('erp.challan_stock', '', true);
+    PERFORM erp.challan_extra_cancel(p_challan, p_user);
     PERFORM set_config('erp.invoice_from_challan', p_challan::text, true);
     UPDATE erp.sales_invoice SET status = 'cancelled', status_reason = 'Challan cancelled: ' || p_reason WHERE challan_id = p_challan AND status <> 'cancelled';
     UPDATE erp.document_number SET status = 'cancelled' WHERE id = c.document_number_id;
@@ -500,6 +511,7 @@ BEGIN
       IF EXISTS (SELECT 1 FROM erp.sales_credit_note WHERE invoice_id = OLD.id AND status = 'posted') THEN RAISE EXCEPTION 'A credit note is posted against this invoice: it is not cancelled' USING ERRCODE = 'restrict_violation'; END IF;
       RETURN NEW;
     END IF;
+    IF erp.sales_marked('invoice_irn', OLD.id) AND (to_jsonb(NEW) - 'irn' - 'irn_ack_no' - 'irn_ack_at' - 'row_version') = (to_jsonb(OLD) - 'irn' - 'irn_ack_no' - 'irn_ack_at' - 'row_version') THEN RETURN NEW; END IF;   -- I16 (041)
     IF NOT erp.sales_marked('invoice_correct', OLD.id) OR (to_jsonb(NEW) - 'note' - 'row_version') IS DISTINCT FROM (to_jsonb(OLD) - 'note' - 'row_version') THEN
       RAISE EXCEPTION 'A posted invoice is locked: wording is corrected with a reason by the Owner or Accounts head; money through a credit note (I21)' USING ERRCODE = 'restrict_violation';
     END IF;
